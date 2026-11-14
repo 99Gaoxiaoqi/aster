@@ -7,6 +7,7 @@ export interface PublicSettings {
   provider: {
     baseUrl: string
     model: string
+    protocol: 'openai-chat' | 'anthropic-messages'
     hasKey: boolean
   }
 }

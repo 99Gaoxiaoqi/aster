@@ -23,14 +23,16 @@ npm install
 npm run dev
 ```
 
-On first launch, open **Agent settings** and connect any OpenAI-compatible endpoint:
+On first launch, open **Agent settings** and connect one of these provider types:
 
-- Base URL: `https://api.openai.com/v1`, a local gateway, or another compatible server
-- Model: a model that supports tool calling
-- API key: stored in local Aster settings, not sent anywhere except that endpoint
+- **OpenAI Chat Completions**: `https://api.openai.com/v1`, a local gateway, or another compatible server
+- **Anthropic Messages**: an Anthropic-compatible gateway, such as a local OMP provider
 
-Aster requests `{baseUrl}/chat/completions` with Server-Sent Events and function/tool
-calling.
+Select the protocol, model, and API key in Aster settings. The key is stored in local
+Aster settings and sent only to that endpoint.
+
+Aster supports streaming and tool calling over both protocols. For OpenAI it requests
+`{baseUrl}/chat/completions`. For Anthropic Messages it requests `{baseUrl}/v1/messages`.
 
 ## Commands
 
@@ -61,7 +63,8 @@ application icon has been designed yet.
 ### Agent
 
 - Agent code runs in an Electron utility process
-- OpenAI-compatible streaming responses
+- OpenAI Chat Completions and Anthropic Messages providers
+- Streaming responses over both provider protocols
 - Function/tool calling with a bounded tool loop
 - Typed browser RPC boundary
 - Stop support for an active run

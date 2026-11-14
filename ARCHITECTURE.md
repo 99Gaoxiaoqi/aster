@@ -33,6 +33,7 @@ Shell renderer ── typed IPC ──▶ Main ── typed IPC/RPC ──▶ Ag
 - **Shell renderer** renders the window chrome, tab list, address bar, page container,
   and agent panel. It never touches web page DOM directly.
 - **Agent process** owns provider calls, one conversation transcript, and tool schemas.
+  It supports OpenAI Chat Completions and Anthropic Messages streaming with tool calls.
   It calls main through RPC; it has no direct Electron Browser API access.
 
 ## Data flow

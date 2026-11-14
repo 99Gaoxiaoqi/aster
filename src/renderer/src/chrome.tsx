@@ -219,6 +219,7 @@ export function SettingsDialog() {
   const setSettings = useShell((state) => state.setSettings)
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
+  const [protocol, setProtocol] = useState<'openai-chat' | 'anthropic-messages'>('openai-chat')
   const [apiKey, setApiKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -227,6 +228,7 @@ export function SettingsDialog() {
     if (!open || !settings) return
     setBaseUrl(settings.provider.baseUrl)
     setModel(settings.provider.model)
+    setProtocol(settings.provider.protocol)
     setApiKey('')
     setError(null)
   }, [open, settings])
@@ -240,6 +242,7 @@ export function SettingsDialog() {
       const saved = await window.aster.settings.saveProvider({
         baseUrl: baseUrl.trim(),
         model: model.trim(),
+        protocol,
         apiKey: apiKey.trim()
       })
       setSettings(saved)
@@ -267,6 +270,17 @@ export function SettingsDialog() {
         <label className="field">
           <span>Base URL</span>
           <input onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" value={baseUrl} />
+        </label>
+        <label className="field">
+          <span>Protocol</span>
+          <select
+            className="protocol-select"
+            onChange={(event) => setProtocol(event.target.value as 'openai-chat' | 'anthropic-messages')}
+            value={protocol}
+          >
+            <option value="openai-chat">OpenAI Chat Completions</option>
+            <option value="anthropic-messages">Anthropic Messages</option>
+          </select>
         </label>
         <label className="field">
           <span>Model</span>

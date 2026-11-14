@@ -1,7 +1,10 @@
+export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
+
 export interface ProviderConfig {
   baseUrl: string
   apiKey: string
   model: string
+  protocol: ProviderProtocol
 }
 
 export interface Settings {

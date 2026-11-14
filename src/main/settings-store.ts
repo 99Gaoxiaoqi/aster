@@ -7,7 +7,8 @@ const DEFAULTS: Settings = {
   provider: {
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
-    model: 'gpt-4.1-mini'
+    model: 'gpt-4.1-mini',
+    protocol: 'openai-chat'
   },
   restoreSession: true,
   agentTabLimit: 12
@@ -30,7 +31,7 @@ export class SettingsStore {
       return {
         ...structuredClone(DEFAULTS),
         ...parsed,
-        provider: { ...DEFAULTS.provider, ...(parsed.provider ?? {}) }
+        provider: { ...DEFAULTS.provider, ...(parsed.provider ?? {}), protocol: parsed.provider?.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat' }
       }
     } catch {
       return structuredClone(DEFAULTS)
@@ -43,7 +44,8 @@ export class SettingsStore {
 
   setProvider(provider: ProviderConfig): void {
     const apiKey = provider.apiKey.trim() || this.data.provider.apiKey
-    this.data = { ...this.data, provider: { ...provider, apiKey } }
+    const protocol = provider.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat'
+    this.data = { ...this.data, provider: { ...provider, apiKey, protocol } }
     this.write()
   }
 

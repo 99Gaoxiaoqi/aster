@@ -32,15 +32,16 @@ interface ToolFunction {
   }
 }
 
-interface WireToolCall {
+interface NeutralToolCall {
   id: string
-  type: 'function'
-  function: { name: string; arguments: string }
+  name: string
+  arguments: string
 }
 
 type WireMessage =
-  | { role: 'system' | 'user' | 'tool'; content: string; tool_call_id?: string }
-  | { role: 'assistant'; content: string | null; tool_calls?: WireToolCall[] }
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string; toolCalls?: NeutralToolCall[] }
+  | { role: 'tool'; toolCallId: string; content: string }
 
 interface PendingToolCall {
   id: string
@@ -219,7 +220,8 @@ function configure(input: AgentConfiguration): void {
   provider = {
     baseUrl,
     apiKey: input.provider.apiKey.trim(),
-    model: input.provider.model.trim()
+    model: input.provider.model.trim(),
+    protocol: input.provider.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat'
   }
   skillsDirectory = input.skillsDirectory
   runtimeError = undefined
@@ -309,22 +311,22 @@ async function run(token: string): Promise<void> {
     }
 
     if (request.toolCalls.length === 0) {
-      wireHistory.push({ role: 'assistant', content: request.content || null })
+      wireHistory.push({ role: 'assistant', content: request.content })
       status = 'idle'
       runtimeError = undefined
       emitState()
       return
     }
 
-    const wireToolCalls: WireToolCall[] = request.toolCalls.map((call) => ({
+    const wireToolCalls: NeutralToolCall[] = request.toolCalls.map((call) => ({
       id: call.id,
-      type: 'function',
-      function: { name: call.name, arguments: call.arguments || '{}' }
+      name: call.name,
+      arguments: call.arguments || '{}'
     }))
     wireHistory.push({
       role: 'assistant',
-      content: request.content || null,
-      ...(wireToolCalls.length > 0 ? { tool_calls: wireToolCalls } : {})
+      content: request.content,
+      ...(wireToolCalls.length > 0 ? { toolCalls: wireToolCalls } : {})
     })
 
     for (const call of request.toolCalls) {
@@ -356,7 +358,7 @@ async function run(token: string): Promise<void> {
         })
         wireHistory.push({
           role: 'tool',
-          tool_call_id: call.id,
+          toolCallId: call.id,
           content: JSON.stringify(modelResult)
         })
       } catch (error) {
@@ -368,7 +370,7 @@ async function run(token: string): Promise<void> {
         })
         wireHistory.push({
           role: 'tool',
-          tool_call_id: call.id,
+          toolCallId: call.id,
           content: JSON.stringify({ error: messageText })
         })
       }
@@ -385,10 +387,41 @@ interface CompletionResult {
 
 async function streamCompletion(token: string): Promise<CompletionResult> {
   if (!provider) throw new Error('Configure a model provider first.')
+  if (provider.protocol === 'anthropic-messages') return streamAnthropicCompletion(token)
+  return streamOpenAiCompletion(token)
+}
+
+async function streamOpenAiCompletion(token: string): Promise<CompletionResult> {
+  if (!provider) throw new Error('Configure a model provider first.')
   const startedAt = Date.now()
-  const messages: WireMessage[] = [
+  const messages: Array<
+    | { role: 'system' | 'user' | 'tool'; content: string; tool_call_id?: string }
+    | { role: 'assistant'; content: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> }
+  > = [
     { role: 'system', content: SYSTEM_PROMPT },
-    ...wireHistory
+    ...wireHistory.map((message) => {
+      if (message.role === 'user') return { role: 'user' as const, content: message.content }
+      if (message.role === 'assistant') {
+        return {
+          role: 'assistant' as const,
+          content: message.content || null,
+          ...(message.toolCalls && message.toolCalls.length > 0
+            ? {
+                tool_calls: message.toolCalls.map((call) => ({
+                  id: call.id,
+                  type: 'function' as const,
+                  function: { name: call.name, arguments: call.arguments }
+                }))
+              }
+            : {})
+        }
+      }
+      return {
+        role: 'tool' as const,
+        tool_call_id: message.toolCallId,
+        content: message.content
+      }
+    })
   ]
   const response = await fetch(`${provider.baseUrl}/chat/completions`, {
     method: 'POST',
@@ -507,6 +540,204 @@ interface StreamChunk {
       }>
     }
   }>
+}
+
+interface AnthropicTextBlock {
+  type: 'text'
+  text: string
+}
+
+interface AnthropicToolUseBlock {
+  type: 'tool_use'
+  id: string
+  name: string
+  input: Record<string, unknown>
+}
+
+interface AnthropicToolResultBlock {
+  type: 'tool_result'
+  tool_use_id: string
+  content: string
+}
+
+type AnthropicContentBlock = AnthropicTextBlock | AnthropicToolUseBlock | AnthropicToolResultBlock
+
+interface AnthropicMessage {
+  role: 'user' | 'assistant'
+  content: AnthropicContentBlock[]
+}
+
+interface AnthropicStreamEvent {
+  type?: 'message_start' | 'content_block_start' | 'content_block_delta' | 'content_block_stop' | 'message_delta' | 'message_stop' | 'ping' | 'error'
+  index?: number
+  content_block?: { type?: string; id?: string; name?: string }
+  delta?: {
+    type?: 'text_delta' | 'input_json_delta' | 'thinking_delta' | 'signature_delta'
+    text?: string
+    partial_json?: string
+    stop_reason?: 'end_turn' | 'max_tokens' | 'stop_sequence' | 'tool_use'
+  }
+  error?: { type?: string; message?: string }
+}
+
+async function streamAnthropicCompletion(token: string): Promise<CompletionResult> {
+  if (!provider) throw new Error('Configure a model provider first.')
+  const startedAt = Date.now()
+  const response = await fetch(`${provider.baseUrl}/v1/messages`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'anthropic-version': '2023-06-01',
+      'x-api-key': provider.apiKey
+    },
+    body: JSON.stringify({
+      model: provider.model,
+      system: SYSTEM_PROMPT,
+      messages: anthropicMessages(),
+      max_tokens: 16_384,
+      tools: TOOL_FUNCTIONS.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        input_schema: tool.parameters
+      })),
+      tool_choice: { type: 'auto' },
+      stream: true
+    }),
+    signal: abortController?.signal ?? null
+  })
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(`Provider returned ${response.status}: ${text.slice(0, 1_000) || response.statusText}`)
+  }
+  if (!response.body) throw new Error('The provider returned no response stream.')
+
+  let content = ''
+  let assistantMessageId: string | null = null
+  const blocks = new Map<number, PendingToolCall & { type: 'tool_use' }>()
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let boundary = buffer.indexOf('\n\n')
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        for (const line of block.split('\n')) {
+          if (!line.startsWith('data:')) continue
+          const payload = line.slice(5).trim()
+          if (!payload) continue
+          const event = JSON.parse(payload) as AnthropicStreamEvent
+
+          if (event.type === 'error') {
+            throw new Error(event.error?.message || 'The Anthropic-compatible provider returned a stream error.')
+          }
+
+          if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use' && event.content_block.id && event.content_block.name) {
+            blocks.set(event.index ?? 0, {
+              type: 'tool_use',
+              id: event.content_block.id,
+              name: event.content_block.name,
+              arguments: ''
+            })
+          }
+
+          if (event.type === 'content_block_delta' && event.delta) {
+            if (event.delta.type === 'text_delta' && event.delta.text) {
+              content += event.delta.text
+              if (assistantMessageId == null) {
+                assistantMessageId = crypto.randomUUID()
+                transcript = [
+                  ...transcript,
+                  {
+                    id: assistantMessageId,
+                    role: 'assistant',
+                    text: content,
+                    status: 'running',
+                    startedAt
+                  }
+                ]
+              } else {
+                transcript = transcript.map((message) =>
+                  message.id === assistantMessageId ? { ...message, text: content } : message
+                )
+              }
+              emitState()
+            }
+            if (event.delta.type === 'input_json_delta' && event.delta.partial_json) {
+              const tool = blocks.get(event.index ?? 0)
+              if (tool) tool.arguments += event.delta.partial_json
+            }
+          }
+        }
+        boundary = buffer.indexOf('\n\n')
+      }
+    }
+  } catch (error) {
+    if (token !== generationToken || abortController?.signal.aborted) {
+      markStopped()
+      throw new Error('Stopped by the user.')
+    }
+    throw error
+  } finally {
+    reader.releaseLock()
+  }
+
+  if (assistantMessageId != null) {
+    transcript = transcript.filter((message) => !(message.id === assistantMessageId && message.status === 'running'))
+  }
+
+  return {
+    content,
+    toolCalls: [...blocks.values()].map(({ type: _type, id, name, arguments: args }) => ({ id, name, arguments: args })),
+    startedAt
+  }
+}
+
+function anthropicMessages(): AnthropicMessage[] {
+  const messages: AnthropicMessage[] = []
+  const append = (message: AnthropicMessage) => {
+    if (message.content.length > 0) messages.push(message)
+  }
+
+  for (const entry of wireHistory) {
+    if (entry.role === 'user') {
+      append({ role: 'user', content: [{ type: 'text', text: entry.content }] })
+      continue
+    }
+    if (entry.role === 'assistant') {
+      const content: AnthropicContentBlock[] = []
+      if (entry.content.trim()) content.push({ type: 'text', text: entry.content })
+      for (const call of entry.toolCalls ?? []) {
+        content.push({
+          type: 'tool_use',
+          id: call.id,
+          name: call.name,
+          input: parseToolArguments(call.arguments)
+        })
+      }
+      append({ role: 'assistant', content })
+      continue
+    }
+
+    const toolResult: AnthropicToolResultBlock = {
+      type: 'tool_result',
+      tool_use_id: entry.toolCallId,
+      content: entry.content
+    }
+    const last = messages.at(-1)
+    if (last?.role === 'user' && last.content.some((block) => block.type === 'tool_result')) {
+      last.content.push(toolResult)
+    } else {
+      append({ role: 'user', content: [toolResult] })
+    }
+  }
+  return messages
 }
 
 function browserCall(method: string, args: unknown): Promise<unknown> {
