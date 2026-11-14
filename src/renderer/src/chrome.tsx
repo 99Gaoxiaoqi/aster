@@ -1,0 +1,295 @@
+import { useEffect, useRef, useState } from 'react'
+import { useShell } from './store'
+import type { TabInfo } from '../../shared/types'
+
+const UserIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L20 7" /></svg>
+)
+const PlusIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+)
+const CloseIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+)
+
+function TabRow({ tab, active, onActivate, onClose }: {
+  tab: TabInfo
+  active: boolean
+  onActivate: () => void
+  onClose: () => void
+}) {
+  return (
+    <button
+      className={`tab${active ? ' active' : ''}${tab.agent ? ' agent' : ''}`}
+      onClick={onActivate}
+      onAuxClick={(event) => {
+        if (event.button === 1) onClose()
+      }}
+      title={`${tab.title}\n${tab.displayUrl}`}
+      type="button"
+    >
+      <span className="tab-dot" style={{ backgroundColor: tab.color }} />
+      <span className="tab-title">{tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}</span>
+      <span
+        className="tab-close"
+        onClick={(event) => {
+          event.stopPropagation()
+          onClose()
+        }}
+        role="button"
+        tabIndex={-1}
+      >
+        <CloseIcon />
+      </span>
+    </button>
+  )
+}
+
+export function Sidebar() {
+  const tabs = useShell((state) => state.tabs)
+  const activeId = useShell((state) => state.activeId)
+  const settings = useShell((state) => state.settings)
+  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+
+  const userTabs = tabs.filter((tab) => !tab.agent)
+  const agentGroups = [...new Set(tabs.filter((tab) => tab.agent).map((tab) => tab.group))]
+  const activate = (id: number) => void window.aster.tabs.activate(id)
+  const close = (id: number) => void window.aster.tabs.close(id)
+
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-scroll">
+        <div className="group-label">Your tabs</div>
+        <div className="tab-list">
+          {userTabs.map((tab) => (
+            <TabRow
+              key={tab.id}
+              tab={tab}
+              active={tab.id === activeId}
+              onActivate={() => activate(tab.id)}
+              onClose={() => close(tab.id)}
+            />
+          ))}
+        </div>
+
+        {agentGroups.map((group) => (
+          <div key={group}>
+            <div className="group-label">{group}</div>
+            <div className="tab-list">
+              {tabs.filter((tab) => tab.agent && tab.group === group).map((tab) => (
+                <TabRow
+                  key={tab.id}
+                  tab={tab}
+                  active={tab.id === activeId}
+                  onActivate={() => activate(tab.id)}
+                  onClose={() => close(tab.id)}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+
+        <button className="new-tab" onClick={() => void window.aster.tabs.create({})} type="button">
+          <PlusIcon />
+          New tab
+        </button>
+      </div>
+
+      <footer className="sidebar-foot">
+        <button className="foot-row" onClick={() => setSettingsOpen(true)} type="button">
+          <span className="foot-label">Agent model</span>
+          <span className="model-chip">
+            {settings?.provider.model || 'Not connected'}
+          </span>
+        </button>
+      </footer>
+    </aside>
+  )
+}
+
+export function Topbar() {
+  const tabs = useShell((state) => state.tabs)
+  const activeId = useShell((state) => state.activeId)
+  const maximized = useShell((state) => state.maximized)
+  const agentOpen = useShell((state) => state.agentOpen)
+  const setAgentOpen = useShell((state) => state.setAgentOpen)
+  const activeTab = tabs.find((tab) => tab.id === activeId)
+  const [address, setAddress] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const addressValue = activeTab?.displayUrl === 'aster://newtab' ? '' : activeTab?.displayUrl ?? ''
+
+  useEffect(() => {
+    setAddress(addressValue)
+  }, [activeId, addressValue])
+
+  const navigate = () => {
+    if (address.trim()) void window.aster.tabs.navigate(activeId ?? undefined, address)
+    inputRef.current?.blur()
+  }
+
+  return (
+    <header className="topbar">
+      <div className="topbar-main">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3 17 14 6l7 7-11 11z" /><path d="M14 6 7 3l-4 4 11 3z" /></svg>
+          </span>
+          <span className="brand-name">Aster</span>
+        </div>
+
+        <div className="navbar">
+          <button
+            aria-label="Back"
+            className="nav-button"
+            disabled={!activeTab?.canGoBack}
+            onClick={() => void window.aster.tabs.back(activeId ?? undefined)}
+            type="button"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
+          </button>
+          <button
+            aria-label="Forward"
+            className="nav-button"
+            disabled={!activeTab?.canGoForward}
+            onClick={() => void window.aster.tabs.forward(activeId ?? undefined)}
+            type="button"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
+          </button>
+          <button
+            aria-label={activeTab?.loading ? 'Stop' : 'Reload'}
+            className="nav-button"
+            onClick={() => (activeTab?.loading ? void window.aster.tabs.stop(activeId ?? undefined) : void window.aster.tabs.reload(activeId ?? undefined))}
+            type="button"
+          >
+            {activeTab?.loading ? (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6h12v12H6z" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></svg>
+            )}
+          </button>
+
+          <label className="address">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+            <input
+              autoComplete="off"
+              onChange={(event) => setAddress(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') navigate()
+              }}
+              placeholder="Search the web or enter an address"
+              ref={inputRef}
+              spellCheck={false}
+              value={address}
+            />
+          </label>
+        </div>
+      </div>
+
+      <div className="top-actions">
+        <button className={`agent-toggle${agentOpen ? ' on' : ''}`} onClick={() => setAgentOpen(!agentOpen)} type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7z" /></svg>
+          Agent
+        </button>
+
+        <div className="window-controls">
+          <button aria-label="Minimize" className="window-button" onClick={() => void window.aster.window.minimize()} type="button">
+            <svg viewBox="0 0 24 24"><path d="M4 12h16" stroke="currentColor" strokeWidth="1.8" /></svg>
+          </button>
+          <button aria-label={maximized ? 'Restore' : 'Maximize'} className="window-button" onClick={() => void window.aster.window.maximize()} type="button">
+            {maximized ? (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="8" y="4" width="12" height="12" rx="2" /><path d="M16 20H4V8" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+            )}
+          </button>
+          <button aria-label="Close" className="window-button close" onClick={() => void window.aster.window.close()} type="button">
+            <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+  )
+}
+
+export function SettingsDialog() {
+  const settings = useShell((state) => state.settings)
+  const open = useShell((state) => state.settingsOpen)
+  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const setSettings = useShell((state) => state.setSettings)
+  const [baseUrl, setBaseUrl] = useState('')
+  const [model, setModel] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open || !settings) return
+    setBaseUrl(settings.provider.baseUrl)
+    setModel(settings.provider.model)
+    setApiKey('')
+    setError(null)
+  }, [open, settings])
+
+  if (!open) return null
+
+  const save = async () => {
+    setSaving(true)
+    setError(null)
+    try {
+      const saved = await window.aster.settings.saveProvider({
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        apiKey: apiKey.trim()
+      })
+      setSettings(saved)
+      setSettingsOpen(false)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="overlay">
+      <form
+        aria-label="Agent settings"
+        className="dialog"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void save()
+        }}
+      >
+        <h2>Connect your model</h2>
+        <p>Aster speaks the OpenAI Chat Completions protocol. Your key stays in this machine’s Aster settings.</p>
+
+        <label className="field">
+          <span>Base URL</span>
+          <input onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" value={baseUrl} />
+        </label>
+        <label className="field">
+          <span>Model</span>
+          <input onChange={(event) => setModel(event.target.value)} placeholder="gpt-4.1-mini" value={model} />
+        </label>
+        <label className="field">
+          <span>API key</span>
+          <input
+            onChange={(event) => setApiKey(event.target.value)}
+            placeholder={settings?.provider.hasKey ? 'Saved — leave blank to keep it' : 'Required'}
+            type="password"
+            value={apiKey}
+          />
+          <small>Use a key that supports tool calling.</small>
+        </label>
+
+        {error ? <p style={{ color: 'var(--danger)', marginBottom: 0 }}>{error}</p> : null}
+
+        <div className="dialog-actions">
+          <button className="ghost" onClick={() => setSettingsOpen(false)} type="button">Cancel</button>
+          <button className="primary" disabled={saving} type="submit">{saving ? 'Saving…' : 'Connect'}</button>
+        </div>
+      </form>
+    </div>
+  )
+}

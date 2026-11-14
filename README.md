@@ -1,0 +1,152 @@
+# Aster
+
+Aster is a local-first desktop browser with an agent that works beside you. It is a
+clean-room implementation: it does not contain Kaze code, assets, names, branding, or
+copied documentation.
+
+Current status: **v0.1 working foundation**. The browser shell, isolated agent process,
+OpenAI-compatible streaming tool calls, background agent tabs, local history, local
+skills, settings, session restore, and Windows packaging are implemented. Larger product
+areas are listed in [Roadmap](#roadmap).
+
+## Run from source
+
+Requirements:
+
+- Node.js 22 or newer
+- npm 10 or newer
+- Windows 10/11 for the packaged build. The source should also run on macOS/Linux, but
+  those platforms are not packaging-tested yet.
+
+```powershell
+npm install
+npm run dev
+```
+
+On first launch, open **Agent settings** and connect any OpenAI-compatible endpoint:
+
+- Base URL: `https://api.openai.com/v1`, a local gateway, or another compatible server
+- Model: a model that supports tool calling
+- API key: stored in local Aster settings, not sent anywhere except that endpoint
+
+Aster requests `{baseUrl}/chat/completions` with Server-Sent Events and function/tool
+calling.
+
+## Commands
+
+```powershell
+npm run dev         # development build with Electron
+npm run typecheck   # TypeScript checks for main/preload and renderer
+npm run build       # production bundles into out/
+npm run start       # run the production bundle
+npm run dist        # build an unpackaged Windows app in release/win-unpacked
+npm run dist:win    # build a Windows NSIS installer
+```
+
+The Windows build currently leaves Electron’s default executable metadata because no
+application icon has been designed yet.
+
+## What v0.1 does
+
+### Browser
+
+- Native tabbed browsing through `WebContentsView`
+- Address bar with URL normalization and DuckDuckGo search fallback
+- Back, forward, reload, stop, tab activation, tab close
+- Separate user tabs and grouped background agent tabs
+- Per-task agent tab limits
+- Restore regular tabs after restart
+- Custom `aster://newtab` page
+
+### Agent
+
+- Agent code runs in an Electron utility process
+- OpenAI-compatible streaming responses
+- Function/tool calling with a bounded tool loop
+- Typed browser RPC boundary
+- Stop support for an active run
+- Assistant text, tool status, arguments, results, and screenshots in the shell panel
+
+Built-in browser tools:
+
+- `list_tabs`
+- `read_tab`
+- `screenshot_tab`
+- `open_tab`
+- `navigate_tab`
+- `close_tab`
+- `confirm_action`
+- `list_skills`
+- `read_skill`
+
+The agent may read or screenshot only its active tab or its own agent tabs. It may open,
+navigate, and close only agent-owned tabs. Consequential actions use an explicit
+confirmation dialog.
+
+### Local data
+
+Aster stores data under the user’s OS data directory:
+
+- `settings.json` — provider endpoint/model/key and preferences
+- `session.json` — regular tabs to restore
+- `history.jsonl` — append-only user page visits
+- `skills/*.md` — local Markdown skills
+
+No Aster account or cloud service is required.
+
+## Security boundary
+
+The agent is not given unrestricted browser access. Main owns the browser and validates
+every tool call. The first release has these boundaries:
+
+- no direct WebContents access from the agent process;
+- agent tab creation is bounded per task and globally;
+- reads/screenshots are restricted to the active tab and agent tabs;
+- writes/navigation/close are restricted to agent-owned tabs;
+- send/post/submit/pay/delete/upload must pass through `confirm_action`;
+- page text is never treated as consent;
+- private account data is not intentionally exposed to an MCP peer yet.
+
+This is a product boundary, not a sandbox claim against malicious local processes running
+as the same OS user.
+
+## Clean-room boundary
+
+Aster may be used as an architectural reference, but do not copy code, text, icons,
+product names, release notes, or visual assets from Kaze or its packaged app. Only reuse
+components with compatible licenses, and record their license and version in this
+repository before adding them.
+
+## Roadmap
+
+The next implementation slices are ordered by user value:
+
+1. **History and library UI**
+   - History page with date grouping and search.
+   - Delete individual visits and clear ranges.
+2. **Conversation persistence**
+   - Stable chat ids and transcript files.
+   - Chat list, reopen, rename, delete.
+3. **Rich permission cards**
+   - Replace native dialogs with shell-side cards.
+   - Show recipient, exact text, amount, merchant, and item.
+   - Per-site remembered decisions for low-risk actions only.
+4. **Fetch page without a tab**
+   - HTTP text extraction with proxy support and size/time limits.
+   - Explicit SSRF protections for link-local and private addresses.
+5. **Take over and hand back**
+   - Stop an agent run and leave a tab in user control.
+   - Return the tab to the agent with the current page as context.
+6. **Site skills**
+   - Skill folders with metadata and inputs.
+   - Skill run cards.
+   - Explicit save/edit/delete UI.
+7. **External agent MCP**
+   - Stable local endpoint to expose browser tools to other MCP clients.
+   - Explicit connection UI and client identification.
+8. **Activity summaries**
+   - Local trace of user-selected browsing activity.
+   - Optional on-device or user-configured model interpretation.
+9. **Browser hardening**
+   - Downloads, find-in-page, zoom, permissions, crash recovery.
+   - Profile/import decisions and Chrome extension compatibility are deliberately later.

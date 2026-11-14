@@ -1,0 +1,205 @@
+import { app, utilityProcess, type UtilityProcess } from 'electron'
+import { join } from 'node:path'
+import type { BrowserManager } from './browser-manager'
+import type { SettingsStore } from './settings-store'
+import type { AgentState, PromptRequest, ProviderConfig } from '../shared/types'
+
+export interface AgentConfig {
+  provider: ProviderConfig
+  skillsDirectory: string
+}
+
+type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: string }
+
+type MainToAgent =
+  | { type: 'call'; id: number; method: 'configure'; params: AgentConfig }
+  | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
+  | { type: 'call'; id: number; method: 'stop'; params: undefined }
+  | { type: 'call'; id: number; method: 'state'; params: undefined }
+  | { type: 'browserResult'; id: number; outcome: RpcOutcome }
+
+type AgentToMain =
+  | { type: 'result'; id: number; outcome: RpcOutcome }
+  | { type: 'browser'; id: number; method: string; params: unknown }
+  | { type: 'event'; event: { type: 'agent'; state: AgentState } }
+
+export class AgentHost {
+  private child: UtilityProcess | null = null
+  private nextId = 1
+  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+  private restartTimer: NodeJS.Timeout | undefined
+  private restartCount = 0
+
+  constructor(
+    private readonly browser: BrowserManager,
+    private readonly settings: SettingsStore,
+    private readonly relay: (event: unknown) => void
+  ) {}
+
+  start(): void {
+    this.stoppedIntentionally = false
+    clearTimeout(this.restartTimer)
+    const child = utilityProcess.fork(join(__dirname, 'agent.js'), [], {
+      serviceName: 'Aster Agent',
+      stdio: 'inherit'
+    })
+    this.child = child
+    child.on('message', (raw: unknown) => this.receive(raw))
+    child.on('exit', (code) => {
+      if (this.child !== child) return
+      this.child = null
+      for (const entry of this.pending.values()) entry.reject(new Error('The Aster agent process exited.'))
+      this.pending.clear()
+      if (!this.stoppedIntentionally) {
+        this.relay({
+          type: 'agent',
+          state: {
+            status: 'error',
+            configured: this.settings.isConfigured(),
+            providerLabel: this.providerLabel(),
+            model: this.settings.get().provider.model,
+            messages: [],
+            error: `The agent stopped with code ${code}. It will start again on your next prompt.`
+          }
+        })
+        const delay = Math.min(30_000, 500 * 2 ** this.restartCount++)
+        this.restartTimer = setTimeout(() => this.start(), delay)
+      }
+    })
+    void this.configure(this.settings.get().provider).catch(() => undefined)
+  }
+
+  async configure(provider: ProviderConfig): Promise<void> {
+    await this.call('configure', {
+      provider,
+      skillsDirectory: join(app.getPath('userData'), 'skills')
+    })
+  }
+
+  prompt(params: PromptRequest): Promise<{ accepted: boolean }> {
+    this.restartCount = 0
+    if (!this.child) this.start()
+    return this.call('prompt', params) as Promise<{ accepted: boolean }>
+  }
+
+  stop(): Promise<void> {
+    return this.call('stop', undefined) as Promise<void>
+  }
+
+  state(): Promise<AgentState> {
+    return this.call('state', undefined) as Promise<AgentState>
+  }
+
+  close(): void {
+    this.stoppedIntentionally = true
+    clearTimeout(this.restartTimer)
+    this.child?.kill()
+    this.child = null
+  }
+
+  private stoppedIntentionally = false
+
+  private call(method: 'configure' | 'prompt' | 'stop' | 'state', params: unknown): Promise<unknown> {
+    const child = this.child
+    if (!child) return Promise.reject(new Error('The Aster agent is not running.'))
+    const id = this.nextId++
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>()
+    this.pending.set(id, { resolve, reject })
+    child.postMessage({ type: 'call', id, method, params } as MainToAgent)
+    return promise
+  }
+
+  private receive(raw: unknown): void {
+    const message = raw as AgentToMain
+    if (message?.type === 'result') {
+      const entry = this.pending.get(message.id)
+      if (!entry) return
+      this.pending.delete(message.id)
+      if (message.outcome.ok) entry.resolve(message.outcome.result)
+      else entry.reject(new Error(message.outcome.error))
+      return
+    }
+
+    if (message?.type === 'browser') {
+      void this.runBrowserMethod(message.id, message.method, message.params)
+      return
+    }
+
+    if (message?.type === 'event') this.relay(message.event)
+  }
+
+  private async runBrowserMethod(id: number, method: string, params: unknown): Promise<void> {
+    try {
+      const result = await this.executeBrowserMethod(method, params)
+      this.child?.postMessage({
+        type: 'browserResult',
+        id,
+        outcome: { ok: true, result }
+      } satisfies MainToAgent)
+    } catch (error) {
+      this.child?.postMessage({
+        type: 'browserResult',
+        id,
+        outcome: { ok: false, error: errorMessage(error) }
+      } satisfies MainToAgent)
+    }
+  }
+
+  private async executeBrowserMethod(method: string, params: unknown): Promise<unknown> {
+    const args = (params ?? {}) as Record<string, unknown>
+    switch (method) {
+      case 'list_tabs':
+        return this.browser.listTabs().filter((tab) => tab.agent || tab.id === this.browser.activeTab()?.id)
+      case 'read_tab':
+        return this.browser.readTab(optionalNumber(args.tabId), optionalNumber(args.maxChars))
+      case 'screenshot_tab':
+        return this.browser.screenshotTab(optionalNumber(args.tabId))
+      case 'open_tab':
+        return this.browser.openAgentTab(requiredString(args.url), optionalString(args.group) ?? 'Agent work')
+      case 'navigate_tab':
+        return this.browser.navigateAgentTab(requiredNumber(args.tabId), requiredString(args.url))
+      case 'close_tab':
+        return this.browser.closeAgentTab(requiredNumber(args.tabId))
+      case 'confirm_action': {
+        const detail = optionalString(args.detail)
+        return this.browser.confirmAction({
+          summary: requiredString(args.summary),
+          ...(detail ? { detail } : {}),
+          destructive: args.destructive === true
+        })
+      }
+      default:
+        throw new Error(`Unknown browser method: ${method}`)
+    }
+  }
+
+  private providerLabel(): string {
+    try {
+      return new URL(this.settings.get().provider.baseUrl).hostname
+    } catch {
+      return 'custom endpoint'
+    }
+  }
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function requiredNumber(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('A numeric tabId is required.')
+  return value
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+function requiredString(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('A non-empty string is required.')
+  return value
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

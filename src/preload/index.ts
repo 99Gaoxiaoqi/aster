@@ -1,0 +1,73 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { AgentState, AgentMessage, CreateTabOptions, PromptRequest, ProviderConfig, TabInfo, Rect } from '../shared/types'
+
+export interface PublicSettings {
+  restoreSession: boolean
+  agentTabLimit: number
+  provider: {
+    baseUrl: string
+    model: string
+    hasKey: boolean
+  }
+}
+
+type EventMessage =
+  | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }
+  | { type: 'agent'; state: AgentState }
+  | { type: 'window'; maximized: boolean }
+  | { type: 'settings'; settings: PublicSettings }
+
+const api = {
+  window: {
+    minimize: () => ipcRenderer.invoke('aster:window:minimize'),
+    maximize: () => ipcRenderer.invoke('aster:window:maximize') as Promise<boolean>,
+    close: () => ipcRenderer.invoke('aster:window:close'),
+    isMaximized: () => ipcRenderer.invoke('aster:window:isMaximized') as Promise<boolean>
+  },
+  tabs: {
+    list: () => ipcRenderer.invoke('aster:tabs:list') as Promise<TabInfo[]>,
+    create: (options: CreateTabOptions = {}) => ipcRenderer.invoke('aster:tabs:create', options) as Promise<TabInfo>,
+    activate: (id: number) => ipcRenderer.invoke('aster:tabs:activate', id),
+    close: (id: number) => ipcRenderer.invoke('aster:tabs:close', id),
+    navigate: (id: number | undefined, input: string) => ipcRenderer.invoke('aster:tabs:navigate', id, input),
+    back: (id?: number) => ipcRenderer.invoke('aster:tabs:back', id),
+    forward: (id?: number) => ipcRenderer.invoke('aster:tabs:forward', id),
+    reload: (id?: number) => ipcRenderer.invoke('aster:tabs:reload', id),
+    stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id)
+  },
+  layout: {
+    setContentBounds: (bounds: Rect) => ipcRenderer.invoke('aster:layout:setContentBounds', bounds)
+  },
+  agent: {
+    prompt: (request: PromptRequest) => ipcRenderer.invoke('aster:agent:prompt', request),
+    stop: () => ipcRenderer.invoke('aster:agent:stop'),
+    state: () => ipcRenderer.invoke('aster:agent:state') as Promise<AgentState>
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('aster:settings:get') as Promise<PublicSettings>,
+    saveProvider: (provider: ProviderConfig) =>
+      ipcRenderer.invoke('aster:settings:saveProvider', provider) as Promise<PublicSettings>
+  },
+  history: {
+    list: (options: { query?: string; limit?: number } = {}) =>
+      ipcRenderer.invoke('aster:history:list', options) as Promise<
+        Array<{ id: string; title: string; url: string; visitedAt: number }>
+      >
+  },
+  skills: {
+    list: () => ipcRenderer.invoke('aster:skills:list') as Promise<Array<{ name: string; file: string; updatedAt: number }>>,
+    read: (name: string) => ipcRenderer.invoke('aster:skills:read', name) as Promise<string>,
+    save: (name: string, content: string) =>
+      ipcRenderer.invoke('aster:skills:save', { name, content }) as Promise<{ name: string; file: string; updatedAt: number }>
+  },
+  onEvent: (listener: (event: EventMessage) => void) => {
+    const wrapped = (_event: unknown, value: EventMessage) => listener(value)
+    ipcRenderer.on('aster:event', wrapped)
+    return () => ipcRenderer.removeListener('aster:event', wrapped)
+  }
+}
+
+export type AsterApi = typeof api
+export type { AgentMessage }
+
+contextBridge.exposeInMainWorld('aster', api)
