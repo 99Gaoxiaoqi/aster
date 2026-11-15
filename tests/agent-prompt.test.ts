@@ -16,8 +16,26 @@ import test from 'node:test';
  * The source is read as text on purpose: neither the prompt nor the tool list is
  * exported, and this must not be the reason someone exports them "for the test".
  */
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
+// The compiled tests live outside the repository, so the repository path cannot be
+// inferred from __dirname any more. It is passed in explicitly instead of guessed: a
+// guess that is one level off still resolves to a real directory, and the test would
+// then read a different file and pass for the wrong reason.
+const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const SOURCE_PATH = path.join(REPO_ROOT, 'src', 'agent', 'index.ts');
+
+test('the repository anchor is explicit and actually points at the agent source', () => {
+  if (!REPO_ROOT) {
+    throw new Error(
+      'ASTER_REPO_ROOT is not set. Run the suite through `npm test`, or set it yourself: ' +
+        'the tests no longer sit inside the repository and will not guess where it is.',
+    );
+  }
+  assert.ok(path.isAbsolute(REPO_ROOT), `ASTER_REPO_ROOT must be an absolute path, got ${JSON.stringify(REPO_ROOT)}`);
+  assert.ok(
+    existsSync(SOURCE_PATH),
+    `ASTER_REPO_ROOT points at ${REPO_ROOT}, but ${SOURCE_PATH} does not exist - the anchor is wrong`,
+  );
+});
 
 const readSource = (): string => {
   // Fail loudly rather than skip: a path change must not silently turn this into a pass.
