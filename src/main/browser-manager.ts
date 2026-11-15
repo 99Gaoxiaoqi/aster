@@ -21,6 +21,8 @@ interface TabRecord {
   canGoBack: boolean
   canGoForward: boolean
   agent: boolean
+  /** Whether the agent opened this tab. Survives a take-over; `agent` is the current owner. */
+  agentOwned: boolean
   group: string
   color: string
   crashed: boolean
@@ -94,6 +96,7 @@ export class BrowserManager {
       canGoBack: false,
       canGoForward: false,
       agent,
+      agentOwned: agent,
       group,
       color: agent ? AGENT_TAB_COLOR : USER_TAB_COLOR,
       crashed: false
@@ -168,6 +171,44 @@ export class BrowserManager {
     const record = this.tabs.get(id)
     if (!record) return false
     return record.agent || id === this.activeId
+  }
+
+  /**
+   * Hand an agent tab to the user: it leaves the agent group, so `navigate_tab` and
+   * `close_tab` stop reaching it, and it comes to the front so the user can see it.
+   * A tab the user already owns is returned unchanged — there is nothing to take over.
+   */
+  takeOverTab(id: number): TabInfo {
+    const record = this.tabs.get(id)
+    if (!record) throw new Error('The requested tab has closed.')
+    if (!record.agent) return this.info(record)
+    record.agent = false
+    record.group = 'Workspace'
+    record.color = USER_TAB_COLOR
+    this.activate(record.id)
+    this.publish()
+    this.scheduleSave()
+    return this.info(record)
+  }
+
+  /**
+   * Give a tab back to the agent. Only a tab the agent opened may be handed back:
+   * otherwise the agent could take over a tab the user opened, which is the boundary
+   * this pair exists to protect, so the refusal is an error and not a silent success.
+   */
+  handBackTab(id: number): TabInfo {
+    const record = this.tabs.get(id)
+    if (!record) throw new Error('The requested tab has closed.')
+    if (!record.agentOwned) {
+      throw new Error('Only a tab the agent opened can be handed back to it.')
+    }
+    if (record.agent) return this.info(record)
+    record.agent = true
+    record.group = 'Agent work'
+    record.color = AGENT_TAB_COLOR
+    this.publish()
+    this.scheduleSave()
+    return this.info(record)
   }
 
   navigate(id: number | undefined, input: string): TabInfo | null {
@@ -465,6 +506,7 @@ export class BrowserManager {
       canGoBack: record.canGoBack,
       canGoForward: record.canGoForward,
       agent: record.agent,
+      agentOwned: record.agentOwned,
       group: record.group,
       color: record.color,
       crashed: record.crashed

@@ -30,7 +30,9 @@ const api = {
     back: (id?: number) => ipcRenderer.invoke('aster:tabs:back', id),
     forward: (id?: number) => ipcRenderer.invoke('aster:tabs:forward', id),
     reload: (id?: number) => ipcRenderer.invoke('aster:tabs:reload', id),
-    stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id)
+    stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id),
+    takeOver: (id: number) => ipcRenderer.invoke('aster:tabs:takeOver', id) as Promise<TabInfo>,
+    handBack: (id: number) => ipcRenderer.invoke('aster:tabs:handBack', id) as Promise<TabInfo>
   },
   layout: {
     setContentBounds: (bounds: Rect) => ipcRenderer.invoke('aster:layout:setContentBounds', bounds)

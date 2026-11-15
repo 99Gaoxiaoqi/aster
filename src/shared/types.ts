@@ -22,6 +22,13 @@ export interface TabInfo {
   canGoBack: boolean
   canGoForward: boolean
   agent: boolean
+  /**
+   * 这页当初是不是 Agent 开的。
+   *
+   * 与 `agent` 不同：`agent` 是**当前归谁**，用户接管后翻成 false；`agentOwned` 记的是**来路**，
+   * 接管后仍是 true。UI 靠它决定重启后还显不显示「交还」。可选：拿不到时按 `agent` 兑底。
+   */
+  agentOwned?: boolean
   group: string
   color: string
   crashed: boolean

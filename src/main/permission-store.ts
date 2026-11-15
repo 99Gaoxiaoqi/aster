@@ -52,10 +52,15 @@ export class PermissionStore {
       const decisions = Array.isArray(parsed.decisions) ? parsed.decisions : []
       return {
         version: 1,
-        decisions: decisions.filter((decision) =>
-          typeof decision.origin === 'string' &&
-          REMEMBERABLE_ACTIONS.includes(decision.action) &&
-          decision.allowed === true
+        // A hand-edited file can hold anything in `decisions`; one unusable entry must
+        // not take the usable ones down with it, so each entry is checked before read.
+        decisions: decisions.filter(
+          (decision): decision is PermissionDecision =>
+            typeof decision === 'object' &&
+            decision !== null &&
+            typeof (decision as PermissionDecision).origin === 'string' &&
+            REMEMBERABLE_ACTIONS.includes((decision as PermissionDecision).action) &&
+            (decision as PermissionDecision).allowed === true
         )
       }
     } catch {

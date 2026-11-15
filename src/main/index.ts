@@ -354,6 +354,8 @@ function registerIpc(): void {
   ipcMain.handle('aster:tabs:forward', (_event, id?: number) => browser?.goForward(id))
   ipcMain.handle('aster:tabs:reload', (_event, id?: number) => browser?.reload(id))
   ipcMain.handle('aster:tabs:stop', (_event, id?: number) => browser?.stop(id))
+  ipcMain.handle('aster:tabs:takeOver', (_event, id: number) => browser?.takeOverTab(id) ?? null)
+  ipcMain.handle('aster:tabs:handBack', (_event, id: number) => browser?.handBackTab(id) ?? null)
 
   ipcMain.handle('aster:layout:setContentBounds', (_event, bounds) => browser?.setContentBounds(bounds))
 
