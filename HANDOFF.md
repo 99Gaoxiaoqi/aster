@@ -160,7 +160,10 @@ After that, the roadmap is:
 
 ## Known gaps / cautions
 
-- No automated test suite yet; verification is typecheck/build/manual CDP.
+- Verification is typecheck/build/`npm test` plus manual CDP. The 21 tests cover pure logic only: nothing that needs a window, a page, or the network.
+- **Take-over / hand-back has never been clicked in a real window.** Both halves are in place and typecheck, but no agent tab was ever on screen while someone pressed the button. This is the largest untested surface.
+- `fetch_page` does not defend against DNS rebinding (validation and connection are two steps; Node's fetch offers no hook to pin the resolved address). Its redirect path has no end-to-end run, only the code path.
+- Packaging was skipped in the last session: `C:` had ~7 GB free and NSIS expansion needs several GB.
 - Provider API key is plaintext local JSON; OS credential store is future work.
 - Screenshots are shown to the user but are not yet sent to the model as image content.
 - No downloads manager, find-in-page, zoom controls, bookmarks, pinned tabs, private windows, extensions, adblock, or translation.
