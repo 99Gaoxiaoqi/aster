@@ -4,5 +4,8 @@ release/
 dist/
 *.log
 *.tsbuildinfo
+# Historical: the test runner used to compile into .test-dist/ inside the repository.
+# It now writes to a per-run directory under the OS temp dir, so nothing creates this
+# entry any more. Kept as a guard only.
 .test-dist/
 .DS_Store
