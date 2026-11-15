@@ -67,6 +67,8 @@ application icon has been designed yet.
 - OpenAI Chat Completions and Anthropic Messages providers
 - Streaming responses over both provider protocols
 - Function/tool calling with a bounded tool loop
+- Durable conversations with stable ids, automatic first-prompt titles, and restart restore
+- Conversation list with new, open, rename, and delete
 - Typed browser RPC boundary
 - Stop support for an active run
 - Assistant text, tool status, arguments, results, and screenshots in the shell panel
@@ -95,6 +97,7 @@ Aster stores data under the user’s OS data directory:
 - `session.json` — regular tabs to restore
 - `history.jsonl` — append-only user page visits
 - `skills/*.md` — local Markdown skills
+- `chats/*.json` — durable conversation transcripts and model wire history
 
 No Aster account or cloud service is required.
 
@@ -125,29 +128,26 @@ repository before adding them.
 
 The next implementation slices are ordered by user value:
 
-1. **Conversation persistence**
-   - Stable chat ids and transcript files.
-   - Chat list, reopen, rename, delete.
-2. **Rich permission cards**
+1. **Rich permission cards**
    - Replace native dialogs with shell-side cards.
    - Show recipient, exact text, amount, merchant, and item.
    - Per-site remembered decisions for low-risk actions only.
-3. **Fetch page without a tab**
+2. **Fetch page without a tab**
    - HTTP text extraction with proxy support and size/time limits.
    - Explicit SSRF protections for link-local and private addresses.
-4. **Take over and hand back**
+3. **Take over and hand back**
    - Stop an agent run and leave a tab in user control.
    - Return the tab to the agent with the current page as context.
-5. **Site skills**
+4. **Site skills**
    - Skill folders with metadata and inputs.
    - Skill run cards.
    - Explicit save/edit/delete UI.
-6. **External agent MCP**
+5. **External agent MCP**
    - Stable local endpoint to expose browser tools to other MCP clients.
    - Explicit connection UI and client identification.
-7. **Activity summaries**
+6. **Activity summaries**
    - Local trace of user-selected browsing activity.
    - Optional on-device or user-configured model interpretation.
-8. **Browser hardening**
+7. **Browser hardening**
    - Downloads, find-in-page, zoom, permissions, crash recovery.
    - Profile/import decisions and Chrome extension compatibility are deliberately later.

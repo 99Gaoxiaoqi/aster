@@ -1,6 +1,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
-import type { AgentMessage, AgentState, PromptRequest, ProviderConfig } from '../shared/types'
+import type { AgentMessage, AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
+import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
 
 interface UtilityPort {
   on(event: 'message', listener: (event: { data: unknown }) => void): void
@@ -14,6 +15,11 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
   | { type: 'call'; id: number; method: 'stop'; params: undefined }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
+  | { type: 'call'; id: number; method: 'chats'; params: undefined }
+  | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
+  | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
+  | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
+  | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
   | { type: 'browserResult'; id: number; outcome: RpcOutcome }
 
 type AgentToMain =
@@ -32,16 +38,9 @@ interface ToolFunction {
   }
 }
 
-interface NeutralToolCall {
-  id: string
-  name: string
-  arguments: string
-}
+type NeutralToolCall = StoredToolCall
 
-type WireMessage =
-  | { role: 'user'; content: string }
-  | { role: 'assistant'; content: string; toolCalls?: NeutralToolCall[] }
-  | { role: 'tool'; toolCallId: string; content: string }
+type WireMessage = StoredWireMessage
 
 interface PendingToolCall {
   id: string
@@ -54,6 +53,7 @@ type ProviderSettings = ProviderConfig
 interface AgentConfiguration {
   provider: ProviderConfig
   skillsDirectory: string
+  chatsDirectory: string
 }
 
 const SYSTEM_PROMPT = `You are Aster, an agent inside the user's local browser.
@@ -163,6 +163,8 @@ const TOOL_FUNCTIONS: ToolFunction[] = [
 
 let provider: ProviderSettings | null = null
 let skillsDirectory = ''
+let chats: ChatStore | null = null
+let chat: ChatRecord | null = null
 let status: AgentState['status'] = 'idle'
 let runtimeError: string | undefined
 let transcript: AgentMessage[] = []
@@ -200,6 +202,16 @@ async function receive(message: MainToAgent): Promise<void> {
       result = stop()
     } else if (message.method === 'state') {
       result = currentState()
+    } else if (message.method === 'chats') {
+      result = listChats()
+    } else if (message.method === 'chatNew') {
+      result = newChat()
+    } else if (message.method === 'chatOpen') {
+      result = openChat(message.params.id)
+    } else if (message.method === 'chatRename') {
+      result = renameChat(message.params.id, message.params.name)
+    } else if (message.method === 'chatDelete') {
+      result = deleteChat(message.params.id)
     } else {
       const unknownMessage = message as { method?: unknown }
       throw new Error(`Unknown agent method: ${String(unknownMessage.method)}`)
@@ -224,6 +236,18 @@ function configure(input: AgentConfiguration): void {
     protocol: input.provider.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat'
   }
   skillsDirectory = input.skillsDirectory
+  chats = new ChatStore(input.chatsDirectory)
+  if (!chat) {
+    chat = chats.latest() ?? chats.create()
+    chat.messages = chat.messages.map((message) =>
+      message.status === 'running'
+        ? { ...message, status: 'stopped', ...(message.endedAt ? {} : { endedAt: Date.now() }) }
+        : message
+    )
+    chats.save(chat)
+  }
+  transcript = chat.messages
+  wireHistory = chat.wireHistory
   runtimeError = undefined
   status = 'idle'
   emitState()
@@ -240,6 +264,10 @@ function beginPrompt(request: PromptRequest): { accepted: boolean } {
   abortController = new AbortController()
   status = 'running'
   runtimeError = undefined
+  ensureChat()
+  if (chat && chat.name === 'New chat' && transcript.length === 0) {
+    chat = { ...chat, name: request.text.trim().slice(0, 80) }
+  }
   transcript = [
     ...transcript,
     {
@@ -254,11 +282,13 @@ function beginPrompt(request: PromptRequest): { accepted: boolean } {
     role: 'user',
     content: `${request.text}${context}`
   })
+  persistChat()
   emitState()
   void run(token).catch((error: unknown) => {
     if (token !== generationToken) return
     status = 'error'
     runtimeError = error instanceof Error ? error.message : String(error)
+    persistChat()
     emitState()
   })
   return { accepted: true }
@@ -274,8 +304,101 @@ function stop(): { stopped: boolean } {
   status = 'idle'
   runtimeError = 'Run stopped.'
   markStopped()
+  persistChat()
   emitState()
   return { stopped: true }
+}
+
+function ensureChat(): ChatRecord {
+  if (!chats) throw new Error('Chat storage is not configured.')
+  if (!chat) {
+    chat = chats.create()
+    transcript = chat.messages
+    wireHistory = chat.wireHistory
+  }
+  return chat
+}
+
+function persistChat(): void {
+  if (!chats || !chat) return
+  const messages = transcript.map((message) => {
+    if (message.role !== 'tool' || typeof message.result !== 'object' || message.result === null || Array.isArray(message.result)) {
+      return message
+    }
+    const result = message.result as Record<string, unknown>
+    if (typeof result.dataUrl !== 'string') return message
+    return {
+      ...message,
+      result: { ...result, dataUrl: '[screenshot omitted after reload]' }
+    }
+  })
+  chat = {
+    ...chat,
+    messages,
+    wireHistory: structuredClone(wireHistory)
+  }
+  chats.save(chat)
+}
+
+function listChats(): ChatSummary[] {
+  ensureChat()
+  persistChat()
+  return chats?.list() ?? []
+}
+
+function newChat(): AgentState {
+  if (status === 'running') throw new Error('Stop the current run before starting a new chat.')
+  ensureChat()
+  persistChat()
+  chat = chats?.create() ?? null
+  transcript = chat?.messages ?? []
+  wireHistory = chat?.wireHistory ?? []
+  emitState()
+  return currentState()
+}
+
+function openChat(id: string): AgentState {
+  if (status === 'running') throw new Error('Stop the current run before switching chats.')
+  if (!chats) throw new Error('Chat storage is not configured.')
+  persistChat()
+  const loaded = chats.load(id)
+  if (!loaded) throw new Error('That chat does not exist.')
+  chat = loaded
+  transcript = chat.messages
+  wireHistory = chat.wireHistory
+  runtimeError = undefined
+  status = 'idle'
+  emitState()
+  return currentState()
+}
+
+function renameChat(id: string, name: string): AgentState {
+  if (!chats) throw new Error('Chat storage is not configured.')
+  const trimmed = name.trim()
+  if (!trimmed) throw new Error('A chat name cannot be empty.')
+  if (chat?.id === id) chat = { ...chat, name: trimmed }
+  const renamed = chats.rename(id, trimmed)
+  if (!renamed) throw new Error('That chat does not exist.')
+  if (chat?.id === id) chat = renamed
+  emitState()
+  return currentState()
+}
+
+function deleteChat(id: string): AgentState {
+  if (status === 'running' && chat?.id === id) throw new Error('Stop the current run before deleting this chat.')
+  if (!chats) throw new Error('Chat storage is not configured.')
+  chats.delete(id)
+  if (chat?.id === id) {
+    const remaining = chats.list()
+    const next = remaining[0] ? chats.load(remaining[0].id) : null
+    chat = next ?? chats.create()
+    transcript = chat.messages
+    wireHistory = chat.wireHistory
+    runtimeError = undefined
+    status = 'idle'
+  }
+  emitState()
+  return currentState()
 }
 
 async function run(token: string): Promise<void> {
@@ -286,6 +409,7 @@ async function run(token: string): Promise<void> {
     if (modelTurns++ >= 16) {
       status = 'error'
       runtimeError = 'The task exceeded 16 model/tool rounds. Narrow the request and try again.'
+      persistChat()
       emitState()
       return
     }
@@ -314,6 +438,7 @@ async function run(token: string): Promise<void> {
       wireHistory.push({ role: 'assistant', content: request.content })
       status = 'idle'
       runtimeError = undefined
+      persistChat()
       emitState()
       return
     }
@@ -376,6 +501,7 @@ async function run(token: string): Promise<void> {
       }
       emitState()
     }
+    persistChat()
   }
 }
 
@@ -804,6 +930,8 @@ function currentState(): AgentState {
     configured: Boolean(provider?.baseUrl && provider.model && provider.apiKey),
     providerLabel: provider ? safeHost(provider.baseUrl) : '',
     model: provider?.model ?? '',
+    ...(chat ? { chatId: chat.id } : {}),
+    ...(chat ? { chatName: chat.name } : {}),
     ...(runtimeError ? { error: runtimeError } : {}),
     messages: structuredClone(transcript)
   }

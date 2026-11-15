@@ -355,6 +355,11 @@ function registerIpc(): void {
   ipcMain.handle('aster:agent:prompt', (_event, request: PromptRequest) => agent?.prompt(request))
   ipcMain.handle('aster:agent:stop', () => agent?.stop())
   ipcMain.handle('aster:agent:state', () => agent?.state())
+  ipcMain.handle('aster:agent:chats', () => agent?.chats() ?? [])
+  ipcMain.handle('aster:agent:chatNew', () => agent?.chatNew())
+  ipcMain.handle('aster:agent:chatOpen', (_event, id: string) => agent?.chatOpen(id))
+  ipcMain.handle('aster:agent:chatRename', (_event, id: string, name: string) => agent?.chatRename(id, name))
+  ipcMain.handle('aster:agent:chatDelete', (_event, id: string) => agent?.chatDelete(id))
   ipcMain.handle('aster:settings:get', () => settings?.publicPath())
   ipcMain.handle('aster:settings:saveProvider', (_event, provider: ProviderConfig) => {
     settings?.setProvider(provider)

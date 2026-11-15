@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useShell } from './store'
-import type { AgentMessage } from '../../shared/types'
+import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 
 const SparkIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M7.5 7.5l3 3M13.5 13.5l3 3M16.5 7.5l-3 3M10.5 13.5l-3 3" /></svg>
@@ -55,11 +55,158 @@ function ToolMessage({ message }: { message: AgentMessage }) {
   )
 }
 
+function ChatListDialog() {
+  const open = useShell((state) => state.chatListOpen)
+  const chats = useShell((state) => state.chats)
+  const setChats = useShell((state) => state.setChats)
+  const agent = useShell((state) => state.agent)
+  const setAgent = useShell((state) => state.setAgent)
+  const setOpen = useShell((state) => state.setChatListOpen)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) {
+      setEditingId(null)
+      setConfirmDeleteId(null)
+      setError(null)
+      return
+    }
+    void window.aster.agent.chats().then(setChats).catch((caught: unknown) => {
+      setError(caught instanceof Error ? caught.message : String(caught))
+    })
+  }, [open, setChats])
+
+  if (!open) return null
+
+  const afterChange = (state: AgentState) => {
+    setAgent(state)
+    return window.aster.agent.chats().then(setChats)
+  }
+
+  return (
+    <div className="overlay">
+      <section aria-label="Conversations" className="dialog chat-dialog">
+        <div className="chat-dialog-head">
+          <div>
+            <h2>Conversations</h2>
+            <p>Saved locally in Aster. The newest chat opens after restart.</p>
+          </div>
+          <button
+            className="primary"
+            disabled={agent.status === 'running'}
+            onClick={() => {
+              void window.aster.agent.chatNew()
+                .then(afterChange)
+                .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+            }}
+            type="button"
+          >
+            New
+          </button>
+        </div>
+
+        <div className="chat-list">
+          {chats.length === 0 ? <div className="empty-chat">No saved conversations yet.</div> : chats.map((chat) => (
+            <article className={`chat-row${chat.id === agent.chatId ? ' active' : ''}`} key={chat.id}>
+              {editingId === chat.id ? (
+                <form
+                  className="rename-form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void window.aster.agent.chatRename(chat.id, name)
+                      .then(afterChange)
+                      .then(() => {
+                        setEditingId(null)
+                        setError(null)
+                      })
+                      .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+                  }}
+                >
+                  <input
+                    autoFocus
+                    onChange={(event) => setName(event.target.value)}
+                    value={name}
+                  />
+                  <button className="primary" type="submit">Save</button>
+                  <button className="ghost" onClick={() => setEditingId(null)} type="button">Cancel</button>
+                </form>
+              ) : (
+                <>
+                  <button
+                    className="chat-open"
+                    disabled={agent.status === 'running' && chat.id !== agent.chatId}
+                    onClick={() => {
+                      void window.aster.agent.chatOpen(chat.id)
+                        .then(afterChange)
+                        .then(() => setOpen(false))
+                        .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+                    }}
+                    type="button"
+                  >
+                    <strong>{chat.name}</strong>
+                    <span>
+                      {new Date(chat.updatedAt).toLocaleString()} · {chat.messageCount} messages
+                    </span>
+                    {chat.preview ? <small>{chat.preview}</small> : null}
+                  </button>
+                  <div className="chat-actions">
+                    <button
+                      className="ghost"
+                      onClick={() => {
+                        setEditingId(chat.id)
+                        setName(chat.name)
+                        setConfirmDeleteId(null)
+                      }}
+                      type="button"
+                    >
+                      Rename
+                    </button>
+                    {confirmDeleteId === chat.id ? (
+                      <button
+                        className="danger"
+                        onClick={() => {
+                          void window.aster.agent.chatDelete(chat.id)
+                            .then(afterChange)
+                            .then(() => {
+                              setConfirmDeleteId(null)
+                              setError(null)
+                            })
+                            .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+                        }}
+                        type="button"
+                      >
+                        Confirm
+                      </button>
+                    ) : (
+                      <button className="ghost" onClick={() => setConfirmDeleteId(chat.id)} type="button">
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </article>
+          ))}
+        </div>
+
+        {error ? <p className="chat-error">{error}</p> : null}
+        <div className="dialog-actions">
+          <button className="ghost" onClick={() => setOpen(false)} type="button">Close</button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
 export function AgentPanel() {
   const agent = useShell((state) => state.agent)
   const settings = useShell((state) => state.settings)
   const activeId = useShell((state) => state.activeId)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const setChatListOpen = useShell((state) => state.setChatListOpen)
   const [input, setInput] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -90,9 +237,18 @@ export function AgentPanel() {
       <header className="agent-head">
         <span className={`status-dot ${agent.status}`} />
         <div className="agent-title">
-          <strong>Aster agent</strong>
+          <strong>{agent.chatName ?? 'Aster agent'}</strong>
           <span>{settings?.provider.hasKey ? `${settings.provider.model} · ${statusText}` : statusText}</span>
         </div>
+        <button
+          aria-label="Conversations"
+          className="icon-button"
+          onClick={() => setChatListOpen(true)}
+          title="Conversations"
+          type="button"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+        </button>
         <button
           aria-label="Agent settings"
           className="icon-button"
@@ -124,6 +280,7 @@ export function AgentPanel() {
         )}
       </div>
 
+      {agent.error ? <div className="agent-error">{agent.error}</div> : null}
       <div className="composer-wrap">
         <div className="composer">
           <textarea
@@ -147,6 +304,7 @@ export function AgentPanel() {
           </div>
         </div>
       </div>
+      <ChatListDialog />
     </aside>
   )
 }

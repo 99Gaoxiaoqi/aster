@@ -62,6 +62,15 @@ export interface AgentMessage {
   endedAt?: number
 }
 
+export interface ChatSummary {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+  messageCount: number
+  preview?: string
+}
+
 export type AgentRunStatus = 'idle' | 'starting' | 'running' | 'error'
 
 export interface AgentState {
@@ -69,6 +78,8 @@ export interface AgentState {
   configured: boolean
   providerLabel: string
   model: string
+  chatId?: string
+  chatName?: string
   error?: string
   messages: AgentMessage[]
 }

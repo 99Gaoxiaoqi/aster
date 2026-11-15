@@ -1,4 +1,4 @@
-import type { AgentState, CreateTabOptions, PromptRequest, ProviderConfig, Rect, TabInfo } from '../../shared/types'
+import type { AgentState, ChatSummary, CreateTabOptions, PromptRequest, ProviderConfig, Rect, TabInfo } from '../../shared/types'
 
 export interface PublicSettings {
   restoreSession: boolean
@@ -42,6 +42,11 @@ export interface AsterApi {
     prompt: (request: PromptRequest) => Promise<{ accepted?: boolean }>
     stop: () => Promise<unknown>
     state: () => Promise<AgentState>
+    chats: () => Promise<ChatSummary[]>
+    chatNew: () => Promise<AgentState>
+    chatOpen: (id: string) => Promise<AgentState>
+    chatRename: (id: string, name: string) => Promise<AgentState>
+    chatDelete: (id: string) => Promise<AgentState>
   }
   settings: {
     get: () => Promise<PublicSettings>

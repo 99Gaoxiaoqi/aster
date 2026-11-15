@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AgentState, TabInfo } from '../../shared/types'
+import type { AgentState, ChatSummary, TabInfo } from '../../shared/types'
 import type { PublicSettings } from './bridge'
 
 interface ShellStore {
@@ -8,14 +8,18 @@ interface ShellStore {
   maximized: boolean
   agentOpen: boolean
   settingsOpen: boolean
+  chatListOpen: boolean
   settings: PublicSettings | null
+  chats: ChatSummary[]
   agent: AgentState
   setTabs: (tabs: TabInfo[], activeId: number | null) => void
   setAgent: (state: AgentState) => void
   setSettings: (settings: PublicSettings) => void
+  setChats: (chats: ChatSummary[]) => void
   setMaximized: (maximized: boolean) => void
   setAgentOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
+  setChatListOpen: (open: boolean) => void
 }
 
 const emptyAgent: AgentState = {
@@ -32,12 +36,16 @@ export const useShell = create<ShellStore>((set) => ({
   maximized: false,
   agentOpen: true,
   settingsOpen: false,
+  chatListOpen: false,
   settings: null,
+  chats: [],
   agent: emptyAgent,
   setTabs: (tabs, activeId) => set({ tabs, activeId }),
   setAgent: (agent) => set({ agent }),
   setSettings: (settings) => set({ settings }),
+  setChats: (chats) => set({ chats }),
   setMaximized: (maximized) => set({ maximized }),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen })
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setChatListOpen: (chatListOpen) => set({ chatListOpen })
 }))

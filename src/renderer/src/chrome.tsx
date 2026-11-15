@@ -277,7 +277,7 @@ export function SettingsDialog() {
         }}
       >
         <h2>Connect your model</h2>
-        <p>Aster speaks the OpenAI Chat Completions protocol. Your key stays in this machine’s Aster settings.</p>
+        <p>Aster supports OpenAI Chat Completions and Anthropic Messages. Your key stays in this machine’s Aster settings.</p>
 
         <label className="field">
           <span>Base URL</span>

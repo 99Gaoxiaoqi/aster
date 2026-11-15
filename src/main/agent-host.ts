@@ -2,11 +2,12 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import type { BrowserManager } from './browser-manager'
 import type { SettingsStore } from './settings-store'
-import type { AgentState, PromptRequest, ProviderConfig } from '../shared/types'
+import type { AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 
 export interface AgentConfig {
   provider: ProviderConfig
   skillsDirectory: string
+  chatsDirectory: string
 }
 
 type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: string }
@@ -16,6 +17,11 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
   | { type: 'call'; id: number; method: 'stop'; params: undefined }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
+  | { type: 'call'; id: number; method: 'chats'; params: undefined }
+  | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
+  | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
+  | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
+  | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
   | { type: 'browserResult'; id: number; outcome: RpcOutcome }
 
 type AgentToMain =
@@ -72,7 +78,8 @@ export class AgentHost {
   async configure(provider: ProviderConfig): Promise<void> {
     await this.call('configure', {
       provider,
-      skillsDirectory: join(app.getPath('userData'), 'skills')
+      skillsDirectory: join(app.getPath('userData'), 'skills'),
+      chatsDirectory: join(app.getPath('userData'), 'chats')
     })
   }
 
@@ -90,6 +97,26 @@ export class AgentHost {
     return this.call('state', undefined) as Promise<AgentState>
   }
 
+  chats(): Promise<ChatSummary[]> {
+    return this.call('chats', undefined) as Promise<ChatSummary[]>
+  }
+
+  chatNew(): Promise<AgentState> {
+    return this.call('chatNew', undefined) as Promise<AgentState>
+  }
+
+  chatOpen(id: string): Promise<AgentState> {
+    return this.call('chatOpen', { id }) as Promise<AgentState>
+  }
+
+  chatRename(id: string, name: string): Promise<AgentState> {
+    return this.call('chatRename', { id, name }) as Promise<AgentState>
+  }
+
+  chatDelete(id: string): Promise<AgentState> {
+    return this.call('chatDelete', { id }) as Promise<AgentState>
+  }
+
   close(): void {
     this.stoppedIntentionally = true
     clearTimeout(this.restartTimer)
@@ -99,7 +126,10 @@ export class AgentHost {
 
   private stoppedIntentionally = false
 
-  private call(method: 'configure' | 'prompt' | 'stop' | 'state', params: unknown): Promise<unknown> {
+  private call(
+    method: 'configure' | 'prompt' | 'stop' | 'state' | 'chats' | 'chatNew' | 'chatOpen' | 'chatRename' | 'chatDelete',
+    params: unknown
+  ): Promise<unknown> {
     const child = this.child
     if (!child) return Promise.reject(new Error('The Aster agent is not running.'))
     const id = this.nextId++

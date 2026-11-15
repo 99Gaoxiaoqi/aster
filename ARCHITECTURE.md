@@ -75,8 +75,9 @@ from opening hundreds of renderers. The first implementation uses:
 ## Persistence
 
 - `settings.json`: provider configuration and browser preferences.
-- `sessions/current.json`: open tabs and the active tab for restoration.
-- `chats/*.json`: transcript and metadata, added after the first stable chat model.
+- `session.json`: open tabs and the active tab for restoration.
+- `chats/*.json`: durable conversation transcripts and provider-neutral wire history.
+- `history.jsonl`: append-only user page visits.
 
 Secrets stay on disk under the OS user account in the first release. A later milestone
 moves provider tokens behind the operating system credential store where available.

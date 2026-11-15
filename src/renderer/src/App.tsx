@@ -8,6 +8,7 @@ export default function App() {
   const setTabs = useShell((state) => state.setTabs)
   const setAgent = useShell((state) => state.setAgent)
   const setSettings = useShell((state) => state.setSettings)
+  const setChats = useShell((state) => state.setChats)
   const setMaximized = useShell((state) => state.setMaximized)
   const agentOpen = useShell((state) => state.agentOpen)
   const activeId = useShell((state) => state.activeId)
@@ -23,6 +24,7 @@ export default function App() {
     })
     void window.aster.agent.state().then(setAgent).catch(() => undefined)
     void window.aster.settings.get().then(setSettings).catch(() => undefined)
+    void window.aster.agent.chats().then(setChats).catch(() => undefined)
     void window.aster.window.isMaximized().then(setMaximized).catch(() => undefined)
 
     const unsubscribe = window.aster.onEvent((event) => {
@@ -35,7 +37,7 @@ export default function App() {
       mounted = false
       unsubscribe()
     }
-  }, [setAgent, setMaximized, setSettings, setTabs])
+  }, [setAgent, setChats, setMaximized, setSettings, setTabs])
 
   useEffect(() => {
     const element = pageRef.current
