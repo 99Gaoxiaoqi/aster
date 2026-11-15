@@ -169,7 +169,8 @@ After that, the roadmap is:
 - **Still open from that pass**: 94 hex literals (target: well below), and `999px` is used in more places than a real pill justifies.
 - **Still open from that pass**, with enough detail to act on:
   - `999px` appears in five rules. Two are honest pills (`.agent-toggle`, `.permission-kind`); three are buttons (`.permission-actions .ghost/.primary/.danger-solid`, `.send`, `.stop`) that should be 6px, and `::-webkit-scrollbar-thumb` is a fourth case that is harmless but should be either 6px or written down as an exception.
-  - Spacing is not on a scale: 20 distinct gap/padding lengths, several of which are the same intent (7 vs 9, 11 vs 12). Unify before touching anything else - a half-applied scale looks worse than none.
+  - Spacing has 20 distinct lengths, but **two of them are a system nobody named**: `gap: 7px` appears only in the permission panel (5 places) and `gap: 9px` only in list rows (3 places), with no exceptions. Give them names (`--panel-gap`, `--row-gap`) rather than collapsing them - flattening both into one value would erase two different rhythms that are currently consistent. `.markdown` uses `em` so it scales with code font size; leave those alone.
+  - The eight `gap` values that are genuinely adrift, and the seven `padding` ones, are listed with target values in the channel; applying them gives `gap: 4/6/7/8/9/12`. Do it in one pass - half a scale reads worse than none.
   - 94 hex literals against 21 variables; the most repeated translucent whites collapse into two tokens.
   - `.bubble` no longer describes what it renders (a quoted line, not a bubble). Rename, or leave a comment saying why the border-left is there - otherwise the next person reads it as decoration.
 - **The take-over failure path was never produced.** It needs a stale tab id, the UI cannot reach one, and the console never opened. "The error shows on the row" still rests on code alone.
