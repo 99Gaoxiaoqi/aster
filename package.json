@@ -4,7 +4,7 @@
   "description": "Aster: a local-first browser with an agent that works beside you.",
   "main": "./out/main/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node scripts/run-tests.mjs",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
