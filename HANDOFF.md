@@ -4,7 +4,7 @@ This document is the continuation brief for a new development session.
 
 ## Project
 
-- **Path:** `C:\Users\gaoxiaoqi\.t3\scratch\2026-11-14-kaze-20a77eac\aster`
+- **Path:** `D:\work\aster`
 - **Repo branch:** `main`
 - **Latest commit:** `de7eaa4 Add structured permission cards`
 - **Working tree:** clean at handoff
@@ -14,7 +14,7 @@ This document is the continuation brief for a new development session.
 ## Run/build
 
 ```powershell
-cd C:\Users\gaoxiaoqi\.t3\scratch\2026-11-14-kaze-20a77eac\aster
+cd D:\work\aster
 npm install
 npm run typecheck
 npm run dev
@@ -25,7 +25,7 @@ npm run dist
 Current packaged unpacked build is at:
 
 ```text
-C:\Users\gaoxiaoqi\.t3\scratch\2026-11-14-kaze-20a77eac\aster\release\win-unpacked\Aster.exe
+D:\work\aster\release\win-unpacked\Aster.exe
 ```
 
 ## Architecture
