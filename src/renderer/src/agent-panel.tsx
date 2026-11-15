@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useShell } from './store'
+import { PermissionCardView } from './permission-card'
 import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 
 const SparkIcon = () => (
@@ -280,6 +281,7 @@ export function AgentPanel() {
         )}
       </div>
 
+      <PermissionCardView />
       {agent.error ? <div className="agent-error">{agent.error}</div> : null}
       <div className="composer-wrap">
         <div className="composer">

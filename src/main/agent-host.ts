@@ -192,10 +192,31 @@ export class AgentHost {
         return this.browser.closeAgentTab(requiredNumber(args.tabId))
       case 'confirm_action': {
         const detail = optionalString(args.detail)
+        const recipient = optionalString(args.recipient)
+        const message = optionalString(args.message)
+        const amount = optionalString(args.amount)
+        const merchant = optionalString(args.merchant)
+        const item = optionalString(args.item)
+        const details = Array.isArray(args.details)
+          ? args.details.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+          : []
+        const action = args.action === 'send' || args.action === 'post' || args.action === 'submit' || args.action === 'pay' || args.action === 'delete' || args.action === 'upload'
+          ? args.action
+          : 'submit'
+        const tabId = optionalNumber(args.tabId)
+        const url = optionalString(args.url)
         return this.browser.confirmAction({
+          action,
           summary: requiredString(args.summary),
           ...(detail ? { detail } : {}),
-          destructive: args.destructive === true
+          ...(tabId ? { tabId } : {}),
+          ...(url ? { url } : {}),
+          ...(recipient ? { recipient } : {}),
+          ...(message ? { message } : {}),
+          ...(amount ? { amount } : {}),
+          ...(merchant ? { merchant } : {}),
+          ...(item ? { item } : {}),
+          ...(details.length > 0 ? { details } : {})
         })
       }
       default:

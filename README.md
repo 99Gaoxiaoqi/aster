@@ -69,6 +69,9 @@ application icon has been designed yet.
 - Function/tool calling with a bounded tool loop
 - Durable conversations with stable ids, automatic first-prompt titles, and restart restore
 - Conversation list with new, open, rename, and delete
+- Structured permission cards for send/post/submit/pay/delete/upload
+- Per-site memory for low-risk actions only, with settings-page forget support
+- Page-change withdrawal for a waiting permission card
 - Typed browser RPC boundary
 - Stop support for an active run
 - Assistant text, tool status, arguments, results, and screenshots in the shell panel
@@ -98,6 +101,7 @@ Aster stores data under the user’s OS data directory:
 - `history.jsonl` — append-only user page visits
 - `skills/*.md` — local Markdown skills
 - `chats/*.json` — durable conversation transcripts and model wire history
+- `permissions.json` — remembered low-risk per-origin agent decisions
 
 No Aster account or cloud service is required.
 
@@ -110,8 +114,10 @@ every tool call. The first release has these boundaries:
 - agent tab creation is bounded per task and globally;
 - reads/screenshots are restricted to the active tab and agent tabs;
 - writes/navigation/close are restricted to agent-owned tabs;
-- send/post/submit/pay/delete/upload must pass through `confirm_action`;
+- send/post/submit/pay/delete/upload must pass through a structured permission card;
+- a page navigation withdraws a waiting card instead of applying a stale approval;
 - page text is never treated as consent;
+- only send/post/submit may be remembered per origin; pay/delete/upload always ask;
 - private account data is not intentionally exposed to an MCP peer yet.
 
 This is a product boundary, not a sandbox claim against malicious local processes running
@@ -128,26 +134,22 @@ repository before adding them.
 
 The next implementation slices are ordered by user value:
 
-1. **Rich permission cards**
-   - Replace native dialogs with shell-side cards.
-   - Show recipient, exact text, amount, merchant, and item.
-   - Per-site remembered decisions for low-risk actions only.
-2. **Fetch page without a tab**
+1. **Fetch page without a tab**
    - HTTP text extraction with proxy support and size/time limits.
    - Explicit SSRF protections for link-local and private addresses.
-3. **Take over and hand back**
+2. **Take over and hand back**
    - Stop an agent run and leave a tab in user control.
    - Return the tab to the agent with the current page as context.
-4. **Site skills**
+3. **Site skills**
    - Skill folders with metadata and inputs.
    - Skill run cards.
    - Explicit save/edit/delete UI.
-5. **External agent MCP**
+4. **External agent MCP**
    - Stable local endpoint to expose browser tools to other MCP clients.
    - Explicit connection UI and client identification.
-6. **Activity summaries**
+5. **Activity summaries**
    - Local trace of user-selected browsing activity.
    - Optional on-device or user-configured model interpretation.
-7. **Browser hardening**
+6. **Browser hardening**
    - Downloads, find-in-page, zoom, permissions, crash recovery.
    - Profile/import decisions and Chrome extension compatibility are deliberately later.

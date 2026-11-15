@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AgentState, AgentMessage, ChatSummary, CreateTabOptions, PromptRequest, ProviderConfig, TabInfo, Rect } from '../shared/types'
+import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
 
 export interface PublicSettings {
   restoreSession: boolean
@@ -12,11 +12,7 @@ export interface PublicSettings {
   }
 }
 
-type EventMessage =
-  | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }
-  | { type: 'agent'; state: AgentState }
-  | { type: 'window'; maximized: boolean }
-  | { type: 'settings'; settings: PublicSettings }
+type EventMessage = AsterEvent
 
 const api = {
   window: {
@@ -54,6 +50,13 @@ const api = {
     get: () => ipcRenderer.invoke('aster:settings:get') as Promise<PublicSettings>,
     saveProvider: (provider: ProviderConfig) =>
       ipcRenderer.invoke('aster:settings:saveProvider', provider) as Promise<PublicSettings>
+  },
+  permission: {
+    respond: (id: string, allowed: boolean, remember: boolean) =>
+      ipcRenderer.invoke('aster:permission:respond', id, allowed, remember) as Promise<boolean>,
+    list: () => ipcRenderer.invoke('aster:permission:list') as Promise<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>,
+    forget: (origin: string, action: ConfirmAction) =>
+      ipcRenderer.invoke('aster:permission:forget', origin, action) as Promise<void>
   },
   history: {
     list: (options: { query?: string; limit?: number } = {}) =>

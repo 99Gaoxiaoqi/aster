@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useShell } from './store'
-import type { TabInfo } from '../../shared/types'
+import type { TabInfo, ConfirmAction } from '../../shared/types'
 
 const UserIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L20 7" /></svg>
@@ -235,14 +235,18 @@ export function SettingsDialog() {
   const [apiKey, setApiKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [grants, setGrants] = useState<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>([])
 
   useEffect(() => {
-    if (!open || !settings) return
-    setBaseUrl(settings.provider.baseUrl)
-    setModel(settings.provider.model)
-    setProtocol(settings.provider.protocol)
-    setApiKey('')
+    if (!open) return
+    if (settings) {
+      setBaseUrl(settings.provider.baseUrl)
+      setModel(settings.provider.model)
+      setProtocol(settings.provider.protocol)
+      setApiKey('')
+    }
     setError(null)
+    void window.aster.permission.list().then(setGrants).catch(() => undefined)
   }, [open, settings])
 
   if (!open) return null
@@ -264,6 +268,11 @@ export function SettingsDialog() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const forget = async (origin: string, action: ConfirmAction) => {
+    await window.aster.permission.forget(origin, action)
+    setGrants(await window.aster.permission.list())
   }
 
   return (
@@ -308,6 +317,23 @@ export function SettingsDialog() {
           />
           <small>Use a key that supports tool calling.</small>
         </label>
+
+        <section aria-label="Remembered site actions" className="grant-section">
+          <h3>Remembered site actions</h3>
+          {grants.length === 0 ? (
+            <p>No low-risk agent actions are remembered for any site.</p>
+          ) : grants.map((grant) => (
+            <article key={`${grant.origin}-${grant.action}`}>
+              <div>
+                <strong>{grant.origin}</strong>
+                <span>{grant.action} · {new Date(grant.updatedAt).toLocaleString()}</span>
+              </div>
+              <button className="ghost" onClick={() => void forget(grant.origin, grant.action)} type="button">
+                Forget
+              </button>
+            </article>
+          ))}
+        </section>
 
         {error ? <p style={{ color: 'var(--danger)', marginBottom: 0 }}>{error}</p> : null}
 

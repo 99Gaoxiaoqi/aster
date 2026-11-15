@@ -1,5 +1,15 @@
-import { BrowserWindow, WebContentsView, dialog } from 'electron'
-import type { TabInfo, Rect, CreateTabOptions, ConfirmActionRequest } from '../shared/types'
+import { randomUUID } from 'node:crypto'
+import { BrowserWindow, WebContentsView } from 'electron'
+import type {
+  TabInfo,
+  Rect,
+  CreateTabOptions,
+  ConfirmActionRequest,
+  ConfirmActionResult,
+  PermissionCard
+} from '../shared/types'
+import { REMEMBERABLE_ACTIONS } from '../shared/types'
+import type { PermissionStore } from './permission-store'
 
 interface TabRecord {
   id: number
@@ -29,6 +39,9 @@ const TOTAL_AGENT_TAB_LIMIT = 24
 
 export class BrowserManager {
   private readonly tabs = new Map<number, TabRecord>()
+  private readonly permissions = new Map<string, (result: ConfirmActionResult) => void>()
+  private readonly activeCards = new Map<string, PermissionCard>()
+  private readonly permissionTimers = new Map<string, NodeJS.Timeout>()
   private nextTabId = 1
   private activeId: number | null = null
   private contentBounds: Rect | null = null
@@ -39,7 +52,9 @@ export class BrowserManager {
     private readonly win: BrowserWindow,
     private readonly emit: (event: { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }) => void,
     private readonly agentTabLimit = 12,
-    private readonly onVisit?: (visit: { title: string; url: string }) => void
+    private readonly onVisit?: (visit: { title: string; url: string }) => void,
+    private readonly permissionStore?: PermissionStore,
+    private readonly onPermission?: (card: PermissionCard | null) => void
   ) {}
 
   restore(urls: string[], activeIndex: number): void {
@@ -119,6 +134,7 @@ export class BrowserManager {
   closeTab(id: number): void {
     const record = this.tabs.get(id)
     if (!record) return
+    this.withdrawTabPermissions(id)
     const remaining = [...this.tabs.values()].filter((tab) => tab.id !== id)
     this.tabs.delete(id)
     this.win.contentView.removeChildView(record.view)
@@ -281,24 +297,75 @@ export class BrowserManager {
     return { closed: true }
   }
 
-  async confirmAction(request: ConfirmActionRequest): Promise<boolean> {
-    const detail = request.detail ? request.detail.slice(0, 3_000) : undefined
-    const result = await dialog.showMessageBox(this.win, {
-      type: request.destructive ? 'warning' : 'question',
-      buttons: ['Deny', 'Allow'],
-      defaultId: 1,
-      cancelId: 0,
-      noLink: true,
-      title: 'Confirm action',
-      message: request.summary,
-      ...(detail ? { detail } : {}),
-      normalizeAccessKeys: true
+  async confirmAction(request: ConfirmActionRequest): Promise<ConfirmActionResult> {
+    const record = request.tabId == null
+      ? this.getTab(undefined)
+      : this.tabs.get(request.tabId)
+    const targetUrl = (request.tabId == null && request.url) || record?.url || request.url || ''
+    const parsedUrl = safeUrl(targetUrl)
+    const web = parsedUrl?.protocol === 'http:' || parsedUrl?.protocol === 'https:'
+    const site = web ? parsedUrl?.hostname ?? '' : ''
+    const rememberable = Boolean(site && this.permissionStore && REMEMBERABLE_ACTIONS.includes(request.action))
+    const remembered = web && site && this.permissionStore
+      ? this.permissionStore.isRemembered(site, request.action)
+      : false
+    if (remembered) return { allowed: true, remembered: true }
+
+    const id = randomUUID()
+    const { promise, resolve } = Promise.withResolvers<ConfirmActionResult>()
+    this.permissions.set(id, resolve)
+    this.permissionTimers.set(id, setTimeout(() => this.resolvePermission(id, { allowed: false }), 10 * 60_000))
+    const card: PermissionCard = {
+      id,
+      action: request.action,
+      summary: request.summary,
+      ...(site ? { site } : {}),
+      ...(record ? { tabId: record.id } : {}),
+      ...(record ? { tabTitle: record.title } : {}),
+      ...(targetUrl ? { url: targetUrl } : {}),
+      ...(request.detail ? { detail: request.detail.slice(0, 3_000) } : {}),
+      ...(request.recipient ? { recipient: request.recipient } : {}),
+      ...(request.message ? { message: request.message.slice(0, 6_000) } : {}),
+      ...(request.amount ? { amount: request.amount } : {}),
+      ...(request.merchant ? { merchant: request.merchant } : {}),
+      ...(request.item ? { item: request.item } : {}),
+      ...(request.details && request.details.length > 0 ? { details: request.details.slice(0, 12) } : {}),
+      rememberable,
+      destructive: request.action === 'pay' || request.action === 'delete',
+      createdAt: Date.now()
+    }
+    this.activeCards.set(id, card)
+    this.onPermission?.(card)
+    return promise.finally(() => {
+      clearTimeout(this.permissionTimers.get(id))
+      this.permissionTimers.delete(id)
     })
-    return result.response === 1
+  }
+
+  respondPermission(id: string, allowed: boolean, remember = false): boolean {
+    const card = this.activeCards.get(id)
+    if (!card) return false
+    if (allowed && remember && card.rememberable && this.permissionStore && card.site) {
+      this.permissionStore.remember(card.site, card.action)
+    }
+    this.resolvePermission(id, {
+      allowed,
+      ...(allowed && remember && card.rememberable ? { remembered: true } : {})
+    })
+    return true
+  }
+
+  forgetPermission(origin: string, action: ConfirmActionRequest['action']): void {
+    this.permissionStore?.forget(origin, action)
+  }
+
+  listPermissions() {
+    return this.permissionStore?.list() ?? []
   }
 
   close(): void {
     this.saveNow()
+    for (const id of [...this.activeCards.keys()]) this.resolvePermission(id, { allowed: false })
     for (const tab of this.tabs.values()) {
       this.win.contentView.removeChildView(tab.view)
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
@@ -336,6 +403,7 @@ export class BrowserManager {
     wc.on('did-stop-loading', refresh)
     wc.on('did-navigate', () => {
       refresh()
+      this.withdrawTabPermissions(record.id)
       const url = wc.getURL()
       if (!record.agent && /^https?:/i.test(url)) {
         this.onVisit?.({ title: wc.getTitle() || url, url })
@@ -355,6 +423,25 @@ export class BrowserManager {
       this.createTab({ url, active: false })
       return { action: 'deny' }
     })
+  }
+
+  private resolvePermission(id: string, result: ConfirmActionResult): void {
+    const entry = this.permissions.get(id)
+    if (!entry) return
+    this.permissions.delete(id)
+    this.activeCards.delete(id)
+    clearTimeout(this.permissionTimers.get(id))
+    this.permissionTimers.delete(id)
+    entry(result)
+    const next = [...this.activeCards.values()][0] ?? null
+    this.onPermission?.(next)
+  }
+
+  private withdrawTabPermissions(tabId: number): void {
+    for (const [id, card] of [...this.activeCards.entries()]) {
+      if (card.tabId !== tabId) continue
+      this.resolvePermission(id, { allowed: false, changed: true })
+    }
   }
 
   private applyBounds(view: WebContentsView): void {
@@ -407,6 +494,14 @@ export class BrowserManager {
 export let sessionSaver: ((state: { tabs: PersistedTab[]; activeIndex: number }) => void) | null = null
 export function setSessionSaver(saver: typeof sessionSaver): void {
   sessionSaver = saver
+}
+
+function safeUrl(value: string): URL | null {
+  try {
+    return new URL(value)
+  } catch {
+    return null
+  }
 }
 
 export function normalizeUrl(input: string): string {

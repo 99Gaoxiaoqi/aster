@@ -1,4 +1,16 @@
-import type { AgentState, ChatSummary, CreateTabOptions, PromptRequest, ProviderConfig, Rect, TabInfo } from '../../shared/types'
+import type {
+  AgentState,
+  AsterEvent,
+  ChatSummary,
+  ConfirmAction,
+  ConfirmActionResult,
+  CreateTabOptions,
+  PermissionCard,
+  PromptRequest,
+  ProviderConfig,
+  Rect,
+  TabInfo
+} from '../../shared/types'
 
 export interface PublicSettings {
   restoreSession: boolean
@@ -11,11 +23,7 @@ export interface PublicSettings {
   }
 }
 
-export type ShellEvent =
-  | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }
-  | { type: 'agent'; state: AgentState }
-  | { type: 'window'; maximized: boolean }
-  | { type: 'settings'; settings: PublicSettings }
+export type ShellEvent = AsterEvent
 
 export interface AsterApi {
   window: {
@@ -51,6 +59,11 @@ export interface AsterApi {
   settings: {
     get: () => Promise<PublicSettings>
     saveProvider: (provider: ProviderConfig) => Promise<PublicSettings>
+  }
+  permission: {
+    respond: (id: string, allowed: boolean, remember: boolean) => Promise<boolean>
+    list: () => Promise<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>
+    forget: (origin: string, action: ConfirmAction) => Promise<void>
   }
   history: {
     list: (options?: { query?: string; limit?: number }) => Promise<Array<{ id: string; title: string; url: string; visitedAt: number }>>

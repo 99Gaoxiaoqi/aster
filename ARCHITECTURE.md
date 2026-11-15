@@ -29,7 +29,9 @@ Shell renderer ── typed IPC ──▶ Main ── typed IPC/RPC ──▶ Ag
 ```
 
 - **Main** owns `BrowserWindow`, tab `WebContentsView`s, navigation, persistence, and
-  confirms browser tool calls.
+  confirms browser tool calls. Side-effect confirmations are structured shell cards;
+  only send/post/submit may be remembered per origin, and a waiting card is withdrawn
+  when its target page navigates.
 - **Shell renderer** renders the window chrome, tab list, address bar, page container,
   and agent panel. It never touches web page DOM directly.
 - **Agent process** owns provider calls, one conversation transcript, and tool schemas.
@@ -78,6 +80,7 @@ from opening hundreds of renderers. The first implementation uses:
 - `session.json`: open tabs and the active tab for restoration.
 - `chats/*.json`: durable conversation transcripts and provider-neutral wire history.
 - `history.jsonl`: append-only user page visits.
+- `permissions.json`: remembered low-risk per-origin agent decisions.
 
 Secrets stay on disk under the OS user account in the first release. A later milestone
 moves provider tokens behind the operating system credential store where available.

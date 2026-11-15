@@ -6,7 +6,8 @@ import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
 import { SkillsStore } from './skills-store'
-import type { CreateTabOptions, PromptRequest, ProviderConfig } from '../shared/types'
+import { PermissionStore } from './permission-store'
+import type { CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -26,6 +27,7 @@ let agent: AgentHost | null = null
 let settings: SettingsStore | null = null
 let history: HistoryStore | null = null
 let skills: SkillsStore | null = null
+let permissions: PermissionStore | null = null
 
 const gotSingleInstance = app.requestSingleInstanceLock()
 if (!gotSingleInstance) {
@@ -311,11 +313,14 @@ async function bootstrap(): Promise<void> {
   if (!mainWindow) throw new Error('The Aster window could not be created.')
   history = new HistoryStore(join(app.getPath('userData'), 'history.jsonl'))
   skills = new SkillsStore(join(app.getPath('userData'), 'skills'))
+  permissions = new PermissionStore(join(app.getPath('userData'), 'permissions.json'))
   browser = new BrowserManager(
     mainWindow,
     broadcast,
     settings.get().agentTabLimit,
-    (visit) => history?.append(visit)
+    (visit) => history?.append(visit),
+    permissions,
+    (card) => broadcast({ type: 'permission', card })
   )
   agent = new AgentHost(browser, settings, broadcast)
   setSessionSaver((state) => writeSession(state))
@@ -360,6 +365,13 @@ function registerIpc(): void {
   ipcMain.handle('aster:agent:chatOpen', (_event, id: string) => agent?.chatOpen(id))
   ipcMain.handle('aster:agent:chatRename', (_event, id: string, name: string) => agent?.chatRename(id, name))
   ipcMain.handle('aster:agent:chatDelete', (_event, id: string) => agent?.chatDelete(id))
+  ipcMain.handle('aster:permission:respond', (_event, id: string, allowed: boolean, remember: boolean) =>
+    browser?.respondPermission(id, allowed, remember) ?? false
+  )
+  ipcMain.handle('aster:permission:list', () => browser?.listPermissions() ?? [])
+  ipcMain.handle('aster:permission:forget', (_event, origin: string, action: ConfirmAction) =>
+    browser?.forgetPermission(origin, action)
+  )
   ipcMain.handle('aster:settings:get', () => settings?.publicPath())
   ipcMain.handle('aster:settings:saveProvider', (_event, provider: ProviderConfig) => {
     settings?.setProvider(provider)

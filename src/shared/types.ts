@@ -93,6 +93,8 @@ export interface PromptRequest {
 export type AsterEvent =
   | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }
   | { type: 'agent'; state: AgentState }
+  | { type: 'permission'; card: PermissionCard | null }
+  | { type: 'window'; maximized: boolean }
   | { type: 'settings'; settings: Omit<Settings, 'provider'> & { provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean } } }
 
 export type BrowserApiMethodName =
@@ -104,8 +106,50 @@ export type BrowserApiMethodName =
   | 'close_tab'
   | 'confirm_action'
 
+export type ConfirmAction = 'send' | 'post' | 'submit' | 'pay' | 'delete' | 'upload'
+
+/** Actions for which a per-origin yes is safe to offer. High-risk actions always ask. */
+export const REMEMBERABLE_ACTIONS: readonly ConfirmAction[] = ['send', 'post', 'submit']
+
 export interface ConfirmActionRequest {
+  action: ConfirmAction
+  /** One sentence saying exactly what will happen. */
   summary: string
   detail?: string
-  destructive?: boolean
+  tabId?: number
+  url?: string
+  recipient?: string
+  /** The message/post/comment exactly as it will go. */
+  message?: string
+  amount?: string
+  merchant?: string
+  item?: string
+  details?: string[]
+}
+
+export interface PermissionCard {
+  id: string
+  action: ConfirmAction
+  summary: string
+  site?: string
+  tabId?: number
+  tabTitle?: string
+  url?: string
+  detail?: string
+  recipient?: string
+  message?: string
+  amount?: string
+  merchant?: string
+  item?: string
+  details?: string[]
+  rememberable: boolean
+  destructive: boolean
+  createdAt: number
+}
+
+export interface ConfirmActionResult {
+  allowed: boolean
+  remembered?: boolean
+  /** True when the page navigated while the card waited; the old grant was withdrawn. */
+  changed?: boolean
 }
