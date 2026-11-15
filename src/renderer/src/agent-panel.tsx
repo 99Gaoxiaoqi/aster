@@ -17,6 +17,9 @@ function toolLabel(name: string): string {
   if (name === 'navigate_tab') return 'Navigating'
   if (name === 'close_tab') return 'Closing a tab'
   if (name === 'confirm_action') return 'Asking permission'
+  if (name === 'fetch_page') return 'Fetching page text'
+  if (name === 'list_skills') return 'Checking saved procedures'
+  if (name === 'read_skill') return 'Reading a saved procedure'
   return name
 }
 
@@ -40,23 +43,32 @@ function ToolMessage({ message }: { message: AgentMessage }) {
   const tool = message.toolName ?? 'tool'
   const heading = toolLabel(tool)
   const statusWord = message.status === 'running' ? 'running' : message.status === 'error' ? 'failed' : 'done'
-  return (
-    <article className={`message tool ${message.status ?? 'done'}`}>
-      {/* The visible heading is human prose ("Reading page"), so it cannot tell a reader
-       *  -- or an automated observer -- which tool actually ran. The accessible name
-       *  carries both: the label that is on screen, then the exact tool name and status
-       *  from the message data. Nothing visible is dropped, and the raw name is not
-       *  recovered from the wording, which would be guessing at the very thing measured. */}
-      <header className="tool-head" aria-label={`${heading} (${tool}, ${statusWord})`}>
-        <span className="tool-name">{heading}</span>
-        <span className="tool-status">{statusWord}</span>
-      </header>
+  const duration = message.endedAt && message.startedAt ? message.endedAt - message.startedAt : null
+  const detail = (
+    <>
       {message.args && Object.keys(message.args as Record<string, unknown>).length > 0 ? (
         <div className="tool-body">{compactJson(message.args)}</div>
       ) : null}
       {message.text ? <div className="tool-body">{message.text}</div> : null}
       {message.result && !screenshot ? <div className="tool-body">{compactJson(message.result)}</div> : null}
       {screenshot ? <img alt="Tab screenshot" className="tool-screenshot" src={screenshot} /> : null}
+    </>
+  )
+  return (
+    <article className={`message tool ${message.status ?? 'done'}`}>
+      {/* One line per call, the way a browser reports activity; the detail is behind the
+       *  caret rather than laid out as a card. The accessible name on the summary keeps
+       *  the exact tool name and status readable to an observer, because the visible
+       *  heading is human prose ("Reading page") and cannot identify the tool itself. */}
+      <details className="tool-details">
+        <summary className="tool-head" aria-label={`${heading} (${tool}, ${statusWord})`}>
+          <span className="tool-caret" aria-hidden="true" />
+          <span className="tool-name">{heading}</span>
+          <span className="tool-status">{statusWord}</span>
+          {duration !== null ? <span className="tool-time">{duration} ms</span> : null}
+        </summary>
+        {detail}
+      </details>
     </article>
   )
 }
