@@ -153,9 +153,155 @@ function newTabPage(): string {
 </html>`
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+function historyPage(url: URL): string {
+  const query = url.searchParams.get('q') ?? ''
+  const action = url.searchParams.get('action')
+  let notice = ''
+  if (action === 'delete') {
+    const id = url.searchParams.get('id') ?? ''
+    notice = history?.delete(id) ? 'Removed that visit.' : 'That visit was not found.'
+  } else if (action === 'clear' && url.searchParams.get('confirm') === 'yes') {
+    history?.clear()
+    notice = 'Cleared local history.'
+  }
+
+  const visits = history?.list({ query, limit: 500 }) ?? []
+  const total = history?.count() ?? 0
+  const showClearConfirm = action === 'clear'
+  const groups = new Map<string, typeof visits>()
+  const dayFormat = new Intl.DateTimeFormat(undefined, {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  })
+  const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+  for (const visit of visits) {
+    const key = dayFormat.format(new Date(visit.visitedAt))
+    const group = groups.get(key) ?? []
+    group.push(visit)
+    groups.set(key, group)
+  }
+
+  const preservedQuery = query ? `&q=${encodeURIComponent(query)}` : ''
+  const groupHtml = [...groups.entries()].map(([label, groupVisits]) => `
+    <section>
+      <h2>${escapeHtml(label)}</h2>
+      <div class="items">
+        ${groupVisits.map((visit) => `
+          <article>
+            <a class="visit" href="${escapeHtml(visit.url)}">
+              <strong>${escapeHtml(visit.title || visit.url)}</strong>
+              <span>${escapeHtml(visit.url)}</span>
+            </a>
+            <div class="visit-side">
+              <time>${escapeHtml(timeFormat.format(new Date(visit.visitedAt)))}</time>
+              <a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">Remove</a>
+            </div>
+          </article>
+        `).join('')}
+      </div>
+    </section>
+  `).join('')
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>History</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    min-height: 100vh; margin: 0; color: #e8edf8;
+    font-family: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", Inter, sans-serif;
+    background:
+      radial-gradient(48rem 24rem at 84% -10%, #1c3d59f0, transparent 62%),
+      radial-gradient(40rem 22rem at 0% 110%, #14453ac2, transparent 64%),
+      linear-gradient(155deg, #080b12, #0d1119 52%, #090d14);
+  }
+  header, main { width: min(900px, calc(100% - 52px)); margin: auto; }
+  header { padding: 34px 0 16px; }
+  mark { color: #63e6b8; font-size: 11px; font-weight: 800; letter-spacing: .24em; text-transform: uppercase; }
+  h1 { margin: 8px 0 20px; font-size: 38px; line-height: 1; letter-spacing: -.05em; }
+  .row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  form.search { flex: 1; min-width: 220px; display: flex; height: 40px; overflow: hidden; border: 1px solid #ffffff22; border-radius: 999px; background: #ffffff10; }
+  form.search input { flex: 1; min-width: 0; border: 0; padding: 0 15px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 13px; }
+  form.search button { border: 0; padding: 0 17px; background: #5df0bd; color: #04251d; font-weight: 750; cursor: pointer; }
+  .danger, .quiet { height: 40px; padding: 0 13px; display: inline-flex; align-items: center; border-radius: 999px; font-size: 12px; text-decoration: none; }
+  .danger { border: 1px solid #ff6b7a52; color: #ffb5bd; background: #ff6b7a14; }
+  .danger:hover { background: #ff6b7a24; }
+  .quiet { border: 1px solid #ffffff22; color: #939db3; }
+  .quiet:hover { color: #e8edf8; background: #ffffff10; }
+  .notice { margin: 12px 0 0; color: #7fe6c0; font-size: 12px; }
+  main { padding-bottom: 38px; }
+  section { margin-top: 20px; }
+  h2 { margin: 0 0 9px; font-size: 13px; color: #939db3; font-weight: 650; }
+  .items { display: flex; flex-direction: column; gap: 7px; }
+  article {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
+    padding: 8px 9px 8px 12px; border: 1px solid #ffffff13; border-radius: 12px; background: #ffffff09;
+  }
+  .visit { min-width: 0; display: grid; gap: 2px; color: inherit; text-decoration: none; }
+  .visit strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .visit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #79839a; font-size: 11px; }
+  .visit:hover strong { color: #8bf8cf; }
+  .visit-side { display: flex; align-items: center; gap: 9px; }
+  time { color: #79839a; font-size: 11px; }
+  .remove { color: #939db3; font-size: 11px; text-decoration: none; padding: 5px 8px; border-radius: 7px; }
+  .remove:hover { color: #ffb5bd; background: #ff6b7a18; }
+  .empty { margin-top: 34px; padding: 28px; text-align: center; border: 1px dashed #ffffff25; border-radius: 18px; color: #79839a; }
+  .count { color: #79839a; font-size: 11px; }
+  @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
+</style>
+</head>
+<body>
+<header>
+  <mark>Aster library</mark>
+  <h1>History</h1>
+  <div class="row">
+    <form action="aster://history" class="search" method="GET">
+      <input autocomplete="off" name="q" placeholder="Search titles and addresses" value="${escapeHtml(query)}">
+      <button type="submit">Search</button>
+    </form>
+    ${showClearConfirm
+      ? `<a class="danger" href="aster://history?action=clear&confirm=yes${preservedQuery}">Really clear all</a>`
+      : `<a class="danger" href="aster://history?action=clear${preservedQuery}">Clear</a>`}
+    <a class="quiet" href="aster://newtab">New tab</a>
+  </div>
+  <p class="notice">${escapeHtml(notice)} ${total} visits stored locally. Showing ${visits.length}.</p>
+</header>
+<main>
+  ${visits.length === 0
+    ? '<div class="empty">No matching local visits yet.</div>'
+    : groupHtml}
+</main>
+</body>
+</html>`
+}
+
 async function bootstrap(): Promise<void> {
   settings = new SettingsStore()
-  protocol.handle('aster', () => {
+  protocol.handle('aster', (request: Request) => {
+    const url = new URL(request.url)
+    if (url.hostname === 'history' || url.pathname === '/history') {
+      return new Response(historyPage(url), {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store'
+        }
+      })
+    }
     return new Response(newTabPage(), {
       headers: { 'content-type': 'text/html; charset=utf-8' }
     })

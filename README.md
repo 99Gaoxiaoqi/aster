@@ -58,6 +58,7 @@ application icon has been designed yet.
 - Separate user tabs and grouped background agent tabs
 - Per-task agent tab limits
 - Restore regular tabs after restart
+- Local history page with search, individual removal, and two-step clear
 - Custom `aster://newtab` page
 
 ### Agent
@@ -124,32 +125,29 @@ repository before adding them.
 
 The next implementation slices are ordered by user value:
 
-1. **History and library UI**
-   - History page with date grouping and search.
-   - Delete individual visits and clear ranges.
-2. **Conversation persistence**
+1. **Conversation persistence**
    - Stable chat ids and transcript files.
    - Chat list, reopen, rename, delete.
-3. **Rich permission cards**
+2. **Rich permission cards**
    - Replace native dialogs with shell-side cards.
    - Show recipient, exact text, amount, merchant, and item.
    - Per-site remembered decisions for low-risk actions only.
-4. **Fetch page without a tab**
+3. **Fetch page without a tab**
    - HTTP text extraction with proxy support and size/time limits.
    - Explicit SSRF protections for link-local and private addresses.
-5. **Take over and hand back**
+4. **Take over and hand back**
    - Stop an agent run and leave a tab in user control.
    - Return the tab to the agent with the current page as context.
-6. **Site skills**
+5. **Site skills**
    - Skill folders with metadata and inputs.
    - Skill run cards.
    - Explicit save/edit/delete UI.
-7. **External agent MCP**
+6. **External agent MCP**
    - Stable local endpoint to expose browser tools to other MCP clients.
    - Explicit connection UI and client identification.
-8. **Activity summaries**
+7. **Activity summaries**
    - Local trace of user-selected browsing activity.
    - Optional on-device or user-configured model interpretation.
-9. **Browser hardening**
+8. **Browser hardening**
    - Downloads, find-in-page, zoom, permissions, crash recovery.
    - Profile/import decisions and Chrome extension compatibility are deliberately later.

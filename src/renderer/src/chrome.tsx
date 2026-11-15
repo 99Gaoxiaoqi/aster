@@ -96,6 +96,18 @@ export function Sidebar() {
       </div>
 
       <footer className="sidebar-foot">
+        <button
+          className="foot-row"
+          onClick={() => {
+            const existing = tabs.find((tab) => !tab.agent && tab.displayUrl.startsWith('aster://history'))
+            if (existing) void window.aster.tabs.activate(existing.id)
+            else void window.aster.tabs.create({ url: 'aster://history', active: true })
+          }}
+          type="button"
+        >
+          <span className="foot-label">History</span>
+          <span className="model-chip">Local visits</span>
+        </button>
         <button className="foot-row" onClick={() => setSettingsOpen(true)} type="button">
           <span className="foot-label">Agent model</span>
           <span className="model-chip">
