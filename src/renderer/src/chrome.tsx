@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useShell } from './store'
+import { resolveOwnership, useShell, type TabAccess } from './store'
 import type { TabInfo, ConfirmAction } from '../../shared/types'
 
 const UserIcon = () => (
@@ -12,11 +12,15 @@ const CloseIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
 )
 
-function TabRow({ tab, active, onActivate, onClose }: {
+function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership }: {
   tab: TabInfo
   active: boolean
+  /** null for a tab the agent never opened: those get no badge and no button, so
+   *  ordinary user tabs stay visually unchanged. */
+  access: TabAccess | null
   onActivate: () => void
   onClose: () => void
+  onToggleOwnership: () => void
 }) {
   return (
     <button
@@ -30,6 +34,25 @@ function TabRow({ tab, active, onActivate, onClose }: {
     >
       <span className="tab-dot" style={{ backgroundColor: tab.color }} />
       <span className="tab-title">{tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}</span>
+      {access ? (
+        <>
+          <span className={`tab-owner ${access.ownership}`} title={access.ownership === 'user' ? 'This page is yours: the agent cannot drive it' : 'The agent opened this page and is driving it'}>
+            {access.ownership === 'user' ? '\u6211\u7684' : 'Agent'}
+          </span>
+          <span
+            className="tab-access"
+            onClick={(event) => {
+              event.stopPropagation()
+              onToggleOwnership()
+            }}
+            role="button"
+            tabIndex={-1}
+            title={access.ownership === 'user' ? 'Hand this page back to the agent' : 'Take this page over and drive it yourself'}
+          >
+            {access.busy ? '\u2026' : access.ownership === 'user' ? '\u4ea4\u8fd8' : '\u63a5\u7ba1'}
+          </span>
+        </>
+      ) : null}
       <span
         className="tab-close"
         onClick={(event) => {
@@ -41,6 +64,11 @@ function TabRow({ tab, active, onActivate, onClose }: {
       >
         <CloseIcon />
       </span>
+      {access?.error ? (
+        <span className="tab-error" title={access.error}>
+          {access.error}
+        </span>
+      ) : null}
     </button>
   )
 }
@@ -50,6 +78,41 @@ export function Sidebar() {
   const activeId = useShell((state) => state.activeId)
   const settings = useShell((state) => state.settings)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const tabAccess = useShell((state) => state.tabAccess)
+  const setTabAccess = useShell((state) => state.setTabAccess)
+
+  const accessFor = (tab: TabInfo): TabAccess | null => {
+    const known = tabAccess[tab.id]
+    if (known) return known
+    if (tab.agent) return { ownership: 'agent', busy: false, error: null }
+    // A tab that is not the agent's may still be one the agent opened and the user took
+    // over. `agentOwned` records where the tab came from (`agent` records who holds it
+    // now), so the 我的 badge and the 交还 button survive a restart. No cast: the field is
+    // declared on TabInfo, and a cast here would silently conflate "undefined" (main has
+    // not started reporting it) with `false` (a tab the user opened).
+    if (tab.agentOwned) return { ownership: 'user', busy: false, error: null }
+    return null
+  }
+
+  /** One entry point for both directions. The button label is derived from current
+   *  ownership, so "take over" and "hand back" can never disagree with what is shown.
+   *  Success is applied locally straight away (no refetch), failure is kept on the row. */
+  const toggleOwnership = async (tab: TabInfo) => {
+    const current = resolveOwnership(tab, tabAccess[tab.id])
+    const action = current === 'user' ? 'handBack' : 'takeOver'
+    const expected = current === 'user' ? 'agent' : 'user'
+    setTabAccess(tab.id, { busy: true, error: null })
+    try {
+      const result = await window.aster.tabs[action](tab.id)
+      const declared = (result as { ownership?: 'user' | 'agent' }).ownership
+      setTabAccess(tab.id, { ownership: declared ?? expected, busy: false, error: null })
+    } catch (error) {
+      setTabAccess(tab.id, {
+        busy: false,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
 
   const userTabs = tabs.filter((tab) => !tab.agent)
   const agentGroups = [...new Set(tabs.filter((tab) => tab.agent).map((tab) => tab.group))]
@@ -66,8 +129,10 @@ export function Sidebar() {
               key={tab.id}
               tab={tab}
               active={tab.id === activeId}
+              access={accessFor(tab)}
               onActivate={() => activate(tab.id)}
               onClose={() => close(tab.id)}
+              onToggleOwnership={() => void toggleOwnership(tab)}
             />
           ))}
         </div>
@@ -81,8 +146,10 @@ export function Sidebar() {
                   key={tab.id}
                   tab={tab}
                   active={tab.id === activeId}
+                  access={accessFor(tab)}
                   onActivate={() => activate(tab.id)}
                   onClose={() => close(tab.id)}
+                  onToggleOwnership={() => void toggleOwnership(tab)}
                 />
               ))}
             </div>

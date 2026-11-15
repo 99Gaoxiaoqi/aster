@@ -563,3 +563,48 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: #ffffff17; border: 2px solid transparent; border-radius: 999px; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: #ffffff2e; background-clip: content-box; }
+
+/* --- tab ownership (take over / hand back) ---------------------------------
+   Placed in the existing .tab grid instead of a new layout: the badge and the
+   toggle claim the second line, the error a third. Text labels carry the meaning
+   ("Agent" / 我的), so the colour is decoration, not the signal. */
+.tab-owner {
+  grid-column: 2;
+  justify-self: start;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: var(--muted);
+  background: #ffffff10;
+  border: 1px solid #ffffff14;
+  white-space: nowrap;
+}
+.tab-owner.agent { color: #9ab4ff; background: #6a8cff1f; border-color: #6a8cff33; }
+.tab-owner.user { color: #8ee0b0; background: #4ec98a1f; border-color: #4ec98a33; }
+
+.tab-access {
+  grid-column: 3;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 6px;
+  color: var(--muted);
+  background: #ffffff0d;
+  border: 1px solid #ffffff1a;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab-access:hover { color: var(--ink); background: #ffffff1f; border-color: #ffffff30; }
+
+.tab-error {
+  grid-column: 1 / -1;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: #ff9a9a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-bottom: 2px;
+}
