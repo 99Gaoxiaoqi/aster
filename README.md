@@ -39,11 +39,18 @@ Aster supports streaming and tool calling over both protocols. For OpenAI it req
 ```powershell
 npm run dev         # development build with Electron
 npm run typecheck   # TypeScript checks for main/preload and renderer
+npm test            # unit tests (node:test, no extra dependencies, no Electron)
 npm run build       # production bundles into out/
 npm run start       # run the production bundle
 npm run dist        # build an unpackaged Windows app in release/win-unpacked
 npm run dist:win    # build a Windows NSIS installer
 ```
+
+`npm test` compiles `tests/**` with the already-installed TypeScript and runs the output
+through `node:test`; it never starts Electron, so it stays fast and offline. Currently covered:
+the SSRF/address rules and HTML-to-text of `fetch_page`, the remembered-permission store, and a
+gate that every registered tool is actually named in the system prompt (a tool nobody is told
+about is a tool nobody calls).
 
 The Windows build currently leaves Electron’s default executable metadata because no
 application icon has been designed yet.
@@ -87,10 +94,28 @@ Built-in browser tools:
 - `confirm_action`
 - `list_skills`
 - `read_skill`
+- `fetch_page`
 
 The agent may read or screenshot only its active tab or its own agent tabs. It may open,
 navigate, and close only agent-owned tabs. Consequential actions use an explicit
 confirmation dialog.
+
+`fetch_page` is the exception to "the agent sees what a tab sees": it fetches a public
+http/https URL once, without the browser session's cookies or logins, and returns readable
+text. It refuses private, loopback, link-local and IPv4-mapped targets after resolving them,
+re-checks every redirect hop, and caps the run at 20 s / 5 MB / 10 hops / 24000 characters.
+A page behind a sign-in will look logged out to it - that is the point, and the tool
+description says so.
+
+### Tab ownership
+
+Every tab has one owner at a time. `agent: true` means the agent currently owns it: it is the
+only thing `navigate_tab` and `close_tab` check. A user can take an agent tab over from the tab
+strip, and hand it back the same way; taking over flips ownership so the agent can no longer
+act on that page without asking again. `agentOwned` records where a tab came from and survives
+a take-over, so the strip can still offer "hand back" after a restart.
+
+A user's own tab can never be taken by the agent silently.
 
 ### Local data
 
