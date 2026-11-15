@@ -6,7 +6,7 @@ This document is the continuation brief for a new development session.
 
 - **Path:** `D:\work\aster`
 - **Repo branch:** `main`
-- **Latest commit:** `de7eaa4 Add structured permission cards`
+- **Latest commit:** `2374ee5 test: keep test output out of the repository, and make the anchor shout when it is wrong`
 - **Working tree:** clean at handoff
 - **Product:** local-first Electron browser with an embedded browser tool-calling agent
 - **Clean-room rule:** Aster is inspired by Kaze’s behavior, but must not contain Kaze code, assets, text, names, branding, or copied documentation.
@@ -160,8 +160,9 @@ After that, the roadmap is:
 
 ## Known gaps / cautions
 
-- Verification is typecheck/build/`npm test` plus manual CDP. The 21 tests cover pure logic only: nothing that needs a window, a page, or the network.
-- **Take-over / hand-back has never been clicked in a real window.** Both halves are in place and typecheck, but no agent tab was ever on screen while someone pressed the button. This is the largest untested surface.
+- Verification is typecheck/build/`npm test` plus manual CDP. The 22 tests cover pure logic only: nothing that needs a window, a page, or the network.
+- **Take-over / hand-back was exercised in a real window**: an agent tab showed `Agent` + take-over, taking it over produced `我的` + hand back and moved it out of the agent group, and handing back restored all three. **The failure path was never produced** - the error shown on the row has only code behind it.
+- **`fetch_page`, precise reading**: it can be called and it reads a page without opening a tab (tab count 1 -> 1 in a real run, text reached the model). It is **not** verified that the model picks it when the prompt does not name it - the test prompt contained the words `fetch_page`, so that run cannot answer that question. The return shape is **unverified**: `truncated` was never observed, and no test covers the object `fetchPage()` returns.
 - `fetch_page` does not defend against DNS rebinding (validation and connection are two steps; Node's fetch offers no hook to pin the resolved address). Its redirect path has no end-to-end run, only the code path.
 - Packaging was skipped in the last session: `C:` had ~7 GB free and NSIS expansion needs several GB.
 - Provider API key is plaintext local JSON; OS credential store is future work.
