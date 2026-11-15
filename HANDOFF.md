@@ -1,0 +1,167 @@
+# Aster handoff
+
+This document is the continuation brief for a new development session.
+
+## Project
+
+- **Path:** `C:\Users\gaoxiaoqi\.t3\scratch\2026-11-14-kaze-20a77eac\aster`
+- **Repo branch:** `main`
+- **Latest commit:** `de7eaa4 Add structured permission cards`
+- **Working tree:** clean at handoff
+- **Product:** local-first Electron browser with an embedded browser tool-calling agent
+- **Clean-room rule:** Aster is inspired by Kaze’s behavior, but must not contain Kaze code, assets, text, names, branding, or copied documentation.
+
+## Run/build
+
+```powershell
+cd C:\Users\gaoxiaoqi\.t3\scratch\2026-11-14-kaze-20a77eac\aster
+npm install
+npm run typecheck
+npm run dev
+npm run build
+npm run dist
+```
+
+Current packaged unpacked build is at:
+
+```text
+C:\Users\gaoxiaoqi\.t3\scratch\2026-11-14-kaze-20a77eac\aster\release\win-unpacked\Aster.exe
+```
+
+## Architecture
+
+Three boundaries matter:
+
+1. **Main owns the browser.** Windows, tabs, navigation, sessions, persistence, permission cards, and tool execution live in `src/main`.
+2. **Agent runs isolated.** Model/provider code and conversation state live in `src/agent`, running in an Electron utility process.
+3. **Renderer is chrome.** React UI mirrors browser state through typed IPC and never reaches into web page DOM directly.
+
+Key files:
+
+- `src/main/index.ts` — app lifecycle, internal `aster://` pages, IPC registration.
+- `src/main/browser-manager.ts` — tabs, agent-owned tabs, tool operations, permission cards.
+- `src/main/agent-host.ts` — RPC bridge between main and the agent utility process.
+- `src/agent/index.ts` — model protocols, streaming, tool schemas, chat runtime.
+- `src/agent/chat-store.ts` — durable chat records.
+- `src/main/history-store.ts` — local history.
+- `src/main/permission-store.ts` — remembered low-risk per-origin grants.
+- `src/main/skills-store.ts` — local Markdown skill storage.
+- `src/preload/index.ts` — typed `window.aster` bridge.
+- `src/renderer/src` — React shell, agent panel, settings/history UI.
+
+Docs to read first:
+
+- `README.md`
+- `ARCHITECTURE.md`
+
+## Current capabilities
+
+- Native tabs through `WebContentsView`.
+- Address bar, navigation, reload/stop, history page, session restore.
+- Agent tabs are background tabs grouped by task, bounded per task and globally.
+- Agent reads/screenshots only the active tab or its own agent tabs.
+- Agent can open/navigate/close only its own tabs.
+- Provider protocols: OpenAI Chat Completions and Anthropic Messages.
+- Streaming and tool calling are implemented for both.
+- Durable conversations with stable chat IDs and restart restore.
+- Conversation list with new/open/rename/delete.
+- Structured `confirm_action` permission cards.
+- Low-risk per-origin actions may be remembered; pay/delete/upload always ask.
+- Waiting permission cards are withdrawn if the target page navigates.
+- Local Markdown skills can be listed/read by the agent.
+- Local history supports search, individual deletion, and clear.
+
+## Provider configuration
+
+The current local Aster settings point at the OMP `jlcops` provider:
+
+- Protocol: `anthropic-messages`
+- Base URL: `https://claude.jlcops.com/api`
+- Model: `deepseek-v4.1-flash`
+
+Provider settings are stored locally in:
+
+```text
+%APPDATA%\Aster\settings.json
+```
+
+Do not commit API keys or paste the key into tickets/docs.
+
+## Data locations
+
+Under `%APPDATA%\Aster`:
+
+- `settings.json` — provider and preferences
+- `session.json` — browser tab restore
+- `history.jsonl` — local browsing history
+- `skills/*.md` — local skills
+- `chats/*.json` — durable conversations
+- `permissions.json` — remembered low-risk grants
+
+## Verification conventions used so far
+
+For each feature:
+
+1. `npm run typecheck`
+2. `npm run build`
+3. Launch the app with:
+   ```powershell
+   env --unset=ELECTRON_RUN_AS_NODE npx electron . --remote-debugging-port=<port>
+   ```
+4. Use CDP/Runtime evaluation or the app IPC bridge to drive the actual UI.
+5. `npm run dist` before handing off a milestone.
+
+The host environment may set `ELECTRON_RUN_AS_NODE=1`; unset it when launching Electron or it starts as plain Node.
+
+## Completed commits
+
+```text
+de7eaa4 Add structured permission cards
+62c7895 Add durable agent conversations
+38a3d18 Add local history library
+db6c842 Add Anthropic Messages provider support
+20b0778 Initial Aster browser-agent foundation
+```
+
+## Next milestone
+
+Implement `fetch_page` without opening a tab.
+
+Requirements:
+
+- Agent tool named `fetch_page`.
+- HTTP/HTTPS only.
+- No cookies and no logged-in browser session.
+- 20 second timeout.
+- Maximum response body around 5 MB.
+- Maximum redirect depth around 10.
+- Validate every redirect target before following it.
+- Block link-local and private-network targets to prevent SSRF:
+  - `127.0.0.0/8`
+  - `10.0.0.0/8`
+  - `172.16.0.0/12`
+  - `192.168.0.0/16`
+  - `169.254.0.0/16`
+  - `fe80::/10`
+  - IPv4-mapped IPv6 equivalents
+- Convert HTML to useful readable text.
+- Return title, final URL, content type, text, and whether text was truncated.
+- Prefer this tool over opening tabs for public pages.
+- Keep `open_tab` for interaction, login-gated pages, and visual layout.
+
+After that, the roadmap is:
+
+1. Take over / hand back
+2. Site skills UI, metadata, inputs, and run cards
+3. External agent MCP server
+4. Activity summaries
+5. Browser hardening: downloads, find-in-page, zoom, permissions, crash recovery, favicons
+6. Packaging polish: icon, NSIS verification, signing/update strategy
+
+## Known gaps / cautions
+
+- No automated test suite yet; verification is typecheck/build/manual CDP.
+- Provider API key is plaintext local JSON; OS credential store is future work.
+- Screenshots are shown to the user but are not yet sent to the model as image content.
+- No downloads manager, find-in-page, zoom controls, bookmarks, pinned tabs, private windows, extensions, adblock, or translation.
+- Windows unpacked packaging is verified. NSIS, signing, updates, macOS, and Linux are not.
