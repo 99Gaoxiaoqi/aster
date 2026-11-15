@@ -37,14 +37,19 @@ function compactJson(value: unknown): string {
 
 function ToolMessage({ message }: { message: AgentMessage }) {
   const screenshot = screenshotUrl(message.result)
-  const heading = toolLabel(message.toolName ?? 'tool')
+  const tool = message.toolName ?? 'tool'
+  const heading = toolLabel(tool)
+  const statusWord = message.status === 'running' ? 'running' : message.status === 'error' ? 'failed' : 'done'
   return (
     <article className={`message tool ${message.status ?? 'done'}`}>
-      <header className="tool-head">
+      {/* The visible heading is human prose ("Reading page"), so it cannot tell a reader
+       *  -- or an automated observer -- which tool actually ran. The accessible name
+       *  carries both: the label that is on screen, then the exact tool name and status
+       *  from the message data. Nothing visible is dropped, and the raw name is not
+       *  recovered from the wording, which would be guessing at the very thing measured. */}
+      <header className="tool-head" aria-label={`${heading} (${tool}, ${statusWord})`}>
         <span className="tool-name">{heading}</span>
-        <span className="tool-status">
-          {message.status === 'running' ? 'running' : message.status === 'error' ? 'failed' : 'done'}
-        </span>
+        <span className="tool-status">{statusWord}</span>
       </header>
       {message.args && Object.keys(message.args as Record<string, unknown>).length > 0 ? (
         <div className="tool-body">{compactJson(message.args)}</div>
