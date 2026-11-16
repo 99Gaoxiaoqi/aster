@@ -105,6 +105,7 @@ const declarations = (css: string, propertyPattern: RegExp): Declaration[] => {
 
 const PADDING_DECL = new RegExp(PADDING);
 const GAP_DECL = new RegExp(GAP);
+const MARGIN_DECL = new RegExp('margin');
 
 const pxValues = (value: string): number[] =>
   [...value.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)px/g)].map((match) => Number(match[1]));
@@ -117,25 +118,58 @@ const offAxisPadding = (css: string): string[] =>
     .filter((decl) => pxValues(decl.value).some((number) => GAP_ONLY_VALUES.includes(number)))
     .map((decl) => `${decl.property}: ${decl.value}`);
 
-const GAP_LADDER = [4, 6, 8, 12, 16];
-const GAP_TOKENS = ['var(--panel-gap)', 'var(--row-gap)'];
+/**
+ * The ladder, fixed by Cindy on 2026-11-16 and not open for negotiation:
+ * `padding` and `margin` may use 2 4 6 8 10 12 16 24 (2 for hairlines, 16/24 for containers).
+ * `gap` may additionally use the two named rhythms. Anything else is an outlier.
+ *
+ * `10` is ON the ladder and `14` is not - that difference is the whole point of writing the
+ * list down. Yesterday the same file was argued about with "10 looks odd" and "14 is fine",
+ * and both sides had a number; only the list can settle it.
+ *
+ * Font-relative lengths (`em`) are deliberately NOT judged here: converting them to px would
+ * stop them scaling with the text, which is why they exist. Padding has four of them. If that
+ * carve-out is wrong, it is a separate decision, and it should be made out loud rather than by
+ * a test quietly failing.
+ *
+ * This gate matches by PROPERTY: only `padding`, `margin` and `gap` values are judged. It is not
+ * a search for the number 14 in the file, and the difference matters - after the ladder was
+ * applied, `14px` still appears four times in `styles.css`, all of them legitimate:
+ *
+ *     grid-template-columns: 14px minmax(0, 1fr) auto     a column width
+ *     .icon-button svg { width: 14px; height: 14px }      an icon size
+ *     box-shadow: 0 14px 40px #00000045                   a shadow offset
+ *
+ * A reader who greps for `14px` to check the ladder will find those four and conclude the gate
+ * missed something. It did not: none of them is a gap, a padding or a margin.
+ */
+const LADDER = [2, 4, 6, 8, 10, 12, 16, 24];const GAP_TOKENS = ['var(--panel-gap)', 'var(--row-gap)'];
+const PADDING_TOKENS = ['var(--pad-row)'];
 
-const isAllowedGapToken = (token: string): boolean => {
-  if (GAP_TOKENS.includes(token)) return true;
-  if (token === '0') return true;
+const isAllowedLength = (token: string, extraTokens: string[]): boolean => {
+  if (extraTokens.includes(token)) return true;
+  if (token === '0' || token === 'auto') return true;
+  // Leading dot is written both ways in this file (`.5em` and `0.5em`). The first version of this
+  // regex required a digit before the point and flagged `.1em .3em` / `.5em` as off-ladder -
+  // a false positive that would have sent somebody editing values that are perfectly fine.
+  if (/^-?(?:\d+(?:\.\d+)?|\.\d+)(em|rem)$/.test(token)) return true;
   const literal = /^(\d+(?:\.\d+)?)px$/.exec(token);
-  return literal !== null && GAP_LADDER.includes(Number(literal[1]));
+  return literal !== null && LADDER.includes(Number(literal[1]));
 };
 
-const offLadderGap = (css: string): string[] =>
-  declarations(css, GAP_DECL)
+const offLadder = (css: string, property: RegExp, extraTokens: string[]): string[] =>
+  declarations(css, property)
     .filter((decl) =>
       decl.value
         .split(' ')
         .filter((token) => token.length > 0 && token !== '!important')
-        .some((token) => !isAllowedGapToken(token)),
+        .some((token) => !isAllowedLength(token, extraTokens)),
     )
     .map((decl) => `${decl.property}: ${decl.value}`);
+
+const offLadderGap = (css: string): string[] => offLadder(css, GAP_DECL, GAP_TOKENS);
+const offLadderPadding = (css: string): string[] => offLadder(css, PADDING_DECL, PADDING_TOKENS);
+const offLadderMargin = (css: string): string[] => offLadder(css, MARGIN_DECL, []);
 
 test('the parser reads the real file (a check that reads nothing must not pass)', () => {
   const sheets = readAllStylesheets();
@@ -198,7 +232,25 @@ test('every gap value is a gap token or a ladder value', () => {
   assert.deepEqual(
     offenders,
     [],
-    `gap must be var(--panel-gap), var(--row-gap) or one of ${GAP_LADDER.join('/')}: ${offenders.join(' | ')}`,
+    `gap must be var(--panel-gap), var(--row-gap) or one of ${LADDER.join('/')}: ${offenders.join(' | ')}`,
+  );
+});
+
+test('every padding value is on the ladder', () => {
+  const offenders = acrossStylesheets(offLadderPadding);
+  assert.deepEqual(
+    offenders,
+    [],
+    `padding may only use ${LADDER.join('/')} (plus var(--pad-row), 0, auto and font-relative em/rem): ${offenders.join(' | ')}`,
+  );
+});
+
+test('every margin value is on the ladder', () => {
+  const offenders = acrossStylesheets(offLadderMargin);
+  assert.deepEqual(
+    offenders,
+    [],
+    `margin may only use ${LADDER.join('/')} (plus 0, auto and font-relative em/rem): ${offenders.join(' | ')}`,
   );
 });
 

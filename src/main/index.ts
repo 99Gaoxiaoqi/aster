@@ -356,6 +356,12 @@ function registerIpc(): void {
   ipcMain.handle('aster:tabs:stop', (_event, id?: number) => browser?.stop(id))
   ipcMain.handle('aster:tabs:takeOver', (_event, id: number) => browser?.takeOverTab(id) ?? null)
   ipcMain.handle('aster:tabs:handBack', (_event, id: number) => browser?.handBackTab(id) ?? null)
+  // Same call as takeOver, so a failure here fails through the same throw path the UI already
+  // renders. Registered only under ASTER_TEST_HOOKS=1: with the variable unset the channel
+  // does not exist and invoke rejects, which is what makes the hook provably absent.
+  if (process.env.ASTER_TEST_HOOKS === '1') {
+    ipcMain.handle('aster:tabs:debugTakeOver', (_event, id: number) => browser?.takeOverTab(id) ?? null)
+  }
 
   ipcMain.handle('aster:layout:setContentBounds', (_event, bounds) => browser?.setContentBounds(bounds))
 

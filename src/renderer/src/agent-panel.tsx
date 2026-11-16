@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useShell } from './store'
+import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 
@@ -93,7 +94,7 @@ function ChatListDialog() {
       return
     }
     void window.aster.agent.chats().then(setChats).catch((caught: unknown) => {
-      setError(caught instanceof Error ? caught.message : String(caught))
+      setError(readableError(caught))
     })
   }, [open, setChats])
 
@@ -118,7 +119,7 @@ function ChatListDialog() {
             onClick={() => {
               void window.aster.agent.chatNew()
                 .then(afterChange)
-                .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+                .catch((caught: unknown) => setError(readableError(caught)))
             }}
             type="button"
           >
@@ -140,7 +141,7 @@ function ChatListDialog() {
                         setEditingId(null)
                         setError(null)
                       })
-                      .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+                      .catch((caught: unknown) => setError(readableError(caught)))
                   }}
                 >
                   <input
@@ -160,7 +161,7 @@ function ChatListDialog() {
                       void window.aster.agent.chatOpen(chat.id)
                         .then(afterChange)
                         .then(() => setOpen(false))
-                        .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+                        .catch((caught: unknown) => setError(readableError(caught)))
                     }}
                     type="button"
                   >
@@ -192,7 +193,7 @@ function ChatListDialog() {
                               setConfirmDeleteId(null)
                               setError(null)
                             })
-                            .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+                            .catch((caught: unknown) => setError(readableError(caught)))
                         }}
                         type="button"
                       >

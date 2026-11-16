@@ -78,6 +78,23 @@ export interface AsterApi {
     save: (name: string, content: string) => Promise<{ name: string; file: string; updatedAt: number }>
   }
   onEvent: (listener: (event: ShellEvent) => void) => () => void
+  /**
+   * True only when the app was started with `ASTER_TEST_HOOKS=1`. Read in the preload from
+   * the environment, so the renderer cannot turn it on for itself.
+   *
+   * Declared required, not optional, and declared here rather than inside `tabs`: an
+   * optional declaration that nothing ever fills type-checks and is `undefined` at
+   * runtime, which is exactly the seam that produces "the button was there but did
+   * nothing". One address, matching the preload's shape.
+   */
+  testHooks: boolean
+  /**
+   * Test-only twin of `tabs.takeOver`: same main-side implementation, same error shape,
+   * registered only while `ASTER_TEST_HOOKS=1`. It exists so that "a failed take-over
+   * shows its error on the row" can be observed rather than argued from code; the
+   * renderer must call it through the same handler the real button uses.
+   */
+  debugTakeOver: (id: number) => Promise<TabInfo>
 }
 
 declare global {

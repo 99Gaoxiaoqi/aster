@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { resolveOwnership, useShell, type TabAccess } from './store'
+import { readableError } from './surface-error'
 import type { TabInfo, ConfirmAction } from '../../shared/types'
 
 const UserIcon = () => (
@@ -11,6 +12,12 @@ const PlusIcon = () => (
 const CloseIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
 )
+
+/** The synthetic row the test hook draws on. Negative so it can never collide with a real
+ *  browser tab id, and so `tabAccess[-1]` is obviously not a tab the user owns. */
+const DEBUG_TAB_ID = -1
+
+
 
 function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership }: {
   tab: TabInfo
@@ -80,6 +87,9 @@ export function Sidebar() {
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const tabAccess = useShell((state) => state.tabAccess)
   const setTabAccess = useShell((state) => state.setTabAccess)
+  /** Set by the preload bridge only when the app started with `ASTER_TEST_HOOKS=1`. Without
+   *  it the debug row below does not exist at all - not hidden by CSS, not rendered. */
+  const testHooks = window.aster.testHooks === true
 
   const accessFor = (tab: TabInfo): TabAccess | null => {
     const known = tabAccess[tab.id]
@@ -97,21 +107,45 @@ export function Sidebar() {
   /** One entry point for both directions. The button label is derived from current
    *  ownership, so "take over" and "hand back" can never disagree with what is shown.
    *  Success is applied locally straight away (no refetch), failure is kept on the row. */
+  /** The one place a take-over result is applied. The real button and the test-only
+   *  trigger both call this, so a failure lands in the same `tabAccess.error` field and
+   *  is drawn by the same `TabRow`. A separate error path here would only prove that the
+   *  test renders its own message. */
+  const runOwnershipAction = async (
+    id: number,
+    call: () => Promise<unknown>,
+    expected: 'user' | 'agent'
+  ) => {
+    setTabAccess(id, { busy: true, error: null })
+    try {
+      const result = await call()
+      const declared = (result as { ownership?: 'user' | 'agent' } | null)?.ownership
+      setTabAccess(id, { ownership: declared ?? expected, busy: false, error: null })
+    } catch (error) {
+      setTabAccess(id, { busy: false, error: readableError(error) })
+    }
+  }
+
   const toggleOwnership = async (tab: TabInfo) => {
     const current = resolveOwnership(tab, tabAccess[tab.id])
     const action = current === 'user' ? 'handBack' : 'takeOver'
     const expected = current === 'user' ? 'agent' : 'user'
-    setTabAccess(tab.id, { busy: true, error: null })
-    try {
-      const result = await window.aster.tabs[action](tab.id)
-      const declared = (result as { ownership?: 'user' | 'agent' }).ownership
-      setTabAccess(tab.id, { ownership: declared ?? expected, busy: false, error: null })
-    } catch (error) {
-      setTabAccess(tab.id, {
+    await runOwnershipAction(tab.id, () => window.aster.tabs[action](tab.id), expected)
+  }
+
+  /** Test-only. Rendered only when the app was started with `ASTER_TEST_HOOKS=1`, and it is
+   *  a real `TabRow` fed a synthetic tab at id -1, so its failure is drawn by the row
+   *  component rather than by a bespoke error label. */
+  const debugTakeOver = window.aster.debugTakeOver
+  const triggerDebugFailure = () => {
+    if (!debugTakeOver) {
+      setTabAccess(DEBUG_TAB_ID, {
         busy: false,
-        error: error instanceof Error ? error.message : String(error)
+        error: 'debugTakeOver is not registered on the main side'
       })
+      return
     }
+    void runOwnershipAction(DEBUG_TAB_ID, () => debugTakeOver(DEBUG_TAB_ID), 'user')
   }
 
   const userTabs = tabs.filter((tab) => !tab.agent)
@@ -163,6 +197,28 @@ export function Sidebar() {
       </div>
 
       <footer className="sidebar-foot">
+        {testHooks ? (
+          <TabRow
+            tab={{
+              id: DEBUG_TAB_ID,
+              title: 'debug: \u89e6\u53d1\u63a5\u7ba1\u5931\u8d25',
+              url: '',
+              displayUrl: 'aster://debug',
+              loading: false,
+              canGoBack: false,
+              canGoForward: false,
+              agent: false,
+              group: '',
+              color: 'transparent',
+              crashed: false
+            }}
+            active={false}
+            access={tabAccess[DEBUG_TAB_ID] ?? null}
+            onActivate={triggerDebugFailure}
+            onClose={() => setTabAccess(DEBUG_TAB_ID, { busy: false, error: null })}
+            onToggleOwnership={triggerDebugFailure}
+          />
+        ) : null}
         <button
           className="foot-row"
           onClick={() => {

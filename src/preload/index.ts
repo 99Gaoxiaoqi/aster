@@ -72,6 +72,15 @@ const api = {
     save: (name: string, content: string) =>
       ipcRenderer.invoke('aster:skills:save', { name, content }) as Promise<{ name: string; file: string; updatedAt: number }>
   },
+  /**
+   * Test-only hooks. False unless the app was started with ASTER_TEST_HOOKS=1, and read here in the
+   * preload so the renderer cannot turn them on for itself. It exists to reach failure paths that no
+   * ordinary click can produce - a take-over of a tab that is already gone - without shipping a
+   * debug button to users.
+   */
+  testHooks: process.env.ASTER_TEST_HOOKS === '1',
+  debugTakeOver: (id: number) =>
+    ipcRenderer.invoke('aster:tabs:debugTakeOver', id) as Promise<TabInfo>,
   onEvent: (listener: (event: EventMessage) => void) => {
     const wrapped = (_event: unknown, value: EventMessage) => listener(value)
     ipcRenderer.on('aster:event', wrapped)
