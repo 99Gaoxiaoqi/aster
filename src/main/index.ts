@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, protocol } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { BrowserManager, setSessionSaver } from './browser-manager'
+import { registerShortcuts, type ShortcutReport } from './shortcuts'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
@@ -33,6 +34,8 @@ const gotSingleInstance = app.requestSingleInstanceLock()
 if (!gotSingleInstance) {
   app.quit()
 }
+
+let shortcutBinding: { dispose: () => void; report: ShortcutReport } | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -66,6 +69,13 @@ function createWindow(): BrowserWindow {
     agent?.close()
     win.destroy()
   })
+
+  // Claim the keys here, before any page can swallow them: a renderer-side listener runs after the
+  // page has seen the event, so Ctrl+W would close the tab and the page would act on it too.
+  // Disposed with the window - a listener left holding a destroyed webContents throws on the next
+  // keystroke, and the crash happens somewhere unrelated to the cause.
+  win.on('closed', () => shortcutBinding?.dispose())
+  shortcutBinding = registerShortcuts(win)
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) void win.loadURL(devUrl)

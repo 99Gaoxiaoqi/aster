@@ -107,3 +107,25 @@ test('scope filtering keeps app actions reachable from a tab and hides app-only 
   assert.ok(tabScoped.includes('tabs:close'), 'closing a tab must be offered on a tab')
   assert.ok(!tabScoped.includes('settings:open'), 'settings is not a tab action')
 })
+
+test('the keyboard layer is actually wired into the app, not just importable', () => {
+  // The module and its unit tests can both be green while nothing calls it - which is exactly what
+  // happened on 2026-11-16: shortcuts.ts existed, its tests passed, and pressing Ctrl+T did nothing
+  // in the packaged app. A gate that only tests the module cannot see that, so this one reads the
+  // file that would have to call it.
+  assert.match(MAIN, /registerShortcuts\s*\(/, 'src/main/index.ts never calls registerShortcuts()')
+  assert.match(
+    MAIN,
+    /shortcutBinding\?\.dispose\(\)/,
+    'the shortcut listener is never disposed when the window closes'
+  )
+})
+
+test('the renderer is subscribed to the action event, or every key would be a silent no-op', () => {
+  const app = readFileSync(path.join(REPO_ROOT, 'src', 'renderer', 'src', 'App.tsx'), 'utf8')
+  const palette = readFileSync(path.join(REPO_ROOT, 'src', 'renderer', 'src', 'command-palette.tsx'), 'utf8')
+  assert.ok(
+    /actions\.onInvoke\(/.test(app) || /actions\.onInvoke\(/.test(palette),
+    'nothing subscribes to aster:action, so main can send and no one listens'
+  )
+})
