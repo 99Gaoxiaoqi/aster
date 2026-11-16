@@ -387,7 +387,7 @@ export function SettingsDialog() {
       setSettings(saved)
       setSettingsOpen(false)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught))
+      setError(readableError(caught))
     } finally {
       setSaving(false)
     }

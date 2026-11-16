@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useShell } from './store'
+import { readableError } from './surface-error'
 import type { ConfirmAction, PermissionCard } from '../../shared/types'
 
 const ACTION_LABEL: Record<ConfirmAction, string> = {
@@ -34,7 +35,7 @@ export function PermissionCardView() {
     setBusy(true)
     setError(null)
     void window.aster.permission.respond(card.id, allowed, allowed && remember)
-      .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+      .catch((caught: unknown) => setError(readableError(caught)))
       .finally(() => setBusy(false))
   }
 
