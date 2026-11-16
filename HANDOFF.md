@@ -160,6 +160,16 @@ After that, the roadmap is:
 
 ## Known gaps / cautions
 
+- **A layout box that hosts a native view must allocate space, never claim all of it.** The page is a
+  `WebContentsView` drawn above the DOM, so its container decides what is visible. `.page` was written
+  `height: 100%`, which means "I take the whole column": when the find bar was added as a sibling above
+  it, the page still filled `.page-wrap`, the native view kept its full rect, and the bar rendered
+  underneath it - present in the DOM, absent on screen. It works now because `.page-wrap` is a flex
+  column and `.page` is `flex: 1; min-height: 0` (the `min-height` matters: a flex item defaults to
+  `auto` and will not shrink below its content). **Use flex/grid distribution for anything overlayed by
+  a native view, and treat `height: 100%` as a claim of exclusivity.** This is the third time today that
+  something was correct in code and invisible on screen, after `shortcuts.ts` never being called and the
+  modal overlays painting under the page. Logic errors fail a test; invisibility fails nothing.
 - Verification is typecheck/build/`npm test` plus manual CDP. The 22 tests cover pure logic only: nothing that needs a window, a page, or the network.
 - **Take-over / hand-back was exercised in a real window**: an agent tab showed `Agent` + take-over, taking it over produced `我的` + hand back and moved it out of the agent group, and handing back restored all three. **The failure path was never produced** - the error shown on the row has only code behind it.
 - **`fetch_page` is verified end to end, with a caveat about what "unprompted" means.** Three runs whose prompt named no tool chose `fetch_page` and the tab count stayed 1; one of them also tried `read_tab` first, was refused, and switched. The returned object was seen in full: `{"title","finalUrl","contentType","text","truncated":false}`. The evidence is in `%APPDATA%\Aster\chats\*.json` - the tool name and status the product writes itself, not the model describing itself. The caveat: those prompts also said "do not open a new tab", which removes `open_tab` from the running before the model chooses, so this proves it can *find* `fetch_page` when opening a tab is off the table, not that it prefers it when nothing is said.

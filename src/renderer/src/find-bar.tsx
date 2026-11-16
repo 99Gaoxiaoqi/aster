@@ -52,7 +52,15 @@ const bridge = {
   close: (): void => {
     void findBridge()?.close()
   },
-  onResult: (listener: (result: FindResult) => void): (() => void) => findBridge()?.onResult(listener) ?? (() => undefined)
+  onResult: (listener: (result: FindResult) => void): (() => void) => findBridge()?.onResult(listener) ?? (() => undefined),
+  /**
+   * Whether anything is listening on the other end.
+   *
+   * This exists because the honest failure of an unbuilt channel is not "no results": the bar would say
+   * 无结果 for a query that was never sent anywhere, which is the same lie as a theme switch that saves a
+   * value and changes nothing. Until `aster:find:*` exists, the count says so instead of guessing.
+   */
+  available: (): boolean => findBridge() !== undefined
 }
 
 export function FindBar(): ReactElement | null {
@@ -61,6 +69,7 @@ export function FindBar(): ReactElement | null {
 
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<FindResult>({ current: 0, total: 0 })
+  const [wired, setWired] = useState(true)
   const input = useRef<HTMLInputElement>(null)
 
   // Selecting rather than focusing: opening the bar with a query already in it should let the next
@@ -75,6 +84,12 @@ export function FindBar(): ReactElement | null {
     setResult({ current: 0, total: 0 })
     bridge.close()
   }, [findOpen])
+
+  useEffect(() => {
+    // Checked on mount rather than per keystroke: the bridge cannot appear while the window is open, and
+    // a value that flips during typing would make the count flicker between "no results" and "not wired".
+    setWired(bridge.available())
+  }, [])
 
   useEffect(() => bridge.onResult(setResult), [])
 
@@ -121,7 +136,7 @@ export function FindBar(): ReactElement | null {
         }}
       />
       <span className="find-bar-count" aria-live="polite">
-        {result.total === 0 ? '无结果' : result.current + ' / ' + result.total}
+        {!wired ? '查找尚未接线' : result.total === 0 ? '无结果' : result.current + ' / ' + result.total}
       </span>
       <button className="find-bar-button" type="button" aria-label="上一个" onClick={() => search(false, true)}>
         上一个

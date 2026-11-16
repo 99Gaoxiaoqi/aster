@@ -110,3 +110,30 @@ test('the bridge calls live in one place, so a renamed channel is one edit', () 
   const calls = [...findBar.matchAll(/findBridge\(\)\?\./g)].length;
   assert.ok(calls >= 2, 'the bar reaches the bridge ' + calls + ' time(s); open and close both go through it');
 });
+
+/**
+ * "No results" and "nothing was asked" must not look the same.
+ *
+ * While `aster:find:*` is unbuilt, the bar's own bridge accessor returns undefined and every search is
+ * dropped on the floor. Without a separate state the count would read 无结果 for a query nothing ever
+ * received - the same shape as a theme switch that saves a value and repaints nothing, and the same
+ * shape as "0 violations" from a config that compiled no files.
+ *
+ * Three states, three strings: not wired, no results, n / m.
+ */
+test('the bar can tell "not wired" from "no results"', () => {
+  const findBar = code(FIND_BAR);
+
+  assert.match(
+    findBar,
+    /available:\s*\(\)\s*(?::\s*\w+\s*)?=>\s*findBridge\(\)\s*!==\s*undefined/,
+    'the bridge no longer reports whether anything is listening, so an unbuilt channel looks like an empty result',
+  );
+  assert.match(findBar, /!wired \?/, 'the count has no un-wired branch; a query nobody received would read as 无结果');
+  assert.match(findBar, /wired/, 'nothing tracks the bridge state');
+
+  // The three strings have to be distinct, or the branch above proves nothing.
+  const notWired = /查询尚未接线|查找尚未接线/.test(findBar);
+  const noResults = /无结果/.test(findBar);
+  assert.ok(notWired && noResults, 'the bar uses the same text for "not wired" and "no results"');
+});
