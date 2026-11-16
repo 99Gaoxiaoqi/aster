@@ -532,7 +532,13 @@ async function bootstrap(): Promise<void> {
   // not fatal: an unreachable proxy is a page that will not load, not an app that will not open.
   void electronSession.defaultSession.setProxy(toElectronProxy(settings.getProxy())).catch(() => undefined)
 
-  browser.setBehaviourSource(() => settings?.getBehaviour() ?? { tidyTabTitles: false, routes: [] })
+  browser.setBehaviourSource(
+    () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
+  )
+
+  // The idle sweep. One timer for the whole app, and it does nothing when the setting is 0 - which
+  // is the default, so an untouched install never pays for the feature.
+  setInterval(() => browser?.suspendIdleTabs(), 60_000).unref()
   agent = new AgentHost(browser, settings, broadcast)
   setSessionSaver((state) => writeSession(state))
 

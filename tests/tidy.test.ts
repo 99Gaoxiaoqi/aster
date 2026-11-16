@@ -93,3 +93,16 @@ test('a timestamp from the future does not read as very old', () => {
   assert.equal(shouldClean(Number.NaN, now, 1), false);
   assert.equal(shouldClean(now - 60_000, Number.NaN, 1), false);
 });
+
+test('the idle sweep is off at 0 and never fires on a tab that is fresher than the setting', () => {
+  // `0` is the default, and "off" must mean off: a sweep that treats 0 as "now" would unload every
+  // background tab on the first tick after launch.
+  const now = 1_000_000_000
+  assert.equal(shouldClean(now, now, 0), false)
+  assert.equal(shouldClean(now, now, -5), false)
+  assert.equal(shouldClean(now, now, Number.NaN), false)
+  assert.equal(shouldClean(now - 29 * 60_000, now, 30), false)
+  assert.equal(shouldClean(now - 30 * 60_000, now, 30), true)
+  // A clock that went backwards must not look like an infinitely idle tab.
+  assert.equal(shouldClean(now + 60_000, now, 30), false)
+})

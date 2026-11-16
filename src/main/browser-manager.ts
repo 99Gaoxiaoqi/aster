@@ -11,7 +11,7 @@ import type {
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
 import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
-import { tidyTitle } from './tidy'
+import { shouldClean, tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
@@ -32,6 +32,10 @@ interface TabRecord {
   group: string
   color: string
   crashed: boolean
+  /** Set when the tab was unloaded for being idle; the url to come back to. */
+  suspendedUrl: string | null
+  /** Last time this tab was the active one, used by the idle sweep. */
+  lastActiveAt: number
 }
 
   /**
@@ -88,6 +92,7 @@ export class BrowserManager {
    */
   private behaviourSource: (() => {
     tidyTabTitles: boolean
+    cleanAfterMinutes: number
     routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
   }) | null = null
   private saveTimer: NodeJS.Timeout | undefined
@@ -162,7 +167,9 @@ export class BrowserManager {
       agentOwned: agent,
       group,
       color: agent ? AGENT_TAB_COLOR : USER_TAB_COLOR,
-      crashed: false
+      crashed: false,
+      suspendedUrl: null,
+      lastActiveAt: Date.now()
     }
     this.tabs.set(id, record)
     this.bindTab(record)
@@ -181,6 +188,14 @@ export class BrowserManager {
     return this.info(record)
   }
 
+  /** Reload a suspended tab the moment it is looked at again. */
+  private reviveSuspended(record: TabRecord): void {
+    if (record.suspendedUrl === null) return
+    const url = record.suspendedUrl
+    record.suspendedUrl = null
+    void record.view.webContents.loadURL(url).catch(() => undefined)
+  }
+
   activate(id: number): TabInfo | null {
     const record = this.tabs.get(id)
     if (!record) return null
@@ -190,6 +205,8 @@ export class BrowserManager {
     this.win.contentView.addChildView(record.view)
     record.view.setBackgroundColor('#ffffff') // colour-literal:ok #ffffff --surface: arbitrary sites are mostly white, so a blue wait behind a white page would flash twice
     this.activeId = id
+    record.lastActiveAt = Date.now()
+    this.reviveSuspended(record)
     if (this.contentBounds) this.applyBounds(record.view)
     record.view.webContents.focus()
     this.publish()
@@ -332,6 +349,7 @@ export class BrowserManager {
   /** Injected for the same reason the zoom store is: this class owns a window, not a settings file. */
   setBehaviourSource(source: () => {
     tidyTabTitles: boolean
+    cleanAfterMinutes: number
     routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
   }): void {
     this.behaviourSource = source
@@ -347,6 +365,35 @@ export class BrowserManager {
   routeFor(url: string): ReturnType<typeof resolveRoute> {
     const rules = this.behaviourSource?.().routes ?? []
     return resolveRoute(url, compileRoutes(rules))
+  }
+
+  /**
+   * Unload tabs that have been idle longer than the setting says, and reload them on return.
+   *
+   * Suspending rather than closing, because closing loses the tab and the user never asked for
+   * that. What is lost is what a reload loses: scroll position and unsaved form state. The active
+   * tab and any tab the agent is driving are never touched - suspending the page someone is
+   * looking at would be a visible bug, and suspending an agent's page would break its work.
+   *
+   * Called on a timer, so it must be cheap and must do nothing when the setting is off.
+   */
+  suspendIdleTabs(now: number = Date.now()): number[] {
+    const minutes = this.behaviourSource?.().cleanAfterMinutes ?? 0
+    if (minutes <= 0) return []
+    const suspended: number[] = []
+    for (const record of this.tabs.values()) {
+      if (record.id === this.activeId || record.agent) continue
+      if (record.suspendedUrl !== null) continue
+      if (!shouldClean(record.lastActiveAt, now, minutes)) continue
+      const url = record.view.webContents.getURL()
+      // A blank or internal page has nothing worth keeping loaded.
+      if (url === '' || url.startsWith('aster://')) continue
+      record.suspendedUrl = url
+      void record.view.webContents.loadURL('about:blank').catch(() => undefined)
+      suspended.push(record.id)
+    }
+    if (suspended.length > 0) this.publish()
+    return suspended
   }
 
   setContentBounds(bounds: Rect): void {
