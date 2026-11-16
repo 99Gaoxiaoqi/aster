@@ -838,6 +838,18 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   white-space: nowrap;
 }
 
+/* The address beside a tab row. Truncated first, because the title is the part being searched. */
+.palette-detail {
+  margin-left: auto;
+  padding-left: 12px;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-faint);
+  font-size: calc(12px * var(--font-scale));
+}
+
 .palette-key {
   color: var(--ink-muted);
   font-size: calc(12px * var(--font-scale));

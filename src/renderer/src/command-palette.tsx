@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { matchActions, type ActionId, type AppAction } from '../../shared/actions'
+import { matchTabs, tabRowLabel } from './palette-tabs'
 import { useShell } from './store'
 import { readableError } from './surface-error'
 
@@ -238,7 +239,18 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   // window instead of from where the user was.
   const restoreFocusTo = useRef<HTMLElement | null>(null)
 
-  const results = useMemo(() => matchActions(query), [query])
+  const tabs = useShell((state) => state.tabs)
+  const actions = useMemo(() => matchActions(query), [query])
+  // Tabs first: someone who typed half a page title wants that tab, not the action whose name
+  // happens to contain the same letters.
+  const tabHits = useMemo(() => matchTabs(query, tabs), [query, tabs])
+  const results = useMemo(
+    () => [
+      ...tabHits.map((tab) => ({ kind: 'tab' as const, id: `tab-${tab.id}`, tab })),
+      ...actions.map((action) => ({ kind: 'action' as const, id: action.id, action }))
+    ],
+    [tabHits, actions]
+  )
 
   // Opening resets the query, so the palette never reopens showing last time's search - which
   // reads as "my typing is still there" when it is not.
@@ -259,10 +271,14 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
 
   if (!open) return null
 
-  const choose = (action: AppAction | undefined) => {
-    if (!action) return
+  const choose = (row: (typeof results)[number] | undefined) => {
+    if (!row) return
     setPaletteOpen(false)
-    onRun(action.id)
+    if (row.kind === 'tab') {
+      void window.aster.tabs.activate(row.tab.id)
+      return
+    }
+    onRun(row.action.id)
   }
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -309,7 +325,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
             setCursor(0)
           }}
           onKeyDown={onKeyDown}
-          placeholder="输入命令，例如 新建、历史、接管"
+          placeholder="输入命令或标签页标题，例如 新建、历史、接管"
           ref={inputRef}
           role="combobox"
           spellCheck={false}
@@ -317,27 +333,36 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
         />
 
         <ul className="palette-list" id="palette-results" ref={listRef} role="listbox">
-          {results.map((action, index) => (
+          {results.map((row, index) => (
             <li
               aria-selected={index === cursor}
               className="palette-row"
               data-active={index === cursor}
-              id={`palette-option-${action.id}`}
-              key={action.id}
+              id={`palette-option-${row.id}`}
+              key={row.id}
               onMouseEnter={() => setCursor(index)}
               onMouseDown={(event) => {
                 event.preventDefault()
-                choose(action)
+                choose(row)
               }}
               role="option"
             >
-              <span className="palette-label">{action.label}</span>
-              {action.accelerator ? (
-                <kbd className="palette-key">{readableAccelerator(action.accelerator)}</kbd>
-              ) : null}
+              {row.kind === 'tab' ? (
+                <>
+                  <span className="palette-label">{tabRowLabel(row.tab).title}</span>
+                  <span className="palette-detail">{tabRowLabel(row.tab).detail}</span>
+                </>
+              ) : (
+                <>
+                  <span className="palette-label">{row.action.label}</span>
+                  {row.action.accelerator ? (
+                    <kbd className="palette-key">{readableAccelerator(row.action.accelerator)}</kbd>
+                  ) : null}
+                </>
+              )}
             </li>
           ))}
-          {results.length === 0 ? <li className="palette-empty">没有匹配的命令</li> : null}
+          {results.length === 0 ? <li className="palette-empty">没有匹配的命令或标签页</li> : null}
         </ul>
       </div>
     </div>
