@@ -4,6 +4,14 @@ import path from 'node:path';
 import test from 'node:test';
 
 /**
+ * @kind regression
+ * Landed on a clean tree and has never gone red on real code; its reds so far came from planted faults only.
+ *
+ * Promotion to the detection tag happens only when a real-tree red is recorded here, with the commit.
+ * Until then this gate promises "it will not come back", not "it will find the next one".
+ */
+
+/**
  * The gate on `TOOL_FUNCTIONS` itself.
  *
  * The other three places a tool must be registered in already have checks:

@@ -126,10 +126,10 @@ function newTabPage(): string {
     --surface: #ffffff;
     --border: #d6d9dd;
     --ink: #2e445e;
-    --ink-muted: #4b5f78;
-    --ink-faint: #64768d;
-    --accent: #0485f7;
-    --accent-ink: #ffffff;
+    --ink-muted: #46596f;
+    --ink-faint: #5c6e83;
+    --accent: #95cdab;
+    --accent-ink: #0b2a1e;
   }
   * { box-sizing: border-box; }
   body {
@@ -233,15 +233,15 @@ function historyPage(url: URL): string {
     color-scheme: light;
     --backboard: #bdd9fa;
     --surface: #ffffff;
-    --surface-secondary: #f2f3f5;
+    --surface-secondary: #f4fdf7;
     --border: #d6d9dd;
     --separator: #dfe1e5;
     --ink: #2e445e;
-    --ink-muted: #4b5f78;
-    --ink-faint: #64768d;
-    --accent: #0485f7;
-    --accent-ink: #ffffff;
-    --danger: #d32f3f;
+    --ink-muted: #46596f;
+    --ink-faint: #5c6e83;
+    --accent: #95cdab;
+    --accent-ink: #0b2a1e;
+    --danger: #bf2b3a;
     --danger-text: #a82537;
     --danger-surface: #fdecee;
   }

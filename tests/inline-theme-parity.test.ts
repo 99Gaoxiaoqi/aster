@@ -4,6 +4,14 @@ import path from 'node:path';
 import test from 'node:test';
 
 /**
+ * @kind detection
+ * Went red on the real tree: three inline copies had drifted from styles.css on 2026-11-16, and it returned to green once both sides matched.
+ *
+ * Promotion to the detection tag happens only when a real-tree red is recorded here, with the commit.
+ * Until then this gate promises "it will not come back", not "it will find the next one".
+ */
+
+/**
  * The palette now lives in three places, and only one of them is the source of truth.
  *
  * On 2026-11-16 the light palette landed in `styles.css`, and the two inline pages in
