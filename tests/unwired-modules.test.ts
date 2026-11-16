@@ -77,10 +77,6 @@ const configuredEntries = (): string[] => {
  * wiring is waiting on, so whoever reads this list can tell "waiting on preload" from "forgotten".
  */
 const AWAITING_WIRING: Record<string, string> = {
-  'src/main/link-routes.ts':
-    'the rule engine and its tests are complete; nothing routes a url until index.ts handles aster:routes:list, add and remove, and browser-manager asks resolveRoute before it loads one',
-  'src/main/tidy.ts':
-    'the three rules are pure functions with both a positive and a negative case; they change nothing until the settings carry tidyTabTitles, tidyDownloadNames and cleanTabsAfter and a caller applies them',
 };
 
 const MIN_REASON_WORDS = 12;

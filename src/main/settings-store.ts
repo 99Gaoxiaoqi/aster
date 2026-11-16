@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { AppearanceSettings, ProviderConfig, Settings } from '../shared/types'
+import type { AppearanceSettings, BehaviourSettings, ProviderConfig, Settings } from '../shared/types'
 
 /**
  * The values the settings surface owns. The *shape* is Cindy's (`shared/types.ts`), because the
@@ -61,6 +61,21 @@ export const sanitizeAppearance = (raw: unknown): AppearanceSettings => {
   }
 }
 
+/**
+ * What the browser does, as opposed to how it looks.
+ *
+ * The tidying rules default to off: they rewrite something the user did not type (a title from a
+ * site, a filename from a server), and changing that without being asked is the kind of help
+ * people resent. The route table starts empty, which is also what makes "no rules, no change"
+ * true rather than promised.
+ */
+export const BEHAVIOUR_DEFAULTS: BehaviourSettings = {
+  tidyTabTitles: false,
+  tidyDownloadNames: false,
+  cleanAfterMinutes: 0,
+  routes: []
+}
+
 const DEFAULTS: Settings = {
   provider: {
     baseUrl: 'https://api.openai.com/v1',
@@ -70,7 +85,8 @@ const DEFAULTS: Settings = {
   },
   restoreSession: true,
   agentTabLimit: 12,
-  appearance: APPEARANCE_DEFAULTS
+  appearance: APPEARANCE_DEFAULTS,
+  behaviour: BEHAVIOUR_DEFAULTS
 }
 
 /**
@@ -125,6 +141,33 @@ export class SettingsStore {
     this.data = { ...this.data, appearance: sanitizeAppearance({ ...this.data.appearance, ...patch }) }
     this.write()
     return this.getAppearance()
+  }
+
+  /** The behaviour settings, read as a copy for the same reason the appearance ones are. */
+  getBehaviour(): BehaviourSettings {
+    const source = this.data.behaviour
+    return { ...source, routes: source.routes.map((rule) => ({ ...rule })) }
+  }
+
+  /**
+   * Merge a behaviour patch and persist. Only values this app understands are kept: a caller that
+   * writes an unknown shape must not be able to poison the file the next read depends on.
+   */
+  setBehaviour(patch: Partial<BehaviourSettings>): BehaviourSettings {
+    const current = this.data.behaviour
+    const next: BehaviourSettings = {
+      tidyTabTitles: typeof patch.tidyTabTitles === 'boolean' ? patch.tidyTabTitles : current.tidyTabTitles,
+      tidyDownloadNames:
+        typeof patch.tidyDownloadNames === 'boolean' ? patch.tidyDownloadNames : current.tidyDownloadNames,
+      cleanAfterMinutes:
+        typeof patch.cleanAfterMinutes === 'number' && Number.isFinite(patch.cleanAfterMinutes)
+          ? Math.max(0, Math.min(1440, Math.round(patch.cleanAfterMinutes)))
+          : current.cleanAfterMinutes,
+      routes: Array.isArray(patch.routes) ? patch.routes.slice(0, 50) : current.routes
+    }
+    this.data = { ...this.data, behaviour: next }
+    this.write()
+    return this.getBehaviour()
   }
 
   setProvider(provider: ProviderConfig): void {

@@ -13,6 +13,19 @@ export interface Settings {
   agentTabLimit: number
   /** The five keys the settings surface owns in P0. More arrive with their own batches. */
   appearance: AppearanceSettings
+  /** Rules that rewrite what the browser does, rather than how it looks. */
+  behaviour: BehaviourSettings
+}
+
+export interface BehaviourSettings {
+  /** Shorten tab titles that carry a site name and a notification count. */
+  tidyTabTitles: boolean
+  /** Clean up the filename a server proposes for a download. */
+  tidyDownloadNames: boolean
+  /** Minutes of inactivity after which a tab may be discarded. 0 disables it. */
+  cleanAfterMinutes: number
+  /** `external` hands the url to the system browser; `rewrite` loads the replacement instead. */
+  routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
 }
 
 export interface AppearanceSettings {

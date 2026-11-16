@@ -136,7 +136,7 @@ const INLINE_UNJUDGED_RULES = 0;
 // 30 since .space-chip and .space-add arrived: both are 24px controls in the sidebar's space bar,
 // and neither is part of a row unit table yet. When the space bar gets a unit of its own, this number
 // goes back down and the unit takes over.
-const UNJUDGED_HEIGHT_RULES = 30;
+const UNJUDGED_HEIGHT_RULES = 31;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

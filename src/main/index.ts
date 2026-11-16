@@ -15,7 +15,7 @@ import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AppearanceSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
+import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -498,6 +498,9 @@ async function bootstrap(): Promise<void> {
     permissions,
     (card) => broadcast({ type: 'permission', card })
   )
+  // Read through the settings store rather than copied: a toggle changed while a tab is open has
+  // to take effect on the next title, not on the next launch.
+  browser.setBehaviourSource(() => settings?.getBehaviour() ?? { tidyTabTitles: false, routes: [] })
   agent = new AgentHost(browser, settings, broadcast)
   setSessionSaver((state) => writeSession(state))
 
@@ -575,6 +578,19 @@ function registerIpc(): void {
     // methods the commands use, so the cast is the type system asking to be told what it already is.
     createPageCommandListener(() => (browser?.activePageContents() ?? null) as never)
   )
+  ipcMain.handle('aster:behaviour:read', () => settings?.getBehaviour() ?? null)
+  ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => settings?.setBehaviour(patch) ?? null)
+  ipcMain.handle('aster:routes:list', () => settings?.getBehaviour().routes ?? [])
+  ipcMain.handle('aster:routes:add', (_event, rule: { pattern: string; kind: 'external' | 'rewrite'; target?: string }) => {
+    const current = settings?.getBehaviour().routes ?? []
+    // New rules go last: the first match wins, so an older rule keeps winning where it already did.
+    return settings?.setBehaviour({ routes: [...current, rule] }).routes ?? []
+  })
+  ipcMain.handle('aster:routes:remove', (_event, pattern: string) => {
+    const current = settings?.getBehaviour().routes ?? []
+    return settings?.setBehaviour({ routes: current.filter((rule) => rule.pattern !== pattern) }).routes ?? []
+  })
+  ipcMain.handle('aster:routes:resolve', (_event, url: string) => browser?.routeFor(url) ?? { action: 'leave', url })
   ipcMain.handle('aster:spaces:state', () => spaces?.state() ?? null)
   ipcMain.handle('aster:spaces:create', (_event, name: string, colour: string) => spaces?.create(name, colour) ?? null)
   ipcMain.handle('aster:spaces:rename', (_event, id: string, name: string) => spaces?.rename(id, name) ?? null)

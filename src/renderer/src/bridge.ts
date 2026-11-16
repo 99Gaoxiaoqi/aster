@@ -93,6 +93,16 @@ export interface AsterApi {
     step: (direction: 1 | -1) => Promise<number>
     reset: () => Promise<number>
   }
+  behaviour: {
+    read: () => Promise<unknown>
+    write: (patch: Record<string, unknown>) => Promise<unknown>
+  }
+  routes: {
+    list: () => Promise<unknown>
+    add: (rule: { pattern: string; kind: 'external' | 'rewrite'; target?: string }) => Promise<unknown>
+    remove: (pattern: string) => Promise<unknown>
+    resolve: (url: string) => Promise<unknown>
+  }
   spaces: {
     state: () => Promise<unknown>
     create: (name: string, colour: string) => Promise<unknown>

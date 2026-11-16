@@ -352,7 +352,13 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .agent-title span { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A row of pinned actions under the space switcher. It owns no colours and no sizes of its own
    beyond the ladder: the buttons inside are `.icon-button`, so a change there moves both. */
-.sidebar-toolbar { display: flex; align-items: center; gap: var(--row-gap); padding: 6px 8px; border-bottom: 1px solid var(--separator); }
+.sidebar-toolbar { position: relative; display: flex; align-items: center; gap: var(--row-gap); padding: 6px 8px; border-bottom: 1px solid var(--separator); }
+/* The list of pinnable actions, anchored to the bar it belongs to. Absolute so opening it does not
+   push the tab list down - the bar is a fixed row, not a growing one. */
+.toolbar-menu { position: absolute; top: 100%; left: 8px; z-index: 1; display: flex; flex-direction: column; min-width: 160px; max-height: 240px; overflow-y: auto; padding: 4px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: 0 12px 32px var(--shadow-deep); }
+.toolbar-menu-item { padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
+.toolbar-menu-item:hover { background: var(--wash); }
+.toolbar-menu-empty { padding: 6px 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .icon-button { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--separator); border-radius: var(--radius-md); color: var(--ink-muted); background: transparent; }
 .icon-button:hover { color: var(--ink); background: var(--wash); }
 .icon-button svg { width: 14px; height: 14px; }
@@ -945,4 +951,95 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .pin-add:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* The space picker. The dot is colour-neutral on purpose: `SPACE_COLOURS` names six colours and the
+   palette defines tokens for three of them, so painting six dots today would either invent colours
+   the design never approved or show six names over identical dots. A dot that is honestly grey beats
+   a dot that claims a colour nobody can tell apart; the colour decision is the owner's. */
+.space-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+  cursor: pointer;
+}
+
+.space-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  flex: 0 0 auto;
+}
+
+.space-list {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  left: 10px;
+  min-width: 180px;
+  max-height: 280px;
+  overflow-y: auto;
+  margin-top: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.space-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--ink);
+}
+
+.space-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--surface-secondary);
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+}
+
+.space-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+  text-align: left;
+  cursor: pointer;
+}
+
+.space-row-active {
+  background: var(--accent-wash);
+}
+
+.space-new {
+  width: 100%;
+  min-height: 26px;
+  margin-top: 2px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+  cursor: pointer;
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, Menu, WebContentsView, clipboard } from 'electron'
+import { BrowserWindow, Menu, WebContentsView, clipboard, shell } from 'electron'
 import type {
   TabInfo,
   Rect,
@@ -10,6 +10,8 @@ import type {
 } from '../shared/types'
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
 import { stepZoom } from './zoom'
+import { tidyTitle } from './tidy'
+import { compileRoutes, resolveRoute } from './link-routes'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 
@@ -75,6 +77,15 @@ export class BrowserManager {
   private contentBounds: Rect | null = null
   private pageHidden = false
   private zoomStore: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number } | null = null
+  /**
+   * The behaviour settings, read through a function rather than held as a copy: a tidy rule or a
+   * route can be changed while a tab is open, and a copy taken at startup would keep applying the
+   * setting the user has just turned off.
+   */
+  private behaviourSource: (() => {
+    tidyTabTitles: boolean
+    routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
+  }) | null = null
   private saveTimer: NodeJS.Timeout | undefined
   private restored = false
 
@@ -258,9 +269,23 @@ export class BrowserManager {
     const record = this.getTab(id)
     if (!record) return null
     const url = normalizeUrl(input)
+
+    // The route table gets the last word before anything loads. Two answers it can give:
+    // 'external' hands the url to the system browser and leaves this tab where it was, 'rewrite'
+    // loads the replacement. With no rules the answer is 'leave' and nothing below changes - which
+    // is the property `link-routes` asserts, and the reason this hook is safe to add to every
+    // navigation rather than to a corner of the app.
+    let target = url
+    const route = this.routeFor(url)
+    if (route.action === 'external') {
+      void shell.openExternal(url).catch(() => undefined)
+      return this.info(record)
+    }
+    if (route.action === 'rewrite') target = route.url
+
     record.loading = true
     record.crashed = false
-    void record.view.webContents.loadURL(url).catch(() => undefined)
+    void record.view.webContents.loadURL(target).catch(() => undefined)
     this.publish()
     return this.info(record)
   }
@@ -292,6 +317,26 @@ export class BrowserManager {
   /** Injected rather than imported: the store owns a file, and the manager owns a window. */
   setZoomStore(store: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number }): void {
     this.zoomStore = store
+  }
+
+  /** Injected for the same reason the zoom store is: this class owns a window, not a settings file. */
+  setBehaviourSource(source: () => {
+    tidyTabTitles: boolean
+    routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
+  }): void {
+    this.behaviourSource = source
+  }
+
+  /**
+   * What the route table says about a url, compiled on demand.
+   *
+   * Compiled per navigation rather than cached: the table is a handful of rules, a regex build is
+   * microseconds, and a cache would need invalidating every time the settings change - which is the
+   * bug this would otherwise ship.
+   */
+  routeFor(url: string): ReturnType<typeof resolveRoute> {
+    const rules = this.behaviourSource?.().routes ?? []
+    return resolveRoute(url, compileRoutes(rules))
   }
 
   setContentBounds(bounds: Rect): void {
@@ -480,7 +525,10 @@ export class BrowserManager {
 
     const refresh = () => {
       if (wc.isDestroyed()) return
-      record.title = wc.getTitle() || (isNewTabUrl(record.url) ? 'New tab' : record.url)
+      const raw = wc.getTitle() || (isNewTabUrl(record.url) ? 'New tab' : record.url)
+      // The site's own title is what the tab strip is for; tidying it is opt-in, because it edits
+      // text the user did not write.
+      record.title = this.behaviourSource?.().tidyTabTitles === true ? tidyTitle(raw) : raw
       record.url = wc.getURL() || record.url
       record.displayUrl = record.url
       record.loading = wc.isLoading()

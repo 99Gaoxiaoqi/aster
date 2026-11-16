@@ -411,7 +411,12 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // three pin controls) plus .space-chip-active's accent wash. Each is text over an unknown parent,
 // which is exactly what this count means - counted, not judged. Judging the pill's wash by hand gave
 // --accent on --accent-wash = 3.26:1, so the label was moved to --ink (8.83:1) instead of accepted.
-const TRANSLUCENT_PAIRS = 40;
+// 41 since the toolbar menu arrived: `.toolbar-menu-item` sets `background: transparent` so its hover
+// wash is the only background it ever paints - text over an unknown parent, which is what this count
+// is for. The bar itself adds no pair: `.sidebar-toolbar` sets neither colour nor background.
+// 43 after the space picker rows and the new-space button arrived: both are text on whatever the
+// popup sits over, which is the definition of a pair this check cannot judge.
+const TRANSLUCENT_PAIRS = 43;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

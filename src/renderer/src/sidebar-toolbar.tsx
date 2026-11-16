@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
-import { actionById, type ActionId } from '../../shared/actions'
+
+import { ACTIONS, actionById } from '../../shared/actions'
+import type { ActionId } from '../../shared/actions'
 import { useAction } from './command-palette'
-import { addToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
+import { TOOLBAR_LIMIT, addToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
 
 /**
  * The sidebar toolbar: a row of buttons that runs existing actions.
@@ -12,34 +14,32 @@ import { addToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-or
  * one that goes stale is always the one nobody is looking at.
  *
  * The bridge is optional on purpose: the toolbar channels are added by their owner, and until they
- * land the bar still renders and still runs actions - it just cannot remember what was pinned. That
- * degrades in the direction a user can see ("my pin did not survive"), rather than silently
- * pretending to save.
+ * land the bar still renders, still pins and still runs actions - it just cannot remember anything
+ * across a restart. That degrades in the direction a user can see ("my pin did not survive") rather
+ * than silently pretending to save.
  */
 const DEFAULT_PINNED: string[] = ['tabs:create', 'history:open', 'settings:open']
 
-/** Ids that may be pinned: any action with a label, which is all of them. */
-const knownIds = (): Set<string> => {
-  const ids = new Set<string>()
-  for (const id of ['tabs:create', 'tabs:close', 'tabs:reopen', 'history:open', 'settings:open', 'palette:open'] as const) {
-    if (actionById(id) !== undefined) ids.add(id)
-  }
-  return ids
-}
+/** Every action may be pinned; the label is what the button shows and what a screen reader reads. */
+const knownIds = (): Set<string> => new Set(ACTIONS.map((action) => action.id))
 
 export function SidebarToolbar(): ReactElement {
   const run = useAction()
   const [pinned, setPinned] = useState<string[]>(DEFAULT_PINNED)
+  const [choosing, setChoosing] = useState(false)
   const known = useMemo(knownIds, [])
 
   useEffect(() => {
     let mounted = true
-    void window.aster.toolbar?.list?.().then((ids) => {
-      if (!mounted || !Array.isArray(ids)) return
-      // A stored list may name actions that no longer exist; normalising here means the bar never
-      // renders a button that does nothing.
-      setPinned(normalizeToolbarIds(ids, known))
-    }).catch(() => undefined)
+    void window.aster.toolbar
+      ?.list?.()
+      .then((ids) => {
+        if (!mounted || !Array.isArray(ids)) return
+        // A stored list may name actions that no longer exist; normalising here means the bar never
+        // renders a button that does nothing.
+        setPinned(normalizeToolbarIds(ids, known))
+      })
+      .catch(() => undefined)
     return () => {
       mounted = false
     }
@@ -50,10 +50,18 @@ export function SidebarToolbar(): ReactElement {
     void window.aster.toolbar?.reorder?.(next).catch(() => undefined)
   }
 
-  const toggle = (id: string): void => {
-    const next = pinned.includes(id) ? removeToolbarId(pinned, id) : addToolbarId(pinned, id, known)
-    commit(next)
+  const pin = (id: string): void => {
+    commit(addToolbarId(pinned, id, known))
+    setChoosing(false)
   }
+
+  const unpin = (id: string): void => {
+    commit(removeToolbarId(pinned, id))
+  }
+
+  // Actions that could still be added, in the order `ACTIONS` lists them.
+  const available = ACTIONS.filter((action) => !pinned.includes(action.id))
+  const full = pinned.length >= TOOLBAR_LIMIT
 
   return (
     <div className="sidebar-toolbar" role="toolbar" aria-label="侧栏工具栏">
@@ -65,19 +73,47 @@ export function SidebarToolbar(): ReactElement {
             key={id}
             type="button"
             className="icon-button"
-            title={action.label}
+            title={action.label + '（右键取消固定）'}
             aria-label={action.label}
             onClick={() => run(id as ActionId)}
             onContextMenu={(event) => {
               event.preventDefault()
-              toggle(id)
+              unpin(id)
             }}
           >
             {action.label.slice(0, 1)}
           </button>
         )
       })}
+
+      <button
+        type="button"
+        className="icon-button"
+        title={full ? '工具栏已满（' + TOOLBAR_LIMIT + ' 个）' : '固定一个动作'}
+        aria-label="固定一个动作"
+        aria-expanded={choosing}
+        disabled={full}
+        onClick={() => setChoosing((open) => !open)}
+      >
+        +
+      </button>
+
+      {choosing && !full ? (
+        <div className="toolbar-menu" role="menu">
+          {available.slice(0, 12).map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              role="menuitem"
+              className="toolbar-menu-item"
+              onClick={() => pin(action.id)}
+            >
+              {action.label}
+            </button>
+          ))}
+          {available.length === 0 ? <span className="toolbar-menu-empty">没有可固定的动作了</span> : null}
+        </div>
+      ) : null}
     </div>
   )
 }
-

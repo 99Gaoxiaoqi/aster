@@ -9,8 +9,7 @@
  * asserted here, separately from the bridge.
  *
  * The classes are asserted too. A component that uses class names with no rules renders as plain text -
- * it type-checks, it passes its own tests, and it looks broken in a way nobody can name. The find bar had
- * the same check for the same reason, and it is what turned "looks wrong" into a two-line fix.
+ * it type-checks, it passes its own tests, and it looks broken in a way nobody can name.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -23,7 +22,7 @@ const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'u
 const CHROME = 'src/renderer/src/chrome.tsx';
 const STYLES = 'src/renderer/src/styles.css';
 
-const MOUNTED: Array<{ file: string; component: string; why: string }> = [
+const COMPONENTS: Array<{ file: string; component: string; why: string }> = [
   {
     file: 'src/renderer/src/spaces-bar.tsx',
     component: 'SpacesBar',
@@ -36,17 +35,60 @@ const MOUNTED: Array<{ file: string; component: string; why: string }> = [
   },
 ];
 
+/**
+ * The body of a JSX attribute expression, found by brace matching.
+ *
+ * A lazy regex was the first attempt and it over-read: it collected `sky` from a neighbouring
+ * `data-colour` attribute and the word `this` from a comment. Over-reading here does not fail loudly -
+ * it fails as a list of class names nobody can find in the source, which is worse than a miss.
+ */
+const expressionAt = (source: string, from: number): string => {
+  let depth = 0;
+  for (let index = from; index < source.length; index += 1) {
+    if (source[index] === '{') depth += 1;
+    else if (source[index] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(from + 1, index);
+    }
+  }
+  return source.slice(from + 1);
+};
+
+/** Every class name a component mentions: plain attributes and both branches of a ternary. */
+const classNamesIn = (source: string): Set<string> => {
+  const found = new Set<string>();
+
+  for (const match of source.matchAll(/className=\{/g)) {
+    const expression = expressionAt(source, match.index + 'className='.length);
+    for (const literal of expression.matchAll(/['`]([^'`]*)['`]/g)) {
+      for (const name of literal[1].split(/[\s{}?:$]+/)) {
+        if (/^[a-z][a-z0-9-]*$/.test(name)) found.add(name);
+      }
+    }
+  }
+
+  for (const match of source.matchAll(/className="([^"]+)"/g)) {
+    for (const name of match[1].split(/\s+/)) if (name !== '') found.add(name);
+  }
+
+  return found;
+};
+
 test('both sidebar components are mounted in the shell', () => {
   const chrome = read(CHROME);
 
-  for (const entry of MOUNTED) {
+  for (const entry of COMPONENTS) {
     const source = read(entry.file);
     assert.match(
       source,
       new RegExp('export function ' + entry.component + '\\('),
       entry.file + ' no longer exports ' + entry.component + '; rename this check or the component',
     );
-    assert.match(chrome, new RegExp("from '\\./" + entry.file.replace(/^.*\//, '').replace(/\.tsx$/, '') + "'"), CHROME + ' does not import ' + entry.component);
+    assert.match(
+      chrome,
+      new RegExp("from '\\./" + entry.file.replace(/^.*\//, '').replace(/\.tsx$/, '') + "'"),
+      CHROME + ' does not import ' + entry.component,
+    );
     assert.match(chrome, new RegExp('<' + entry.component + '\\s*/>'), entry.why);
   }
 });
@@ -54,17 +96,7 @@ test('both sidebar components are mounted in the shell', () => {
 test('every class the new components use has a rule', () => {
   const css = read(STYLES);
   const used = new Set<string>();
-
-  for (const entry of MOUNTED) {
-    for (const match of read(entry.file).matchAll(/className=(?:"([^"]+)"|\{`([^`]+)`\})/g)) {
-      const raw = match[1] ?? match[2] ?? '';
-      for (const name of raw.split(/[\s{}?:'"`]+/)) {
-        // Conditionals like `${active ? 'space-chip-active' : ''}` land here as bare names, which is
-        // what we want: both branches are classes the stylesheet has to know about.
-        if (/^[a-z][a-z0-9-]*$/.test(name)) used.add(name);
-      }
-    }
-  }
+  for (const entry of COMPONENTS) for (const name of classNamesIn(read(entry.file))) used.add(name);
 
   assert.ok(used.size >= 5, 'the scan found ' + used.size + ' class names; if it found none this check proves nothing');
 
@@ -78,7 +110,7 @@ test('every class the new components use has a rule', () => {
 });
 
 test('a component with no bridge renders nothing rather than an empty shell', () => {
-  for (const entry of MOUNTED) {
+  for (const entry of COMPONENTS) {
     const source = read(entry.file);
     assert.match(source, /if \(!wired\) return null/, entry.file + ' renders a shell when its bridge is missing');
     assert.match(source, /setWired\(false\)/, entry.file + ' never detects a missing bridge');

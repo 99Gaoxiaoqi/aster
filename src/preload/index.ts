@@ -88,6 +88,19 @@ const api = {
    * Spaces and fixed tabs. `remember` is how a space keeps its tabs: switching away saves the
    * current list, switching back asks for it.
    */
+  /** What the browser does, rather than how it looks. */
+  behaviour: {
+    read: () => ipcRenderer.invoke('aster:behaviour:read'),
+    write: (patch: Record<string, unknown>) => ipcRenderer.invoke('aster:behaviour:write', patch)
+  },
+  /** The route table: which urls go somewhere other than the page view. */
+  routes: {
+    list: () => ipcRenderer.invoke('aster:routes:list'),
+    add: (rule: { pattern: string; kind: 'external' | 'rewrite'; target?: string }) =>
+      ipcRenderer.invoke('aster:routes:add', rule),
+    remove: (pattern: string) => ipcRenderer.invoke('aster:routes:remove', pattern),
+    resolve: (url: string) => ipcRenderer.invoke('aster:routes:resolve', url)
+  },
   spaces: {
     state: () => ipcRenderer.invoke('aster:spaces:state'),
     create: (name: string, colour: string) => ipcRenderer.invoke('aster:spaces:create', name, colour),
