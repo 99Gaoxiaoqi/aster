@@ -44,12 +44,12 @@ const html = (title: string, body: string): StubReply => ({
   body: `<html><head><title>${title}</title></head><body>${body}</body></html>`,
 });
 
-test('the returned object has exactly the five documented fields, with the right types', async () => {
+test('the returned object has exactly the six documented fields, with the right types', async () => {
   await withFetch([html('Example Domain', '<p>Hello there</p>')], async () => {
     const result = await fetchPage('http://8.8.8.8/');
     assert.deepEqual(
       Object.keys(result).sort(),
-      ['contentType', 'finalUrl', 'text', 'title', 'truncated'],
+      ['contentType', 'finalUrl', 'status', 'text', 'title', 'truncated'],
       'the shape is the contract: a field added or removed here changes every caller',
     );
     assert.equal(typeof result.title, 'string');
@@ -57,6 +57,8 @@ test('the returned object has exactly the five documented fields, with the right
     assert.equal(typeof result.contentType, 'string');
     assert.equal(typeof result.text, 'string');
     assert.equal(typeof result.truncated, 'boolean', 'truncated must always be a boolean, never undefined');
+    assert.equal(typeof result.status, 'number', 'status must be a number, never a string or undefined');
+    assert.equal(result.status, 200, 'status is the status of the page that was actually read');
     assert.equal(result.title, 'Example Domain');
     assert.equal(result.finalUrl, 'http://8.8.8.8/');
     assert.equal(result.contentType, 'text/html; charset=utf-8');
@@ -122,20 +124,35 @@ test('a non-text response is reported, not decoded as garbage', async () => {
   );
 });
 
-test('an error status still returns a body and marks the result as truncated', async () => {
-  // This test pins CURRENT BEHAVIOUR, not a good design. `truncated` is overloaded today:
-  // it is true both when the body was clipped by `maxChars` (a content decision) and when
-  // the server answered >= 400 (a transport fact), so a caller cannot tell "you only got
-  // the first 24000 characters" from "the server failed". A `status` field would separate
-  // them. That is a deliberate open question, not an oversight - if it gets fixed, this
-  // test is expected to change with it. Pinning it here keeps the change honest: whoever
-  // adds `status` will have to come back to this assertion and decide what it means.
+test('a whole error page is returned intact: status carries the failure, not truncated', async () => {
+  // The overload this pair used to pin is gone. `status` now carries "the server failed"
+  // and `truncated` means only "the body was cut short", so a complete 503 page is
+  // truncated: false - it was not cut, it was just an error.
   await withFetch(
     [{ status: 503, headers: { 'content-type': 'text/html' }, body: '<html><body>busy</body></html>' }],
     async () => {
       const result = await fetchPage('http://8.8.8.8/');
-      assert.equal(result.truncated, true, 'a failed page is not a complete page');
-      assert.match(result.text, /busy/);
+      assert.equal(result.status, 503, 'status must report the status of the page that was read');
+      assert.equal(result.truncated, false, 'a whole error page was not cut short');
+      assert.match(result.text, /busy/, 'the body is still returned: the caller decides what to do with it');
     },
   );
+});
+
+test('the same body reads as an error page at 404 and as content at 200', async () => {
+  // The question the `status` field has to answer: given only the result, can a caller tell
+  // "this is an error page" from "this is the page"? Both halves are needed - a check that
+  // only asserts the 404 case would also pass if every result looked like an error.
+  const body = '<html><head><title>Oops</title></head><body><p>not here</p></body></html>';
+  await withFetch([{ status: 404, headers: { 'content-type': 'text/html' }, body }], async () => {
+    const error = await fetchPage('http://8.8.8.8/');
+    assert.equal(error.status, 404);
+    assert.equal(error.truncated, false, 'the 404 page was short, so nothing was cut');
+    assert.ok(error.status >= 400, 'a caller can spot the failure without parsing the text');
+  });
+  await withFetch([{ status: 200, headers: { 'content-type': 'text/html' }, body }], async () => {
+    const ok = await fetchPage('http://8.8.8.8/');
+    assert.equal(ok.status, 200);
+    assert.ok(ok.status < 400, 'the same body at 200 must read as content, not as an error');
+  });
 });

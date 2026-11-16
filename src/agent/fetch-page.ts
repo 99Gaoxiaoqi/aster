@@ -22,7 +22,18 @@ export interface FetchPageResult {
   title: string
   finalUrl: string
   contentType: string
+  /**
+   * HTTP status of the response that produced `text` - after redirects, so it is the
+   * status of the page that was actually read.
+   *
+   * It exists because `truncated` used to carry this too: a 404 was reported as
+   * `truncated: true`, which reads as "the body was cut short" and says nothing about
+   * the page being an error. A model handed an error page could not tell it apart from
+   * a short article.
+   */
+  status: number
   text: string
+  /** True only when the body was cut short (byte cap or `maxChars`). Never about status. */
   truncated: boolean
 }
 
@@ -259,6 +270,7 @@ export async function fetchPage(rawUrl: string, options: { maxChars?: number } =
           title: '',
           finalUrl: current.href,
           contentType,
+          status: response.status,
           text: `(${contentType || 'binary'} content, ${buffer.byteLength} bytes, not shown)`,
           truncated: bodyTruncated
         }
@@ -272,8 +284,9 @@ export async function fetchPage(rawUrl: string, options: { maxChars?: number } =
         title,
         finalUrl: current.href,
         contentType,
+        status: response.status,
         text: clipped ? `${text.slice(0, maxChars)}\n\n[... truncated at ${maxChars} characters]` : text,
-        truncated: clipped || bodyTruncated || response.status >= 400
+        truncated: clipped || bodyTruncated
       }
     } finally {
       clearTimeout(timer)
