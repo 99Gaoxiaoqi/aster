@@ -289,7 +289,7 @@ export function AgentPanel() {
             if (message.role === 'tool') return <ToolMessage key={message.id} message={message} />
             return (
               <article className={`message ${message.role}`} key={message.id}>
-                <div className="bubble">
+                <div className="message-body">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown>
                 </div>
               </article>
