@@ -350,6 +350,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .agent-title { flex: 1; min-width: 0; }
 .agent-title strong { display: block; font-size: calc(13px * var(--font-scale)); letter-spacing: -.02em; }
 .agent-title span { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A row of pinned actions under the space switcher. It owns no colours and no sizes of its own
+   beyond the ladder: the buttons inside are `.icon-button`, so a change there moves both. */
+.sidebar-toolbar { display: flex; align-items: center; gap: var(--row-gap); padding: 6px 8px; border-bottom: 1px solid var(--separator); }
 .icon-button { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--separator); border-radius: var(--radius-md); color: var(--ink-muted); background: transparent; }
 .icon-button:hover { color: var(--ink); background: var(--wash); }
 .icon-button svg { width: 14px; height: 14px; }
@@ -841,4 +844,105 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color: var(--ink);
   font-size: calc(12px * var(--font-scale));
   cursor: pointer;
+}
+
+/* --- spaces and pins (P2 lane 1) ------------------------------------------- */
+/* .space-add is a circle rather than a pill: it is 24x24, so 50% is the exact shape and does not
+   need a pill registration. .space-chip is 24px tall with a long label, so it is a registered pill. */
+.spaces-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--separator);
+  overflow-x: auto;
+}
+
+.space-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.space-chip-active {
+  /* The border and the wash say "current"; the label stays --ink because --accent on
+     --accent-wash measures 3.26:1, under AA. Expressive colour, readable text. */
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.space-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.pins {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  overflow-x: auto;
+  border-top: 1px solid var(--separator);
+}
+
+.pin {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.pin-open {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+  padding: 2px 8px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pin-remove {
+  border: 0;
+  background: transparent;
+  color: var(--ink-faint);
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.pin-add {
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.pin-add:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

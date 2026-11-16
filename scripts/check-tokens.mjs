@@ -41,8 +41,7 @@ export const RADIUS_STEPS = ['2px', '4px', '6px', '8px', '12px']
  */
 export const PILL_SELECTORS = [
   '.agent-toggle',
-  '.permission-kind',
-  '::-webkit-scrollbar-thumb',
+  '.space-chip',
 ]
 
 /** Words that name a colour role rather than a colour value. */

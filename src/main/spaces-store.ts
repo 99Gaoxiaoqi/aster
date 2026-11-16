@@ -1,0 +1,303 @@
+/**
+ * Spaces and pins on disk.
+ *
+ * A **space** is a named container the user switches between; it owns a list of tabs and a colour. A
+ * **pin** is a tab the user wants one click away. Both live in one file because they are the same kind
+ * of thing - small user-made structures that must survive a restart - and because two files would mean
+ * two write procedures, and the second one is where the atomic rename gets forgotten.
+ *
+ * Three rules the shape enforces, each with a plausible alternative that was rejected:
+ *
+ *   Ids are generated here, not accepted from the caller. A space id arriving over IPC is a string a
+ *   renderer chose, and two renderers choosing `1` is a bug that only shows up when both spaces exist.
+ *
+ *   A space name may repeat; a space **id** may not. Renaming a space to an existing name is a
+ *   reasonable thing to want, and refusing it would be the store inventing a rule the user never asked
+ *   for. Ids are internal, so uniqueness there costs nothing and prevents every lookup ambiguity.
+ *
+ *   The last space cannot be removed. A browser with zero spaces is a state the UI cannot render, and
+ *   "you are in space -1" is worse than refusing a click. Removing the *active* space is allowed only
+ *   when another one exists, and then the first remaining space becomes active.
+ *
+ * Tab urls are stored as plain strings, hrefs the browser gave us. They are not validated as http(s)
+ * here: a space may legitimately hold `aster://history`, and the decision about what a url means belongs
+ * to the browser, not to the store that remembers it.
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+export interface Space {
+  id: string
+  name: string
+  /** One of `SPACE_COLOURS`; anything else is replaced on load rather than refused. */
+  colour: string
+  /** Tabs this space held last time it was active, in order. */
+  tabs: string[]
+  /** Where the active tab was, as an index into `tabs`. */
+  activeIndex: number
+}
+
+export interface Pin {
+  id: string
+  url: string
+  title: string
+}
+
+export interface SpacesState {
+  spaces: Space[]
+  activeSpaceId: string
+  pins: Pin[]
+}
+
+/** Six, and all of them are palette colours the shell already paints with. */
+export const SPACE_COLOURS = ['sky', 'mint', 'iris', 'amber', 'rose', 'slate'] as const
+
+const MAX_SPACES = 24
+const MAX_PINS = 48
+const MAX_TABS_PER_SPACE = 200
+const MAX_NAME = 40
+const MAX_URL = 2048
+
+const defaultFile = (): string => {
+  const electron = require('electron') as typeof import('electron')
+  return join(electron.app.getPath('userData'), 'spaces.json')
+}
+
+const asName = (value: unknown, fallback: string): string => {
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim().replace(/[\u0000-\u001f]/g, '')
+  if (trimmed === '') return fallback
+  return trimmed.slice(0, MAX_NAME)
+}
+
+const asColour = (value: unknown): string =>
+  typeof value === 'string' && (SPACE_COLOURS as readonly string[]).includes(value) ? value : SPACE_COLOURS[0]
+
+const asUrl = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (trimmed === '' || trimmed.length > MAX_URL) return null
+  if (/[\u0000-\u001f]/.test(trimmed)) return null
+  return trimmed
+}
+
+const asId = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null
+  if (!/^[a-z0-9-]{1,40}$/.test(value)) return null
+  return value
+}
+
+/**
+ * Read whatever is on disk into something usable.
+ *
+ * The failure this prevents is specific: a hand-edited or half-written file must not be able to produce
+ * two spaces with one id, an active space that does not exist, or a tab list of two hundred thousand
+ * entries. Each is repaired locally rather than by throwing the file away - losing a user's spaces
+ * because one name is missing is a worse answer than fixing the name.
+ */
+export const sanitizeSpaces = (raw: unknown): SpacesState => {
+  const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+  const seen = new Set<string>()
+  const spaces: Space[] = []
+
+  if (Array.isArray(source.spaces)) {
+    for (const entry of source.spaces) {
+      if (spaces.length >= MAX_SPACES) break
+      if (typeof entry !== 'object' || entry === null) continue
+      const record = entry as Record<string, unknown>
+      const id = asId(record.id)
+      if (id === null || seen.has(id)) continue
+      seen.add(id)
+
+      const tabs: string[] = []
+      if (Array.isArray(record.tabs)) {
+        for (const url of record.tabs) {
+          if (tabs.length >= MAX_TABS_PER_SPACE) break
+          const clean = asUrl(url)
+          if (clean !== null) tabs.push(clean)
+        }
+      }
+      const activeIndex =
+        typeof record.activeIndex === 'number' && Number.isInteger(record.activeIndex) && record.activeIndex >= 0
+          ? Math.min(record.activeIndex, Math.max(0, tabs.length - 1))
+          : 0
+
+      spaces.push({ id, name: asName(record.name, 'Space ' + (spaces.length + 1)), colour: asColour(record.colour), tabs, activeIndex })
+    }
+  }
+
+  if (spaces.length === 0) spaces.push({ id: 'default', name: 'Space 1', colour: SPACE_COLOURS[0], tabs: [], activeIndex: 0 })
+
+  const requestedActive = asId(source.activeSpaceId)
+  // `spaces` is guaranteed non-empty by the line above, but the compiler cannot see that, and asserting
+  // it with `!` would be the one place this file lies. Reading it through the same helper keeps it honest.
+  const firstSpace = spaces[0] as Space
+  const activeSpaceId = requestedActive !== null && seen.has(requestedActive) ? requestedActive : firstSpace.id
+
+  const pins: Pin[] = []
+  const pinUrls = new Set<string>()
+  if (Array.isArray(source.pins)) {
+    for (const entry of source.pins) {
+      if (pins.length >= MAX_PINS) break
+      if (typeof entry !== 'object' || entry === null) continue
+      const record = entry as Record<string, unknown>
+      const id = asId(record.id)
+      const url = asUrl(record.url)
+      if (id === null || url === null || pinUrls.has(url)) continue
+      pinUrls.add(url)
+      pins.push({ id, url, title: asName(record.title, url).slice(0, MAX_NAME) })
+    }
+  }
+
+  return { spaces, activeSpaceId, pins }
+}
+
+const clone = (state: SpacesState): SpacesState => ({
+  spaces: state.spaces.map((space) => ({ ...space, tabs: [...space.tabs] })),
+  activeSpaceId: state.activeSpaceId,
+  pins: state.pins.map((pin) => ({ ...pin })),
+})
+
+export class SpacesStore {
+  private data: SpacesState
+  private readonly file: string
+  private counter = 0
+
+  constructor(file: string = defaultFile()) {
+    this.file = file
+    this.data = this.load()
+  }
+
+  private load(): SpacesState {
+    try {
+      if (!existsSync(this.file)) return sanitizeSpaces({})
+      return sanitizeSpaces(JSON.parse(readFileSync(this.file, 'utf8')))
+    } catch {
+      return sanitizeSpaces({})
+    }
+  }
+
+  private write(): void {
+    try {
+      mkdirSync(dirname(this.file), { recursive: true })
+      const tmp = this.file + '.tmp'
+      writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8')
+      renameSync(tmp, this.file)
+    } catch {
+      // A space that cannot be written must not take the window down with it.
+    }
+  }
+
+  /**
+   * Ids are time-ordered and counter-suffixed, so two calls in the same millisecond still differ.
+   * Exported shape is checked again by `asId`, which is why this alphabet is restricted.
+   */
+  private nextId(prefix: string): string {
+    this.counter += 1
+    return prefix + '-' + Date.now().toString(36) + '-' + this.counter.toString(36)
+  }
+
+  state(): SpacesState {
+    return clone(this.data)
+  }
+
+  /** The active space; the invariant "there is always at least one" is kept by `sanitizeSpaces`. */
+  activeSpace(): Space {
+    const found = this.data.spaces.find((space) => space.id === this.data.activeSpaceId)
+    return found ?? (this.data.spaces[0] as Space)
+  }
+
+  create(name?: string, colour?: string): Space {
+    const space: Space = {
+      id: this.nextId('space'),
+      name: asName(name, 'Space ' + (this.data.spaces.length + 1)),
+      colour: asColour(colour),
+      tabs: [],
+      activeIndex: 0,
+    }
+    this.data.spaces = [...this.data.spaces, space].slice(-MAX_SPACES)
+    this.write()
+    return { ...space, tabs: [] }
+  }
+
+  rename(id: string, name: string): Space | null {
+    const space = this.data.spaces.find((entry) => entry.id === id)
+    if (space === undefined) return null
+    space.name = asName(name, space.name)
+    this.write()
+    return { ...space, tabs: [...space.tabs] }
+  }
+
+  /** False when the id is unknown **or** when it is the last space - both mean "nothing removed". */
+  remove(id: string): boolean {
+    if (this.data.spaces.length <= 1) return false
+    const index = this.data.spaces.findIndex((space) => space.id === id)
+    if (index === -1) return false
+
+    this.data.spaces.splice(index, 1)
+    // `remove` refuses when only one space is left, so after the splice there is always one to fall
+    // back to; the cast records that reasoning instead of leaving it to a comment nobody reads.
+    if (this.data.activeSpaceId === id) this.data.activeSpaceId = (this.data.spaces[0] as Space).id
+    this.write()
+    return true
+  }
+
+  /** Returns the active id after the switch, or null when the target does not exist. */
+  activate(id: string): string | null {
+    if (!this.data.spaces.some((space) => space.id === id)) return null
+    this.data.activeSpaceId = id
+    this.write()
+    return id
+  }
+
+  /**
+   * Remember what a space was showing.
+   *
+   * Called when switching away. Unknown urls are dropped rather than stored, because a space whose tab
+   * list contains `undefined` will fail to reopen the whole group, not just that entry.
+   */
+  remember(id: string, tabs: readonly string[], activeIndex: number): Space | null {
+    const space = this.data.spaces.find((entry) => entry.id === id)
+    if (space === undefined) return null
+
+    const clean: string[] = []
+    for (const url of tabs) {
+      if (clean.length >= MAX_TABS_PER_SPACE) break
+      const value = asUrl(url)
+      if (value !== null) clean.push(value)
+    }
+    space.tabs = clean
+    space.activeIndex = Number.isInteger(activeIndex) && activeIndex >= 0 ? Math.min(activeIndex, Math.max(0, clean.length - 1)) : 0
+    this.write()
+    return { ...space, tabs: [...space.tabs] }
+  }
+
+  addPin(url: string, title: string): Pin | null {
+    const cleanUrl = asUrl(url)
+    if (cleanUrl === null) return null
+    if (this.data.pins.some((pin) => pin.url === cleanUrl)) return null
+    if (this.data.pins.length >= MAX_PINS) return null
+
+    const pin: Pin = { id: this.nextId('pin'), url: cleanUrl, title: asName(title, cleanUrl).slice(0, MAX_NAME) }
+    this.data.pins = [...this.data.pins, pin]
+    this.write()
+    return { ...pin }
+  }
+
+  removePin(id: string): boolean {
+    const before = this.data.pins.length
+    this.data.pins = this.data.pins.filter((pin) => pin.id !== id)
+    if (this.data.pins.length === before) return false
+    this.write()
+    return true
+  }
+
+  /** Tests only: prove the file itself is gone, not merely empty. */
+  deleteFile(): void {
+    try {
+      if (existsSync(this.file)) unlinkSync(this.file)
+    } catch {
+      // best effort
+    }
+  }
+}

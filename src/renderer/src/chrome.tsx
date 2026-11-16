@@ -3,6 +3,9 @@ import { resolveOwnership, useShell, type TabAccess } from './store'
 import { useAction } from './command-palette'
 import { ContextMenu, runTabItem, tabMenuContext, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
+import { Pins } from './pins'
+import { SidebarToolbar } from './sidebar-toolbar'
+import { SpacesBar } from './spaces-bar'
 
 // Chromium resolves 'aster://newtab' to 'aster://newtab/' on load, so any comparison against the
 // slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
@@ -173,6 +176,11 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
+      {/* Spaces sit above the tab list: switching one changes what the list below is showing. */}
+      <SpacesBar />
+      {/* Under the space switcher, above the list: both are rows of controls that act on the shell
+          rather than on one tab, so they read as one block. */}
+      <SidebarToolbar />
       <div className="sidebar-scroll">
         <div className="group-label">Your tabs</div>
         <div className="tab-list">
@@ -365,6 +373,9 @@ export function Topbar() {
           </label>
         </div>
       </div>
+
+      {/* Pins sit under the address row: one click away, and out of the tab list's business. */}
+      <Pins />
 
       <div className="top-actions">
         <button className={`agent-toggle${agentOpen ? ' on' : ''}`} onClick={() => setAgentOpen(!agentOpen)} type="button">

@@ -106,6 +106,19 @@ export interface AsterApi {
   page: {
     command: (command: 'print' | 'viewSource' | 'devTools') => Promise<{ ok: boolean; detail: string }>
   }
+  /**
+   * Sidebar toolbar: which actions are pinned, in display order.
+   *
+   * Optional for the same reason `find` is: the channels are added by their owner and the preload
+   * does not expose them yet. The bar renders and runs actions either way - it just cannot persist
+   * what was pinned, which is a degradation the user can see rather than a silent lie.
+   */
+  toolbar?: {
+    list: () => Promise<string[]>
+    pin: (id: string) => Promise<string[]>
+    unpin: (id: string) => Promise<string[]>
+    reorder: (ids: string[]) => Promise<string[]>
+  }
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) => Promise<boolean>
     list: () => Promise<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>

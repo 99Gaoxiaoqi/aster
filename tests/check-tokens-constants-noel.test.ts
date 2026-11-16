@@ -69,3 +69,32 @@ test('the real bookmarks stylesheet is on the scan surface and is clean today', 
   const violations = blocks.flatMap((block) => api.checkCss(block.css, block.line - 1).violations);
   assert.deepEqual(violations, [], `bookmarks CSS has colour literals: ${JSON.stringify(violations)}`);
 });
+
+test('a registered pill is still a pill - a permission that outlives its reason is removed', async () => {
+  const api = await checker();
+  const css = readFileSync(path.join(REPO_ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8');
+  const register: string[] = (api as unknown as { PILL_SELECTORS: string[] }).PILL_SELECTORS ?? [];
+  assert.ok(register.length >= 1, 'the pill registry is empty, so this check judged nothing');
+
+  const lost: string[] = [];
+  for (const selector of register) {
+    const lines = css.split(/\r?\n/);
+    const starts = lines.map((line, index) => (line.trim().startsWith(`${selector} {`) || line.trim().startsWith(`${selector},`) ? index : -1)).filter((index) => index >= 0);
+    if (starts.length === 0) {
+      lost.push(`${selector}: no rule uses this selector`);
+      continue;
+    }
+    const radii: string[] = [];
+    for (const start of starts) {
+      for (let index = start; index < lines.length; index += 1) {
+        if (lines[index].trim() === '}') break;
+        const match = /border-radius:\s*([^;]+);/.exec(lines[index]);
+        if (match) radii.push(match[1].trim());
+      }
+    }
+    const pill = radii.some((value) => /^999px$/.test(value));
+    if (!pill) lost.push(`${selector}: border-radius is ${radii.join(', ') || 'unset'}, not 999px`);
+  }
+
+  assert.deepEqual(lost, [], `these selectors are allowed a pill radius but no longer use one, so the permission is stale:\n  ${lost.join('\n  ')}`);
+});

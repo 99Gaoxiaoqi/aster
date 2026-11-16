@@ -407,7 +407,11 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
  * hover tokens (8-digit alpha over an unknown parent), `inherit`, and one value carrying `!important`.
  * None of them is a defect; all of them are outside what a colour-pair check can honestly judge.
  */
-const TRANSLUCENT_PAIRS = 35;
+// 40 since the spaces and pins rules arrived: four ackground: transparent buttons (the pill and the
+// three pin controls) plus .space-chip-active's accent wash. Each is text over an unknown parent,
+// which is exactly what this count means - counted, not judged. Judging the pill's wash by hand gave
+// --accent on --accent-wash = 3.26:1, so the label was moved to --ink (8.83:1) instead of accepted.
+const TRANSLUCENT_PAIRS = 40;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI
