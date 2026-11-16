@@ -352,6 +352,19 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .agent-title span { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A row of pinned actions under the space switcher. It owns no colours and no sizes of its own
    beyond the ladder: the buttons inside are `.icon-button`, so a change there moves both. */
+/* Adblock settings block. Rules only where the element needs them: the lists and inputs reuse the
+   page's existing rows, so a change there moves this too. No colour literals - the palette is the
+   only source of colour here. */
+.adblock-settings { display: flex; flex-direction: column; gap: var(--row-gap); padding: 12px 0; }
+.adblock-row { display: flex; align-items: center; gap: var(--row-gap); }
+.adblock-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.adblock-input { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); outline: none; }
+.adblock-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.adblock-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.adblock-item { display: flex; align-items: center; justify-content: space-between; gap: var(--row-gap); padding: 6px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
+.adblock-remove { padding: 2px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.adblock-empty { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+
 .sidebar-toolbar { position: relative; display: flex; align-items: center; gap: var(--row-gap); padding: 6px 8px; border-bottom: 1px solid var(--separator); }
 /* The list of pinnable actions, anchored to the bar it belongs to. Absolute so opening it does not
    push the tab list down - the bar is a fixed row, not a growing one. */

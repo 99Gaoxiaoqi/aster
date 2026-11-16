@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useShell } from './store'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
+import { AdblockSettings } from './adblock-settings'
 import { readableError } from './surface-error'
 import type { AppearanceSettings } from '../../shared/types'
 
@@ -216,6 +217,13 @@ export function AppearanceSettingsView() {
             </select>
           </label>
         </div>
+
+        {/*
+          The ad-blocker's own block, mounted here rather than inside this component's state: its bridge is a
+          separate one (adblock:*), and this surface's five preferences have nothing to do with it. Owning the
+          mount point while somebody else owns the block keeps both files editable without a merge.
+        */}
+        <AdblockSettings />
 
         {error ? <p className="chat-error" role="alert">{error}</p> : null}
         {!error && savedAt > 0 ? <p className="hint">已保存</p> : null}

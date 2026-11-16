@@ -416,7 +416,9 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // is for. The bar itself adds no pair: `.sidebar-toolbar` sets neither colour nor background.
 // 43 after the space picker rows and the new-space button arrived: both are text on whatever the
 // popup sits over, which is the definition of a pair this check cannot judge.
-const TRANSLUCENT_PAIRS = 43;
+// 44 since the adblock settings block: `.adblock-remove` paints no background of its own, so its text
+// sits on the settings panel - again counted rather than judged.
+const TRANSLUCENT_PAIRS = 44;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

@@ -141,6 +141,17 @@ export interface AsterApi {
     unpin: (id: string) => Promise<string[]>
     reorder: (ids: string[]) => Promise<string[]>
   }
+  /**
+   * Adblock settings. Optional until the engine's owner lands the preload surface; the block renders
+   * and reports "尚未读到当前设置" rather than pretending the switch saved.
+   */
+  adblock?: {
+    state: () => Promise<{ enabled: boolean; rules: string[]; allowlist: string[] }>
+    setEnabled: (enabled: boolean) => Promise<{ enabled: boolean; rules: string[]; allowlist: string[] }>
+    addRule: (rule: string) => Promise<{ enabled: boolean; rules: string[]; allowlist: string[] }>
+    removeRule: (rule: string) => Promise<{ enabled: boolean; rules: string[]; allowlist: string[] }>
+    setSiteAllowed: (site: string, allowed: boolean) => Promise<{ enabled: boolean; rules: string[]; allowlist: string[] }>
+  }
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) => Promise<boolean>
     list: () => Promise<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>
