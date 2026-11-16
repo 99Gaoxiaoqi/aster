@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { useShell } from './store'
 import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
-import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
+import type { AgentMessage, AgentState } from '../../shared/types'
 
 const SparkIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M7.5 7.5l3 3M13.5 13.5l3 3M16.5 7.5l-3 3M10.5 13.5l-3 3" /></svg>

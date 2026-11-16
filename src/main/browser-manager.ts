@@ -29,10 +29,15 @@ interface TabRecord {
   crashed: boolean
 }
 
-interface PersistedTab {
-  url: string
-  agent: boolean
-  group: string
+  /**
+   * The shape of `session.json`, used for saving and restoring. `agent` is optional because the
+   * current save policy keeps only user tabs; restore already honours it so persisting agent tabs
+   * later is a one-line change, not a new type.
+   */
+export interface RestorableTab {
+  readonly url: string
+  readonly agent?: boolean
+  readonly group?: string
 }
 
 const USER_TAB_COLOR = '#7f95d1' // colour-literal:ok #7f95d1 a 6px tab dot, not a surface: it has to out-saturate the pale backboard to stay visible
@@ -49,6 +54,9 @@ const menuRuntime: MenuRuntime = {
     Menu.buildFromTemplate([...template] as unknown as Electron.MenuItemConstructorOptions[])
 }
 const NEW_TAB_URL = 'aster://newtab'
+/** `aster://newtab` comes back from Chromium as `aster://newtab/`, so compare by shape, not equality. */
+const NEW_TAB_PATTERN = /^aster:\/\/newtab\/?$/
+const isNewTabUrl = (url: string): boolean => NEW_TAB_PATTERN.test(url)
 const TOTAL_AGENT_TAB_LIMIT = 24
 
 export class BrowserManager {
@@ -72,15 +80,26 @@ export class BrowserManager {
     private readonly onPermission?: (card: PermissionCard | null) => void
   ) {}
 
-  restore(urls: string[], activeIndex: number): void {
+  /**
+   * Bring back a saved session. Ownership is part of the saved state, not a detail the caller may
+   * drop: a tab the agent opened must come back owned by the agent, or `handBackTab()` would refuse
+   * it and the agent would lose access to its own tab after a restart.
+   */
+  restore(tabs: readonly (RestorableTab | string)[], activeIndex: number): void {
     if (this.restored) return
     this.restored = true
-    if (urls.length === 0) {
+    if (tabs.length === 0) {
       this.createTab({ active: true })
       return
     }
-    urls.forEach((url, index) => {
-      this.createTab({ url, active: index === Math.max(0, Math.min(activeIndex, urls.length - 1)) })
+    const last = Math.max(0, Math.min(activeIndex, tabs.length - 1))
+    tabs.forEach((entry, index) => {
+      // A bare URL still restores, as a user tab: that is what every writer before ownership meant.
+      const tab = typeof entry === 'string' ? { url: entry } : entry
+      const options: CreateTabOptions = { url: tab.url, active: index === last }
+      if (tab.agent !== undefined) options.agent = tab.agent
+      if (tab.group !== undefined) options.group = tab.group
+      this.createTab(options)
     })
   }
 
@@ -431,8 +450,12 @@ export class BrowserManager {
     this.tabs.clear()
   }
 
-  sessionState(): { tabs: PersistedTab[]; activeIndex: number } {
-    const records = [...this.tabs.values()].filter((tab) => !tab.agent && tab.url !== NEW_TAB_URL)
+  sessionState(): { tabs: RestorableTab[]; activeIndex: number } {
+    // Agent tabs are scratch space and are not saved; `agent` is written explicitly so the file
+    // says who owned each tab instead of leaving the reader to infer it from the filter above.
+    // The new-tab test is a pattern, not string equality: Chromium resolves `aster://newtab` to the
+    // stored form `aster://newtab/`, so an equality check against the constant never filtered one.
+    const records = [...this.tabs.values()].filter((tab) => !tab.agent && !isNewTabUrl(tab.url))
     const activeIndex = Math.max(0, records.findIndex((tab) => tab.id === this.activeId))
     return {
       tabs: records.map((tab) => ({ url: tab.url, agent: false, group: tab.group })),
@@ -445,7 +468,7 @@ export class BrowserManager {
 
     const refresh = () => {
       if (wc.isDestroyed()) return
-      record.title = wc.getTitle() || (record.url === NEW_TAB_URL ? 'New tab' : record.url)
+      record.title = wc.getTitle() || (isNewTabUrl(record.url) ? 'New tab' : record.url)
       record.url = wc.getURL() || record.url
       record.displayUrl = record.url
       record.loading = wc.isLoading()
@@ -582,7 +605,7 @@ export class BrowserManager {
   }
 }
 
-export let sessionSaver: ((state: { tabs: PersistedTab[]; activeIndex: number }) => void) | null = null
+export let sessionSaver: ((state: { tabs: RestorableTab[]; activeIndex: number }) => void) | null = null
 export function setSessionSaver(saver: typeof sessionSaver): void {
   sessionSaver = saver
 }

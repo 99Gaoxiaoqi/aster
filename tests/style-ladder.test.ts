@@ -43,7 +43,6 @@ import test from 'node:test';
  */
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
-const STYLES = path.join(REPO_ROOT, 'src', 'renderer', 'src', 'styles.css');
 
 type Declaration = { property: string; value: string };
 

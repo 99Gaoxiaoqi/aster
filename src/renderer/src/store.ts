@@ -90,6 +90,21 @@ const emptyAgent: AgentState = {
   messages: []
 }
 
+/**
+ * Every store flag that puts a DOM overlay over the page.
+ *
+ * A list, not a `a || b || c` expression at the call site, because the two drift apart in one
+ * direction only: declaring a flag is one added line, while adding it to an expression is a line
+ * someone has to remember to edit. `providerOpen` was declared and forgotten exactly that way, and
+ * the dialog opened behind the page for a whole release.
+ *
+ * Adding a flag is not enough to hide the page - it has to be named here, and the gate in
+ * tests/modal-visibility checks that every *Open field is either listed or explained.
+ */
+export const MODAL_FLAGS = ['paletteOpen', 'settingsOpen', 'providerOpen'] as const
+
+export type ModalFlag = (typeof MODAL_FLAGS)[number]
+
 export const useShell = create<ShellStore>((set, get) => ({
   tabs: [],
   activeId: null,

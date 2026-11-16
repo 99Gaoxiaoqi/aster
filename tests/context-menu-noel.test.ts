@@ -172,7 +172,7 @@ test('attachContextMenu pops once with the rows for the kind, and detaches clean
       listeners.push(listener)
       return host
     },
-    removeListener: (event: 'context-menu', listener: Listener) => {
+    removeListener: (_event: 'context-menu', listener: Listener) => {
       const index = listeners.indexOf(listener)
       if (index >= 0) listeners.splice(index, 1)
       return host

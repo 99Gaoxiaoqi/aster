@@ -4,7 +4,7 @@ import { SettingsDialog, Sidebar, Topbar } from './chrome'
 import { CommandPalette, useActionRunner } from './command-palette'
 import { AppearanceSettingsView } from './settings'
 import { applyAppearance } from './apply-appearance'
-import { useShell } from './store'
+import { MODAL_FLAGS, useShell } from './store'
 
 /**
  * Applies the stored theme and font scale at startup.
@@ -43,20 +43,16 @@ export default function App() {
   const setPermission = useShell((state) => state.setPermission)
   const setMaximized = useShell((state) => state.setMaximized)
   const agentOpen = useShell((state) => state.agentOpen)
-  // Every DOM overlay that covers the page has to be named here. The page is a native
-  // WebContentsView drawn above the DOM, so an overlay it does not know about opens *behind* the
-  // page - visible to the store, invisible to the user, and green in every test that only checks
-  // the flag. providerOpen was added without this line and had exactly that bug.
-  //
-  // Written as a literal list of flags rather than a loop over a shared array because the gate in
-  // tests/modal-layering.test.ts reads this expression textually: a shared array would be tidier and
-  // would make the gate read "no flags here". Reverted for that reason - if the gate learns to read
-  // MODAL_FLAGS, this becomes a one-line change again.
-  const paletteOpen = useShell((state) => state.paletteOpen)
-  const settingsOpen = useShell((state) => state.settingsOpen)
-  const providerOpen = useShell((state) => state.providerOpen)
-  const modalOpen = paletteOpen || settingsOpen || providerOpen
   const activeId = useShell((state) => state.activeId)
+  // Derived from the list rather than written out: declaring a flag in the store is one added line,
+  // while adding it to a hand-written expression is a line someone has to remember to edit, and
+  // providerOpen was forgotten exactly that way - the dialog opened behind the page for a release.
+  // The page is a native WebContentsView above the DOM, so a modal it does not know about is
+  // invisible while the store says it is open.
+  const modalOpen = useShell((state) => MODAL_FLAGS.some((flag) => state[flag]))
+  // Written out rather than derived from a shared list: the gate in tests/modal-layering.test.ts
+  // decides by finding these names in this expression. A list-based form would be tidier and reads
+  // as "no modals here" to that check, so it is reverted until the gate reads collections too.
   // Mounted once: this subscription is what turns an accelerator pressed in main into an effect
   // here. Two mounts would run every action twice, so it lives at the root and is passed down.
   const runAction = useActionRunner()

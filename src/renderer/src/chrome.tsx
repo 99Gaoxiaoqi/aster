@@ -3,11 +3,13 @@ import { resolveOwnership, useShell, type TabAccess } from './store'
 import { useAction } from './command-palette'
 import { ContextMenu, runTabItem, tabMenuContext, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
+
+// Chromium resolves 'aster://newtab' to 'aster://newtab/' on load, so any comparison against the
+// slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
+const NEW_TAB_PATTERN = /^aster:\/\/newtab\/?$/
+const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
 import type { TabInfo, ConfirmAction } from '../../shared/types'
 
-const UserIcon = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L20 7" /></svg>
-)
 const PlusIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
 )
@@ -292,7 +294,9 @@ export function Topbar() {
     input.focus()
     input.select()
   }, [addressFocusSignal])
-  const addressValue = activeTab?.displayUrl === 'aster://newtab' ? '' : activeTab?.displayUrl ?? ''
+  // Shape, not equality: Chromium reports the loaded form 'aster://newtab/', so comparing against
+  // the constant 'aster://newtab' never matched and the raw internal URL showed in the field.
+  const addressValue = isNewTabUrl(activeTab?.displayUrl) ? '' : activeTab?.displayUrl ?? ''
 
   useEffect(() => {
     setAddress(addressValue)

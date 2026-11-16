@@ -224,7 +224,7 @@ const RECORDED_DEVIATIONS: Record<string, { ratio: number; needs: number; reason
     ratio: 3.68,
     needs: 4.5,
     reason:
-      'the accent the design is measured against has the same luminance and measures the same with white on it; darkening it is a design change the owner has not asked for',
+      'theme-independent: it is the accent itself, not a step in the ink ladder, so a dark version keeps the same ratio and only a different accent or a dark ink on --accent would change it',
   },
   '#5c6e83 on #c4d4f8': {
     scope: 'matrix',
@@ -580,4 +580,43 @@ test('no block declares the same custom property twice', () => {
   const blocksWithTokens = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .filter((block) => /--[a-z][a-z0-9-]*\s*:/.test(block[2])).length;
   assert.ok(blocksWithTokens >= 1, 'no block declares any custom property, so this check judged nothing');
+});
+
+/**
+ * The one colour pair the owner already had to fix once, pinned by name.
+ *
+ * `60363f5` replaced a literal `color: #2b0a12` with `var(--danger-ink)` at the *reference site*, so
+ * the badge went from 8.4:1 to **1.67:1** - white on the pale pink fill - and no comparison of token
+ * values could have seen it, because the token did not change: the rule started pointing at another
+ * one. It was found by reading `git log -S 'color: #2b0a12'`, days later.
+ *
+ * The matrix above would catch it again, but only while `--danger-ink` happens to be a token it reads.
+ * This pins the pair itself: whichever token `.permission-kind` on a dangerous card uses for its ink
+ * must stay readable on `--danger-soft`, and naming it here means renaming the token does not quietly
+ * move the badge out of every check.
+ */
+test('a dangerous permission badge stays readable on the pale pink fill', () => {
+  const css = read(STYLES);
+  const rules = rulePairs(css).filter((rule) => rule.selector.includes('.permission-card.dangerous'));
+  assert.ok(
+    rules.length >= 1,
+    'no .permission-card.dangerous rule sets both a colour and a background; the anchor below would be judging nothing'
+  );
+
+  const badge = rules.find((rule) => rule.selector.includes('.permission-kind'));
+  assert.ok(badge !== undefined, 'the dangerous badge rule is gone; update this anchor rather than deleting it');
+
+  const ink = opaque(badge.color, css);
+  const fill = opaque(badge.background, css);
+  assert.ok(ink !== null && fill !== null, 'the badge uses a translucent colour, so its contrast cannot be read here');
+
+  const ratio = Number(contrast(ink, fill).toFixed(2));
+  assert.ok(
+    ratio >= 4.5,
+    'the dangerous badge reads ' + ratio + ':1 (' + ink + ' on ' + fill + '); it was 1.67:1 once and had to be fixed twice'
+  );
+  assert.ok(
+    badge.color.includes('var(--danger'),
+    'the badge ink is ' + badge.color + ' rather than a --danger* token; a literal here is how the 1.67:1 regression happened'
+  );
 });

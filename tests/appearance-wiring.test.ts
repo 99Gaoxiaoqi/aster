@@ -171,3 +171,46 @@ test('the search above can fail, so its silence means something', () => {
   assert.equal(main.includes("handle('aster:settings:does-not-exist'"), false, 'the matcher must be able to miss');
   assert.equal(main.includes("handle('aster:settings:read'"), true, 'and it must be able to hit');
 });
+
+/**
+ * A theme entry is a promise that picking it changes the screen.
+ *
+ * `THEME_ENABLED` is one flag for the whole row, so it cannot say "light works, dark does not". The
+ * owner's decision is that dark is P3, which means the day someone flips `THEME_ENABLED` without
+ * adding a dark palette the row turns into exactly the fake switch they ruled out: a control that
+ * saves `dark` and repaints nothing.
+ *
+ * Two things asserted, one per state of the flag:
+ *   - flag off  -> the options must be behind the flag (a `{THEME_ENABLED ? ...}` guard), not merely
+ *                  disabled, so nothing on the page can be picked and ignored;
+ *   - flag on   -> every offered value except `system` must have its own `[data-theme='value']` rule.
+ */
+test('nobody can pick a theme value that no rule paints', () => {
+  const css = stylesheet();
+  const settings = source('src/renderer/src/settings.tsx');
+  const offered = [...settings.matchAll(/\{\s*value:\s*'(system|light|dark)'/g)].map((match) => match[1]);
+  // Read from the file, not from the imported constant: an injected tree cannot change an import, and
+  // a check whose branch can never be reached is a check that has never run.
+  const flagText = /export const THEME_ENABLED\s*=\s*(true|false)/.exec(source('src/renderer/src/apply-appearance.ts'));
+  assert.ok(flagText !== null, 'THEME_ENABLED is no longer a literal in apply-appearance.ts, so this check cannot tell which branch to take');
+  const themeEnabled = flagText[1] === 'true';
+
+  assert.ok(offered.length >= 2, 'the theme options scan found ' + offered.length + ' values; if it found none this check judges nothing');
+
+  if (!themeEnabled) {
+    assert.match(
+      settings,
+      /\{THEME_ENABLED \? \(/,
+      'the theme options are not behind a THEME_ENABLED guard, so a value that paints nothing is on the page',
+    );
+    return;
+  }
+
+  const painted = new Set([...css.matchAll(/\[data-theme=['"]?(\w+)/g)].map((match) => match[1]));
+  const unpainted = offered.filter((value) => value !== 'system' && !painted.has(value));
+  assert.deepEqual(
+    unpainted,
+    [],
+    'these theme values are offered but no [data-theme=...] rule paints them:\n  ' + unpainted.join('\n  '),
+  );
+});

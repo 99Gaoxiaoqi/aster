@@ -46,9 +46,33 @@ const modalExpression = (source: string): string | null => {
   return line === null ? null : line[1].trim()
 }
 
+/**
+ * The text a flag may legitimately appear in: the expression itself, plus any shared collection it
+ * references.
+ *
+ * The first version only read the expression, and that made a better design impossible: writing
+ * `modalOpen = MODAL_FLAGS.some(open => state[open])` removes the whole "declaration and enumeration
+ * drift apart" problem, and the gate called it "no flags here". A check that forbids the fix it exists
+ * to encourage is worse than no check - so the haystack now includes the literal contents of any
+ * SCREAMING_CASE collection the expression names.
+ */
+const withReferencedCollections = (expression: string, sources: string[]): string => {
+  let haystack = expression
+  for (const name of expression.match(/[A-Z][A-Z0-9_]{2,}/g) ?? []) {
+    for (const source of sources) {
+      const declaration = new RegExp(name + '\\s*=\\s*\\[[\\s\\S]*?\\]').exec(source)
+      if (declaration !== null) haystack += ' ' + declaration[0]
+    }
+  }
+  return haystack
+}
+
+
 test('every modal-open flag in the store hides the page while it is open', () => {
-  const flags = storeFlags(read(STORE))
-  const expression = modalExpression(read(APP))
+  const appSource = read(APP)
+  const storeSource = read(STORE)
+  const flags = storeFlags(storeSource)
+  const expression = modalExpression(appSource)
 
   assert.ok(
     flags.length >= 3,
@@ -59,10 +83,11 @@ test('every modal-open flag in the store hides the page while it is open', () =>
   const unclassified = flags.filter((flag) => FLAGS[flag] === undefined)
   assert.deepEqual(unclassified, [], 'a new *Open flag arrived without saying whether it is a modal:\n  ' + unclassified.join('\n  '))
 
-  // The expression is written out rather than built from a list on purpose: a list would hide which
-  // modals exist exactly where it matters. The cost is that this check reads text, and the text has to
-  // stay greppable - which is a smaller price than a modal that opens behind a page.
-  const missing = flags.filter((flag) => FLAGS[flag].startsWith('modal:') && !expression.includes(flag))
+  // The expression may be written out or read from a shared collection; either way the flag names have
+  // to be findable in it. A shared collection is the better shape - it removes the drift this check is
+  // about - so it is explicitly allowed rather than punished.
+  const haystack = withReferencedCollections(expression, [appSource, storeSource])
+  const missing = flags.filter((flag) => FLAGS[flag].startsWith('modal:') && !haystack.includes(flag))
 
   assert.deepEqual(
     missing,
