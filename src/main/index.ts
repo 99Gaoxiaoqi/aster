@@ -10,7 +10,7 @@ import { SkillsStore } from './skills-store'
 import { PermissionStore } from './permission-store'
 import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
-import { renderBookmarksPage } from './bookmarks-page'
+import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
 
@@ -189,6 +189,32 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
+/**
+ * The palette block the inline pages share.
+ *
+ * Extracted so the bookmarks page can borrow it instead of carrying a third copy of the colours:
+ * `inline-theme-parity` checks the blocks that exist, and the cheapest way to break it is to add
+ * another copy nobody remembers to update. The history page still spells its own block out - it
+ * predates this constant, and moving it is a change to a page that works, not to this one.
+ */
+const PAGE_TOKENS = `
+  :root {
+    color-scheme: light;
+    --backboard: #bdd9fa;
+    --surface: #ffffff;
+    --surface-secondary: #f2f3f5;
+    --border: #d6d9dd;
+    --separator: #dfe1e5;
+    --ink: #2e445e;
+    --ink-muted: #46596f;
+    --ink-faint: #5c6e83;
+    --accent: #0485f7;
+    --accent-ink: #ffffff;
+    --danger: #d32f3f;
+    --danger-text: #a82537;
+    --danger-surface: #fdecee;
+  }
+`
 function historyPage(url: URL): string {
   const query = url.searchParams.get('q') ?? ''
   const action = url.searchParams.get('action')
@@ -345,9 +371,18 @@ async function bootstrap(): Promise<void> {
     if (url.hostname === 'bookmarks' || url.pathname === '/bookmarks') {
       // Read at request time, not at startup: the page is generated on every visit, so a bookmark
       // added in another tab is already there when this one is opened.
+      // The page writes `?action=remove&url=...` links, so the route has to read both halves.
+      // A link nobody reads is a button that does nothing, and it looks exactly like a working
+      // one until the day someone presses it.
+      const action = url.searchParams.get('action')
+      let notice = url.searchParams.get('notice') ?? ''
+      if (action === 'remove') {
+        const target = url.searchParams.get('url') ?? ''
+        notice = bookmarks?.remove(target) ? 'Removed that bookmark.' : 'That bookmark was not found.'
+      }
       const html = renderBookmarksPage({
         bookmarks: bookmarks?.list() ?? [],
-        notice: url.searchParams.get('notice') ?? '',
+        notice,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = {
@@ -359,7 +394,7 @@ async function bootstrap(): Promise<void> {
             }
             return map[char] ?? char
           }),
-        style: ''
+        style: PAGE_TOKENS + BOOKMARKS_CSS
       })
       return new Response(html, {
         headers: {
@@ -464,7 +499,23 @@ function registerIpc(): void {
     createPageCommandListener(() => (browser?.activePageContents() ?? null) as never)
   )
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
-  ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => bookmarks?.add(url, title) ?? null)
+  ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
+    const saved = bookmarks?.add(url, title) ?? null
+    // Say something either way. Saving is silent by nature - the list is in another tab - and a
+    // shortcut that appears to do nothing is indistinguishable from a shortcut that is not wired,
+    // which is exactly what this feature was accused of being.
+    try {
+      const { Notification } = require('electron') as typeof import('electron')
+      new Notification({
+        title: saved === null ? '无法收藏这个页面' : '已收藏',
+        body: saved === null ? '只支持 http 和 https 页面' : saved.title,
+        silent: true
+      }).show()
+    } catch {
+      // A notification is a courtesy; losing it must not lose the bookmark.
+    }
+    return saved
+  })
   ipcMain.handle('aster:bookmarks:remove', (_event, url: string) => bookmarks?.remove(url) ?? false)
   ipcMain.handle('aster:bookmarks:open', () => browser?.createTab({ url: 'aster://bookmarks' }) ?? null)
   ipcMain.handle('aster:zoom:step', (_event, direction: 1 | -1) => {

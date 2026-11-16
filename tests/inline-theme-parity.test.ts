@@ -147,3 +147,46 @@ test('the parity matcher fails on the guilty sample and passes the innocent one'
     [],
   );
 });
+
+/**
+ * A palette copied into a **TypeScript file that is not index.ts**.
+ *
+ * The two checks above read `<style>` blocks in `index.ts`, which was the whole surface on the day they
+ * were written. It is not any more: a page renderer can carry its own `:root`, or a shared
+ * `PAGE_TOKENS` constant can be extracted - and both would be invisible to a scan that only looks for
+ * `<style>` in one file. Meanwhile `check-tokens` reads `styles.css` and sees a clean sheet.
+ *
+ * So this scans every `.ts`/`.tsx` under `src` for `:root { ... }` declarations and compares them to the
+ * palette the same way. It does not say "do not copy" - it says **if you copy, the copy is checked**, and
+ * the difference between a checked copy and an invisible one is the whole of this file.
+ */
+const walkSources = (dir: string): string[] => {
+  const absolute = path.join(REPO_ROOT, dir);
+  return fs.readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+    const rel = path.posix.join(dir, entry.name);
+    if (entry.isDirectory()) return walkSources(rel);
+    return /\.(ts|tsx)$/.test(entry.name) ? [rel] : [];
+  });
+};
+
+test('a palette copied into any source file is compared against the stylesheet', () => {
+  const palette = new Map(hexDecls(read(STYLES)).map((decl) => [decl.name, decl.value]));
+  const problems: string[] = [];
+  let copies = 0;
+  let files = 0;
+
+  for (const rel of walkSources('src')) {
+    if (rel.endsWith('.d.ts')) continue;
+    const source = read(rel);
+    const roots = [...source.matchAll(/:root\s*\{([\s\S]*?)\}/g)].map((match) => match[1]);
+    if (roots.length === 0) continue;
+    files += 1;
+    const decls = roots.flatMap((root) => hexDecls(root + ';'));
+    copies += decls.length;
+    for (const problem of parityProblems(palette, decls)) problems.push(rel + ': ' + problem);
+  }
+
+  // A scan that found nothing is not agreement. Today at least index.ts carries a palette copy.
+  assert.ok(files >= 1 && copies >= 20, 'the scan found ' + copies + ' declarations in ' + files + ' file(s); if the palette moved, this check is stale');
+  assert.deepEqual(problems, [], 'a copied palette has drifted from ' + STYLES + ':\n  ' + problems.join('\n  '));
+});

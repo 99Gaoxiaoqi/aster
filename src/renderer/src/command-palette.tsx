@@ -150,7 +150,12 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'bookmarks:add': {
         if (!active) return
         // Title as well as address: a list of URLs is not a bookmarks list, it is a log.
-        void window.aster.bookmarks.add(active.displayUrl || active.url, active.title || active.url)
+        // `url`, not `displayUrl`: the two are identical today because the only assignment copies
+        // one to the other, but displayUrl exists to be reformatted for the address bar. Storing it
+        // would mean a future truncation quietly changes what bookmarks contain.
+        // No fallback for an empty title either - the store substitutes the url, and a second copy of
+        // that rule here is a second thing to keep in step.
+        void window.aster.bookmarks.add(active.url, active.title)
         return
       }
       case 'bookmarks:open':

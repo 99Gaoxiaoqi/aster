@@ -208,9 +208,19 @@ export const codeColourLiterals = (source) => {
   // an exception that only names a line silently transfers to whatever colour is written
   // there next; the reason is required because an exception without one is a shrug.
   const withoutStyles = source.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, (match) => match.replace(/[^\n]/g, ' '))
+  // Template literals that are stylesheets count as stylesheets, not as code: the token block of a
+  // page is where literals belong. They are still checked, by `checkCss`, as CSS.
+  const withoutTemplates = tokenTemplateBlocks(withoutStyles).reduce((text, block) => {
+    const lines = block.css.split('\n')
+    const blanked = lines.map((line) => ' '.repeat(line.length)).join('\n')
+    return text.replace(block.css, blanked)
+  }, withoutStyles)
+  const withoutExportedCss = exportedCssBlocks(withoutTemplates).reduce((text, block) => {
+    return text.replace(block.css, block.css.replace(/[^\n]/g, ' '))
+  }, withoutTemplates)
   // `//` line comments too, but only where one can start: at a line start or after
   // whitespace. A URL's `://` is preceded by a colon, so it survives.
-  const withoutLineComments = withoutStyles.replace(/(^|\s)\/\/[^\n]*/g, (match, lead) => lead + ' '.repeat(match.length - lead.length))
+  const withoutLineComments = withoutExportedCss.replace(/(^|\s)\/\/[^\n]*/g, (match, lead) => lead + ' '.repeat(match.length - lead.length))
   const text = stripComments(withoutLineComments)
 
   const lineStarts = [0]
@@ -303,6 +313,64 @@ export const inlineStyleBlocks = (source) => {
   }
   return out
 }
+
+/**
+ * Stylesheets exported as template literals rather than written inside a page.
+ *
+ * `bookmarks-page.ts` keeps its rules in `BOOKMARKS_CSS` and takes them as an argument, so the
+ * `<style>` scan above cannot see them: there is no `<style>` tag in that file, only a constant
+ * with a comment promising no literals. Promises are not checks, so this reads that constant
+ * too. It only matches names that contain `CSS`, which keeps ordinary template literals out.
+ */
+/**
+ * Stylesheets exported as template literals rather than written inside a page.
+ *
+ * `bookmarks-page.ts` keeps its rules in `BOOKMARKS_CSS` and takes them as an argument, so the
+ * `<style>` scan above cannot see them: there is no `<style>` tag in that file, only a constant
+ * with a comment promising no literals. Promises are not checks, so this reads that constant
+ * too. It only matches names that contain `CSS`, which keeps ordinary template literals out.
+ */
+export const exportedCssBlocks = (source) => {
+  const out = []
+  const re = /export\s+const\s+([A-Za-z0-9_]*CSS[A-Za-z0-9_]*)\s*=\s*`([\s\S]*?)`/g
+  let match
+  while ((match = re.exec(source)) !== null) {
+    const cssStart = match.index + match[0].indexOf('`') + 1
+    const line = source.slice(0, cssStart).split('\n').length
+    out.push({ name: match[1], css: match[2], line })
+  }
+  return out
+}
+
+/**
+ * A stylesheet written as a bare template literal that opens with `:root`.
+ *
+ * `PAGE_TOKENS` is the shared palette three pages interpolate, so it is neither inside a `<style>`
+ * tag nor named `*CSS*`. Without this, its levels were counted as colour literals in code - the
+ * budget test called them "literals that survive a theme change" while they were the token block
+ * itself.
+ *
+ * The rule is deliberately narrow: the first non-space character after the backtick must be `:root`.
+ */
+export const tokenTemplateBlocks = (source) => {
+  const out = []
+  const re = /`([\s\S]*?)`/g
+  let match
+  while ((match = re.exec(source)) !== null) {
+    if (!match[1].trimStart().startsWith(':root')) continue
+    const cssStart = match.index + 1
+    const line = source.slice(0, cssStart).split('\n').length
+    out.push({ name: 'token template', css: match[1], line })
+  }
+  return out
+}
+
+/** Every stylesheet in a source file, wherever it is written. */
+export const cssBlocksIn = (source) => [
+  ...inlineStyleBlocks(source),
+  ...exportedCssBlocks(source),
+  ...tokenTemplateBlocks(source),
+]
 
 /**
  * Return every violation in `css`. Pure: no filesystem access, so a test can feed it a
@@ -457,7 +525,7 @@ const main = () => {
 
   // Inline `<style>` blocks in the main process. These are whole pages, and they are the
   // half of the interface a stylesheet-only check never sees.
-  const inlineSources = ['src/main/index.ts']
+  const inlineSources = ['src/main/index.ts', 'src/main/bookmarks-page.ts']
     .map((entry) => path.join(ROOT, entry))
     .filter((candidate) => existsSync(candidate))
   const inlineViolations = []
@@ -472,11 +540,17 @@ const main = () => {
       process.exit(2)
     }
     const relativeSource = path.relative(ROOT, source).replaceAll(path.sep, '/')
-    for (const block of inlineStyleBlocks(text)) {
+    for (const block of cssBlocksIn(text)) {
       inlineBlocks += 1
       const result = checkCss(block.css, block.line - 1)
       inlineScanned += result.scanned
-      for (const violation of result.violations) inlineViolations.push({ ...violation, file: relativeSource })
+      const name = 'name' in block ? block.name : null
+      for (const violation of result.violations) {
+        const entry = { ...violation, file: relativeSource }
+        // A named block is not a page, so the selector alone would not say where to look.
+        if (name) entry.selector = `${name} ${violation.selector ?? ''}`.trim()
+        inlineViolations.push(entry)
+      }
     }
   }
 
