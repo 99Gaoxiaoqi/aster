@@ -394,6 +394,7 @@ function registerIpc(): void {
   }
 
   ipcMain.handle('aster:layout:setContentBounds', (_event, bounds) => browser?.setContentBounds(bounds))
+  ipcMain.handle('aster:layout:setPageHidden', (_event, hidden: boolean) => browser?.setPageHidden(hidden))
 
   ipcMain.handle('aster:agent:prompt', (_event, request: PromptRequest) => agent?.prompt(request))
   ipcMain.handle('aster:agent:stop', () => agent?.stop())

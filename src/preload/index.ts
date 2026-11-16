@@ -36,7 +36,9 @@ const api = {
     handBack: (id: number) => ipcRenderer.invoke('aster:tabs:handBack', id) as Promise<TabInfo>
   },
   layout: {
-    setContentBounds: (bounds: Rect) => ipcRenderer.invoke('aster:layout:setContentBounds', bounds)
+    setContentBounds: (bounds: Rect) => ipcRenderer.invoke('aster:layout:setContentBounds', bounds),
+    /** The page is a native view above the DOM: modals have to hide it to be visible at all. */
+    setPageHidden: (hidden: boolean) => ipcRenderer.invoke('aster:layout:setPageHidden', hidden)
   },
   agent: {
     prompt: (request: PromptRequest) => ipcRenderer.invoke('aster:agent:prompt', request),

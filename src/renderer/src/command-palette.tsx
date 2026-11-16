@@ -134,7 +134,11 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         return
 
       case 'palette:open':
-        state.setPaletteOpen(!state.paletteOpen)
+        // Opens, always - it never toggles. A toggle makes the accelerator's effect depend on how many
+        // times it has been pressed: press it twice and the palette is gone, with nothing on screen
+        // explaining why. That also makes the key impossible to verify by pressing it - the same
+        // keystroke produces two different results and neither is wrong. Escape closes the palette.
+        state.setPaletteOpen(true)
         return
       case 'settings:open':
         state.setSettingsOpen(true)

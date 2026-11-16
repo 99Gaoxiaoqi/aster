@@ -59,6 +59,7 @@ export class BrowserManager {
   private nextTabId = 1
   private activeId: number | null = null
   private contentBounds: Rect | null = null
+  private pageHidden = false
   private saveTimer: NodeJS.Timeout | undefined
   private restored = false
 
@@ -519,8 +520,22 @@ export class BrowserManager {
     }
   }
 
+  /**
+   * Hide the page while a modal is open.
+   *
+   * A tab is a `WebContentsView`, and a view is a native layer above the window's DOM: a React
+   * dialog drawn over the page's rectangle is painted *under* it. That is why the palette and the
+   * settings surface "did not open" - they opened, behind the page. A modal already means "you
+   * cannot use the page", so hiding the view costs nothing a scrim was not already claiming.
+   */
+  setPageHidden(hidden: boolean): void {
+    this.pageHidden = hidden
+    for (const record of this.tabs.values()) record.view.setVisible(!hidden)
+  }
+
   private applyBounds(view: WebContentsView): void {
     if (!this.contentBounds) return
+    view.setVisible(!this.pageHidden)
     const { x, y, width, height } = this.contentBounds
     view.setBounds({
       x: Math.max(0, Math.round(x)),

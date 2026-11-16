@@ -43,6 +43,8 @@ export default function App() {
   const setPermission = useShell((state) => state.setPermission)
   const setMaximized = useShell((state) => state.setMaximized)
   const agentOpen = useShell((state) => state.agentOpen)
+  const paletteOpen = useShell((state) => state.paletteOpen)
+  const settingsOpen = useShell((state) => state.settingsOpen)
   const activeId = useShell((state) => state.activeId)
   // Mounted once: this subscription is what turns an accelerator pressed in main into an effect
   // here. Two mounts would run every action twice, so it lives at the root and is passed down.
@@ -76,6 +78,17 @@ export default function App() {
     }
   }, [setAgent, setChats, setMaximized, setPermission, setSettings, setTabs])
 
+  /**
+   * A tab is a native `WebContentsView`, which paints above the window's DOM. A modal drawn over
+   * the page's rectangle is therefore invisible - it opens, and the page is on top of it. Hiding
+   * the view while a modal is open is what makes the palette and the settings surface appear at
+   * all; a modal already means the page cannot be used, so nothing is taken away that the scrim
+   * was not already claiming.
+   */
+  const modalOpen = paletteOpen || settingsOpen
+  useEffect(() => {
+    void window.aster.layout.setPageHidden(modalOpen)
+  }, [modalOpen])
   useEffect(() => {
     const element = pageRef.current
     if (!element) return

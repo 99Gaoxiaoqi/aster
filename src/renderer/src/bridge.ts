@@ -51,6 +51,7 @@ export interface AsterApi {
   }
   layout: {
     setContentBounds: (bounds: Rect) => Promise<unknown>
+    setPageHidden: (hidden: boolean) => Promise<unknown>
   }
   agent: {
     prompt: (request: PromptRequest) => Promise<{ accepted?: boolean }>
