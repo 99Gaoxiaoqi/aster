@@ -81,6 +81,12 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'tabs:create':
         void window.aster.tabs.create()
         return
+      // The find bar opens from here, but Enter / Shift+Enter / Esc are handled inside it: those
+      // only mean anything while its input has focus, and as global accelerators Enter would be
+      // taken from the page while Esc already belongs to tabs:stop.
+      case 'find:open':
+        state.setFindOpen(true)
+        return
       case 'tabs:close':
         if (!active) return
         // Recorded before the close completes: after it, main no longer knows the tab existed.

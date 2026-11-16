@@ -79,6 +79,16 @@ export interface AsterApi {
     list: () => Promise<AppAction[]>
     onInvoke: (listener: (id: ActionId) => void) => () => void
   }
+  /**
+   * In-page text search. Optional on purpose: the preload does not expose this yet, so the renderer's
+   * optional calls currently do nothing. Make it required once it is implemented - that is what turns
+   * "silently absent" into something the compiler reports.
+   */
+  find?: {
+    open: (options: { text: string; forward?: boolean; findNext?: boolean }) => Promise<void>
+    close: () => Promise<void>
+    onResult: (listener: (result: { current: number; total: number }) => void) => () => void
+  }
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) => Promise<boolean>
     list: () => Promise<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>

@@ -40,6 +40,13 @@ interface ShellStore {
    */
   providerOpen: boolean
   setProviderOpen: (open: boolean) => void
+  /**
+   * The find bar is NOT modal: it takes a row above the page and the page yields that space.
+   * Hiding the page instead - what the palette and settings dialogs do - would hide the very thing
+   * the user is searching for.
+   */
+  findOpen: boolean
+  setFindOpen: (open: boolean) => void
   setChatListOpen: (open: boolean) => void
   /** The command palette's visibility. Renderer-only: palette:open is in RENDERER_ONLY. */
   paletteOpen: boolean
@@ -112,6 +119,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   agentOpen: true,
   settingsOpen: false,
   providerOpen: false,
+  findOpen: false,
   chatListOpen: false,
   paletteOpen: false,
   addressFocusSignal: 0,
@@ -134,6 +142,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   setAgentOpen: (agentOpen) => set({ agentOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setProviderOpen: (providerOpen) => set({ providerOpen }),
+  setFindOpen: (findOpen) => set({ findOpen }),
   setChatListOpen: (chatListOpen) => set({ chatListOpen }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   focusAddress: () => set((state) => ({ addressFocusSignal: state.addressFocusSignal + 1 })),

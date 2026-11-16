@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { AgentPanel } from './agent-panel'
 import { SettingsDialog, Sidebar, Topbar } from './chrome'
 import { CommandPalette, useActionRunner } from './command-palette'
+import { FindBar } from './find-bar'
 import { AppearanceSettingsView } from './settings'
 import { applyAppearance } from './apply-appearance'
 import { MODAL_FLAGS, useShell } from './store'
@@ -121,7 +122,10 @@ export default function App() {
       <main className="workspace">
         <Sidebar />
         <section aria-label="Browser content" className="page-wrap">
-          <div className="page" ref={pageRef} />
+          {/* Above the page on purpose: the page is a native view above the DOM, so a bar layered
+            over it would be invisible. Here the page yields the row instead. */}
+        <FindBar />
+        <div className="page" ref={pageRef} />
         </section>
         {agentOpen ? <AgentPanel /> : null}
       </main>

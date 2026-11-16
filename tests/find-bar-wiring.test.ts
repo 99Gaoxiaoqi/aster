@@ -1,0 +1,112 @@
+/**
+ * @kind detection
+ *
+ * The find bar exists, so now the four ways it can be half-wired need to be visible.
+ *
+ * Today's most expensive failure shape is not a wrong line, it is a correct module nobody calls:
+ * `shortcuts.ts` with no caller, `use-apply-appearance.ts` written twice, a helper defined and never
+ * invoked. A find bar is the same setup - a component, a store flag, a palette branch, a set of CSS
+ * classes - and any one of the four can be missing while everything type-checks.
+ *
+ * Asserted here:
+ *   1. it is mounted in the app root (a component nobody renders is a dead file);
+ *   2. every class it uses exists in the stylesheet (otherwise it renders unstyled and nothing says so);
+ *   3. it never hides the page - that is the difference between a find bar and a modal;
+ *   4. the flag it reads is the flag the store declares, and it is classified "not modal".
+ *
+ * Not asserted: that a search actually highlights text in a page. That needs a window and a real
+ * `webContents.findInPage`, and no amount of reading source can stand in for it.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
+const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+
+/**
+ * Comments in this file's subject talk about the thing being checked - "never calls setPageHidden" is
+ * a sentence a reviewer wants and a matcher must not see. Stripped before every text assertion, which
+ * is the same rule the stylesheet checks already follow.
+ */
+const code = (rel: string): string => read(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+
+const FIND_BAR = 'src/renderer/src/find-bar.tsx';
+const APP = 'src/renderer/src/App.tsx';
+const STORE = 'src/renderer/src/store.ts';
+const STYLES = 'src/renderer/src/styles.css';
+
+test('the find bar is mounted where a user can reach it', () => {
+  const app = read(APP);
+  const findBar = read(FIND_BAR);
+
+  assert.match(findBar, /export function FindBar\(/, FIND_BAR + ' no longer exports FindBar; rename this check or the component');
+
+  assert.match(app, /import\s*\{[^}]*\bFindBar\b[^}]*\}\s*from\s*['"]\.\/find-bar['"]/, APP + ' does not import FindBar');
+  assert.match(app, /<FindBar\s*\/>/, APP + ' imports FindBar but never renders it, so the file is unreachable');
+});
+
+test('every class the bar uses has a rule, or it renders as plain text', () => {
+  const findBar = read(FIND_BAR);
+  const css = read(STYLES);
+
+  const classNames = [...findBar.matchAll(/className="([^"]+)"/g)].flatMap((match) => match[1].split(/\s+/)).filter(Boolean);
+  assert.ok(classNames.length >= 4, 'the scan found ' + classNames.length + ' class names; if it found none this check judges nothing');
+
+  const unstyled = [...new Set(classNames)].filter((name) => !new RegExp('\\.' + name + '(?![\\w-])').test(css));
+  assert.deepEqual(
+    unstyled,
+    [],
+    'these classes are used by ' + FIND_BAR + ' but no rule in ' + STYLES + ' mentions them:\n  ' + unstyled.join('\n  '),
+  );
+});
+
+test('the bar takes space instead of hiding the page', () => {
+  const findBar = code(FIND_BAR);
+
+  // The opposite of a modal: the page has to stay visible, because the page is what is being searched.
+  assert.doesNotMatch(
+    findBar,
+    /setPageHidden/,
+    'the find bar hides the page; a find bar that hides its page hides the text it was opened to find',
+  );
+
+  // And the shell has to give it a row rather than layering it over the page.
+  const css = read(STYLES);
+  assert.match(css, /\.page-wrap\s*\{[^}]*display:\s*flex/, STYLES + ' no longer makes .page-wrap a flex column, so the bar would overlay the page');
+  assert.match(css, /\.page\s*\{[^}]*flex:\s*1/, STYLES + ' no longer lets .page shrink for the bar');
+});
+
+test('the bar reads the same flags the store declares', () => {
+  const findBar = read(FIND_BAR);
+  const store = read(STORE);
+
+  assert.match(store, /^\s{2}findOpen:\s*boolean$/m, STORE + ' no longer declares findOpen; the bar would read a field that does not exist');
+  assert.match(store, /setFindOpen:\s*\(/, STORE + ' no longer declares setFindOpen; nothing could open the bar');
+  assert.match(findBar, /state\.findOpen/, FIND_BAR + ' does not read findOpen, so it cannot be opened from the palette');
+  assert.match(findBar, /state\.setFindOpen/, FIND_BAR + ' cannot close itself, so Escape would do nothing');
+});
+
+test('the palette branch that opens it still exists', () => {
+  const palette = read('src/renderer/src/command-palette.tsx');
+  assert.match(
+    palette,
+    /case\s+'find:open':[\s\S]{0,200}?setFindOpen\(true\)/,
+    'the find:open branch is gone, so the action opens nothing',
+  );
+});
+
+test('the bridge calls live in one place, so a renamed channel is one edit', () => {
+  const findBar = code(FIND_BAR);
+
+  // Exactly one place touches `window.aster` - the accessor - and every call goes through the `bridge`
+  // object. A second accessor in a handler means a rename has to be found by grep instead of by reading
+  // one function.
+  const touches = [...findBar.matchAll(/window\.aster\b/g)].length;
+  assert.equal(touches, 1, 'window.aster is touched ' + touches + ' times; the bridge accessor should be the only one');
+  assert.match(findBar, /const findBridge = /, 'the bridge accessor is gone');
+
+  const calls = [...findBar.matchAll(/findBridge\(\)\?\./g)].length;
+  assert.ok(calls >= 2, 'the bar reaches the bridge ' + calls + ' time(s); open and close both go through it');
+});

@@ -308,16 +308,27 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   font-size: calc(12px * var(--font-scale)); font-weight: 650; color: var(--accent);
 }
 
-.page-wrap { min-width: 0; min-height: 0; padding: var(--pad-row) 0 var(--pad-row); background: transparent; }
+.page-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--pad-row) 0;
+  background: transparent;
+}
 .page {
-  width: 100%; height: 100%;
+  /* flex: 1 rather than height: 100%: a full-height child leaves no room for a sibling above it,
+     so the native WebContentsView would keep covering the find bar. min-height: 0 is required -
+     a flex item defaults to min-height: auto and will not shrink below its content. */
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   border-top: 1px solid var(--separator);
   border-bottom: 1px solid var(--separator);
   background: var(--backboard-top);
   background: var(--surface-secondary);
   overflow: hidden;
 }
-
 .agent-panel {
   width: var(--agent-width);
   min-height: 0;
@@ -786,4 +797,48 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color: var(--ink-muted);
   font-size: calc(13px * var(--font-scale));
   text-align: center;
+}
+
+/* The find bar is a row, not an overlay: it takes height from the page instead of covering it.
+   An overlay here would be painted under the WebContentsView and invisible. */
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--row-gap);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--separator);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.find-bar-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(13px * var(--font-scale));
+  outline: none;
+}
+
+.find-bar-input::placeholder {
+  color: var(--ink-muted);
+}
+
+.find-bar-count {
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+  white-space: nowrap;
+}
+
+.find-bar-button {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+  cursor: pointer;
 }
