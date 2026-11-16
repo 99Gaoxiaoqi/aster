@@ -93,6 +93,18 @@ export interface AsterApi {
     step: (direction: 1 | -1) => Promise<number>
     reset: () => Promise<number>
   }
+  spaces: {
+    state: () => Promise<unknown>
+    create: (name: string, colour: string) => Promise<unknown>
+    rename: (id: string, name: string) => Promise<unknown>
+    remove: (id: string) => Promise<boolean>
+    activate: (id: string) => Promise<unknown>
+    remember: (id: string, urls: string[], activeIndex: number) => Promise<unknown>
+  }
+  pins: {
+    add: (url: string, title: string) => Promise<unknown>
+    remove: (id: string) => Promise<boolean>
+  }
   downloads: {
     list: () => Promise<Array<{ id: string; filename: string; state: string }>>
     open: () => Promise<unknown>

@@ -84,6 +84,23 @@ const api = {
   /** Print, view-source and devtools share one channel; the command name says which. */
   /** Bookmarks: a store in main, a page served by the aster:// protocol. */
   /** The download list lives in main; this surface only reads it and opens the page. */
+  /**
+   * Spaces and fixed tabs. `remember` is how a space keeps its tabs: switching away saves the
+   * current list, switching back asks for it.
+   */
+  spaces: {
+    state: () => ipcRenderer.invoke('aster:spaces:state'),
+    create: (name: string, colour: string) => ipcRenderer.invoke('aster:spaces:create', name, colour),
+    rename: (id: string, name: string) => ipcRenderer.invoke('aster:spaces:rename', id, name),
+    remove: (id: string) => ipcRenderer.invoke('aster:spaces:remove', id) as Promise<boolean>,
+    activate: (id: string) => ipcRenderer.invoke('aster:spaces:activate', id),
+    remember: (id: string, urls: string[], activeIndex: number) =>
+      ipcRenderer.invoke('aster:spaces:remember', id, urls, activeIndex)
+  },
+  pins: {
+    add: (url: string, title: string) => ipcRenderer.invoke('aster:pins:add', url, title),
+    remove: (id: string) => ipcRenderer.invoke('aster:pins:remove', id) as Promise<boolean>
+  },
   downloads: {
     list: () => ipcRenderer.invoke('aster:downloads:list') as Promise<Array<{ id: string; filename: string; state: string }>>,
     open: () => ipcRenderer.invoke('aster:downloads:open')

@@ -12,6 +12,7 @@ import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
+import { SpacesStore } from './spaces-store'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
@@ -45,6 +46,7 @@ let shortcutBinding: ReturnType<typeof registerShortcuts> | null = null
 let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
+let spaces: SpacesStore | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -362,6 +364,7 @@ async function bootstrap(): Promise<void> {
   zoomStore = new ZoomStore()
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
   downloads = new DownloadStore()
+  spaces = new SpacesStore(join(app.getPath('userData'), 'spaces.json'))
   // One listener for the whole session: a download belongs to the browser, not to the tab that
   // started it, and the tab is usually gone before the bytes are.
   electronSession.defaultSession.on('will-download', (_event, item) => {
@@ -572,6 +575,16 @@ function registerIpc(): void {
     // methods the commands use, so the cast is the type system asking to be told what it already is.
     createPageCommandListener(() => (browser?.activePageContents() ?? null) as never)
   )
+  ipcMain.handle('aster:spaces:state', () => spaces?.state() ?? null)
+  ipcMain.handle('aster:spaces:create', (_event, name: string, colour: string) => spaces?.create(name, colour) ?? null)
+  ipcMain.handle('aster:spaces:rename', (_event, id: string, name: string) => spaces?.rename(id, name) ?? null)
+  ipcMain.handle('aster:spaces:remove', (_event, id: string) => spaces?.remove(id) ?? false)
+  ipcMain.handle('aster:spaces:activate', (_event, id: string) => spaces?.activate(id) ?? null)
+  ipcMain.handle('aster:spaces:remember', (_event, id: string, urls: string[], activeIndex: number) =>
+    spaces?.remember(id, urls, activeIndex) ?? null
+  )
+  ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
+  ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
   ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
   ipcMain.handle('aster:downloads:open', () => browser?.createTab({ url: 'aster://downloads' }) ?? null)
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
