@@ -50,6 +50,7 @@ export type ActionId =
   | 'page:devTools'
   | 'bookmarks:add'
   | 'bookmarks:open'
+  | 'downloads:open'
   | 'settings:open'
 
 export interface AppAction {
@@ -93,6 +94,7 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'page:viewSource', label: '查看页面源码', accelerator: 'CmdOrCtrl+U', scope: 'page', keywords: ['source'] },
   { id: 'page:devTools', label: '开发者工具', accelerator: 'F12', scope: 'page', keywords: ['devtools', 'inspector'] },
   { id: 'bookmarks:add', label: '收藏此页', accelerator: 'CmdOrCtrl+D', scope: 'page', keywords: ['bookmark', 'favorite'] },
+  { id: 'downloads:open', label: '下载', accelerator: 'CmdOrCtrl+J', scope: 'app', keywords: ['downloads'] },
   { id: 'bookmarks:open', label: '书签', accelerator: 'CmdOrCtrl+Shift+O', scope: 'app', keywords: ['bookmarks'] },
   { id: 'palette:open', label: '命令面板', accelerator: 'CmdOrCtrl+K', scope: 'app', keywords: ['palette', 'command'] },
   { id: 'settings:open', label: '设置', accelerator: 'CmdOrCtrl+,', scope: 'app', keywords: ['settings', 'preferences'] },

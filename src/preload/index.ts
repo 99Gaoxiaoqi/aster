@@ -83,6 +83,11 @@ const api = {
   },
   /** Print, view-source and devtools share one channel; the command name says which. */
   /** Bookmarks: a store in main, a page served by the aster:// protocol. */
+  /** The download list lives in main; this surface only reads it and opens the page. */
+  downloads: {
+    list: () => ipcRenderer.invoke('aster:downloads:list') as Promise<Array<{ id: string; filename: string; state: string }>>,
+    open: () => ipcRenderer.invoke('aster:downloads:open')
+  },
   bookmarks: {
     list: () => ipcRenderer.invoke('aster:bookmarks:list') as Promise<Array<{ url: string; title: string; addedAt: number }>>,
     add: (url: string, title: string) => ipcRenderer.invoke('aster:bookmarks:add', url, title),

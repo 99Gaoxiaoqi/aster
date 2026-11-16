@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
+
+/**
+ * The contract between the generated page and the route that answers it.
+ *
+ * `renderBookmarksPage` emits `?action=remove&url=...`; the route reads query parameters by name. Both
+ * halves type-check, both have tests, and the page's Remove link still did nothing - which is exactly
+ * what happened: the route read `notice` and nothing else, so pressing Remove re-rendered the same list.
+ * No test could see it, because the two halves never referenced each other.
+ *
+ * These three checks were written for that bug and then lost when this file was rewritten from an
+ * earlier snapshot. They are restored here with a note, because a gate that exists only in a message is
+ * a gate that stops existing the next time somebody saves the file.
+ */
+const routeSource = (): string => readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8');
+
+test('the page and the route agree on the query parameters they use', () => {
+  const page = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'bookmarks-page.ts'), 'utf8');
+  const route = routeSource();
+
+  const emitted = new Set([...page.matchAll(/[?&]([a-z][a-z-]*)=/g)].map((match) => match[1]));
+  assert.ok(emitted.size >= 2, 'no query parameters were found in the page module; if the format changed, this check is stale');
+
+  const start = route.indexOf("url.hostname === 'bookmarks'");
+  assert.ok(start !== -1, 'index.ts no longer routes aster://bookmarks; this check is stale');
+  const branch = route.slice(start, start + 1500);
+  const read = new Set([...branch.matchAll(/searchParams\.get\(\s*'([^']+)'/g)].map((match) => match[1]));
+
+  const unread = [...emitted].filter((name) => !read.has(name)).sort();
+  assert.deepEqual(
+    unread,
+    [],
+    'the page builds links with these parameters but the route never reads them, so those links do nothing:\n  ' +
+      unread.join('\n  '),
+  );
+});
+
+test('the page is given styles to render with', () => {
+  // `style: ''` compiles, renders, and produces an unstyled list - a page that works and looks broken.
+  const route = routeSource();
+  const start = route.search(/renderBookmarksPage\(\{/);
+  assert.ok(start !== -1, 'index.ts no longer calls renderBookmarksPage; this check is stale');
+
+  // A window after the call, not a balanced-brace match: the call contains an arrow function whose body
+  // also closes with `})`, and both earlier attempts stopped there and then reported "no style" about a
+  // call that had one. Crude, and crude in the direction of finding the value rather than missing it.
+  const window = route.slice(start, start + 2000);
+  const style = /style:\s*([^,\n]+)/.exec(window);
+  assert.ok(style !== null, 'the call passes no style at all');
+  assert.notEqual(
+    style[1].trim().replace(/^['"`]|['"`]$/g, ''),
+    '',
+    'the route passes an empty style string, so the page renders with no rules while BOOKMARKS_CSS sits unused',
+  );
+});
+
+test('the style the route passes defines the variables the page uses', () => {
+  // `style: BOOKMARKS_CSS` is not empty, so the check above passes - and the page still renders wrong:
+  // every rule is `var(--surface)`, `var(--ink)` and so on, and none of those exist inside that string.
+  // The result is black text on no background with invisible borders: a page that looks broken rather
+  // than unstyled.
+  const page = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'bookmarks-page.ts'), 'utf8');
+  const route = routeSource();
+
+  const used = new Set([...page.matchAll(/var\((--[a-z-]+)/g)].map((match) => match[1]));
+  assert.ok(used.size >= 4, 'the page css no longer uses custom properties; if it was rewritten, this check is stale');
+
+  const start = route.search(/renderBookmarksPage\(\{/);
+  const window = route.slice(start, start + 2000);
+  const styleExpr = /style:\s*([^,\n]+)/.exec(window)?.[1] ?? '';
+
+  // Resolve the names in the expression against constants declared in the same file. The body is taken
+  // as a window after the declaration, not the declaration's own line: `const PAGE_TOKENS = \`` puts
+  // every declaration on the following lines, and a line-scoped read found nothing and called a
+  // complete palette missing.
+  let haystack = styleExpr;
+  for (const name of styleExpr.match(/\b[A-Z][A-Z0-9_]{2,}\b/g) ?? []) {
+    const at = route.search(new RegExp('const\\s+' + name + '\\s*='));
+    if (at !== -1) haystack += ' ' + route.slice(at, at + 4000);
+  }
+
+  const undefinedVars = [...used].filter((name) => !new RegExp(name + '\\s*:').test(haystack)).sort();
+  assert.deepEqual(
+    undefinedVars,
+    [],
+    'the page css reads these variables but the style string the route passes never declares them:\n  ' +
+      undefinedVars.join('\n  '),
+  );
+});

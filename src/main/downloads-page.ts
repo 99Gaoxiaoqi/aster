@@ -1,0 +1,122 @@
+/**
+ * The downloads page, as a string function.
+ *
+ * `aster://downloads` is a **real page** in its own tab, like `aster://history` and
+ * `aster://bookmarks`. That is not a stylistic choice: a DOM overlay drawn over the page's rectangle
+ * is painted *under* the `WebContentsView` and cannot be seen at all.
+ *
+ * The page renders on the main side and re-requests itself on every navigation, so a finished
+ * download appears when the page is reloaded and nothing runs in a page that also renders
+ * user-supplied text (a filename is user-supplied: it comes from the server).
+ *
+ * Two things are injected rather than imported:
+ *
+ *   `escape` - `index.ts` already has the only html escaper in the app, and a second copy would be
+ *              the third "same fact, two implementations" of the day.
+ *   `style`  - the shared `:root` block. Passing it in keeps this page inside `inline-theme-parity`:
+ *              there are two `<style>` blocks in the app, and a third copy of the palette is exactly
+ *              what that check exists to prevent.
+ */
+import { formatBytes, percentOf, type DownloadRecord } from './download-store'
+
+export type Escape = (value: string) => string
+
+export interface DownloadsPageOptions {
+  downloads: readonly DownloadRecord[]
+  /** Whatever the page should say about the last action, already plain text. */
+  notice: string
+  escape: Escape
+  /** The shared `:root { ... }` block plus any page-agnostic rules, injected by the caller. */
+  style: string
+}
+
+const stateLabel = (state: DownloadRecord['state']): string => {
+  if (state === 'done') return '已完成'
+  if (state === 'failed') return '失败'
+  if (state === 'interrupted') return '已中断'
+  return '进行中'
+}
+
+/**
+ * A link that forgets one row.
+ *
+ * The id goes through `encodeURIComponent` and then through the html escaper - two encodings for two
+ * readers, and skipping either one is how an id with `&` silently removes the wrong row.
+ */
+const forgetHref = (id: string, escape: Escape): string => '?action=forget&id=' + escape(encodeURIComponent(id))
+
+const size = (download: DownloadRecord): string => {
+  if (download.state === 'running') {
+    const percent = percentOf(download)
+    const received = formatBytes(download.receivedBytes)
+    return percent === null ? received : received + ' · ' + percent + '%'
+  }
+  return download.totalBytes > 0 ? formatBytes(download.totalBytes) : formatBytes(download.receivedBytes)
+}
+
+const row = (download: DownloadRecord, escape: Escape): string => `
+      <li class="row" data-state="${escape(download.state)}">
+        <span class="name" title="${escape(download.filename)}">${escape(download.filename)}</span>
+        <span class="size">${escape(size(download))}</span>
+        <span class="state">${escape(stateLabel(download.state))}</span>
+        ${
+          download.state === 'done' && download.path !== ''
+            ? `<a class="quiet" href="?action=reveal&id=${escape(encodeURIComponent(download.id))}">打开所在文件夹</a>`
+            : ''
+        }
+        <a class="remove" href="${forgetHref(download.id, escape)}" aria-label="Remove from list">从列表移除</a>
+      </li>`
+
+export const renderDownloadsPage = ({ downloads, notice, escape, style }: DownloadsPageOptions): string => {
+  const rows = downloads.map((download) => row(download, escape)).join('')
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>下载</title>
+<style>${style}</style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>下载</h1>
+      <p class="summary">${downloads.length} 条${notice === '' ? '' : ' · ' + escape(notice)}</p>
+      ${downloads.length === 0 ? '' : '<a class="danger" href="?action=clear">清空列表</a>'}
+    </header>
+    ${
+      downloads.length === 0
+        ? '<p class="empty">还没有下载。打开一个文件的链接就会出现在这里。</p>'
+        : `<ul class="items">${rows}
+    </ul>`
+    }
+  </main>
+</body>
+</html>`
+}
+
+/**
+ * Page rules, using **only** variables the caller defined.
+ *
+ * No hex literal appears here on purpose: `inline-theme-parity` checks every `<style>` block against
+ * `styles.css`, and a third copy of the palette is the cheapest way to break it.
+ */
+export const DOWNLOADS_CSS = `
+  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
+  .items { display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; list-style: none; }
+  .row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px;
+    padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface);
+  }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+  .size, .state { color: var(--ink-faint); font-size: 12px; white-space: nowrap; }
+  .row[data-state='failed'] .state { color: var(--danger-text); }
+  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; }
+  .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
+  .quiet { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); }
+  .quiet:hover { color: var(--ink); }
+  .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
+  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
+  @media (max-width: 620px) { .row { grid-template-columns: 1fr; } }
+`

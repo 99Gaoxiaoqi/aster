@@ -93,6 +93,10 @@ export interface AsterApi {
     step: (direction: 1 | -1) => Promise<number>
     reset: () => Promise<number>
   }
+  downloads: {
+    list: () => Promise<Array<{ id: string; filename: string; state: string }>>
+    open: () => Promise<unknown>
+  }
   bookmarks: {
     list: () => Promise<Array<{ url: string; title: string; addedAt: number }>>
     add: (url: string, title: string) => Promise<unknown>

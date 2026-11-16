@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol } from 'electron'
+import { app, BrowserWindow, ipcMain, protocol, session as electronSession, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { BrowserManager, setSessionSaver, setShortcutBinder } from './browser-manager'
@@ -11,6 +11,8 @@ import { PermissionStore } from './permission-store'
 import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
+import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
+import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
 
@@ -42,6 +44,7 @@ if (!gotSingleInstance) {
 let shortcutBinding: ReturnType<typeof registerShortcuts> | null = null
 let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
+let downloads: DownloadStore | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -358,6 +361,38 @@ async function bootstrap(): Promise<void> {
   settings = new SettingsStore()
   zoomStore = new ZoomStore()
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
+  downloads = new DownloadStore()
+  // One listener for the whole session: a download belongs to the browser, not to the tab that
+  // started it, and the tab is usually gone before the bytes are.
+  electronSession.defaultSession.on('will-download', (_event, item) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const row: DownloadRecord = {
+      id,
+      filename: item.getFilename(),
+      url: item.getURL(),
+      receivedBytes: 0,
+      totalBytes: item.getTotalBytes(),
+      state: 'running',
+      path: '',
+      startedAt: Date.now()
+    }
+    downloads?.upsert(row)
+    item.on('updated', (_event, state) => {
+      downloads?.update(id, {
+        receivedBytes: item.getReceivedBytes(),
+        totalBytes: item.getTotalBytes(),
+        state: stateFor(state)
+      })
+    })
+    item.once('done', (_event, state) => {
+      downloads?.update(id, {
+        receivedBytes: item.getReceivedBytes(),
+        totalBytes: item.getTotalBytes(),
+        state: stateFor(state),
+        path: state === 'completed' ? item.getSavePath() : ''
+      })
+    })
+  })
   protocol.handle('aster', (request: Request) => {
     const url = new URL(request.url)
     if (url.hostname === 'history' || url.pathname === '/history') {
@@ -401,6 +436,45 @@ async function bootstrap(): Promise<void> {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store'
         }
+      })
+    }
+    if (url.hostname === 'downloads' || url.pathname === '/downloads') {
+      const action = url.searchParams.get('action')
+      let notice = ''
+      if (action === 'forget') {
+        const id = url.searchParams.get('id') ?? ''
+        notice = downloads?.get(id) === undefined ? '那条记录已经不在了' : '已从列表移除'
+        if (downloads?.get(id) !== undefined) {
+          downloads.update(id, { state: 'interrupted', path: '' })
+          const kept = (downloads?.list() ?? []).filter((entry) => entry.id !== id)
+          downloads.clear()
+          for (const entry of [...kept].reverse()) downloads?.upsert(entry)
+        }
+      } else if (action === 'clear') {
+        downloads?.clear()
+        notice = '列表已清空'
+      } else if (action === 'reveal') {
+        const id = url.searchParams.get('id') ?? ''
+        const row = downloads?.get(id)
+        if (row !== undefined && row.path !== '') {
+          shell.showItemInFolder(row.path)
+          notice = '已在文件夹中定位'
+        } else {
+          notice = '这个文件已经不在那个位置了'
+        }
+      }
+      const html = renderDownloadsPage({
+        downloads: downloads?.list() ?? [],
+        notice,
+        escape: (value) =>
+          value.replace(/[&<>"']/g, (char) => {
+            const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+            return map[char] ?? char
+          }),
+        style: PAGE_TOKENS + DOWNLOADS_CSS
+      })
+      return new Response(html, {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
       })
     }
     return new Response(newTabPage(), {
@@ -498,6 +572,8 @@ function registerIpc(): void {
     // methods the commands use, so the cast is the type system asking to be told what it already is.
     createPageCommandListener(() => (browser?.activePageContents() ?? null) as never)
   )
+  ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
+  ipcMain.handle('aster:downloads:open', () => browser?.createTab({ url: 'aster://downloads' }) ?? null)
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
   ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
     const saved = bookmarks?.add(url, title) ?? null
