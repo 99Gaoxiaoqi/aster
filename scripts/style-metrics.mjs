@@ -83,15 +83,40 @@ const hexLiterals = (() => {
  * lengths appear in the layout, not how a rule happened to be written. `0`, `auto` and bare
  * `var()` references are skipped - they are "no length" or "decided elsewhere", not a step.
  */
+/**
+ * Custom properties that hold a plain length, so a named token can be resolved back to the
+ * value it actually renders as. Without this, giving a value a name would *raise* `kinds`:
+ * the name is a new string while the old literal usually survives elsewhere in the file, so
+ * the correct action (name the rhythm) would score as a regression.
+ */
+const lengthTokens = new Map();
+for (const match of text.matchAll(/(--[a-z0-9-]+)\s*:\s*(-?[\d.]+(?:px|rem|em))\b/g)) {
+  lengthTokens.set(match[1], match[2]);
+}
+
+const named = new Map();
 const spacingValues = (property) => {
   // Counts matter as much as the set: "20 kinds" and "20 kinds, one of which is used 11
   // times" are different pictures of the same file. Frequencies also make an intentional
   // rhythm visible - a value used 11 times is a habit, a value used once may be a mistake.
   const counts = new Map();
-  for (const match of text.matchAll(new RegExp(`(?<![-\\w])${property}\\s*:\\s*([^;}]+)`, 'g'))) {
+  for (const match of text.matchAll(new RegExp(`(?<![-\\w])${property}(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?\\s*:\\s*([^;}]+)`, 'g'))) {
     for (const part of match[1].split(/\s+/)) {
       const value = part.trim();
-      if (!value || value === '0' || value === 'auto' || value.startsWith('var(')) continue;
+      if (!value || value === '0' || value === 'auto') continue;
+      // Named lengths are counted separately, not dropped. Dropping them was wrong in a way
+      // that mattered: when two rhythms were given names (`--panel-gap`, `--row-gap`) the
+      // literal count fell from 6 to 4 and the report then read as "the two rhythms were
+      // collapsed" - the opposite of what had happened. A named value is still a value.
+      if (/^var\(\s*--[a-z0-9-]+\s*\)$/.test(value)) {
+        named.set(value, (named.get(value) ?? 0) + 1);
+        // Counted as the length it renders as, not as its name: `kinds` answers "which
+        // lengths are in use", and renaming does not change that set.
+        const inner = /var\(\s*(--[a-z0-9-]+)\s*\)/.exec(value)?.[1] ?? '';
+        const rendered = lengthTokens.get(inner);
+        if (rendered) counts.set(rendered, (counts.get(rendered) ?? 0) + 1);
+        continue;
+      }
       if (!/^-?[\d.]+(px|rem|em)$/.test(value)) continue;
       counts.set(value, (counts.get(value) ?? 0) + 1);
     }
@@ -113,6 +138,12 @@ const spacing = {
   margin: spacingValues('margin'),
   gap: spacingValues('gap'),
 };
+const distinctValues = (entries) => new Set(entries.map((entry) => entry.value)).size;
+const spacingKindsByProperty = {
+  gap: distinctValues(spacing.gap),
+  padding: distinctValues(spacing.padding),
+  margin: distinctValues(spacing.margin),
+};
 const spacingKinds = new Set(
   [...spacing.padding, ...spacing.margin, ...spacing.gap].map((entry) => entry.value),
 ).size;
@@ -133,12 +164,42 @@ const metrics = {
   customPropertyUses,
   customPropertyNames: customPropertyDeclarations,
   spacingKinds,
+  spacingKindsByProperty,
   spacingGap: spacing.gap,
   spacingPadding: spacing.padding,
+  spacingMargin: spacing.margin,
 };
 
+/**
+ * Render a value for the human-readable report, and never throw on a missing one.
+ *
+ * The first version of the per-property line interpolated `metrics.spacingKindsByProperty.gap`
+ * directly. The field was never added to `metrics`, so the script printed two and a half
+ * lines and then died with `Cannot read properties of undefined (reading 'gap')` - half a
+ * table, which is worse than no table for anybody comparing before and after.
+ *
+ * A metric that cannot be computed must say so. Silence and a crash look the same to a
+ * reader who only sees the lines that made it out.
+ */
+const show = (value) => {
+  if (value === undefined || value === null) return '(not computed)';
+  if (typeof value === 'number' && !Number.isFinite(value)) return '(not computed)';
+  return String(value);
+};
+
+const selfCheck = computeSelfCheck();
+
 if (asJson) {
-  console.log(JSON.stringify(metrics, null, 2));
+  // stdout carries the object and nothing else; the verdict is a field of that object.
+  // This order matters: the self-check used to run AFTER the branch below, so `--json` printed
+  // a valid object and then a human sentence on the same stream. People see two normal lines;
+  // every `JSON.parse` fails on the second one. The only purpose of `--json` is to be read by
+  // a machine, so a `--json` that only people can read is not a `--json`.
+  console.log(JSON.stringify({ ...metrics, selfCheck }, null, 2));
+  if (!selfCheck.ok) {
+    console.error(`style-metrics: self-check failed -> ${selfCheck.problems.join('; ')}`);
+    process.exit(1);
+  }
 } else {
   console.log(`file ${metrics.file} (${metrics.bytes} B)`);
   console.log(`  radius kinds        ${metrics.radiusKinds}  ${metrics.radiusValues.join(' | ')}`);
@@ -150,7 +211,72 @@ if (asJson) {
   console.log(`  hex literals        ${metrics.hexLiterals} (${metrics.hexDistinct} distinct)`);
   console.log(`  var(--) uses        ${metrics.customPropertyUses} (${metrics.customPropertyNames} names declared)`);
   const fmt = (list) => list.map((entry) => `${entry.value}x${entry.count}`).join(' ') || '(none)';
-  console.log(`  spacing kinds       ${metrics.spacingKinds}  gap: ${fmt(metrics.spacingGap)}`);
+  const resolveName = (value) => {
+    const inner = /var\(\s*(--[a-z0-9-]+)\s*\)/.exec(value)?.[1] ?? '';
+    return lengthTokens.get(inner) ?? '';
+  };
+  const namedLine =
+    named.size === 0
+      ? ''
+      : `  + named (counted as the length each renders as): ${[...named.entries()]
+          .map(([value, n]) => `${value}x${n}${resolveName(value) ? '=' + resolveName(value) : ''}`)
+          .join(' ')}`;
+  console.log(`  spacing kinds       ${show(metrics.spacingKinds)} (union)   per property: gap ${show(metrics.spacingKindsByProperty?.gap)}` +
+    ` · padding ${show(metrics.spacingKindsByProperty?.padding)} · margin ${show(metrics.spacingKindsByProperty?.margin)}`);
+  console.log(`                  gap:     ${fmt(metrics.spacingGap)}`);
   console.log(`                      padding: ${fmt(metrics.spacingPadding)}`);
-  console.log('  note: hex only, oklch/rgb/hsl are out of scope by design');
+  console.log(`                      margin:  ${fmt(metrics.spacingMargin)}${namedLine}`);
+  console.log('  note: a named token is counted as the length it renders as, so renaming a');
+  console.log('        value does not change kinds. Shorthands are split; 0 and auto skipped.');
+  console.log('        hex only - oklch/rgb/hsl are out of scope by design.');
+  if (selfCheck.ok) {
+    console.log('  self-check          ok (every field computed, no negative or NaN counts, union >= each part)');
+  } else {
+    console.error('\nself-check FAILED - these numbers should not be used:');
+    for (const problem of selfCheck.problems) console.error(`  ${problem}`);
+    process.exit(1);
+  }
+}
+
+/**
+ * Self-check: the tool reports on the stylesheet, so it has to be able to report on itself.
+ *
+ * Computed before the output because the JSON branch embeds it: a verdict printed next to the
+ * data can go out of sync with the data, one carried inside the same object cannot.
+ *
+ * Three things are asserted, all cheap and all of the kind that fails loudly instead of
+ * quietly:
+ *
+ *   1. every metric in the table computed (a missing one prints "(not computed)" above, and
+ *      the verdict makes the exit code non-zero so a careless `npm run` cannot look clean);
+ *   2. no metric came out negative or as NaN - the shape a broken regex takes, since it
+ *      matches nothing and then divides or subtracts;
+ *   3. the per-property counts agree with the union: every property's distinct count must be
+ *      at most the union's, and the union must be at least the largest of them. A union that
+ *      silently only saw one property is exactly the failure of a few days ago.
+ */
+function computeSelfCheck() {
+  const problems = [];
+  for (const [key, value] of Object.entries(metrics)) {
+    if (value === undefined || value === null) problems.push(`${key} is ${value}`);
+    if (typeof value === 'number' && (!Number.isFinite(value) || value < 0)) problems.push(`${key} is ${value}`);
+  }
+  // Read the groups through `metrics`, not through the module constant: the printer reads them
+  // from there, so checking the constant would validate something the report does not use. That
+  // is how a "self-check ok" line can sit under a table full of holes.
+  const groups = Object.entries(metrics.spacingKindsByProperty ?? {});
+  if (groups.length !== 3) {
+    problems.push(`spacingKindsByProperty should have 3 properties (gap, padding, margin), found ${groups.length}`);
+  }
+  for (const [name, kinds] of groups) {
+    if (!Number.isFinite(kinds) || kinds < 0) problems.push(`spacingKindsByProperty.${name} is ${kinds}`);
+    if (kinds > metrics.spacingKinds) {
+      problems.push(`spacingKindsByProperty.${name} (${kinds}) exceeds the union (${metrics.spacingKinds})`);
+    }
+  }
+  const largestProperty = Math.max(0, ...groups.map(([, kinds]) => kinds));
+  if (metrics.spacingKinds < largestProperty) {
+    problems.push(`the union (${metrics.spacingKinds}) is smaller than one of its parts (${largestProperty})`);
+  }
+  return { ok: problems.length === 0, problems };
 }
