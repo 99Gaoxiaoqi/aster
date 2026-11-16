@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useShell } from './store'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { AdblockSettings } from './adblock-settings'
+import { BehaviourSettings } from './behaviour-settings'
 import { PermissionsView } from './permissions-view'
 import { SkillsView } from './skills-view'
 import { readableError } from './surface-error'
@@ -225,6 +226,8 @@ export function AppearanceSettingsView() {
           separate one (adblock:*), and this surface's five preferences have nothing to do with it. Owning the
           mount point while somebody else owns the block keeps both files editable without a merge.
         */}
+        <BehaviourSettings />
+
         <AdblockSettings />
 
         {/*
