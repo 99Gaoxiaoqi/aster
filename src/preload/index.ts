@@ -32,6 +32,8 @@ const api = {
     forward: (id?: number) => ipcRenderer.invoke('aster:tabs:forward', id),
     reload: (id?: number) => ipcRenderer.invoke('aster:tabs:reload', id),
     stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id),
+    /** A small picture of a tab, for the hover preview. Null when it cannot be captured. */
+    peek: (id: number) => ipcRenderer.invoke('aster:tabs:peek', id) as Promise<{ tabId: number; dataUrl: string } | null>,
     /** Show a tab beside the active one, or null to stop. */
     setSplit: (id: number | null) => ipcRenderer.invoke('aster:tabs:setSplit', id) as Promise<number | null>,
     splitId: () => ipcRenderer.invoke('aster:tabs:splitId') as Promise<number | null>,

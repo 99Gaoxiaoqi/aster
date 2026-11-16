@@ -411,6 +411,28 @@ export class BrowserManager {
     return { tabId: record.id, title: record.title, url: record.url, dataUrl }
   }
 
+  /**
+   * A small picture of a tab, for the preview that appears when the mouse rests on it.
+   *
+   * Scaled down here rather than in the renderer: a full-window capture is several megabytes of
+   * base64 crossing the bridge per hover, and the preview is 320 pixels wide. Capturing a hidden tab
+   * is allowed on purpose - the whole point of a preview is to show a tab you cannot see.
+   */
+  async peekCapture(id: number): Promise<{ tabId: number; dataUrl: string } | null> {
+    const record = this.tabs.get(id)
+    if (!record || record.view.webContents.isDestroyed()) return null
+    try {
+      const image = await record.view.webContents.capturePage()
+      const size = image.getSize()
+      if (size.width === 0 || size.height === 0) return null
+      const scaled = image.resize({ width: Math.min(320, size.width), quality: 'good' })
+      return { tabId: id, dataUrl: scaled.toDataURL() }
+    } catch {
+      // A tab that is mid-navigation can refuse to be captured. No preview is a fine answer.
+      return null
+    }
+  }
+
   async openAgentTab(url: string, group = 'Agent work'): Promise<TabInfo> {
     const agentTabs = [...this.tabs.values()].filter((tab) => tab.agent)
     const groupTabs = agentTabs.filter((tab) => tab.group === group)

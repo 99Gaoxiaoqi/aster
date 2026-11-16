@@ -1138,3 +1138,20 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   cursor: default;
   opacity: 0.5;
 }
+
+/* Hover preview for a tab. Positioned by the component; the card only styles itself. */
+.peek {
+  position: fixed;
+  z-index: 40;
+  width: 320px;
+  padding: var(--pad-row);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 14px 40px var(--shadow-deep);
+  pointer-events: none;
+}
+.peek-title { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peek-url { margin-top: 2px; color: var(--ink-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peek-image { display: block; width: 100%; margin-top: 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); }
+.peek-placeholder { margin-top: 8px; min-height: 90px; display: flex; align-items: center; justify-content: center; color: var(--ink-faint); font-size: 12px; border: 1px dashed var(--border); border-radius: var(--radius-sm); }

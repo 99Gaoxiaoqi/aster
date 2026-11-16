@@ -1,0 +1,74 @@
+/**
+ * The preview that appears when the mouse rests on a tab.
+ *
+ * A peek is a picture of a page you cannot see, so it is fetched lazily and once: hovering is a
+ * question, and asking it on every mouse move would capture the same page dozens of times per second.
+ * The id that was asked for is remembered, not the answer - a tab navigates, and a cached picture of
+ * where it used to be is worse than a fresh one arriving a moment later.
+ *
+ * The card is positioned against the tab that asked for it rather than centred on the window: a
+ * preview that appears far from its trigger reads as a different feature.
+ */
+import { useEffect, useRef, useState } from 'react'
+
+export interface PeekTarget {
+  readonly id: number
+  readonly title: string
+  readonly url: string
+  /** Where the tab is, in viewport coordinates, so the card can sit next to it. */
+  readonly rect: { readonly top: number; readonly right: number; readonly height: number }
+}
+
+export interface PeekProps {
+  target: PeekTarget | null
+  /** Injected so the component can be tested without the bridge. */
+  capture: (id: number) => Promise<{ tabId: number; dataUrl: string } | null>
+}
+
+export function Peek({ target, capture }: PeekProps): React.ReactElement | null {
+  const [image, setImage] = useState<string | null>(null)
+  const askedFor = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (target === null) {
+      askedFor.current = null
+      setImage(null)
+      return
+    }
+    if (askedFor.current === target.id) return
+    askedFor.current = target.id
+    setImage(null)
+
+    let cancelled = false
+    void capture(target.id)
+      .then((result) => {
+        // The answer is adopted only if this is still the tab being asked about: the mouse can move
+        // to a different tab while a slow capture is in flight, and showing the wrong page's picture
+        // next to the right page's title is the specific confusion this guards.
+        if (!cancelled && askedFor.current === target.id) setImage(result?.dataUrl ?? null)
+      })
+      .catch(() => undefined)
+
+    return () => {
+      cancelled = true
+    }
+  }, [target, capture])
+
+  if (target === null) return null
+
+  return (
+    <div
+      aria-hidden="true"
+      className="peek"
+      style={{ top: `${Math.round(target.rect.top)}px`, right: `${Math.round(target.rect.right)}px` }}
+    >
+      <div className="peek-title">{target.title}</div>
+      <div className="peek-url">{target.url}</div>
+      {image === null ? (
+        <div className="peek-placeholder">预览中…</div>
+      ) : (
+        <img alt="" className="peek-image" src={image} />
+      )}
+    </div>
+  )
+}

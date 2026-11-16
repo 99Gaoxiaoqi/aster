@@ -538,6 +538,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:tabs:forward', (_event, id?: number) => browser?.goForward(id))
   ipcMain.handle('aster:tabs:reload', (_event, id?: number) => browser?.reload(id))
   ipcMain.handle('aster:tabs:stop', (_event, id?: number) => browser?.stop(id))
+  ipcMain.handle('aster:tabs:peek', (_event, id: number) => browser?.peekCapture(id) ?? null)
   ipcMain.handle('aster:tabs:setSplit', (_event, id: number | null) => browser?.setSplit(id) ?? null)
   ipcMain.handle('aster:tabs:splitId', () => browser?.splitTabId() ?? null)
   ipcMain.handle('aster:tabs:takeOver', (_event, id: number) => browser?.takeOverTab(id) ?? null)

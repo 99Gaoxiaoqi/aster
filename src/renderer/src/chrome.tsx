@@ -3,6 +3,7 @@ import { resolveOwnership, useShell, type TabAccess } from './store'
 import { useAction } from './command-palette'
 import { ContextMenu, runTabItem, tabMenuContext, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
+import { Peek, type PeekTarget } from './peek'
 import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
@@ -26,7 +27,7 @@ const DEBUG_TAB_ID = -1
 
 
 
-function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, onMenu }: {
+function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, onMenu, onPeek }: {
   tab: TabInfo
   active: boolean
   /** null for a tab the agent never opened: those get no badge and no button, so
@@ -37,6 +38,8 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
   onToggleOwnership: () => void
   /** Right-click opens the shared tab menu; the row only reports where and which tab. */
   onMenu: (event: React.MouseEvent, tab: TabInfo) => void
+  /** Reports where the row is, so the preview can sit next to it. Null when the mouse leaves. */
+  onPeek: (target: { id: number; title: string; url: string; rect: { top: number; right: number; height: number } } | null) => void
 }) {
   return (
     <button
@@ -46,6 +49,18 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
         if (event.button === 1) onClose()
       }}
       onContextMenu={(event) => onMenu(event, tab)}
+      // Hover, not focus: a preview on keyboard focus would cover the list the keyboard is moving
+      // through. `onPeek(null)` on leave, so a card cannot outlive the mouse.
+      onMouseEnter={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        onPeek({
+          id: tab.id,
+          title: tab.title,
+          url: tab.displayUrl,
+          rect: { top: rect.top, right: window.innerWidth - rect.left + 8, height: rect.height }
+        })
+      }}
+      onMouseLeave={() => onPeek(null)}
       title={`${tab.title}\n${tab.displayUrl}`}
       type="button"
     >
@@ -174,6 +189,9 @@ export function Sidebar() {
     void window.aster.tabs.close(id)
   }
 
+  // The preview is state, not a portal: it lives beside the list it describes and disappears with it.
+  const [peek, setPeek] = useState<PeekTarget | null>(null)
+
   return (
     <aside className="sidebar">
       {/* Spaces sit above the tab list: switching one changes what the list below is showing. */}
@@ -194,6 +212,7 @@ export function Sidebar() {
               onClose={() => close(tab.id)}
               onToggleOwnership={() => void toggleOwnership(tab)}
               onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+              onPeek={setPeek}
 
             />
           ))}
@@ -213,6 +232,7 @@ export function Sidebar() {
                   onClose={() => close(tab.id)}
                   onToggleOwnership={() => void toggleOwnership(tab)}
                   onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+              onPeek={setPeek}
 
                 />
               ))}
@@ -248,6 +268,7 @@ export function Sidebar() {
             onClose={() => setTabAccess(DEBUG_TAB_ID, { busy: false, error: null })}
             onToggleOwnership={triggerDebugFailure}
             onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+              onPeek={setPeek}
           />
         ) : null}
         <button
