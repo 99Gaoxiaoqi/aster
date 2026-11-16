@@ -89,6 +89,11 @@ const api = {
    * current list, switching back asks for it.
    */
   /** What the browser does, rather than how it looks. */
+  /** How the network is reached. Main validates and applies; this surface only reads and writes. */
+  proxy: {
+    read: () => ipcRenderer.invoke('aster:proxy:read'),
+    write: (patch: Record<string, unknown>) => ipcRenderer.invoke('aster:proxy:write', patch)
+  },
   behaviour: {
     read: () => ipcRenderer.invoke('aster:behaviour:read'),
     write: (patch: Record<string, unknown>) => ipcRenderer.invoke('aster:behaviour:write', patch)

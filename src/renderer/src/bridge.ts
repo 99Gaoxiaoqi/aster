@@ -93,6 +93,10 @@ export interface AsterApi {
     step: (direction: 1 | -1) => Promise<number>
     reset: () => Promise<number>
   }
+  proxy: {
+    read: () => Promise<unknown>
+    write: (patch: Record<string, unknown>) => Promise<unknown>
+  }
   behaviour: {
     read: () => Promise<unknown>
     write: (patch: Record<string, unknown>) => Promise<unknown>

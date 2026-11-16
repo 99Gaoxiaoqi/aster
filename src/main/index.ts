@@ -15,7 +15,8 @@ import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
+import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import { toElectronProxy } from './proxy'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -500,6 +501,10 @@ async function bootstrap(): Promise<void> {
   )
   // Read through the settings store rather than copied: a toggle changed while a tab is open has
   // to take effect on the next title, not on the next launch.
+  // Applied at startup and again whenever it changes. `setProxy` is a promise and its failure is
+  // not fatal: an unreachable proxy is a page that will not load, not an app that will not open.
+  void electronSession.defaultSession.setProxy(toElectronProxy(settings.getProxy())).catch(() => undefined)
+
   browser.setBehaviourSource(() => settings?.getBehaviour() ?? { tidyTabTitles: false, routes: [] })
   agent = new AgentHost(browser, settings, broadcast)
   setSessionSaver((state) => writeSession(state))
@@ -578,6 +583,14 @@ function registerIpc(): void {
     // methods the commands use, so the cast is the type system asking to be told what it already is.
     createPageCommandListener(() => (browser?.activePageContents() ?? null) as never)
   )
+  ipcMain.handle('aster:proxy:read', () => settings?.getProxy() ?? null)
+  ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
+    const saved = settings?.setProxy(patch) ?? null
+    if (saved !== null) {
+      void electronSession.defaultSession.setProxy(toElectronProxy(saved)).catch(() => undefined)
+    }
+    return saved
+  })
   ipcMain.handle('aster:behaviour:read', () => settings?.getBehaviour() ?? null)
   ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => settings?.setBehaviour(patch) ?? null)
   ipcMain.handle('aster:routes:list', () => settings?.getBehaviour().routes ?? [])

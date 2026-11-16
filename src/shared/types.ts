@@ -15,6 +15,16 @@ export interface Settings {
   appearance: AppearanceSettings
   /** Rules that rewrite what the browser does, rather than how it looks. */
   behaviour: BehaviourSettings
+  /** How the network is reached. Kept apart from `behaviour`: this one changes routing, not content. */
+  proxy: ProxySettings
+}
+
+export interface ProxySettings {
+  mode: 'system' | 'direct' | 'fixed' | 'pac'
+  host: string
+  port: number
+  pacUrl: string
+  bypass: string
 }
 
 export interface BehaviourSettings {

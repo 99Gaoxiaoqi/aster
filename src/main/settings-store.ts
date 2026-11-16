@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { AppearanceSettings, BehaviourSettings, ProviderConfig, Settings } from '../shared/types'
+import type { AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
+import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 
 /**
  * The values the settings surface owns. The *shape* is Cindy's (`shared/types.ts`), because the
@@ -86,7 +87,8 @@ const DEFAULTS: Settings = {
   restoreSession: true,
   agentTabLimit: 12,
   appearance: APPEARANCE_DEFAULTS,
-  behaviour: BEHAVIOUR_DEFAULTS
+  behaviour: BEHAVIOUR_DEFAULTS,
+  proxy: PROXY_DEFAULTS
 }
 
 /**
@@ -144,6 +146,17 @@ export class SettingsStore {
   }
 
   /** The behaviour settings, read as a copy for the same reason the appearance ones are. */
+  /** How the network is reached, validated on the way in so a stored value is always applicable. */
+  getProxy(): ProxySettings {
+    return { ...this.data.proxy }
+  }
+
+  setProxy(patch: ProxySettings): ProxySettings {
+    this.data = { ...this.data, proxy: sanitizeProxy({ ...this.data.proxy, ...patch }) }
+    this.write()
+    return this.getProxy()
+  }
+
   getBehaviour(): BehaviourSettings {
     const source = this.data.behaviour
     return { ...source, routes: source.routes.map((rule) => ({ ...rule })) }
