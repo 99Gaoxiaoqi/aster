@@ -129,3 +129,94 @@ test('the renderer is subscribed to the action event, or every key would be a si
     'nothing subscribes to aster:action, so main can send and no one listens'
   )
 })
+
+/**
+ * A `RENDERER_ONLY` entry is a promise that the renderer handles the action.
+ *
+ * The registry is what silences the "does this action reach a channel" check, so an entry there is not a
+ * note - it is the assertion "nothing needs to cross the bridge". That assertion is only true if some
+ * renderer code responds to the id. Zoom arrived in the table with reasons mentioning `zoom:write` while
+ * `command-palette.tsx` had no `zoom:*` branch at all: the key fired, the palette row existed, and
+ * nothing happened, with the registry explaining why that was fine.
+ *
+ * The dispatcher is where ids are handled, so that is what is read here. A second dispatcher would need
+ * adding to the search - and that is the correct cost: a new place that answers actions should be a
+ * deliberate change to this check, not a silent one.
+ */
+test('every renderer-only action has a branch that handles it', () => {
+  const palette = readFileSync(path.join(REPO_ROOT, 'src', 'renderer', 'src', 'command-palette.tsx'), 'utf8')
+  const unhandled = RENDERER_ONLY.filter((entry) => !palette.includes(`case '${entry.id}'`)).map((entry) => entry.id)
+
+  assert.deepEqual(
+    unhandled,
+    [],
+    `RENDERER_ONLY says the renderer handles these, but the dispatcher has no case for them, so the key and the palette row do nothing:\n  ${unhandled.join('\n  ')}`
+  )
+})
+
+/**
+ * A reason that names a channel has to name a channel that exists.
+ *
+ * `RENDERER_ONLY` carries a sentence explaining why the action needs no `aster:<id>` channel, and those
+ * sentences point at the channel that does the work instead - `tabs:create`, `settings:*`, and for the
+ * three zoom entries `zoom:write`. The first two exist. `zoom:write` was never created in either
+ * direction, so the registry was simultaneously asserting "this needs no channel" and citing a channel
+ * as its justification. Nothing in the toolchain reads prose, so it sat there looking authoritative.
+ *
+ * This is the cheap half of "registration is not permission": the entry may still be wrong, but it may
+ * not cite something absent. A wildcard (`settings:*`) is accepted when at least one channel matches,
+ * because that is what the wildcard means.
+ */
+test('a renderer-only reason does not cite a channel that does not exist', () => {
+  const channels = handledChannels()
+  const preload = readFileSync(path.join(REPO_ROOT, 'src', 'preload', 'index.ts'), 'utf8')
+  for (const match of preload.matchAll(/ipcRenderer\.invoke\(\s*'([^']+)'/g)) channels.add(match[1])
+  for (const match of preload.matchAll(/ipcRenderer\.send\(\s*'([^']+)'/g)) channels.add(match[1])
+
+  // The reasons are read from the source file rather than from the imported registry. Both give the
+  // same strings today; only one of them can be exercised, because a fake tree redirects file reads and
+  // cannot redirect an `import`. A check whose failure mode cannot be produced is a check nobody has
+  // seen work, and this one has already been wrong once.
+  const registry = readFileSync(path.join(REPO_ROOT, 'src', 'shared', 'actions.ts'), 'utf8')
+  const reasons = [...registry.matchAll(/\{\s*id:\s*'([^']+)'\s*,\s*reason:\s*'([^']*)'/g)].map((match) => ({
+    id: match[1],
+    reason: match[2],
+  }))
+  // Cross-check, not a floor. "At least five" would let a broken pattern keep passing while quietly
+  // scanning four of eleven entries; comparing the id sets proves the scan saw exactly the registry.
+  assert.deepEqual(
+    reasons.map((entry) => entry.id).sort(),
+    RENDERER_ONLY.map((entry) => entry.id).sort(),
+    'the reasons read from src/shared/actions.ts and the imported registry disagree; the scan pattern no longer matches the file',
+  )
+
+  const cited: Array<{ id: string; channel: string }> = []
+  for (const entry of reasons) {
+    for (const match of entry.reason.matchAll(/`?\b([a-z][a-z-]*:(?:\*|[a-z][a-z-]*))\b`?/g)) {
+      // A name that is itself an action id is a cross-reference to another action, not a channel
+      // citation: "same path as zoom:in" is prose about an action. Only names that are not ids --
+      // `zoom:write`, `settings:*` -- are read as channels here.
+      if (ACTIONS.some((action) => action.id === match[1])) continue
+      cited.push({ id: entry.id, channel: 'aster:' + match[1] })
+    }
+  }
+
+  // The anchor is the registry size, not the number of citations. Zero citations is a legitimate state:
+  // every reason could be rewritten to name no channel at all ("the panel owns its own visibility"),
+  // and an anchor on citations would then red for the wrong reason - which Noel caught when he read
+  // this. What must never happen is the loop running over nothing, so that is what is asserted.
+  assert.ok(
+    RENDERER_ONLY.length >= 5,
+    'the renderer-only registry has ' + RENDERER_ONLY.length + ' entries; if it really shrank, this check is stale',
+  )
+
+  const missing = cited
+    .filter((entry) => (entry.channel.endsWith(':*') ? ![...channels].some((channel) => channel.startsWith(entry.channel.slice(0, -1))) : !channels.has(entry.channel)))
+    .map((entry) => `${entry.id}: reason cites ${entry.channel}`)
+
+  assert.deepEqual(
+    missing,
+    [],
+    `these reasons justify a renderer-only entry by naming a channel that does not exist, so the justification is false:\n  ${missing.join('\n  ')}`
+  )
+})

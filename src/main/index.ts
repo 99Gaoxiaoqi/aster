@@ -8,6 +8,7 @@ import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
 import { SkillsStore } from './skills-store'
 import { PermissionStore } from './permission-store'
+import { ZoomStore } from './zoom-store'
 import type { AppearanceSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
 
 protocol.registerSchemesAsPrivileged([
@@ -36,6 +37,7 @@ if (!gotSingleInstance) {
 }
 
 let shortcutBinding: ReturnType<typeof registerShortcuts> | null = null
+let zoomStore: ZoomStore | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -324,6 +326,7 @@ function historyPage(url: URL): string {
 
 async function bootstrap(): Promise<void> {
   settings = new SettingsStore()
+  zoomStore = new ZoomStore()
   protocol.handle('aster', (request: Request) => {
     const url = new URL(request.url)
     if (url.hostname === 'history' || url.pathname === '/history') {
@@ -416,6 +419,16 @@ function registerIpc(): void {
    * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
    * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".
    */
+  ipcMain.handle('aster:zoom:step', (_event, direction: 1 | -1) => {
+    if (zoomStore === null || browser === null) return 1
+    browser.setZoomStore(zoomStore)
+    return browser.stepZoom(direction)
+  })
+  ipcMain.handle('aster:zoom:reset', () => {
+    if (zoomStore === null || browser === null) return 1
+    browser.setZoomStore(zoomStore)
+    return browser.resetZoom()
+  })
   ipcMain.handle('aster:settings:read', () => settings?.getAppearance() ?? null)
   ipcMain.handle('aster:settings:write', (_event, patch: Partial<AppearanceSettings>) => settings?.setAppearance(patch) ?? null)
   ipcMain.handle('aster:settings:saveProvider', (_event, provider: ProviderConfig) => {

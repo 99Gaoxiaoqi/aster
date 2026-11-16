@@ -99,3 +99,36 @@ test('the event the renderer listens for is the event main emits', () => {
     'the renderer listens for these events and main never emits them:\n  ' + missing.join('\n  '),
   );
 });
+
+/**
+ * A channel registered twice.
+ *
+ * Electron throws on the second `ipcMain.handle` for the same channel - `Attempted to register a second
+ * handler for 'aster:x'` - and it throws at startup, which means the window never opens. The error is
+ * clear but the cause is easy to miss: two modules each believing they own the channel, both correct in
+ * isolation, both tested.
+ *
+ * Registering once per channel is also what makes the other two checks in this file meaningful: "the
+ * preload has a handler" and "the handler has a caller" are both statements about a single owner.
+ */
+test('no channel is registered twice', () => {
+  const counts = new Map<string, string[]>()
+  for (const rel of walk('src/main')) {
+    for (const match of code(read(rel)).matchAll(/ipcMain\.handle\(\s*'([^']+)'/g)) {
+      const owners = counts.get(match[1]) ?? []
+      owners.push(rel)
+      counts.set(match[1], owners)
+    }
+  }
+
+  const duplicated = [...counts.entries()]
+    .filter(([, owners]) => owners.length > 1)
+    .map(([channel, owners]) => channel + ' in ' + owners.join(' and '))
+
+  assert.deepEqual(
+    duplicated,
+    [],
+    'these channels are registered more than once, and Electron throws on the second registration at startup:\n  ' +
+      duplicated.join('\n  '),
+  )
+})

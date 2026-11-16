@@ -73,6 +73,14 @@ const api = {
       return () => ipcRenderer.removeListener('aster:action', wrapped)
     }
   },
+  /**
+   * Zoom steps and resets. The arithmetic stays in main (it is tested there); this surface only
+   * says which way, and receives the level that was actually applied.
+   */
+  zoom: {
+    step: (direction: 1 | -1) => ipcRenderer.invoke('aster:zoom:step', direction) as Promise<number>,
+    reset: () => ipcRenderer.invoke('aster:zoom:reset') as Promise<number>
+  },
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) =>
       ipcRenderer.invoke('aster:permission:respond', id, allowed, remember) as Promise<boolean>,

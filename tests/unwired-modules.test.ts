@@ -77,10 +77,10 @@ const configuredEntries = (): string[] => {
  * wiring is waiting on, so whoever reads this list can tell "waiting on preload" from "forgotten".
  */
 const AWAITING_WIRING: Record<string, string> = {
-  'src/main/zoom-store.ts':
-    'the zoom arithmetic and its store are complete and tested; the feature is reachable only once index.ts registers aster:zoom:read and aster:zoom:write and browser-manager applies the factor to the view',
   'src/main/page-commands.ts':
     'print, view-source and devtools are complete and tested; the ids are not in the action table yet, so no key or menu item reaches runPageCommand',
+  'src/main/page-commands-ipc.ts':
+    'the listener is written and tested, but nothing calls registerPageCommands: index.ts needs one call plus a way to name the page on screen, and preload needs to invite it',
 };
 
 const MIN_REASON_WORDS = 12;

@@ -89,6 +89,10 @@ export interface AsterApi {
     close: () => Promise<void>
     onResult: (listener: (result: { current: number; total: number }) => void) => () => void
   }
+  zoom: {
+    step: (direction: 1 | -1) => Promise<number>
+    reset: () => Promise<number>
+  }
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) => Promise<boolean>
     list: () => Promise<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>

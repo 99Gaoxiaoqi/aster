@@ -84,9 +84,6 @@ export const ACTIONS: readonly AppAction[] = [
   // --- places -------------------------------------------------------------------------------
   { id: 'history:open', label: '历史记录', accelerator: 'CmdOrCtrl+H', scope: 'app', keywords: ['history'] },
   { id: 'find:open', label: '在页面中查找', accelerator: 'CmdOrCtrl+F', scope: 'page', keywords: ['find', 'search'] },
-  { id: 'zoom:in', label: '放大', accelerator: 'CmdOrCtrl+Plus', scope: 'page', keywords: ['zoom', 'in', 'larger'] },
-  { id: 'zoom:out', label: '缩小', accelerator: 'CmdOrCtrl+-', scope: 'page', keywords: ['zoom', 'out', 'smaller'] },
-  { id: 'zoom:reset', label: '实际大小', accelerator: 'CmdOrCtrl+0', scope: 'page', keywords: ['zoom', 'reset', 'actual'] },
   { id: 'palette:open', label: '命令面板', accelerator: 'CmdOrCtrl+K', scope: 'app', keywords: ['palette', 'command'] },
   { id: 'settings:open', label: '设置', accelerator: 'CmdOrCtrl+,', scope: 'app', keywords: ['settings', 'preferences'] },
 
@@ -136,9 +133,6 @@ export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
   { id: 'agent:toggle', reason: 'shows or hides a renderer panel; the panel owns its own visibility' },
   { id: 'palette:open', reason: 'the palette is a renderer surface, not an IPC endpoint' },
   { id: 'find:open', reason: 'the find bar is a renderer surface; the search itself runs in the page, not across the bridge' },
-  { id: 'zoom:in', reason: 'zoom writes through zoom:write and applies in browser-manager; the action itself never crosses the bridge' },
-  { id: 'zoom:out', reason: 'same path as zoom:in, one step the other way' },
-  { id: 'zoom:reset', reason: 'resets through the same zoom:write channel; there is nothing to add to the bridge' },
   { id: 'settings:open', reason: 'the settings surface is renderer-side; the values it edits go through settings:*' }
 ]
 

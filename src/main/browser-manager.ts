@@ -9,6 +9,7 @@ import type {
   PermissionCard
 } from '../shared/types'
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
+import { stepZoom } from './zoom'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 
@@ -73,6 +74,7 @@ export class BrowserManager {
   private activeId: number | null = null
   private contentBounds: Rect | null = null
   private pageHidden = false
+  private zoomStore: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number } | null = null
   private saveTimer: NodeJS.Timeout | undefined
   private restored = false
 
@@ -287,6 +289,11 @@ export class BrowserManager {
     if (record && !record.view.webContents.isDestroyed()) record.view.webContents.stop()
   }
 
+  /** Injected rather than imported: the store owns a file, and the manager owns a window. */
+  setZoomStore(store: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number }): void {
+    this.zoomStore = store
+  }
+
   setContentBounds(bounds: Rect): void {
     this.contentBounds = bounds
     const active = this.activeId == null ? null : this.tabs.get(this.activeId)
@@ -489,6 +496,10 @@ export class BrowserManager {
     wc.on('did-stop-loading', refresh)
     wc.on('did-navigate', () => {
       refresh()
+      // A zoom level belongs to the site, so it has to be re-applied when the site changes - the
+      // view keeps the last factor otherwise, and following a link out of a zoomed site would carry
+      // the zoom with it.
+      this.applyStoredZoom(record)
       this.withdrawTabPermissions(record.id)
       const url = wc.getURL()
       if (!record.agent && /^https?:/i.test(url)) {
@@ -559,6 +570,38 @@ export class BrowserManager {
   setPageHidden(hidden: boolean): void {
     this.pageHidden = hidden
     for (const record of this.tabs.values()) record.view.setVisible(!hidden)
+  }
+
+  /**
+   * Step the active tab's zoom and remember it for that site.
+   *
+   * The arithmetic lives in `zoom.ts` and the levels in `zoom-store.ts`; this method is only the
+   * join between them and a live view. Returning the level that was applied - rather than nothing -
+   * is what lets the renderer show it without asking a second question that could disagree.
+   */
+  stepZoom(direction: 1 | -1): number {
+    const record = this.activeId == null ? null : this.tabs.get(this.activeId)
+    if (!record || record.view.webContents.isDestroyed()) return 1
+    const url = record.view.webContents.getURL()
+    const next = stepZoom(this.zoomStore?.levelFor(url) ?? 1, direction)
+    this.zoomStore?.setLevel(url, next)
+    record.view.webContents.setZoomFactor(next)
+    return next
+  }
+
+  /** Back to 100%, forgetting the site's level. */
+  resetZoom(): number {
+    const record = this.activeId == null ? null : this.tabs.get(this.activeId)
+    if (!record || record.view.webContents.isDestroyed()) return 1
+    this.zoomStore?.setLevel(record.view.webContents.getURL(), 1)
+    record.view.webContents.setZoomFactor(1)
+    return 1
+  }
+
+  private applyStoredZoom(record: TabRecord): void {
+    const wc = record.view.webContents
+    if (wc.isDestroyed()) return
+    wc.setZoomFactor(this.zoomStore?.levelFor(wc.getURL()) ?? 1)
   }
 
   private applyBounds(view: WebContentsView): void {

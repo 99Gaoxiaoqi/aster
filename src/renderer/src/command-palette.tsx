@@ -139,6 +139,16 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         void ownership('handBack')
         return
 
+      case 'zoom:in':
+        void window.aster.zoom.step(1)
+        return
+      case 'zoom:out':
+        void window.aster.zoom.step(-1)
+        return
+      case 'zoom:reset':
+        void window.aster.zoom.reset()
+        return
+
       case 'palette:open':
         // Opens, always - it never toggles. A toggle makes the accelerator's effect depend on how many
         // times it has been pressed: press it twice and the palette is gone, with nothing on screen
