@@ -43,8 +43,19 @@ export default function App() {
   const setPermission = useShell((state) => state.setPermission)
   const setMaximized = useShell((state) => state.setMaximized)
   const agentOpen = useShell((state) => state.agentOpen)
+  // Every DOM overlay that covers the page has to be named here. The page is a native
+  // WebContentsView drawn above the DOM, so an overlay it does not know about opens *behind* the
+  // page - visible to the store, invisible to the user, and green in every test that only checks
+  // the flag. providerOpen was added without this line and had exactly that bug.
+  //
+  // Written as a literal list of flags rather than a loop over a shared array because the gate in
+  // tests/modal-layering.test.ts reads this expression textually: a shared array would be tidier and
+  // would make the gate read "no flags here". Reverted for that reason - if the gate learns to read
+  // MODAL_FLAGS, this becomes a one-line change again.
   const paletteOpen = useShell((state) => state.paletteOpen)
   const settingsOpen = useShell((state) => state.settingsOpen)
+  const providerOpen = useShell((state) => state.providerOpen)
+  const modalOpen = paletteOpen || settingsOpen || providerOpen
   const activeId = useShell((state) => state.activeId)
   // Mounted once: this subscription is what turns an accelerator pressed in main into an effect
   // here. Two mounts would run every action twice, so it lives at the root and is passed down.
@@ -85,7 +96,6 @@ export default function App() {
    * all; a modal already means the page cannot be used, so nothing is taken away that the scrim
    * was not already claiming.
    */
-  const modalOpen = paletteOpen || settingsOpen
   useEffect(() => {
     void window.aster.layout.setPageHidden(modalOpen)
   }, [modalOpen])
