@@ -4,7 +4,7 @@ import type { ReactElement } from 'react'
 import { ACTIONS, actionById } from '../../shared/actions'
 import type { ActionId } from '../../shared/actions'
 import { useAction } from './command-palette'
-import { TOOLBAR_LIMIT, addToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
+import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
 
 /**
  * The sidebar toolbar: a row of buttons that runs existing actions.
@@ -27,6 +27,7 @@ export function SidebarToolbar(): ReactElement {
   const run = useAction()
   const [pinned, setPinned] = useState<string[]>(DEFAULT_PINNED)
   const [choosing, setChoosing] = useState(false)
+  const [dragging, setDragging] = useState<number | null>(null)
   const known = useMemo(knownIds, [])
 
   useEffect(() => {
@@ -73,8 +74,19 @@ export function SidebarToolbar(): ReactElement {
             key={id}
             type="button"
             className="icon-button"
-            title={action.label + '（右键取消固定）'}
+            title={action.label + '（右键取消固定，拖动可重排）'}
             aria-label={action.label}
+            draggable
+            onDragStart={() => setDragging(pinned.indexOf(id))}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault()
+              if (dragging === null) return
+              const target = pinned.indexOf(id)
+              if (target !== dragging) commit(moveToolbarId(pinned, dragging, target))
+              setDragging(null)
+            }}
+            onDragEnd={() => setDragging(null)}
             onClick={() => run(id as ActionId)}
             onContextMenu={(event) => {
               event.preventDefault()

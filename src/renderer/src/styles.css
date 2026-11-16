@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   color-scheme: light;
 
   /* ------------------------------------------------------------------
@@ -722,7 +722,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 /* --- tab ownership (take over / hand back) ---------------------------------
    Placed in the existing .tab grid instead of a new layout: the badge and the
    toggle claim the second line, the error a third. Text labels carry the meaning
-   ("Agent" / 我的), so the colour is decoration, not the signal. */
+   ("Agent" / 鎴戠殑), so the colour is decoration, not the signal. */
 .tab-owner {
   grid-column: 2;
   justify-self: start;
@@ -1086,4 +1086,55 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   color: var(--ink-muted);
   font-size: calc(12px * var(--font-scale));
   cursor: pointer;
+}
+
+/*
+  Space row actions. The row is a container, not a button: rename and remove are siblings of the row button
+  rather than children of it, because a button inside a button is invalid and the click goes wherever the
+  browser decides. No height is set here on purpose - these controls take their height from the row, and a
+  height of their own would be a fourth unjudged height rule.
+*/
+.space-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.space-item-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+}
+
+.space-rename-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+  padding: 4px 6px;
+}
+
+.space-rename,
+.space-remove,
+.space-rename-save {
+  border: 0;
+  color: var(--ink-faint);
+  font-size: calc(12px * var(--font-scale));
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.space-rename-save {
+  color: var(--accent);
+}
+
+.space-rename:disabled,
+.space-remove:disabled {
+  color: var(--ink-faint);
+  cursor: default;
+  opacity: 0.5;
 }

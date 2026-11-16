@@ -35,6 +35,8 @@ interface SpacesState {
 interface SpacesBridge {
   state: () => Promise<SpacesState>
   create: (name: string, colour: string) => Promise<unknown>
+  rename: (id: string, name: string) => Promise<unknown>
+  remove: (id: string) => Promise<boolean>
   activate: (id: string) => Promise<unknown>
   remember: (id: string, urls: string[], activeIndex: number) => Promise<unknown>
 }
@@ -51,6 +53,7 @@ export function SpacesBar(): ReactElement | null {
   const [spaces, setSpaces] = useState<Space[]>([])
   const [activeId, setActiveId] = useState('')
   const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState<{ id: string; value: string } | null>(null)
   const [wired, setWired] = useState(true)
   const [busy, setBusy] = useState(false)
 
@@ -123,6 +126,41 @@ export function SpacesBar(): ReactElement | null {
     }
   }
 
+  /**
+   * Rename keeps the old name when the new one is blank: an empty name is not a rename, and the row would
+   * become a chip with nothing in it that only the list can identify.
+   */
+  const rename = async (id: string, next: string): Promise<void> => {
+    const api = bridge()
+    if (api === undefined) return
+    const name = next.trim()
+    setEditing(null)
+    if (name === '') return
+    await api.rename(id, name)
+    await refresh()
+  }
+
+  /**
+   * Removing the space you are looking at would leave the window showing tabs that belong to no space, so
+   * the store picks the next one; this component then replays it, the same way a switch does.
+   */
+  const remove = async (id: string): Promise<void> => {
+    const api = bridge()
+    if (api === undefined) return
+    if (spaces.length <= 1) return
+    setBusy(true)
+    try {
+      const removed = await api.remove(id)
+      if (removed && id === activeId) {
+        const next = spaces.find((space) => space.id !== id)
+        if (next !== undefined) await switchTo(next.id)
+      }
+      await refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const create = async (): Promise<void> => {
     const api = bridge()
     if (api === undefined) return
@@ -150,18 +188,68 @@ export function SpacesBar(): ReactElement | null {
       {open ? (
         <div className="space-list" role="listbox">
           {spaces.map((space) => (
-            <button
-              key={space.id}
-              type="button"
-              role="option"
-              aria-selected={space.id === activeId}
-              className={space.id === activeId ? 'space-row space-row-active' : 'space-row'}
-              onClick={() => void switchTo(space.id)}
-            >
-              <span className="space-dot" data-colour={space.colour} aria-hidden="true" />
-              <span className="space-name">{space.name}</span>
-              <span className="space-count">{space.tabs.length}</span>
-            </button>
+            <div key={space.id} className="space-item">
+              {editing?.id === space.id ? (
+                <form
+                  className="space-item-edit"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void rename(space.id, editing.value)
+                  }}
+                >
+                  <input
+                    className="space-rename-input"
+                    aria-label={'重命名 ' + space.name}
+                    autoFocus
+                    value={editing.value}
+                    onChange={(event) => setEditing({ id: space.id, value: event.target.value })}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') setEditing(null)
+                    }}
+                  />
+                  <button type="submit" className="space-rename-save">
+                    保存
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={space.id === activeId}
+                  className={space.id === activeId ? 'space-row space-row-active' : 'space-row'}
+                  onClick={() => void switchTo(space.id)}
+                >
+                  <span className="space-dot" data-colour={space.colour} aria-hidden="true" />
+                  <span className="space-name">{space.name}</span>
+                  <span className="space-count">{space.tabs.length}</span>
+                </button>
+              )}
+              {/*
+                Rename and remove sit outside the row button, not inside it: a button inside a button is
+                invalid HTML, and React renders it without complaining - the click then goes to whichever
+                handler the browser decides, which is the kind of bug that only shows up when somebody
+                tries to delete a space and instead switches to it.
+              */}
+              <button
+                type="button"
+                className="space-rename"
+                aria-label={'重命名 ' + space.name}
+                disabled={busy}
+                onClick={() => setEditing({ id: space.id, value: space.name })}
+              >
+                改名
+              </button>
+              <button
+                type="button"
+                className="space-remove"
+                aria-label={'删除 ' + space.name}
+                disabled={busy || spaces.length <= 1}
+                title={spaces.length <= 1 ? '至少保留一个空间' : undefined}
+                onClick={() => void remove(space.id)}
+              >
+                删除
+              </button>
+            </div>
           ))}
           <button type="button" className="space-new" onClick={() => void create()}>
             新建空间

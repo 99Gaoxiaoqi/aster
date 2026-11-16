@@ -68,7 +68,7 @@ export function Pins(): ReactElement | null {
   }
 
   return (
-    <div className="pins" role="list" aria-label="Pinned pages">
+    <div className="pins" role="list" aria-label="固定页面">
       {pins.map((pin) => (
         <span key={pin.id} className="pin">
           <button type="button" className="pin-open" title={pin.url} onClick={() => open(pin.url)}>
@@ -77,7 +77,7 @@ export function Pins(): ReactElement | null {
           <button
             type="button"
             className="pin-remove"
-            aria-label={'Unpin ' + pin.title}
+            aria-label={'取消固定 ' + pin.title}
             onClick={() => {
               void bridge()?.remove(pin.id).then(() => refresh())
             }}
@@ -89,11 +89,11 @@ export function Pins(): ReactElement | null {
       <button
         type="button"
         className="pin-add"
-        aria-label="Pin this page"
+        aria-label="固定当前标签页"
         disabled={activeTab === null}
         onClick={() => void pinCurrent()}
       >
-        {refused ? 'Cannot pin this page' : 'Pin'}
+        {refused ? '无法固定此页' : '固定此页'}
       </button>
     </div>
   )

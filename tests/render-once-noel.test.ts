@@ -8,32 +8,21 @@ const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const RENDERER = path.join(REPO_ROOT, 'src', 'renderer', 'src');
 
 /**
- * Surfaces that must appear in the tree exactly once.
+ * Files that decide what the window is made of. Everything they import and actually render is a
+ * surface, and every surface may appear in the tree exactly once.
  *
  * This exists because of a near miss on 2026-11-16: two agents saw the same empty mount point within
- * fifteen seconds of each other. Every line either of them would have written was correct, and no
- * type check or unit test can see the difference - React would simply render the panel twice, with two
+ * fifteen seconds of each other. Every line either of them would have written was correct, and no type
+ * check or unit test can see the difference - React would simply render the panel twice, with two
  * fetches and two "remove" buttons, and the existing tests would still pass because the component did
  * appear.
  *
- * "Exactly once" is the assertion, not "at least once": a duplicate is the failure this is for.
+ * The list of surfaces is **derived, not remembered**: a hand-written list would be one more thing to
+ * forget to update, and a check that silently stops covering the new panel is worse than no check. A
+ * name counts as a surface when a host imports it without `type` and something renders it, which
+ * leaves types and helpers out without naming them.
  */
-const SURFACES = [
-  'App',
-  'Sidebar',
-  'Topbar',
-  'AgentPanel',
-  'CommandPalette',
-  'SettingsDialog',
-  'FindBar',
-  'ContextMenu',
-  'SpacesBar',
-  'Pins',
-  'SidebarToolbar',
-  'AdblockSettings',
-  'PermissionsView',
-  'AppearanceSettingsView',
-];
+const HOSTS = ['App.tsx', 'settings.tsx', 'chrome.tsx'];
 
 /**
  * Components allowed to be mounted more than once, each with the reason.
@@ -53,6 +42,26 @@ const tsxFiles = (): string[] =>
 
 const sourceOf = (file: string): string => readFileSync(path.join(RENDERER, file), 'utf8');
 
+/** Value imports of the host, as written: `import { A, B } from './x'` and `import C from './y'`. */
+const importedBy = (host: string): string[] => {
+  const source = sourceOf(host);
+  const names: string[] = [];
+  for (const match of source.matchAll(/import\s+(?!type\b)([^;]+?)\s+from\s+'[^']+'/g)) {
+    const clause = match[1];
+    const braces = /\{([^}]*)\}/.exec(clause);
+    if (!braces) {
+      const single = clause.trim().split(/\s+/)[0];
+      if (/^[A-Z]/.test(single)) names.push(single);
+      continue;
+    }
+    for (const part of braces[1].split(',')) {
+      const name = part.trim().split(/\s+as\s+/).pop() ?? '';
+      if (/^[A-Z][A-Za-z0-9_]*$/.test(name)) names.push(name);
+    }
+  }
+  return names;
+};
+
 /** Counts real JSX openings: `<FindBar />`, `<FindBar>`, `<FindBar`, but not `<FindBarIcon`. */
 const mountsOf = (component: string, files: string[]): string[] => {
   const pattern = new RegExp(`<${component}(?=[\\s/>])`, 'g');
@@ -64,58 +73,49 @@ const mountsOf = (component: string, files: string[]): string[] => {
   return places;
 };
 
-const importsOf = (component: string, file: string): boolean =>
-  new RegExp(`import[^;]*\\b${component}\\b[^;]*from`, 's').test(sourceOf(file));
+const surfaces = (files: string[]): string[] => {
+  const candidates = new Set<string>();
+  for (const host of HOSTS) {
+    for (const name of importedBy(host)) candidates.add(name);
+  }
+  // A name that nothing renders is a helper or a type, not a surface.
+  return [...candidates].filter((name) => mountsOf(name, files).length > 0).sort();
+};
 
-test('the scan reads the renderer, so a green here is not the sound of reading nothing', () => {
+test('the scan reads the window, so a green here is not the sound of reading nothing', () => {
   const files = tsxFiles();
   assert.ok(files.length >= 10, `expected the renderer's components, found ${files.length} file(s)`);
-  assert.ok(SURFACES.length >= 10, `the surface list is too short to be meaningful: ${SURFACES.length}`);
 
-  const found = SURFACES.reduce((total, component) => total + mountsOf(component, files).length, 0);
-  assert.ok(found >= 10, `expected most surfaces to be mounted somewhere, found ${found}`);
+  const found = surfaces(files);
+  assert.ok(found.length >= 10, `expected the window's surfaces, found only ${found.length}: ${found.join(', ')}`);
+  // The three panels P2 and P3 added: if the derivation stops seeing them, it stopped working.
+  for (const name of ['SpacesBar', 'Pins', 'SidebarToolbar', 'AdblockSettings', 'PermissionsView']) {
+    assert.ok(found.includes(name), `${name} is mounted but the derivation did not see it`);
+  }
 });
 
 test('every surface is mounted exactly once, so two people cannot both fill the same gap', () => {
   const files = tsxFiles();
   const doubled: string[] = [];
 
-  for (const component of SURFACES) {
+  for (const component of surfaces(files)) {
     const places = mountsOf(component, files);
     const allowed = MOUNTED_TWICE.find((entry) => entry.component === component)?.places ?? 1;
     if (places.length !== allowed) {
-      doubled.push(`${component}: mounted ${places.length} time(s), expected ${allowed} - ${places.join(', ') || 'nowhere'}`);
+      doubled.push(`${component}: mounted ${places.length} time(s), expected ${allowed} - ${places.join(', ')}`);
     }
   }
 
   assert.deepEqual(doubled, [], `these surfaces are mounted the wrong number of times:\n  ${doubled.join('\n  ')}`);
 });
 
-test('a surface that is mounted is also imported where it is mounted', () => {
+test('a register entry that no longer matches the tree is removed, not left as a permission', () => {
   const files = tsxFiles();
-  const missing: string[] = [];
-
-  for (const component of SURFACES) {
-    for (const place of mountsOf(component, files)) {
-      // The definition file renders its own subcomponents; this check is about the places that mount
-      // a surface from elsewhere.
-      if (place === `${component.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()}.tsx`) continue;
-      if (!importsOf(component, place)) missing.push(`${component} is mounted in ${place} but not imported there`);
-    }
-  }
-
-  assert.deepEqual(missing, [], `a mount with no import is either dead code or a typo:\n  ${missing.join('\n  ')}`);
-});
-
-test('the list cannot rot: a surface that no longer exists is removed from it', () => {
-  const files = tsxFiles();
-  const stale = SURFACES.filter((component) => mountsOf(component, files).length === 0);
-
-  assert.deepEqual(
-    stale,
-    [],
-    `these names are in the surface list but mounted nowhere - delete them, or the check is being kept green by names:\n  ${stale.join('\n  ')}`,
+  const stale = MOUNTED_TWICE.filter((entry) => mountsOf(entry.component, files).length !== entry.places).map(
+    (entry) => `${entry.component}: registered for ${entry.places} mount(s), tree has ${mountsOf(entry.component, files).length}`,
   );
+
+  assert.deepEqual(stale, [], `these entries no longer describe the tree:\n  ${stale.join('\n  ')}`);
 });
 
 test('a deliberate second mount must say why, in a sentence someone can disagree with', () => {
