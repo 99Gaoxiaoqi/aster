@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+/**
+ * The palette now lives in three places, and only one of them is the source of truth.
+ *
+ * On 2026-11-16 the light palette landed in `styles.css`, and the two inline pages in
+ * `src/main/index.ts` were converted to copy it: each block declares its own `:root` and the
+ * body above it references those variables. At the moment of writing all 21 inline colour
+ * declarations are byte-identical to `styles.css`.
+ *
+ * That agreement is the whole point, and it is also the risk: nothing makes it stay true. The
+ * next palette change will land in `styles.css` (that is the file the token gate reads), the two
+ * inline pages will keep the old values, and the app will be half one palette and half another -
+ * which is exactly the fault that made this conversion necessary in the first place.
+ *
+ * So this gate does not re-check what the token gate already covers (colour literals, font-size
+ * and radius whitelists). It checks the one thing nobody else can see: **are the copies still
+ * copies?** Same names, same values, and the surface is found rather than remembered.
+ */
+
+const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
+const STYLES = 'src/renderer/src/styles.css';
+const MAIN = 'src/main/index.ts';
+
+const read = (rel: string): string => {
+  assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
+  return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+};
+
+type Decl = { name: string; value: string };
+
+const hexDecls = (source: string): Decl[] =>
+  [...source.matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\s*;/g)].map((m) => ({
+    name: m[1],
+    value: m[2].toLowerCase(),
+  }));
+
+const inlineBlocks = (source: string): string[] =>
+  [...source.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+
+const rootOf = (block: string): string | null => {
+  const m = /:root\s*\{([\s\S]*?)\}/.exec(block);
+  return m === null ? null : m[1];
+};
+
+/**
+ * The one rule, as a pure function so it can be tested against samples it has never seen in a
+ * file. Returns one readable problem per bad declaration, empty when the copies are copies.
+ */
+const parityProblems = (palette: Map<string, string>, copies: Decl[]): string[] => {
+  const problems: string[] = [];
+  for (const copy of copies) {
+    const truth = palette.get(copy.name);
+    if (truth === undefined) {
+      problems.push(`${copy.name} is declared inline as ${copy.value} but no such variable exists in ${STYLES}`);
+      continue;
+    }
+    if (truth !== copy.value) {
+      problems.push(`${copy.name} is ${copy.value} inline but ${truth} in ${STYLES}`);
+    }
+  }
+  return problems;
+};
+
+const SURFACE_FLOOR = 20;
+
+test('the inline pages are found, not remembered', () => {
+  const blocks = inlineBlocks(read(MAIN));
+
+  // A regex that stops matching would otherwise report "zero blocks, zero problems, pass".
+  assert.equal(blocks.length, 2, `expected 2 inline <style> blocks in ${MAIN}, found ${blocks.length}`);
+
+  for (const [index, block] of blocks.entries()) {
+    assert.ok(
+      rootOf(block) !== null,
+      `inline block ${index + 1} in ${MAIN} has no :root - its variables come from somewhere this gate cannot see`,
+    );
+  }
+
+  const copies = blocks.flatMap((block) => hexDecls(rootOf(block) ?? ''));
+  assert.ok(
+    copies.length >= SURFACE_FLOOR,
+    `only ${copies.length} colour declarations found across the inline blocks (floor ${SURFACE_FLOOR}) - the declaration regex has probably drifted, not the pages`,
+  );
+});
+
+test('every inline colour declaration is still a copy of the palette', () => {
+  const palette = new Map(hexDecls(read(STYLES)).map((decl) => [decl.name, decl.value]));
+  assert.ok(palette.size >= 40, `${STYLES} declares only ${palette.size} colour variables - is this still the palette?`);
+
+  const copies = inlineBlocks(read(MAIN)).flatMap((block) => hexDecls(rootOf(block) ?? ''));
+  const problems = parityProblems(palette, copies);
+
+  assert.deepEqual(
+    problems,
+    [],
+    `the inline pages have drifted from ${STYLES}:\n  ${problems.join('\n  ')}`,
+  );
+});
+
+test('the inline pages declare the scheme they actually paint', () => {
+  const blocks = inlineBlocks(read(MAIN));
+  for (const [index, block] of blocks.entries()) {
+    const scheme = /color-scheme\s*:\s*([^;}\n]+)/.exec(block);
+    assert.ok(scheme !== null, `inline block ${index + 1} in ${MAIN} declares no color-scheme`);
+    assert.equal(
+      scheme[1].trim(),
+      'light',
+      `inline block ${index + 1} in ${MAIN} paints ${scheme[1].trim()} while the palette is light`,
+    );
+  }
+});
+
+test('the parity matcher fails on the guilty sample and passes the innocent one', () => {
+  const palette = new Map([
+    ['--backboard', '#bdd9fa'],
+    ['--ink', '#2e445e'],
+  ]);
+
+  // Guilty: right name, old value. This is what a palette change looks like from here.
+  assert.deepEqual(parityProblems(palette, [{ name: '--backboard', value: '#080b12' }]), [
+    '--backboard is #080b12 inline but #bdd9fa in src/renderer/src/styles.css',
+  ]);
+
+  // Guilty: a name that no longer exists upstream.
+  assert.deepEqual(parityProblems(palette, [{ name: '--gone', value: '#ffffff' }]), [
+    `--gone is declared inline as #ffffff but no such variable exists in ${STYLES}`,
+  ]);
+
+  // Innocent: an exact copy, and case is not a way to differ.
+  assert.deepEqual(
+    parityProblems(palette, [
+      { name: '--backboard', value: '#bdd9fa' },
+      { name: '--ink', value: '#2e445e' },
+    ]),
+    [],
+  );
+});

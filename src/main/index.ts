@@ -42,7 +42,7 @@ function createWindow(): BrowserWindow {
     minHeight: 640,
     show: false,
     frame: false,
-    backgroundColor: '#080b12',
+    backgroundColor: '#bdd9fa', // colour-literal:ok #bdd9fa --backboard: the window paints before any stylesheet, and the first page is our pale new tab
     title: 'Aster',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -120,25 +120,32 @@ function newTabPage(): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>New tab</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: light;
+    --backboard: #bdd9fa;
+    --surface: #ffffff;
+    --border: #d6d9dd;
+    --ink: #2e445e;
+    --ink-muted: #4b5f78;
+    --ink-faint: #64768d;
+    --accent: #0485f7;
+    --accent-ink: #ffffff;
+  }
   * { box-sizing: border-box; }
   body {
     min-height: 100vh; margin: 0; display: grid; place-items: center;
-    font-family: "Avenir Next", "Segoe UI Variable Display", "Segoe UI", Inter, sans-serif;
-    color: #e9edf6; background:
-      radial-gradient(52rem 30rem at 18% -8%, #243b62f2, transparent 60%),
-      radial-gradient(48rem 28rem at 92% 100%, #124b3cc9, transparent 64%),
-      linear-gradient(160deg, #070a11, #0c111a 55%, #080c14);
+    font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+    color: var(--ink); background: var(--backboard);
   }
   main { width: min(680px, calc(100vw - 64px)); text-align: center; }
-  mark { font-size: 13px; font-weight: 700; letter-spacing: .24em; text-transform: uppercase; color: #63e6b8; }
-  h1 { margin: 18px 0 30px; font-size: clamp(44px, 7vw, 78px); line-height: .92; letter-spacing: -.055em; }
-  h1 span { display: block; color: #8b98b5; font-size: clamp(15px, 1.5vw, 20px); font-weight: 400; letter-spacing: -.01em; margin-top: 18px; }
-  form { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 22px; border: 1px solid #ffffff24; border-radius: 999px; background: #ffffff12; box-shadow: 0 20px 70px #00000052; backdrop-filter: blur(16px); }
-  input { flex: 1; min-width: 0; height: 42px; border: 0; outline: 0; font: inherit; font-size: 16px; color: inherit; background: transparent; }
-  input::placeholder { color: #919eb8; }
-  button { height: 42px; padding: 0 24px; border: 0; border-radius: 999px; background: #58f0bd; color: #04211a; font-weight: 750; cursor: pointer; }
-  footer { margin-top: 32px; color: #79839a; font-size: 12px; }
+  mark { font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-faint); }
+  h1 { margin: 14px 0 26px; font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 650; }
+  h1 span { display: block; margin-top: 10px; font-size: 15px; font-weight: 400; letter-spacing: 0; color: var(--ink-muted); }
+  form { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  input { flex: 1; min-width: 0; height: 36px; border: 0; outline: 0; font: inherit; font-size: 14px; color: inherit; background: transparent; }
+  input::placeholder { color: var(--ink-faint); }
+  button { height: 36px; padding: 0 16px; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+  footer { margin-top: 24px; color: var(--ink-faint); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -222,48 +229,59 @@ function historyPage(url: URL): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>History</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: light;
+    --backboard: #bdd9fa;
+    --surface: #ffffff;
+    --surface-secondary: #f2f3f5;
+    --border: #d6d9dd;
+    --separator: #dfe1e5;
+    --ink: #2e445e;
+    --ink-muted: #4b5f78;
+    --ink-faint: #64768d;
+    --accent: #0485f7;
+    --accent-ink: #ffffff;
+    --danger: #d32f3f;
+    --danger-text: #a82537;
+    --danger-surface: #fdecee;
+  }
   * { box-sizing: border-box; }
   body {
-    min-height: 100vh; margin: 0; color: #e8edf8;
-    font-family: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", Inter, sans-serif;
-    background:
-      radial-gradient(48rem 24rem at 84% -10%, #1c3d59f0, transparent 62%),
-      radial-gradient(40rem 22rem at 0% 110%, #14453ac2, transparent 64%),
-      linear-gradient(155deg, #080b12, #0d1119 52%, #090d14);
+    min-height: 100vh; margin: 0; color: var(--ink); background: var(--backboard);
+    font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
   }
   header, main { width: min(900px, calc(100% - 52px)); margin: auto; }
-  header { padding: 34px 0 16px; }
-  mark { color: #63e6b8; font-size: 11px; font-weight: 800; letter-spacing: .24em; text-transform: uppercase; }
-  h1 { margin: 8px 0 20px; font-size: 38px; line-height: 1; letter-spacing: -.05em; }
-  .row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-  form.search { flex: 1; min-width: 220px; display: flex; height: 40px; overflow: hidden; border: 1px solid #ffffff22; border-radius: 999px; background: #ffffff10; }
-  form.search input { flex: 1; min-width: 0; border: 0; padding: 0 15px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 13px; }
-  form.search button { border: 0; padding: 0 17px; background: #5df0bd; color: #04251d; font-weight: 750; cursor: pointer; }
-  .danger, .quiet { height: 40px; padding: 0 13px; display: inline-flex; align-items: center; border-radius: 999px; font-size: 12px; text-decoration: none; }
-  .danger { border: 1px solid #ff6b7a52; color: #ffb5bd; background: #ff6b7a14; }
-  .danger:hover { background: #ff6b7a24; }
-  .quiet { border: 1px solid #ffffff22; color: #939db3; }
-  .quiet:hover { color: #e8edf8; background: #ffffff10; }
-  .notice { margin: 12px 0 0; color: #7fe6c0; font-size: 12px; }
-  main { padding-bottom: 38px; }
-  section { margin-top: 20px; }
-  h2 { margin: 0 0 9px; font-size: 13px; color: #939db3; font-weight: 650; }
-  .items { display: flex; flex-direction: column; gap: 7px; }
+  header { padding: 30px 0 14px; }
+  mark { color: var(--ink-faint); font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
+  h1 { margin: 8px 0 18px; font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 650; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  form.search { flex: 1; min-width: 220px; display: flex; height: 36px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  form.search input { flex: 1; min-width: 0; border: 0; padding: 0 12px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 13px; }
+  form.search button { border: 0; padding: 0 14px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .danger, .quiet { height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: 6px; font-size: 12px; text-decoration: none; }
+  .danger { border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
+  .danger:hover { border-color: var(--danger-text); }
+  .quiet { border: 1px solid var(--border); color: var(--ink-muted); background: var(--surface); }
+  .quiet:hover { color: var(--ink); }
+  .notice { margin: 10px 0 0; color: var(--ink-muted); font-size: 12px; }
+  main { padding-bottom: 34px; }
+  section { margin-top: 18px; }
+  h2 { margin: 0 0 8px; font-size: 13px; color: var(--ink-muted); font-weight: 600; }
+  .items { display: flex; flex-direction: column; gap: 6px; }
   article {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
-    padding: 8px 9px 8px 12px; border: 1px solid #ffffff13; border-radius: 12px; background: #ffffff09;
+    padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface);
   }
   .visit { min-width: 0; display: grid; gap: 2px; color: inherit; text-decoration: none; }
-  .visit strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-  .visit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #79839a; font-size: 11px; }
-  .visit:hover strong { color: #8bf8cf; }
-  .visit-side { display: flex; align-items: center; gap: 9px; }
-  time { color: #79839a; font-size: 11px; }
-  .remove { color: #939db3; font-size: 11px; text-decoration: none; padding: 5px 8px; border-radius: 7px; }
-  .remove:hover { color: #ffb5bd; background: #ff6b7a18; }
-  .empty { margin-top: 34px; padding: 28px; text-align: center; border: 1px dashed #ffffff25; border-radius: 18px; color: #79839a; }
-  .count { color: #79839a; font-size: 11px; }
+  .visit strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+  .visit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); font-size: 12px; }
+  .visit:hover strong { color: var(--accent); }
+  .visit-side { display: flex; align-items: center; gap: 8px; }
+  time { color: var(--ink-faint); font-size: 12px; }
+  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; }
+  .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
+  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
+  .count { color: var(--ink-faint); font-size: 12px; }
   @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
 </style>
 </head>

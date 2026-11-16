@@ -34,8 +34,8 @@ interface PersistedTab {
   group: string
 }
 
-const USER_TAB_COLOR = '#7f95d1'
-const AGENT_TAB_COLOR = '#4fd1a5'
+const USER_TAB_COLOR = '#7f95d1' // colour-literal:ok #7f95d1 a 6px tab dot, not a surface: it has to out-saturate the pale backboard to stay visible
+const AGENT_TAB_COLOR = '#4fd1a5' // colour-literal:ok #4fd1a5 same dot, its own hue so the owner is readable at a glance
 const NEW_TAB_URL = 'aster://newtab'
 const TOTAL_AGENT_TAB_LIMIT = 24
 
@@ -125,7 +125,7 @@ export class BrowserManager {
       if (tab.id !== id) this.win.contentView.removeChildView(tab.view)
     }
     this.win.contentView.addChildView(record.view)
-    record.view.setBackgroundColor('#10131a')
+    record.view.setBackgroundColor('#ffffff') // colour-literal:ok #ffffff --surface: arbitrary sites are mostly white, so a blue wait behind a white page would flash twice
     this.activeId = id
     if (this.contentBounds) this.applyBounds(record.view)
     record.view.webContents.focus()

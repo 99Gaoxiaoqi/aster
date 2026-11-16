@@ -21,7 +21,7 @@
  *
  * Exit codes: 0 clean, 1 violations, 2 the check could not be performed.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url'
 
@@ -77,7 +77,7 @@ const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, (match) => match
  * the value starts on. Nested blocks are not a thing in this stylesheet; if one appears
  * the declaration regex simply never sees it, which the surface count below will expose.
  */
-export const declarations = (css) => {
+export const declarations = (css, lineOffset = 0) => {
   const text = stripComments(css)
   const out = []
   const blockRe = /([^{}]+)\{([^{}]*)\}/g
@@ -90,7 +90,7 @@ export const declarations = (css) => {
     let decl
     while ((decl = declRe.exec(body)) !== null) {
       const offset = bodyStart + decl.index + decl[0].indexOf(':') + 1
-      const line = text.slice(0, offset).split('\n').length
+      const line = text.slice(0, offset).split('\n').length + lineOffset
       out.push({
         selector,
         property: decl[1].trim(),
@@ -102,12 +102,24 @@ export const declarations = (css) => {
   return out
 }
 
-const valueTokens = (value) =>
-  value
-    .replace(/\([^()]*\)/g, (inner) => inner) // keep function arguments in view
-    .split(/[\s,]+/)
-    .map((token) => token.trim())
-    .filter(Boolean)
+/** Split a value into top-level tokens, keeping `clamp(...)` and friends intact. */
+const valueTokens = (value) => {
+  const tokens = []
+  let depth = 0
+  let current = ''
+  for (const character of value) {
+    if (character === '(') depth += 1
+    if (character === ')') depth = Math.max(0, depth - 1)
+    if (depth === 0 && (character === ' ' || character === ',' || character === '/')) {
+      if (current.trim()) tokens.push(current.trim())
+      current = ''
+      continue
+    }
+    current += character
+  }
+  if (current.trim()) tokens.push(current.trim())
+  return tokens
+}
 
 /**
  * Custom properties, by name, so a `var(--radius)` usage can be judged by the value the
@@ -153,13 +165,124 @@ export const colourLiteralsIn = (value) => {
   return found
 }
 
+
+/**
+ * Colour literals written in code rather than in CSS: `backgroundColor: '#080b12'`, a
+ * tab strip colour, `setBackgroundColor(...)`. These are invisible to a stylesheet check
+ * and to an inline-`<style>` check, and they are exactly the literals that survive a
+ * theme change and leave a dark window behind a light page.
+ *
+ * Custom-property definitions inside `<style>` blocks are removed before scanning, so
+ * they are not reported twice.
+ */
+export const codeColourLiterals = (source) => {
+  // A line may carry `// colour-literal:ok <value> <reason>`. The value is required because
+  // an exception that only names a line silently transfers to whatever colour is written
+  // there next; the reason is required because an exception without one is a shrug.
+  const withoutStyles = source.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, (match) => match.replace(/[^\n]/g, ' '))
+  // `//` line comments too, but only where one can start: at a line start or after
+  // whitespace. A URL's `://` is preceded by a colon, so it survives.
+  const withoutLineComments = withoutStyles.replace(/(^|\s)\/\/[^\n]*/g, (match, lead) => lead + ' '.repeat(match.length - lead.length))
+  const text = stripComments(withoutLineComments)
+
+  const lineStarts = [0]
+  for (let index = 0; index < text.length; index += 1) if (text[index] === '\n') lineStarts.push(index + 1)
+  const lineOf = (index) => {
+    let low = 0
+    let high = lineStarts.length - 1
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      if (lineStarts[mid] <= index) low = mid
+      else high = mid - 1
+    }
+    return low + 1
+  }
+
+  const found = []
+  /** line -> { value, reason } for every registered exception. */
+  const allowed = new Map()
+  source.split(/\r?\n/).forEach((line, index) => {
+    const marker = /\/\/\s*colour-literal:ok\b(.*)$/.exec(line)
+    if (!marker) return
+    const rest = marker[1].trim()
+    const [value = '', ...reasonParts] = rest.split(/\s+/)
+    const reason = reasonParts.join(' ').trim()
+    const lineNumber = index + 1
+    if (!value) {
+      found.push({ line: lineNumber, text: marker[0].trim(), kind: 'marker-without-value' })
+      return
+    }
+    if (!reason) found.push({ line: lineNumber, text: marker[0].trim(), kind: 'marker-without-reason' })
+    allowed.set(lineNumber, { value, reason })
+  })
+  const used = new Set()
+
+  const consider = (line, literal) => {
+    const exception = allowed.get(line)
+    if (exception) {
+      if (exception.value.toLowerCase() === literal.toLowerCase()) {
+        used.add(line)
+        return
+      }
+      // Registered a value, but the line now carries a different one: the exception must
+      // not follow the edit.
+      found.push({
+        line,
+        text: literal,
+        kind: 'marker-value-mismatch',
+      })
+      return
+    }
+    found.push({ line, text: literal, kind: 'literal' })
+  }
+
+  for (const { re } of COLOUR_PATTERNS) {
+    re.lastIndex = 0
+    for (const match of text.matchAll(re)) {
+      consider(lineOf(match.index), match[0].replace(/\s+/g, ' '))
+    }
+  }
+  for (const match of text.matchAll(namedColourPattern)) {
+    if (COLOUR_KEYWORDS.includes(match[1].toLowerCase())) continue
+    consider(lineOf(match.index), match[0])
+  }
+  for (const [line, exception] of allowed) {
+    if (!used.has(line)) {
+      found.push({ line, text: exception.value, kind: 'stale-marker' })
+    }
+  }
+  return found.sort((a, b) => a.line - b.line)
+}
+
+
+/**
+ * Stylesheets that are not files: the new-tab and history pages are HTML strings inside
+ * `src/main/index.ts`, each with its own `<style>`. A check that only reads
+ * `styles.css` is blind to them by exactly the amount of style that lives here - and
+ * these two pages are full pages, not fragments.
+ *
+ * Returns `{ css, line }` per block, where `line` is the 1-based line in the source file
+ * that the block's first line sits on, so violations can name a place a person can open.
+ */
+export const inlineStyleBlocks = (source) => {
+  const out = []
+  const re = /<style[^>]*>([\s\S]*?)<\/style>/gi
+  let match
+  while ((match = re.exec(source)) !== null) {
+    const cssStart = match.index + match[0].indexOf('>') + 1
+    const line = source.slice(0, cssStart).split('\n').length
+    out.push({ css: match[1], line })
+  }
+  return out
+}
+
 /**
  * Return every violation in `css`. Pure: no filesystem access, so a test can feed it a
  * planted fault and check that it is caught - a checker that only ever passes is worse
  * than no checker.
  */
-export const checkCss = (css) => {
-  const decls = declarations(css)
+export const checkCss = (css, lineOffset = 0) => {
+  const decls = declarations(css, lineOffset)
   const tokens = tokenValues(css)
   const violations = []
 
@@ -183,14 +306,18 @@ export const checkCss = (css) => {
     const isTokenDefinition = decl.property.startsWith('--')
 
     if (!isTokenDefinition) {
-      for (const literal of colourLiteralsIn(decl.value)) {
+      const literals = colourLiteralsIn(decl.value)
+      if (literals.length > 0) {
+        // One entry per declaration, not per literal: a gradient with four stops is one
+        // place to fix, and four identical lines would make the count mean nothing.
+        const kinds = [...new Set(literals.map((literal) => literal.kind))].join(', ')
         violations.push({
           rule: 'colour-literal',
           line: decl.line,
           selector: decl.selector,
           property: decl.property,
           value: decl.value,
-          detail: `${literal.kind} colour outside a custom property; define it on --* and use var()`,
+          detail: `${literals.length} colour literal(s) [${kinds}] outside a custom property; define it on --* and use var()`,
         })
       }
     }
@@ -214,7 +341,7 @@ export const checkCss = (css) => {
     }
 
     if (/^border(-(top|right|bottom|left))?-radius$/.test(decl.property)) {
-      if (isTokenDefinition) continue // the definition itself is checked below, on use
+      if (isTokenDefinition) continue // the definition is judged by its uses
       const resolved = resolvedOrReport(decl, 'radius')
       if (resolved === null) continue
       const pillAllowed = PILL_SELECTORS.some((selector) => decl.selector.includes(selector))
@@ -238,6 +365,7 @@ export const checkCss = (css) => {
 
   return { violations, scanned: decls.length }
 }
+
 
 const format = (file, v) =>
   `${file}:${v.line}: ${v.selector} { ${v.property}: ${v.value} } - ${v.detail}`
@@ -272,20 +400,97 @@ const main = () => {
     process.exit(2)
   }
 
-  const byRule = violations.reduce((acc, v) => ({ ...acc, [v.rule]: (acc[v.rule] ?? 0) + 1 }), {})
-
-  if (asJson) {
-    console.log(JSON.stringify({ file: relative, scanned, violations: violations.length, byRule, items: violations }, null, 2))
-  } else {
-    for (const violation of violations) console.log(format(relative, violation))
-    console.log('')
-    console.log(
-      `${relative}: ${violations.length} violation(s) across ${scanned} declarations` +
-        (violations.length ? ` (${Object.entries(byRule).map(([k, n]) => `${k} ${n}`).join(', ')})` : ''),
-    )
+  // Inline `<style>` blocks in the main process. These are whole pages, and they are the
+  // half of the interface a stylesheet-only check never sees.
+  const inlineSources = ['src/main/index.ts']
+    .map((entry) => path.join(ROOT, entry))
+    .filter((candidate) => existsSync(candidate))
+  const inlineViolations = []
+  let inlineBlocks = 0
+  let inlineScanned = 0
+  for (const source of inlineSources) {
+    let text
+    try {
+      text = readFileSync(source, 'utf8')
+    } catch (error) {
+      console.error(`check-tokens: cannot read ${source} (${error.message})`)
+      process.exit(2)
+    }
+    const relativeSource = path.relative(ROOT, source).replaceAll(path.sep, '/')
+    for (const block of inlineStyleBlocks(text)) {
+      inlineBlocks += 1
+      const result = checkCss(block.css, block.line - 1)
+      inlineScanned += result.scanned
+      for (const violation of result.violations) inlineViolations.push({ ...violation, file: relativeSource })
+    }
   }
 
-  process.exit(violations.length ? 1 : 0)
+
+  // Colour literals written in code. Same rule as CSS, different hiding place: these do
+  // not live in a stylesheet or in an inline <style>, so nothing above would see them.
+  const codeSources = []
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (/\.(ts|tsx)$/.test(entry.name)) codeSources.push(full)
+    }
+  }
+  walk(path.join(ROOT, 'src'))
+  const codeViolations = []
+  for (const source of codeSources) {
+    const relativeSource = path.relative(ROOT, source).replaceAll(path.sep, '/')
+    for (const literal of codeColourLiterals(readFileSync(source, 'utf8'))) {
+      codeViolations.push({ file: relativeSource, line: literal.line, literal })
+    }
+  }
+  const byRule = [...violations, ...inlineViolations, ...codeViolations.map((v) => ({ rule: 'code-colour-literal' }))].reduce(
+    (acc, v) => ({ ...acc, [v.rule]: (acc[v.rule] ?? 0) + 1 }),
+    {},
+  )
+  const total = violations.length + inlineViolations.length + codeViolations.length
+
+  if (asJson) {
+    console.log(
+      JSON.stringify(
+        {
+          file: relative,
+          scanned,
+          inline: { files: inlineSources.length, blocks: inlineBlocks, declarations: inlineScanned },
+          violations: total,
+          byRule,
+          items: [...violations, ...inlineViolations],
+        },
+        null,
+        2,
+      ),
+    )
+  } else {
+    for (const violation of violations) console.log(format(relative, violation))
+    for (const violation of inlineViolations) console.log(format(violation.file, violation))
+    for (const violation of codeViolations) {
+      console.log(
+        `${violation.file}:${violation.line}: colour literal ${violation.literal.text} written in code - move it onto a shared constant or a CSS token, the same as a rule would`,
+      )
+    }
+    console.log('')
+    console.log(
+      `${relative}: ${total} violation(s) across ${scanned} declarations` +
+        ` (+ ${inlineBlocks} inline <style> block(s) in ${inlineSources.length} file(s), ${inlineScanned} declarations)` +
+        (total ? ` (${Object.entries(byRule).map(([k, n]) => `${k} ${n}`).join(', ')})` : ''),
+    )
+    if (inlineViolations.length > 0) {
+      console.log(`  of which ${violations.length} in ${relative}, ${inlineViolations.length} in inline <style> blocks`)
+    }
+  }
+
+  process.exit(total ? 1 : 0)
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
+
+
+
+
+
+

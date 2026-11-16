@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Types for `check-tokens.mjs`.
  *
  * The checker is a plain ES module because it is also a CLI (`node scripts/check-tokens.mjs`),
@@ -33,6 +33,13 @@ export const FONT_STEPS: string[]
 export const RADIUS_STEPS: string[]
 export const PILL_SELECTORS: string[]
 
-export function declarations(css: string): Declaration[]
+export function declarations(css: string, lineOffset?: number): Declaration[]
+export function tokenValues(css: string): Map<string, string>
+export function resolveValue(value: string, tokens: Map<string, string>, depth?: number): string | null
+export function inlineStyleBlocks(source: string): Array<{ css: string; line: number }>
+export function codeColourLiterals(source: string): Array<{ line: number; text: string; kind: string }>
 export function colourLiteralsIn(value: string): Array<{ kind: string; text: string }>
-export function checkCss(css: string): CheckResult
+export function checkCss(css: string, lineOffset?: number): CheckResult
+
+
+

@@ -18,7 +18,7 @@
  *     ratchet becomes an absolute rule.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -46,8 +46,10 @@ type Checker = {
   FONT_STEPS: string[]
   RADIUS_STEPS: string[]
   PILL_SELECTORS: string[]
-  declarations: (css: string) => Declaration[]
-  checkCss: (css: string) => CheckResult
+  declarations: (css: string, lineOffset?: number) => Declaration[]
+  inlineStyleBlocks: (source: string) => Array<{ css: string; line: number }>
+  codeColourLiterals: (source: string) => Array<{ line: number; text: string; kind: string }>
+  checkCss: (css: string, lineOffset?: number) => CheckResult
 }
 
 let cached: Checker | null = null
@@ -134,5 +136,104 @@ test('the stylesheet stays on the type and corner scales', async () => {
   assert.equal(await count(css, 'font-step'), 0, 'every font-size must be one of the six steps')
   assert.equal(await count(css, 'radius-step'), 0, 'every border-radius must be a step, a circle, or a registered pill')
 })
+
+
+
+/**
+ * The other half of the interface: the new-tab and history pages are HTML strings inside
+ * `src/main/index.ts`, each with its own `<style>`. They are whole pages, and a check that
+ * reads only `styles.css` is blind to them by exactly their size - which is how they kept
+ * a dark palette for a day after the stylesheet turned light.
+ */
+test('inline <style> blocks are found, with line numbers in the source file', async () => {
+  const api = await checker()
+  const source = ['const page = `', '<style>', '  body { color: #fff; }', '</style>', '`'].join('\n')
+  const blocks = api.inlineStyleBlocks(source)
+  assert.equal(blocks.length, 1, 'one block')
+  const [violation] = api.checkCss(blocks[0].css, blocks[0].line - 1).violations
+  assert.equal(violation.rule, 'colour-literal')
+  assert.equal(violation.line, 3, `expected line 3 of the source, got ${violation.line}`)
+})
+
+test('the real main process is scanned, and its inline pages are on the same rules', async () => {
+  const api = await checker()
+  const source = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
+  const blocks = api.inlineStyleBlocks(source)
+  assert.ok(blocks.length >= 2, `expected the new-tab and history pages, found ${blocks.length} block(s)`)
+
+  let scanned = 0
+  const violations: string[] = []
+  for (const block of blocks) {
+    const result = api.checkCss(block.css, block.line - 1)
+    scanned += result.scanned
+    for (const violation of result.violations) violations.push(`index.ts:${violation.line} ${violation.property}: ${violation.value}`)
+  }
+  assert.ok(scanned > 100, `expected a page's worth of declarations, scanned ${scanned}`)
+  assert.deepEqual(violations, [], 'inline pages must follow the same colour, type and corner rules')
+})
+
+
+
+/**
+ * Colours written in code - `backgroundColor: '#080b12'`, a tab strip colour. These are
+ * the literals that survive a theme change: the stylesheet turns light and the window
+ * still paints dark, because the value was never in a stylesheet at all.
+ *
+ * A count is the wrong shape for this. Four literals here are three different things -
+ * two tab-dot identity colours and one window background that has to be known before any
+ * stylesheet is parsed (all three registered at their line with a reason), and one real
+ * defect. So the expectation is *which* literal remains, not how many:
+ */
+const KNOWN_CODE_LITERALS: string[] = []
+
+/**
+ * Three of those four are legitimate and should move to a registered exception at their
+ * line (`// colour-literal:ok <value> <reason>`), which shrinks this list to the one real
+ * defect - `#10131a` paints the content area dark on every tab switch. The list is written
+ * out in full rather than counted so that list can only change on purpose.
+ */
+
+test('a colour literal in code is caught, and a comment or a token definition is not', async () => {
+  const api = await checker()
+  const source = [
+    "const page = `", // 1
+    '<style>', // 2
+    '  :root { --ink: #ffffff; }', // 3
+    '</style>', // 4
+    '`', // 5
+    "const window = { backgroundColor: '#080b12' }", // 6
+    "// const other = '#123456'", // 7
+  ].join('\n')
+  const found = api.codeColourLiterals(source)
+  assert.deepEqual(
+    found.map((literal) => literal.text),
+    ['#080b12'],
+    'a token definition inside <style> and a commented-out literal are not code literals',
+  )
+  assert.equal(found[0].line, 6, `expected line 6, got ${found[0].line}`)
+})
+
+test('code files carry no more colour literals than the budget', async () => {
+  const api = await checker()
+  const offenders: string[] = []
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (/\.(ts|tsx)$/.test(entry.name)) {
+        for (const literal of api.codeColourLiterals(readFileSync(full, 'utf8'))) {
+          offenders.push(`${path.relative(REPO_ROOT, full).replaceAll('\\', '/')}:${literal.line} ${literal.text}`)
+        }
+      }
+    }
+  }
+  walk(path.join(REPO_ROOT, 'src'))
+  assert.deepEqual(
+    offenders,
+    KNOWN_CODE_LITERALS,
+    'colour literals in code changed. Register an exception at its line with `// colour-literal:ok <value> <reason>`, or move the colour onto a shared constant.',
+  )
+})
+
 
 
