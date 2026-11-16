@@ -49,6 +49,7 @@ export type ActionId =
   | 'page:print'
   | 'page:viewSource'
   | 'page:devTools'
+  | 'page:translateSelection'
   | 'bookmarks:add'
   | 'bookmarks:open'
   | 'downloads:open'
@@ -94,6 +95,7 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'find:open', label: '在页面中查找', accelerator: 'CmdOrCtrl+F', scope: 'page', keywords: ['find', 'search'] },
   { id: 'page:print', label: '打印页面', accelerator: 'CmdOrCtrl+P', scope: 'page', keywords: ['print'] },
   { id: 'page:viewSource', label: '查看页面源码', accelerator: 'CmdOrCtrl+U', scope: 'page', keywords: ['source'] },
+  { id: 'page:translateSelection', label: '翻译选中文字', accelerator: null, scope: 'page', keywords: ['translate'] },
   { id: 'page:devTools', label: '开发者工具', accelerator: 'F12', scope: 'page', keywords: ['devtools', 'inspector'] },
   { id: 'bookmarks:add', label: '收藏此页', accelerator: 'CmdOrCtrl+D', scope: 'page', keywords: ['bookmark', 'favorite'] },
   { id: 'activity:open', label: '活动记录', accelerator: 'CmdOrCtrl+Shift+A', scope: 'app', keywords: ['activity', 'log'] },
@@ -153,6 +155,7 @@ export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
   { id: 'settings:open', reason: 'the settings surface is renderer-side; the values it edits go through settings:*' },
   { id: 'page:print', reason: 'all three page commands share one channel; the command name is the argument, not the address' },
   { id: 'page:viewSource', reason: 'same single channel as the print command, one argument further along' },
+  { id: 'page:translateSelection', reason: 'reads the selection in main and opens the result as a tab; the renderer never sees the text' },
   { id: 'page:devTools', reason: 'same single channel as the print command, one argument further along' }
 ]
 

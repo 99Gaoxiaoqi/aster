@@ -11,6 +11,7 @@ import type {
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
 import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
+import { selectionProblem } from './translate'
 import { shouldClean, tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
 import type { PermissionStore } from './permission-store'
@@ -465,6 +466,30 @@ export class BrowserManager {
    * base64 crossing the bridge per hover, and the preview is 320 pixels wide. Capturing a hidden tab
    * is allowed on purpose - the whole point of a preview is to show a tab you cannot see.
    */
+  /**
+   * Translate the page's current selection, and open the result as its own tab.
+   *
+   * The text never crosses the bridge: it is read here, sent to the provider from here, and the
+   * answer is rendered as a page the user can keep, copy or close. A panel would have been the
+   * obvious shape and the wrong one - it would sit under the native view like every other overlay.
+   */
+  async translateSelection(record: TabRecord): Promise<void> {
+    const wc = record.view.webContents
+    if (wc.isDestroyed()) return
+    let text = ''
+    try {
+      text = (await wc.executeJavaScript('window.getSelection() ? window.getSelection().toString() : ""')) as string
+    } catch {
+      text = ''
+    }
+    const problem = selectionProblem(text)
+    if (problem !== null) {
+      this.createTab({ url: `aster://translate?state=empty&reason=${encodeURIComponent(problem)}` })
+      return
+    }
+    this.createTab({ url: `aster://translate?state=pending&text=${encodeURIComponent(text.trim())}` })
+  }
+
   async peekCapture(id: number): Promise<{ tabId: number; dataUrl: string } | null> {
     const record = this.tabs.get(id)
     if (!record || record.view.webContents.isDestroyed()) return null
@@ -660,6 +685,13 @@ export class BrowserManager {
       runtime: menuRuntime,
       window: this.win,
       run: (id) => {
+        // One row is answered here rather than forwarded: the selection lives in this page, and
+        // sending it to the renderer would mean it has to come back for the text. A row that a menu
+        // offers and nothing handles is the failure the menu gates exist to refuse.
+        if (id === 'page:translateSelection') {
+          void this.translateSelection(record)
+          return
+        }
         if (!this.win.isDestroyed()) this.win.webContents.send('aster:action', id)
       },
       writeText: (text) => clipboard.writeText(text),

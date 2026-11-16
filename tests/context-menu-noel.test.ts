@@ -59,7 +59,13 @@ test('the four menus are not the same menu', () => {
   assert.ok(tab.length > 0 && page.length > 0 && link.length > 0 && selection.length > 0, 'a menu came back empty')
   assert.notDeepEqual(tab, page, 'tab and page menus are identical')
   assert.ok(link.some((row) => row.includes('链接')), 'the link menu does not offer the link address')
-  assert.ok(!selection.some((row) => row.startsWith('action:')), 'the selection menu offers app actions it cannot run')
+  // Was: no app actions in the selection menu, because nothing could run them. Translation can -
+  // main handles it locally before forwarding - so the rule is now the narrower true one: an action
+  // row in this menu has to be one main answers itself, not one that needs a renderer branch that
+  // does not exist for a selection it cannot see.
+  // `rows` builds `kind:label`, so the check is on the label the person reads.
+  const offered = selection.filter((row) => row.startsWith('action:')).map((row) => row.slice('action:'.length))
+  assert.deepEqual(offered, ['翻译选中文字'], `the selection menu offers ${offered.join(', ')}`)
 })
 
 test('a row that cannot fire is disabled, not dropped', () => {
@@ -199,7 +205,10 @@ test('attachContextMenu pops once with the rows for the kind, and detaches clean
   listeners[0]?.({}, { selectionText: 'picked text' })
   assert.equal(popped.length, 1, 'the selection menu did not open')
   const labels = popped[0]?.map((row) => row.label) ?? []
-  assert.deepEqual(labels, ['复制', '全选'], 'selection menu rows: ' + labels.join(', '))
+  // The selection menu gained one action row: translation, which main answers itself (it reads the
+  // selection from the page and opens the result as a tab). A separator is not a row here - it
+  // contributes `undefined`, which is why the expectation has a gap rather than an empty string.
+  assert.deepEqual(labels, ['复制', '全选', undefined, '翻译选中文字'], 'selection menu rows: ' + labels.map(String).join(', '))
 
   detach()
   assert.equal(listeners.length, 0, 'detach left the listener behind')

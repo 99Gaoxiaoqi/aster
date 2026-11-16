@@ -14,6 +14,8 @@ import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
 import { ActivityLog } from './activity-log'
+import { selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
+import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
@@ -222,8 +224,91 @@ const PAGE_TOKENS = `
     --danger: #d32f3f;
     --danger-text: #a82537;
     --danger-surface: #fdecee;
+    --radius-sm: 4px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
   }
 `
+const esc = (value: string): string =>
+  value.replace(/[&<>"']/g, (char) => {
+    const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+    return map[char] ?? char
+  })
+
+/**
+ * The translate page, including the request.
+ *
+ * The request happens here rather than in the renderer for one reason that matters: the api key
+ * lives in this process, and a page that could ask a model anything would be a way around the
+ * agent's own tool permissions.
+ */
+async function translatePage(url: URL): Promise<string> {
+  const text = url.searchParams.get('text') ?? ''
+  const state = url.searchParams.get('state') ?? ''
+
+  const problem = state === 'empty' ? url.searchParams.get('reason') ?? '没有可翻译的内容' : selectionProblem(text)
+  if (problem !== null) {
+    return renderTranslatePage({ state: 'error', reason: problem, escape: esc, style: PAGE_TOKENS + TRANSLATE_CSS })
+  }
+
+  const provider = settings?.get().provider
+  if (provider === undefined || provider.apiKey.trim() === '' || provider.baseUrl.trim() === '') {
+    return renderTranslatePage({
+      state: 'error',
+      reason: '还没有配置模型：先在设置里填好服务地址和密钥，翻译会用它来完成。',
+      escape: esc,
+      style: PAGE_TOKENS + TRANSLATE_CSS
+    })
+  }
+
+  try {
+    const response = await fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(provider.protocol === 'anthropic-messages'
+          ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
+          : { authorization: `Bearer ${provider.apiKey}` })
+      },
+      body: JSON.stringify(translateBody(provider.protocol, provider.model, text))
+    })
+
+    if (!response.ok) {
+      return renderTranslatePage({
+        state: 'error',
+        reason: `服务返回 ${response.status}：${(await response.text()).slice(0, 200)}`,
+        escape: esc,
+        style: PAGE_TOKENS + TRANSLATE_CSS
+      })
+    }
+
+    const translated = translateResult(provider.protocol, await response.json())
+    if (translated === null) {
+      return renderTranslatePage({
+        state: 'error',
+        reason: '服务返回了成功的响应，但里面没有译文。',
+        escape: esc,
+        style: PAGE_TOKENS + TRANSLATE_CSS
+      })
+    }
+
+    return renderTranslatePage({
+      state: 'done',
+      translated,
+      original: text,
+      escape: esc,
+      style: PAGE_TOKENS + TRANSLATE_CSS
+    })
+  } catch (error) {
+    return renderTranslatePage({
+      state: 'error',
+      reason: `请求失败：${(error as Error).message}`,
+      escape: esc,
+      style: PAGE_TOKENS + TRANSLATE_CSS
+    })
+  }
+}
+
 function historyPage(url: URL): string {
   const query = url.searchParams.get('q') ?? ''
   const action = url.searchParams.get('action')
@@ -401,7 +486,7 @@ async function bootstrap(): Promise<void> {
       })
     })
   })
-  protocol.handle('aster', (request: Request) => {
+  protocol.handle('aster', async (request: Request) => {
     const url = new URL(request.url)
     if (url.hostname === 'history' || url.pathname === '/history') {
       return new Response(historyPage(url), {
@@ -445,6 +530,10 @@ async function bootstrap(): Promise<void> {
           'cache-control': 'no-store'
         }
       })
+    }
+    if (url.hostname === 'translate' || url.pathname === '/translate') {
+      const html = await translatePage(url)
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
     if (url.hostname === 'activity' || url.pathname === '/activity') {
       let notice = ''

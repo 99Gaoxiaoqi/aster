@@ -102,7 +102,7 @@ const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
     ['history:open', 'settings:open']
   ],
   link: [[copyText('复制链接地址')], [role('copy')]],
-  selection: [[role('copy'), role('selectAll')]]
+  selection: [[role('copy'), role('selectAll')], ['page:translateSelection']]
 }
 
 /**
