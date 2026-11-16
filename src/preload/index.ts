@@ -124,6 +124,12 @@ const api = {
     add: (url: string, title: string) => ipcRenderer.invoke('aster:pins:add', url, title),
     remove: (id: string) => ipcRenderer.invoke('aster:pins:remove', id) as Promise<boolean>
   },
+  /** What the browser did, in order. Read-only apart from clearing it. */
+  activity: {
+    list: (limit?: number) => ipcRenderer.invoke('aster:activity:list', limit),
+    clear: () => ipcRenderer.invoke('aster:activity:clear'),
+    open: () => ipcRenderer.invoke('aster:activity:open')
+  },
   downloads: {
     list: () => ipcRenderer.invoke('aster:downloads:list') as Promise<Array<{ id: string; filename: string; state: string }>>,
     open: () => ipcRenderer.invoke('aster:downloads:open')

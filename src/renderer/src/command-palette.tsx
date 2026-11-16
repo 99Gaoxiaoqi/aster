@@ -169,6 +169,10 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         void window.aster.bookmarks.add(active.url, active.title)
         return
       }
+      case 'activity:open':
+        void window.aster.activity.open()
+        return
+
       case 'downloads:open':
         void window.aster.downloads.open()
         return

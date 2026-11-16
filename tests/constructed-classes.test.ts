@@ -45,8 +45,6 @@ const walk = (dir: string): string[] => {
 const NEVER_CONSTRUCTED: Record<string, string> = {
   AdblockStore:
     'waits on index.ts constructing one next to the other stores and on the aster:adblock:* channels; the class and its file handling are finished and tested',
-  ActivityLog:
-    'waits on index.ts constructing one with a file path and on the aster:activity:* channels; browser-manager already emits the events into an optional callback',
 };
 
 const MIN_REASON_WORDS = 12;

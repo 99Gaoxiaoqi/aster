@@ -122,6 +122,11 @@ export interface AsterApi {
     add: (url: string, title: string) => Promise<unknown>
     remove: (id: string) => Promise<boolean>
   }
+  activity: {
+    list: (limit?: number) => Promise<unknown>
+    clear: () => Promise<unknown>
+    open: () => Promise<unknown>
+  }
   downloads: {
     list: () => Promise<Array<{ id: string; filename: string; state: string }>>
     open: () => Promise<unknown>

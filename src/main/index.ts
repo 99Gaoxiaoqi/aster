@@ -13,6 +13,8 @@ import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
+import { ActivityLog } from './activity-log'
+import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
@@ -48,6 +50,7 @@ let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
 let spaces: SpacesStore | null = null
+let activity: ActivityLog | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -366,6 +369,7 @@ async function bootstrap(): Promise<void> {
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
   downloads = new DownloadStore()
   spaces = new SpacesStore(join(app.getPath('userData'), 'spaces.json'))
+  activity = new ActivityLog(join(app.getPath('userData'), 'activity.jsonl'))
   // One listener for the whole session: a download belongs to the browser, not to the tab that
   // started it, and the tab is usually gone before the bytes are.
   electronSession.defaultSession.on('will-download', (_event, item) => {
@@ -442,6 +446,24 @@ async function bootstrap(): Promise<void> {
         }
       })
     }
+    if (url.hostname === 'activity' || url.pathname === '/activity') {
+      let notice = ''
+      if (url.searchParams.get('action') === 'clear') {
+        activity?.clear()
+        notice = '记录已清空'
+      }
+      const html = renderActivityPage({
+        entries: activity?.list(300) ?? [],
+        notice,
+        escape: (value) =>
+          value.replace(/[&<>"']/g, (char) => {
+            const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+            return map[char] ?? char
+          }),
+        style: PAGE_TOKENS + ACTIVITY_CSS
+      })
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+    }
     if (url.hostname === 'downloads' || url.pathname === '/downloads') {
       const action = url.searchParams.get('action')
       let notice = ''
@@ -495,7 +517,12 @@ async function bootstrap(): Promise<void> {
     mainWindow,
     broadcast,
     settings.get().agentTabLimit,
-    (visit) => history?.append(visit),
+    (visit) => {
+      history?.append(visit)
+      // Two logs, on purpose: history is "pages I visited" and the activity log is "what the browser
+      // did". They overlap today and mean different things the moment the agent acts on its own.
+      activity?.append({ kind: 'navigate', label: visit.title || visit.url, detail: visit.url, ok: true })
+    },
     permissions,
     (card) => broadcast({ type: 'permission', card })
   )
@@ -617,6 +644,12 @@ function registerIpc(): void {
   )
   ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
   ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
+  ipcMain.handle('aster:activity:list', (_event, limit?: number) => activity?.list(limit ?? 200) ?? [])
+  ipcMain.handle('aster:activity:clear', () => {
+    activity?.clear()
+    return []
+  })
+  ipcMain.handle('aster:activity:open', () => browser?.createTab({ url: 'aster://activity' }) ?? null)
   ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
   ipcMain.handle('aster:downloads:open', () => browser?.createTab({ url: 'aster://downloads' }) ?? null)
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
