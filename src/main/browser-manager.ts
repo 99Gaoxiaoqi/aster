@@ -98,6 +98,10 @@ export class BrowserManager {
       }
     })
 
+    // A tab's webContents is where the keyboard actually is: this view takes focus as soon as the
+    // page is clicked, and before-input-event fires on the focused webContents, not on the window.
+    shortcutBinder?.attach(view.webContents)
+
     const record: TabRecord = {
       id,
       view,
@@ -566,6 +570,18 @@ export class BrowserManager {
 export let sessionSaver: ((state: { tabs: PersistedTab[]; activeIndex: number }) => void) | null = null
 export function setSessionSaver(saver: typeof sessionSaver): void {
   sessionSaver = saver
+}
+/**
+ * The keyboard binder, handed in rather than imported.
+ *
+ * A tab view takes focus whenever the page is clicked, and `before-input-event` only fires on the
+ * webContents that has focus - so the window's own subscription covers the case where nobody is
+ * using the page. Every view has to be attached as it is created, and this is where they are.
+ */
+let shortcutBinder: { attach: (contents: Electron.WebContents) => void } | null = null
+
+export function setShortcutBinder(binder: { attach: (contents: Electron.WebContents) => void }): void {
+  shortcutBinder = binder
 }
 
 function safeUrl(value: string): URL | null {

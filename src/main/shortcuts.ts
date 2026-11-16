@@ -157,7 +157,7 @@ export const inspectShortcuts = (actions: readonly AppAction[] = ACTIONS): Short
 export const registerShortcuts = (
   win: BrowserWindow,
   actions: readonly AppAction[] = ACTIONS
-): { dispose: () => void; report: ShortcutReport } => {
+): { dispose: () => void; attach: (contents: Electron.WebContents) => void; report: ShortcutReport } => {
   const report = inspectShortcuts(actions)
   if (report.unparsed.length > 0 || report.conflicts.length > 0) {
     // Refuse rather than half-register: a keyboard map with a silent hole is worse than none,
@@ -186,9 +186,27 @@ export const registerShortcuts = (
     }
   }
 
-  win.webContents.on('before-input-event', onInput)
+  /**
+   * Every webContents that can hold the keyboard.
+   *
+   * A tab is a `WebContentsView`, and a view has webContents of its own: `before-input-event`
+   * fires on the one that has focus. Attaching only to the window therefore gives a keyboard that
+   * works exactly as long as the user is not looking at a page - which is how this shipped once and
+   * looked broken in every situation that mattered. Views come and go with tabs, so attaching is a
+   * call rather than a one-off subscription.
+   */
+  const attached = new Set<number>()
+  const attach = (contents: Electron.WebContents): void => {
+    if (attached.has(contents.id)) return
+    attached.add(contents.id)
+    contents.on('before-input-event', onInput)
+    contents.once('destroyed', () => attached.delete(contents.id))
+  }
+
+  attach(win.webContents)
   return {
     report,
+    attach,
     dispose: () => {
       if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
         win.webContents.off('before-input-event', onInput)

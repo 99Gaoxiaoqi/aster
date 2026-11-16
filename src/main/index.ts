@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, protocol } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { BrowserManager, setSessionSaver } from './browser-manager'
+import { BrowserManager, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { registerShortcuts, type ShortcutReport } from './shortcuts'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
@@ -35,7 +35,7 @@ if (!gotSingleInstance) {
   app.quit()
 }
 
-let shortcutBinding: { dispose: () => void; report: ShortcutReport } | null = null
+let shortcutBinding: ReturnType<typeof registerShortcuts> | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -76,6 +76,8 @@ function createWindow(): BrowserWindow {
   // keystroke, and the crash happens somewhere unrelated to the cause.
   win.on('closed', () => shortcutBinding?.dispose())
   shortcutBinding = registerShortcuts(win)
+  // Tabs are WebContentsViews: each has its own webContents, and only the focused one sees the key.
+  setShortcutBinder({ attach: shortcutBinding.attach })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) void win.loadURL(devUrl)
