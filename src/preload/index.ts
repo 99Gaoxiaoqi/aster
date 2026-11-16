@@ -81,6 +81,11 @@ const api = {
     step: (direction: 1 | -1) => ipcRenderer.invoke('aster:zoom:step', direction) as Promise<number>,
     reset: () => ipcRenderer.invoke('aster:zoom:reset') as Promise<number>
   },
+  /** Print, view-source and devtools share one channel; the command name says which. */
+  page: {
+    command: (command: 'print' | 'viewSource' | 'devTools') =>
+      ipcRenderer.invoke('aster:page:command', command) as Promise<{ ok: boolean; detail: string }>
+  },
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) =>
       ipcRenderer.invoke('aster:permission:respond', id, allowed, remember) as Promise<boolean>,

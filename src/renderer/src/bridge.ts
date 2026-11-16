@@ -93,6 +93,9 @@ export interface AsterApi {
     step: (direction: 1 | -1) => Promise<number>
     reset: () => Promise<number>
   }
+  page: {
+    command: (command: 'print' | 'viewSource' | 'devTools') => Promise<{ ok: boolean; detail: string }>
+  }
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) => Promise<boolean>
     list: () => Promise<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>

@@ -6,7 +6,7 @@ import {
   PAGE_COMMANDS,
   PAGE_COMMAND_CHANNEL,
   type PageCommandReply,
-  registerPageCommands,
+  createPageCommandListener,
 } from '../src/main/page-commands-ipc.js';
 
 const fakeContents = (url = 'https://example.com/page') => {
@@ -26,18 +26,9 @@ const fakeContents = (url = 'https://example.com/page') => {
 };
 
 const harness = (active: CommandableContents | null) => {
-  let channel = '';
-  let listener: ((event: unknown, command: unknown) => PageCommandReply) | null = null;
-  registerPageCommands({
-    handle: (name, fn) => {
-      channel = name;
-      listener = fn;
-    },
-    getActive: () => active,
-  });
-  assert.ok(listener, 'registerPageCommands must register exactly one listener');
-  const send = (command: unknown) => (listener as (event: unknown, command: unknown) => PageCommandReply)(null, command);
-  return { channel, send };
+  const listener = createPageCommandListener(() => active);
+  const send = (command: unknown) => listener(null, command);
+  return { channel: PAGE_COMMAND_CHANNEL, send };
 };
 
 test('one channel carries all three commands, so a renamed channel stays one edit', () => {

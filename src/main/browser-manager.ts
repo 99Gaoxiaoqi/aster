@@ -579,6 +579,19 @@ export class BrowserManager {
    * join between them and a live view. Returning the level that was applied - rather than nothing -
    * is what lets the renderer show it without asking a second question that could disagree.
    */
+  /**
+   * The page in front, for anything that acts on it rather than on the tab list.
+   *
+   * Returns null rather than throwing when there is no tab: every caller already has a case for
+   * "there is nothing to act on" (a greyed menu item, a refusal message), and none of them wants
+   * an exception in place of a sentence.
+   */
+  activePageContents(): Electron.WebContents | null {
+    const record = this.activeId == null ? null : this.tabs.get(this.activeId)
+    if (!record || record.view.webContents.isDestroyed()) return null
+    return record.view.webContents
+  }
+
   stepZoom(direction: 1 | -1): number {
     const record = this.activeId == null ? null : this.tabs.get(this.activeId)
     if (!record || record.view.webContents.isDestroyed()) return 1

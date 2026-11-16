@@ -9,6 +9,7 @@ import { HistoryStore } from './history-store'
 import { SkillsStore } from './skills-store'
 import { PermissionStore } from './permission-store'
 import { ZoomStore } from './zoom-store'
+import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
 
 protocol.registerSchemesAsPrivileged([
@@ -419,6 +420,19 @@ function registerIpc(): void {
    * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
    * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".
    */
+  /**
+   * Print, view-source and devtools all need the page *on screen*, which only main knows how to
+   * find. The listener lives in its own module so the refusal cases can be tested without Electron;
+   * this call is the whole of the wiring.
+   */
+  // The channel name is written here rather than passed in: the wiring gate reads literals, and a
+  // channel it cannot see is a channel it cannot prove is handled.
+  ipcMain.handle(
+    'aster:page:command',
+    // WebContents satisfies CommandableContents structurally; the interface names only the five
+    // methods the commands use, so the cast is the type system asking to be told what it already is.
+    createPageCommandListener(() => (browser?.activePageContents() ?? null) as never)
+  )
   ipcMain.handle('aster:zoom:step', (_event, direction: 1 | -1) => {
     if (zoomStore === null || browser === null) return 1
     browser.setZoomStore(zoomStore)

@@ -139,6 +139,14 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         void ownership('handBack')
         return
 
+      case 'page:print':
+      case 'page:viewSource':
+      case 'page:devTools': {
+        const command = id === 'page:print' ? 'print' : id === 'page:viewSource' ? 'viewSource' : 'devTools'
+        void window.aster.page.command(command)
+        return
+      }
+
       case 'zoom:in':
         void window.aster.zoom.step(1)
         return
