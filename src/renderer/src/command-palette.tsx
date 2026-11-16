@@ -147,6 +147,16 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         return
       }
 
+      case 'bookmarks:add': {
+        if (!active) return
+        // Title as well as address: a list of URLs is not a bookmarks list, it is a log.
+        void window.aster.bookmarks.add(active.displayUrl || active.url, active.title || active.url)
+        return
+      }
+      case 'bookmarks:open':
+        void window.aster.bookmarks.open()
+        return
+
       case 'zoom:in':
         void window.aster.zoom.step(1)
         return

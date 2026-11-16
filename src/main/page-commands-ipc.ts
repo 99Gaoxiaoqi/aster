@@ -1,7 +1,8 @@
 // The channel side of page commands, kept apart from `index.ts` so it can be tested without Electron.
 //
-// `index.ts` still has to call `registerPageCommands` once and hand it a way to find the page on
-// screen; nothing else about print / view-source / devtools lives there.
+// `index.ts` calls `createPageCommandListener` once inside `ipcMain.handle`, so the channel name stays
+// a literal where the wiring gate can see it. Nothing else about print / view-source / devtools lives
+// there.
 
 import { type CommandableContents, type PageCommand, runPageCommand } from './page-commands.js';
 
@@ -18,7 +19,6 @@ export interface PageCommandReply {
   readonly detail: string;
 }
 
-/** What the main process needs: somewhere to register, and a way to find the page on screen. */
 /**
  * The listener itself, handed to `ipcMain.handle` by the caller.
  *

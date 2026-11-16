@@ -9,6 +9,8 @@ import { HistoryStore } from './history-store'
 import { SkillsStore } from './skills-store'
 import { PermissionStore } from './permission-store'
 import { ZoomStore } from './zoom-store'
+import { BookmarkStore } from './bookmark-store'
+import { renderBookmarksPage } from './bookmarks-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
 
@@ -39,6 +41,7 @@ if (!gotSingleInstance) {
 
 let shortcutBinding: ReturnType<typeof registerShortcuts> | null = null
 let zoomStore: ZoomStore | null = null
+let bookmarks: BookmarkStore | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -328,10 +331,37 @@ function historyPage(url: URL): string {
 async function bootstrap(): Promise<void> {
   settings = new SettingsStore()
   zoomStore = new ZoomStore()
+  bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
   protocol.handle('aster', (request: Request) => {
     const url = new URL(request.url)
     if (url.hostname === 'history' || url.pathname === '/history') {
       return new Response(historyPage(url), {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store'
+        }
+      })
+    }
+    if (url.hostname === 'bookmarks' || url.pathname === '/bookmarks') {
+      // Read at request time, not at startup: the page is generated on every visit, so a bookmark
+      // added in another tab is already there when this one is opened.
+      const html = renderBookmarksPage({
+        bookmarks: bookmarks?.list() ?? [],
+        notice: url.searchParams.get('notice') ?? '',
+        escape: (value) =>
+          value.replace(/[&<>"']/g, (char) => {
+            const map: Record<string, string> = {
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;'
+            }
+            return map[char] ?? char
+          }),
+        style: ''
+      })
+      return new Response(html, {
         headers: {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store'
@@ -433,6 +463,10 @@ function registerIpc(): void {
     // methods the commands use, so the cast is the type system asking to be told what it already is.
     createPageCommandListener(() => (browser?.activePageContents() ?? null) as never)
   )
+  ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
+  ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => bookmarks?.add(url, title) ?? null)
+  ipcMain.handle('aster:bookmarks:remove', (_event, url: string) => bookmarks?.remove(url) ?? false)
+  ipcMain.handle('aster:bookmarks:open', () => browser?.createTab({ url: 'aster://bookmarks' }) ?? null)
   ipcMain.handle('aster:zoom:step', (_event, direction: 1 | -1) => {
     if (zoomStore === null || browser === null) return 1
     browser.setZoomStore(zoomStore)

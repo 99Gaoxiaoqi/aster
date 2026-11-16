@@ -77,8 +77,6 @@ const configuredEntries = (): string[] => {
  * wiring is waiting on, so whoever reads this list can tell "waiting on preload" from "forgotten".
  */
 const AWAITING_WIRING: Record<string, string> = {
-  'src/main/page-commands.ts':
-    'print, view-source and devtools are complete and tested; the ids are not in the action table yet, so no key or menu item reaches runPageCommand',
 };
 
 const MIN_REASON_WORDS = 12;
@@ -91,13 +89,62 @@ const MIN_REASON_WORDS = 12;
  * A matcher that only knows `from './zoom-store'` would keep calling an imported module unwired, and a
  * false "dead code" report costs exactly the trust that makes the true ones worth reading.
  */
+/**
+ * The module specifiers this text imports **at runtime**.
+ *
+ * `import type { Bookmark } from './bookmark-store'` is erased before anything runs: it proves the two
+ * files are related, not that the store is ever constructed. Counting it was the second false positive
+ * this check produced (the first was `src/agent/index.ts`, which the bundler names as an entry) - and
+ * the report it produced, "bookmark-store is wired", was exactly backwards: the page depends on the
+ * store's type, the store depends on nothing.
+ *
+ * So: skip statements that are `import type`, and skip a brace list whose specifiers are all `type x`.
+ */
+const runtimeSpecifiers = (text: string): string[] => {
+  const found: string[] = [];
+  // The clause is everything between `import` and `from`: a default name, a brace list, or both.
+  // Matching only brace lists missed `import App from './App'`, and the check then called the app's
+  // own root file dead - a third false positive, and the loudest one.
+  for (const match of text.matchAll(/import\s+([^'";]*?)\s*from\s*['"]([^'"]+)['"]/g)) {
+    const clause = match[1].trim();
+    if (clause === '') continue;
+    if (/^type\s/.test(clause)) continue;
+    const braces = /\{([^}]*)\}/.exec(clause);
+    const outside = clause.replace(/\{[^}]*\}/g, '').replace(/,/g, '').trim();
+    const inside = (braces?.[1] ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== '' && !entry.startsWith('type '));
+    // A statement that names a value (default or non-type specifier) is a runtime import.
+    if (outside === '' && inside.length === 0) continue;
+    found.push(match[2]);
+  }
+  for (const match of text.matchAll(/import\s+['"]([^'"]+)['"]/g)) found.push(match[1]);
+  return found;
+};
+
+/**
+ * Whether a module has anything that runs.
+ *
+ * `src/renderer/src/bridge.ts` is 5 KB of `interface`, `type` and one `export {}` - it exists to give the
+ * preload's api a name, and no line of it executes. Counting it as dead code was the third false
+ * positive of this check (after the bundler entry `src/agent/index.ts` and default imports like
+ * `import App from './App'`), and the pattern in all three is the same: "no importer" and "no runtime"
+ * are different sentences.
+ */
+const hasRuntimeCode = (text: string): boolean =>
+  /export\s+(?:const|let|var|function|class|async|default|enum)\b/.test(text.replace(/export\s*\{\s*\}/g, ''));
+
 const importsModule = (text: string, rel: string): boolean => {
   const base = path.basename(rel).replace(/\.(ts|tsx)$/, '');
   const folder = path.basename(path.posix.dirname(rel));
   const names = base === 'index' ? [folder] : [base];
+  const specifiers = runtimeSpecifiers(text);
   const pattern = (name: string): RegExp =>
-    new RegExp("from\\s+['\"][^'\"]*/" + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "['\"]");
-  return names.some((name) => pattern(name).test(text));
+    // `./page-commands.js` is a real ESM import; a matcher that demands a quote right after the
+    // name reads it as no import at all, which is how this gate called a wired module dead.
+    new RegExp('/' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\.(js|ts|tsx|jsx))?$');
+  return specifiers.some((specifier) => names.some((name) => pattern(name).test(specifier)));
 };
 
 test('every module is imported by something, or says why it is not', () => {
@@ -107,8 +154,9 @@ test('every module is imported by something, or says why it is not', () => {
   const entries = new Set([...Object.keys(ENTRY_POINTS), ...configuredEntries()]);
   assert.ok(entries.size >= 4, 'only ' + entries.size + ' entry points were found; if the scan broke, every entry would look dead');
 
-  for (const { rel } of all) {
+  for (const { rel, text } of all) {
     if (entries.has(rel)) continue;
+    if (!hasRuntimeCode(text)) continue;
     if (rel.endsWith('.d.ts')) continue;
 
     const importers = all.filter((other) => other.rel !== rel && importsModule(other.text, rel));

@@ -82,6 +82,13 @@ const api = {
     reset: () => ipcRenderer.invoke('aster:zoom:reset') as Promise<number>
   },
   /** Print, view-source and devtools share one channel; the command name says which. */
+  /** Bookmarks: a store in main, a page served by the aster:// protocol. */
+  bookmarks: {
+    list: () => ipcRenderer.invoke('aster:bookmarks:list') as Promise<Array<{ url: string; title: string; addedAt: number }>>,
+    add: (url: string, title: string) => ipcRenderer.invoke('aster:bookmarks:add', url, title),
+    remove: (url: string) => ipcRenderer.invoke('aster:bookmarks:remove', url) as Promise<boolean>,
+    open: () => ipcRenderer.invoke('aster:bookmarks:open')
+  },
   page: {
     command: (command: 'print' | 'viewSource' | 'devTools') =>
       ipcRenderer.invoke('aster:page:command', command) as Promise<{ ok: boolean; detail: string }>

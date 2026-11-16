@@ -93,6 +93,12 @@ export interface AsterApi {
     step: (direction: 1 | -1) => Promise<number>
     reset: () => Promise<number>
   }
+  bookmarks: {
+    list: () => Promise<Array<{ url: string; title: string; addedAt: number }>>
+    add: (url: string, title: string) => Promise<unknown>
+    remove: (url: string) => Promise<boolean>
+    open: () => Promise<unknown>
+  }
   page: {
     command: (command: 'print' | 'viewSource' | 'devTools') => Promise<{ ok: boolean; detail: string }>
   }
