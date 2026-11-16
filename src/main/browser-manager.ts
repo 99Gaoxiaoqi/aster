@@ -54,8 +54,13 @@ const menuRuntime: MenuRuntime = {
     Menu.buildFromTemplate([...template] as unknown as Electron.MenuItemConstructorOptions[])
 }
 const NEW_TAB_URL = 'aster://newtab'
-/** `aster://newtab` comes back from Chromium as `aster://newtab/`, so compare by shape, not equality. */
-const NEW_TAB_PATTERN = /^aster:\/\/newtab\/?$/
+/**
+ * `aster://newtab` comes back from Chromium as `aster://newtab/`, so compare by shape, not equality.
+ * Query and fragment are allowed on purpose: treating an unrecognised new-tab page as a real page
+ * costs a stray session entry and a raw URL in the address bar, while the opposite mistake only
+ * clears a field the user retypes. The two errors are not equally expensive, so this leans wide.
+ */
+const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string): boolean => NEW_TAB_PATTERN.test(url)
 const TOTAL_AGENT_TAB_LIMIT = 24
 

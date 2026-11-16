@@ -6,7 +6,7 @@ import { readableError } from './surface-error'
 
 // Chromium resolves 'aster://newtab' to 'aster://newtab/' on load, so any comparison against the
 // slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
-const NEW_TAB_PATTERN = /^aster:\/\/newtab\/?$/
+const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
 import type { TabInfo, ConfirmAction } from '../../shared/types'
 
