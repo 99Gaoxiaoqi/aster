@@ -10,6 +10,7 @@ import type {
 } from '../shared/types'
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
 import { stepZoom } from './zoom'
+import { splitRects } from './split-layout'
 import { tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
 import type { PermissionStore } from './permission-store'
@@ -77,6 +78,8 @@ export class BrowserManager {
   private activeId: number | null = null
   private contentBounds: Rect | null = null
   private pageHidden = false
+  /** The tab shown beside the active one. Null means one pane. */
+  private splitId: number | null = null
   private zoomStore: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number } | null = null
   /**
    * The behaviour settings, read through a function rather than held as a copy: a tidy rule or a
@@ -197,6 +200,7 @@ export class BrowserManager {
   closeTab(id: number): void {
     const record = this.tabs.get(id)
     if (!record) return
+    if (this.splitId === id) this.splitId = null
     this.withdrawTabPermissions(id)
     const remaining = [...this.tabs.values()].filter((tab) => tab.id !== id)
     this.tabs.delete(id)
@@ -632,6 +636,25 @@ export class BrowserManager {
   }
 
   /**
+   * Show a tab beside the active one, or stop showing it with `null`.
+   *
+   * Refuses to split onto the active tab (it would draw the same view twice, and the second draw
+   * wins the pixels) and onto a tab that does not exist. Both refusals are silent to the caller but
+   * visible in the returned state, which is what the UI renders.
+   */
+  setSplit(id: number | null): number | null {
+    if (id !== null && (id === this.activeId || !this.tabs.has(id))) return this.splitId
+    this.splitId = id
+    for (const record of this.tabs.values()) this.applyBounds(record.view)
+    this.publish()
+    return this.splitId
+  }
+
+  splitTabId(): number | null {
+    return this.splitId
+  }
+
+  /**
    * Hide the page while a modal is open.
    *
    * A tab is a `WebContentsView`, and a view is a native layer above the window's DOM: a React
@@ -692,13 +715,24 @@ export class BrowserManager {
   private applyBounds(view: WebContentsView): void {
     if (!this.contentBounds) return
     view.setVisible(!this.pageHidden)
-    const { x, y, width, height } = this.contentBounds
-    view.setBounds({
-      x: Math.max(0, Math.round(x)),
-      y: Math.max(0, Math.round(y)),
-      width: Math.max(1, Math.round(width)),
-      height: Math.max(1, Math.round(height))
-    })
+
+    const layout = this.splitId === null ? null : splitRects(this.contentBounds)
+    if (layout === null) {
+      const { x, y, width, height } = this.contentBounds
+      view.setBounds({
+        x: Math.max(0, Math.round(x)),
+        y: Math.max(0, Math.round(y)),
+        width: Math.max(1, Math.round(width)),
+        height: Math.max(1, Math.round(height))
+      })
+      return
+    }
+
+    // Two panes. The right half belongs to the split tab, the left to the active one: reading order,
+    // and it keeps the active tab where the eye already is when the split opens.
+    const splitRecord = this.splitId === null ? undefined : this.tabs.get(this.splitId)
+    const rect = splitRecord !== undefined && view === splitRecord.view ? layout.right : layout.left
+    view.setBounds({ x: rect.x, y: rect.y, width: Math.max(1, rect.width), height: Math.max(1, rect.height) })
   }
 
   private info(record: TabRecord): TabInfo {

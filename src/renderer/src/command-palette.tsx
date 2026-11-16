@@ -132,6 +132,17 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'agent:toggle':
         state.setAgentOpen(!state.agentOpen)
         return
+      case 'tabs:split': {
+        if (!active) return
+        // Toggle: pressing it again returns to one pane. The manager refuses a split onto the
+        // active tab, so the only sensible second press is "stop splitting".
+        const current = useShell.getState().splitId
+        void window.aster.tabs.setSplit(current === null ? active.id : null).then((id) => {
+          useShell.getState().setSplitId(id)
+        })
+        return
+      }
+
       case 'tabs:takeOver':
         void ownership('takeOver')
         return

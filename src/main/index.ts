@@ -538,6 +538,8 @@ function registerIpc(): void {
   ipcMain.handle('aster:tabs:forward', (_event, id?: number) => browser?.goForward(id))
   ipcMain.handle('aster:tabs:reload', (_event, id?: number) => browser?.reload(id))
   ipcMain.handle('aster:tabs:stop', (_event, id?: number) => browser?.stop(id))
+  ipcMain.handle('aster:tabs:setSplit', (_event, id: number | null) => browser?.setSplit(id) ?? null)
+  ipcMain.handle('aster:tabs:splitId', () => browser?.splitTabId() ?? null)
   ipcMain.handle('aster:tabs:takeOver', (_event, id: number) => browser?.takeOverTab(id) ?? null)
   ipcMain.handle('aster:tabs:handBack', (_event, id: number) => browser?.handBackTab(id) ?? null)
   // Same call as takeOver, so a failure here fails through the same throw path the UI already

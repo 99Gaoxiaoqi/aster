@@ -43,6 +43,8 @@ export interface AsterApi {
     reload: (id?: number) => Promise<unknown>
     stop: (id?: number) => Promise<unknown>
     /** Take an agent-opened page over from the agent: the agent can no longer drive it. */
+    setSplit: (id: number | null) => Promise<number | null>
+    splitId: () => Promise<number | null>
     takeOver: (id: number) => Promise<TabInfo>
     /** Give a page back to the agent after a take-over. */
     handBack: (id: number) => Promise<TabInfo>

@@ -40,6 +40,7 @@ export type ActionId =
   | 'agent:toggle'
   | 'tabs:takeOver'
   | 'tabs:handBack'
+  | 'tabs:split'
   | 'palette:open'
   | 'find:open'
   | 'zoom:in'
@@ -101,6 +102,7 @@ export const ACTIONS: readonly AppAction[] = [
 
   // --- agent --------------------------------------------------------------------------------
   { id: 'agent:toggle', label: '显示 / 隐藏 Agent 面板', accelerator: 'CmdOrCtrl+E', scope: 'app', keywords: ['agent', 'panel'] },
+  { id: 'tabs:split', label: '分屏显示当前标签', accelerator: 'CmdOrCtrl+\\', scope: 'tab', keywords: ['split', 'pane'] },
   { id: 'tabs:takeOver', label: '交由 Agent 接管', accelerator: 'CmdOrCtrl+.', scope: 'tab', keywords: ['takeover', 'agent'] },
   { id: 'tabs:handBack', label: '交还给用户', accelerator: 'CmdOrCtrl+Shift+.', scope: 'tab', keywords: ['handback', 'agent'] }
 ]
@@ -138,6 +140,7 @@ export const matchActions = (query: string, source: readonly AppAction[] = ACTIO
  * decision without a reason is how the two copies of a fact drift apart.
  */
 export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
+  { id: 'tabs:split', reason: 'the split is a layout the browser manager owns; the renderer asks for it and reads back the id' },
   { id: 'tabs:reopen', reason: 'the closed-tab stack lives in the renderer store; reopening never crosses the bridge' },
   { id: 'tabs:next', reason: 'cycling activates an existing tab through tabs:activate; no new channel' },
   { id: 'tabs:previous', reason: 'cycling backwards is the same renderer path as forwards; no new channel' },

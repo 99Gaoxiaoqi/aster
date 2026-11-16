@@ -17,6 +17,9 @@ interface ShellStore {
   activeId: number | null
   maximized: boolean
   agentOpen: boolean
+  /** The tab shown beside the active one, or null. Mirrors what the main process decided. */
+  splitId: number | null
+  setSplitId: (id: number | null) => void
   settingsOpen: boolean
   chatListOpen: boolean
   settings: PublicSettings | null
@@ -117,6 +120,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   activeId: null,
   maximized: false,
   agentOpen: true,
+  splitId: null,
   settingsOpen: false,
   providerOpen: false,
   findOpen: false,
@@ -135,6 +139,7 @@ export const useShell = create<ShellStore>((set, get) => ({
     })),
   setTabs: (tabs, activeId) => set({ tabs, activeId }),
   setAgent: (agent) => set({ agent }),
+  setSplitId: (splitId) => set({ splitId }),
   setSettings: (settings) => set({ settings }),
   setChats: (chats) => set({ chats }),
   setPermission: (permission) => set({ permission }),

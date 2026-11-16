@@ -32,6 +32,9 @@ const api = {
     forward: (id?: number) => ipcRenderer.invoke('aster:tabs:forward', id),
     reload: (id?: number) => ipcRenderer.invoke('aster:tabs:reload', id),
     stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id),
+    /** Show a tab beside the active one, or null to stop. */
+    setSplit: (id: number | null) => ipcRenderer.invoke('aster:tabs:setSplit', id) as Promise<number | null>,
+    splitId: () => ipcRenderer.invoke('aster:tabs:splitId') as Promise<number | null>,
     takeOver: (id: number) => ipcRenderer.invoke('aster:tabs:takeOver', id) as Promise<TabInfo>,
     handBack: (id: number) => ipcRenderer.invoke('aster:tabs:handBack', id) as Promise<TabInfo>
   },
