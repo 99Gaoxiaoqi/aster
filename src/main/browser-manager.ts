@@ -14,6 +14,7 @@ import { tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
+import { scrubUrl, type ActivityInput } from './activity-log'
 
 interface TabRecord {
   id: number
@@ -95,7 +96,12 @@ export class BrowserManager {
     private readonly agentTabLimit = 12,
     private readonly onVisit?: (visit: { title: string; url: string }) => void,
     private readonly permissionStore?: PermissionStore,
-    private readonly onPermission?: (card: PermissionCard | null) => void
+    private readonly onPermission?: (card: PermissionCard | null) => void,
+    /**
+     * Where activity goes. Optional and injected so this file stays testable without a log on disk, and
+     * so the four event sites below can be read as a list rather than searched for in a store.
+     */
+    private readonly onActivity?: (input: ActivityInput) => void
   ) {}
 
   /**
@@ -553,6 +559,13 @@ export class BrowserManager {
       if (!record.agent && /^https?:/i.test(url)) {
         this.onVisit?.({ title: wc.getTitle() || url, url })
       }
+      // Recorded for every tab, not just the user's: an agent that navigated somewhere is exactly the
+      // thing a person later wants to look up. `scrubUrl` decides what may be stored - internal pages
+      // and non-http(s) urls produce no detail, and are skipped rather than logged as an empty visit.
+      const navigatedTo = scrubUrl(url)
+      if (navigatedTo !== '') {
+        this.onActivity?.({ kind: 'navigate', label: wc.getTitle() || navigatedTo, detail: navigatedTo })
+      }
     })
     wc.on('did-navigate-in-page', refresh)
     wc.on('page-favicon-updated', () => {
@@ -591,11 +604,22 @@ export class BrowserManager {
   private resolvePermission(id: string, result: ConfirmActionResult): void {
     const entry = this.permissions.get(id)
     if (!entry) return
+    // Read before the card is deleted: the summary is the only human-readable description of what was
+    // asked for, and a permission entry without it says nothing later.
+    const card = this.activeCards.get(id)
     this.permissions.delete(id)
     this.activeCards.delete(id)
     clearTimeout(this.permissionTimers.get(id))
     this.permissionTimers.delete(id)
     entry(result)
+    if (card) {
+      this.onActivity?.({
+        kind: 'permission',
+        label: card.summary,
+        detail: `${card.action} ${result.allowed ? 'allowed' : 'denied'}`,
+        ok: result.allowed === true
+      })
+    }
     const next = [...this.activeCards.values()][0] ?? null
     this.onPermission?.(next)
   }

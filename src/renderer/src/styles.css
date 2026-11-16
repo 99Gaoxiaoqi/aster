@@ -352,6 +352,37 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .agent-title span { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A row of pinned actions under the space switcher. It owns no colours and no sizes of its own
    beyond the ladder: the buttons inside are `.icon-button`, so a change there moves both. */
+/* Skills panel: list, filter, and an editor for the selected file. Same rhythm as the other settings
+   blocks so the page reads as one surface rather than three. */
+.skills-view { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
+.skills-row { display: flex; align-items: center; gap: var(--row-gap); }
+.skills-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.skills-empty { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.skills-input { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); outline: none; }
+.skills-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.skills-item { display: flex; align-items: center; justify-content: space-between; gap: var(--row-gap); width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
+.skills-item:hover { background: var(--wash); }
+.skills-item-active { border-color: var(--border); background: var(--surface); }
+.skills-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-age { color: var(--ink-muted); white-space: nowrap; }
+.skills-editor { display: flex; flex-direction: column; gap: 6px; }
+.skills-path { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-textarea { min-height: 160px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-family: ui-monospace, monospace; font-size: calc(12px * var(--font-scale)); resize: vertical; }
+.skills-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.skills-button:disabled { color: var(--ink-faint); cursor: default; }
+
+/* Remembered site permissions: a list of origins, each with the actions it was granted. Rows reuse the
+   same spacing rhythm as the adblock list so the settings page reads as one surface. */
+.permissions-view { display: flex; flex-direction: column; gap: 12px; padding: 12px 0; }
+.permissions-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.permissions-empty { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.permissions-group { display: flex; flex-direction: column; gap: 6px; }
+.permissions-origin { color: var(--ink); font-size: calc(12px * var(--font-scale)); font-weight: 600; }
+.permissions-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.permissions-item { display: flex; align-items: center; gap: var(--row-gap); padding: 6px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
+.permissions-age { flex: 1; color: var(--ink-muted); }
+.permissions-revoke { padding: 2px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+
 /* Adblock settings block. Rules only where the element needs them: the lists and inputs reuse the
    page's existing rows, so a change there moves this too. No colour literals - the palette is the
    only source of colour here. */

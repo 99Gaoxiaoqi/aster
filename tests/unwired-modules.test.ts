@@ -81,8 +81,6 @@ const AWAITING_WIRING: Record<string, string> = {
     'waits on the request hook: Electron needs session.webRequest.onBeforeRequest registered in browser-manager, which is Susan\'s file. The engine itself is finished and tested.',
   'src/main/adblock-store.ts':
     'waits on the same hook plus four IPC channels (adblock:read, :set-enabled, :add-rule, :remove-rule) that Cindy owns; a store nothing reads is a file, not a feature.',
-  'src/main/activity-log.ts':
-    'the log and its rules are complete and tested; nothing appends to it until index.ts handles aster:activity:list and clear and the panel mounts a renderer list',
 };
 
 const MIN_REASON_WORDS = 12;

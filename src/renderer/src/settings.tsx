@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useShell } from './store'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { AdblockSettings } from './adblock-settings'
+import { PermissionsView } from './permissions-view'
+import { SkillsView } from './skills-view'
 import { readableError } from './surface-error'
 import type { AppearanceSettings } from '../../shared/types'
 
@@ -224,6 +226,22 @@ export function AppearanceSettingsView() {
           mount point while somebody else owns the block keeps both files editable without a merge.
         */}
         <AdblockSettings />
+
+        {/*
+          The remembered site permissions. Mounted here rather than on a page of its own: a permission is
+          something you look up after a site behaves unexpectedly, and "settings" is where people look for
+          that. The component reads `window.aster.permission` and renders its own empty state, so an empty
+          list says "nothing remembered yet" instead of leaving a blank block.
+        */}
+        <PermissionsView />
+
+        {/*
+          Skills are edited here rather than on a page of their own for now: there is one list, it is short,
+          and a page would need a route, a back path and a place in the sidebar - three decisions nobody has
+          made yet. When that page exists this section moves, and the render-once gate will still hold it to
+          one mount.
+        */}
+        <SkillsView />
 
         {error ? <p className="chat-error" role="alert">{error}</p> : null}
         {!error && savedAt > 0 ? <p className="hint">已保存</p> : null}

@@ -418,7 +418,9 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // popup sits over, which is the definition of a pair this check cannot judge.
 // 44 since the adblock settings block: `.adblock-remove` paints no background of its own, so its text
 // sits on the settings panel - again counted rather than judged.
-const TRANSLUCENT_PAIRS = 44;
+// 45 since the site-permissions view: `.permissions-revoke` is the same shape as the line above.
+// 46 since the skills panel: `.skills-item` paints only a hover wash, so its text sits on the panel.
+const TRANSLUCENT_PAIRS = 46;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI
