@@ -1,0 +1,157 @@
+/**
+ * @kind regression
+ *
+ * The settings store is a file a person can edit by hand, so every test here is about what happens
+ * when the file is not what the app wrote: missing, truncated, half-valid, or carrying a key nothing
+ * understands. A store that resets everything on one bad field is worse than no store, because the
+ * loss is silent.
+ *
+ * Landed green on the first run. Promote to `@kind detection` only after a red on the real tree is
+ * recorded here with the commit it happened at.
+ */
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  APPEARANCE_DEFAULTS,
+  FONT_SCALE_MAX,
+  FONT_SCALE_MIN,
+  SettingsStore,
+  sanitizeAppearance,
+} from '../src/main/settings-store';
+
+/** Each case gets its own file so the tests cannot see each other's values. */
+const freshStore = (seed?: string): { store: SettingsStore; file: string } => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'aster-settings-'));
+  const file = path.join(dir, 'settings.json');
+  if (seed !== undefined) writeFileSync(file, seed, 'utf8');
+  return { store: new SettingsStore(file), file };
+};
+
+const readJson = (file: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+
+test('a missing file gives the defaults, not an empty object', () => {
+  const { store } = freshStore();
+  assert.deepEqual(store.getAppearance(), APPEARANCE_DEFAULTS);
+});
+
+test('an invalid value falls back per key, and the keys around it survive', () => {
+  const { store } = freshStore(
+    JSON.stringify({
+      appearance: {
+        theme: 'chartreuse',
+        fontScale: 1.3,
+        newTabUrl: 'https://a.example',
+        homepageUrl: '',
+        agentPanelOpen: false,
+      },
+    }),
+  );
+  const appearance = store.getAppearance();
+  assert.equal(appearance.theme, APPEARANCE_DEFAULTS.theme, 'an unknown theme must not be adopted');
+  assert.equal(appearance.fontScale, 1.3, 'a valid neighbour must not be reset by the invalid one');
+  assert.equal(appearance.newTabUrl, 'https://a.example');
+  assert.equal(appearance.agentPanelOpen, false);
+});
+
+test('a truncated file gives the defaults instead of throwing', () => {
+  const { store } = freshStore('{"appearance": {"theme": "dark"');
+  assert.deepEqual(store.getAppearance(), APPEARANCE_DEFAULTS);
+});
+
+test('the store writes what it will read back, and nothing else', () => {
+  const { store, file } = freshStore();
+  store.setAppearance({ theme: 'dark', agentPanelOpen: false });
+
+  const onDisk = readJson(file).appearance as Record<string, unknown>;
+  assert.equal(onDisk.theme, 'dark');
+
+  const reopened = new SettingsStore(file);
+  assert.deepEqual(reopened.getAppearance(), { ...APPEARANCE_DEFAULTS, theme: 'dark', agentPanelOpen: false });
+});
+
+test('a key the app does not know is ignored rather than persisted', () => {
+  const { store, file } = freshStore();
+  store.setAppearance({ theme: 'light', ...({ nonsense: 'yes' } as Record<string, unknown>) });
+
+  const stored = readJson(file).appearance as Record<string, unknown>;
+  assert.equal(stored.nonsense, undefined, 'an unknown key must not reach the file');
+  assert.equal(stored.theme, 'light');
+});
+
+test('an address with a control character is refused, because it is used as a URL', () => {
+  const appearance = sanitizeAppearance({
+    newTabUrl: 'https://a.example/\nnavigate-to',
+    homepageUrl: 'https://ok.example',
+  });
+  assert.equal(appearance.newTabUrl, APPEARANCE_DEFAULTS.newTabUrl, 'a newline in an address is not an address');
+  assert.equal(appearance.homepageUrl, 'https://ok.example');
+});
+
+test('a font scale outside the offered range is clamped, not discarded', () => {
+  assert.equal(sanitizeAppearance({ fontScale: 2 }).fontScale, FONT_SCALE_MAX);
+  assert.equal(sanitizeAppearance({ fontScale: 0.1 }).fontScale, FONT_SCALE_MIN);
+  assert.equal(sanitizeAppearance({ fontScale: 'big' }).fontScale, APPEARANCE_DEFAULTS.fontScale);
+});
+
+test('saving leaves no temporary file behind', () => {
+  const { store, file } = freshStore();
+  store.setAppearance({ fontScale: 1.2 });
+  const leftovers = readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp'));
+  assert.deepEqual(leftovers, [], `a failed write would leave one of these: ${leftovers.join(', ')}`);
+  assert.ok(existsSync(file));
+});
+
+test('the provider key never leaves through the public path, and the appearance does', () => {
+  const { store } = freshStore();
+  store.setProvider({ baseUrl: 'https://api.example/v1', apiKey: 'secret-value', model: 'm', protocol: 'openai-chat' });
+
+  const publicPath = store.publicPath() as unknown as {
+    provider: Record<string, unknown>;
+    appearance: Record<string, unknown>;
+  };
+  assert.equal(publicPath.provider.apiKey, undefined, 'the key must not be readable by the renderer');
+  assert.equal(publicPath.provider.hasKey, true);
+  assert.deepEqual(publicPath.appearance, APPEARANCE_DEFAULTS, 'the renderer reads these through the call it already makes');
+});
+
+test('existing provider settings and options survive an appearance write', () => {
+  const { store, file } = freshStore();
+  store.setProvider({ baseUrl: 'https://api.example/v1', apiKey: 'k', model: 'm', protocol: 'anthropic-messages' });
+  store.patch({ agentTabLimit: 4 });
+  store.setAppearance({ theme: 'dark' });
+
+  const reopened = new SettingsStore(file);
+  assert.equal(reopened.get().agentTabLimit, 4);
+  assert.equal(reopened.get().provider.protocol, 'anthropic-messages');
+  assert.equal(reopened.get().provider.apiKey, 'k', 'an appearance write must not drop the key');
+  assert.equal(reopened.getAppearance().theme, 'dark');
+});
+
+/**
+ * The completion criterion for this batch is "change one value, and it is still there after a restart".
+ * A restart is a new process, which is exactly a new store over the same file - so this walks the five
+ * keys the surface offers, one at a time, and reads each back from a freshly constructed store. One key
+ * per line, because "five keys" is a count somebody will check.
+ */
+test('each of the five offered keys survives a restart on its own', () => {
+  const cases: Array<{ key: keyof typeof APPEARANCE_DEFAULTS; value: unknown }> = [
+    { key: 'theme', value: 'dark' },
+    { key: 'fontScale', value: 1.2 },
+    { key: 'newTabUrl', value: 'https://start.example' },
+    { key: 'homepageUrl', value: 'https://home.example' },
+    { key: 'agentPanelOpen', value: false },
+  ];
+
+  for (const { key, value } of cases) {
+    const { store, file } = freshStore();
+    store.setAppearance({ [key]: value } as Partial<typeof APPEARANCE_DEFAULTS>);
+
+    const afterRestart = new SettingsStore(file).getAppearance();
+    assert.deepEqual(afterRestart[key], value, key + ' did not survive a restart');
+    assert.notDeepEqual(afterRestart[key], APPEARANCE_DEFAULTS[key], key + ' was already at that value, so the case proves nothing');
+  }
+});

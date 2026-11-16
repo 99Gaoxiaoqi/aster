@@ -33,7 +33,31 @@ interface ShellStore {
   setMaximized: (maximized: boolean) => void
   setAgentOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
+  /**
+   * The provider dialog, separate from `settingsOpen` on purpose: appearance and provider are two
+   * surfaces and both used to key off one flag, so mounting the second one would have stacked two
+   * modals on top of each other. Two flags means the code says which dialog is open.
+   */
+  providerOpen: boolean
+  setProviderOpen: (open: boolean) => void
   setChatListOpen: (open: boolean) => void
+  /** The command palette's visibility. Renderer-only: palette:open is in RENDERER_ONLY. */
+  paletteOpen: boolean
+  setPaletteOpen: (open: boolean) => void
+  /**
+   * Bumped to ask the address bar to take focus. A counter rather than a boolean because the same
+   * request twice in a row must focus twice; a boolean would already be true the second time and
+   * the effect would not run again.
+   */
+  addressFocusSignal: number
+  focusAddress: () => void
+  /**
+   * Closed tabs, newest last, so tabs:reopen can bring one back. Bounded: a browser that keeps
+   * every tab a session ever closed is a memory leak wearing an undo feature.
+   */
+  closedTabs: TabInfo[]
+  pushClosedTab: (tab: TabInfo) => void
+  popClosedTab: () => TabInfo | undefined
 }
 
 /** Ownership of a tab, in priority order:
@@ -55,6 +79,9 @@ function initialAccess(tabs: TabInfo[], id: number, map: Record<number, TabAcces
   return { ownership: tab ? resolveOwnership(tab) : 'agent', busy: false, error: null }
 }
 
+/** How many closed tabs tabs:reopen can walk back. */
+export const CLOSED_TAB_LIMIT = 20
+
 const emptyAgent: AgentState = {
   status: 'idle',
   configured: false,
@@ -63,13 +90,17 @@ const emptyAgent: AgentState = {
   messages: []
 }
 
-export const useShell = create<ShellStore>((set) => ({
+export const useShell = create<ShellStore>((set, get) => ({
   tabs: [],
   activeId: null,
   maximized: false,
   agentOpen: true,
   settingsOpen: false,
+  providerOpen: false,
   chatListOpen: false,
+  paletteOpen: false,
+  addressFocusSignal: 0,
+  closedTabs: [],
   settings: null,
   chats: [],
   permission: null,
@@ -87,5 +118,16 @@ export const useShell = create<ShellStore>((set) => ({
   setMaximized: (maximized) => set({ maximized }),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-  setChatListOpen: (chatListOpen) => set({ chatListOpen })
+  setProviderOpen: (providerOpen) => set({ providerOpen }),
+  setChatListOpen: (chatListOpen) => set({ chatListOpen }),
+  setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
+  focusAddress: () => set((state) => ({ addressFocusSignal: state.addressFocusSignal + 1 })),
+  pushClosedTab: (tab) =>
+    set((state) => ({ closedTabs: [...state.closedTabs, tab].slice(-CLOSED_TAB_LIMIT) })),
+  popClosedTab: (): TabInfo | undefined => {
+    const stack = get().closedTabs
+    const tab = stack.at(-1)
+    if (tab) set({ closedTabs: stack.slice(0, -1) })
+    return tab
+  }
 }))

@@ -1,0 +1,178 @@
+﻿import { type ActionId, type AppAction, actionById } from './actions'
+
+/**
+ * Which action belongs in which context menu, and when it can fire.
+ *
+ * The four menus do not carry their own labels. Every label is read from `actions.ts` and every row
+ * is an `ActionId` that `actionById` can resolve, so "the menu offers it" and "the app can do it"
+ * cannot drift apart. Rows that are not app actions are marked instead of smuggled in as fake ids:
+ *
+ *   'role'      an Electron menu role (copy, select all) - the OS already implements it
+ *   'clipboard' a string handed to the OS clipboard - one line, not an app capability
+ *
+ * Lives in shared because both sides draw menus: the main process owns the page, link and selection
+ * menus (they belong to a WebContentsView), the renderer owns the tab menu (the tab strip is app
+ * chrome, and a native popup would open on the wrong window).
+ */
+
+export type MenuKind = 'tab' | 'page' | 'link' | 'selection'
+
+/** Who the tab currently belongs to. `agent`/`user` mirrors `TabInfo.agent`. */
+export type Ownership = 'agent' | 'user'
+
+export interface MenuContext {
+  /** False when the menu was opened where no tab exists; every tab action greys out. */
+  readonly hasTab: boolean
+  /** True when this is the tab already on screen, which makes "switch to it" a no-op. */
+  readonly isActive: boolean
+  /** Current owner, not origin: a tab the user took over from the agent is 'user' here. */
+  readonly ownership: Ownership
+  /**
+   * Whether the agent opened this tab at some point (`TabInfo.agentOwned`). Hand back is only
+   * meaningful for a tab that came from the agent - a tab the user opened has nobody to hand to.
+   */
+  readonly originAgent: boolean
+  readonly canGoBack: boolean
+  readonly canGoForward: boolean
+  readonly loading: boolean
+  readonly linkUrl: string
+  readonly selectionText: string
+}
+
+export const EMPTY_MENU_CONTEXT: MenuContext = {
+  hasTab: false,
+  isActive: false,
+  ownership: 'user',
+  originAgent: false,
+  canGoBack: false,
+  canGoForward: false,
+  loading: false,
+  linkUrl: '',
+  selectionText: ''
+}
+
+export type MenuRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
+
+export type MenuItem =
+  | {
+      readonly kind: 'action'
+      readonly id: ActionId
+      readonly label: string
+      readonly accelerator: string | null
+      readonly enabled: boolean
+      readonly separated: boolean
+    }
+  | {
+      readonly kind: 'role'
+      readonly role: MenuRole
+      readonly label: string
+      readonly enabled: boolean
+      readonly separated: boolean
+    }
+  | {
+      readonly kind: 'clipboard'
+      readonly label: string
+      readonly text: string
+      readonly separated: boolean
+    }
+
+type LayoutEntry =
+  | ActionId
+  | { readonly role: MenuRole; readonly label: string }
+  | { readonly clipboard: string; readonly label: string }
+
+const ROLE_LABELS: Record<MenuRole, string> = {
+  undo: '撤销',
+  redo: '重做',
+  cut: '剪切',
+  copy: '复制',
+  paste: '粘贴',
+  selectAll: '全选'
+}
+
+const role = (name: MenuRole): LayoutEntry => ({ role: name, label: ROLE_LABELS[name] })
+const copyText = (label: string): LayoutEntry => ({ clipboard: label, label })
+
+/** Row order, grouped by separators. Written out so "generated" never means "arbitrary order". */
+const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
+  tab: [['tabs:activate'], ['tabs:close', 'tabs:reopen'], ['tabs:takeOver', 'tabs:handBack']],
+  page: [
+    [role('copy'), role('selectAll')],
+    ['tabs:back', 'tabs:forward', 'tabs:reload', 'tabs:stop'],
+    ['history:open', 'settings:open']
+  ],
+  link: [[copyText('复制链接地址')], [role('copy')]],
+  selection: [[role('copy'), role('selectAll')]]
+}
+
+/**
+ * Whether an action can fire here.
+ *
+ * The ownership pair follows `browser-manager`, not the labels: `takeOverTab()` sets `agent=false`
+ * (an agent tab becomes the user's) and `handBackTab()` sets it back. The table's labels for these
+ * two read backwards today - reported separately, not worked around here.
+ */
+const enabledFor = (action: AppAction, context: MenuContext): boolean => {
+  switch (action.id) {
+    case 'tabs:activate':
+      return context.hasTab && !context.isActive
+    case 'tabs:close':
+    case 'tabs:reopen':
+      return context.hasTab
+    case 'tabs:back':
+      return context.hasTab && context.canGoBack
+    case 'tabs:forward':
+      return context.hasTab && context.canGoForward
+    case 'tabs:reload':
+      return context.hasTab
+    case 'tabs:stop':
+      return context.hasTab && context.loading
+    case 'tabs:takeOver':
+      return context.hasTab && context.ownership === 'agent'
+    case 'tabs:handBack':
+      return context.hasTab && context.ownership === 'user' && context.originAgent
+    default:
+      return true
+  }
+}
+
+export const menuItemsFor = (kind: MenuKind, context: MenuContext): MenuItem[] => {
+  const items: MenuItem[] = []
+
+  for (const group of LAYOUT[kind]) {
+    let firstInGroup = true
+    for (const entry of group) {
+      const separated = firstInGroup && items.length > 0
+      if (typeof entry === 'string') {
+        const action = actionById(entry)
+        if (action === undefined) continue
+        items.push({
+          kind: 'action',
+          id: action.id,
+          label: action.label,
+          accelerator: action.accelerator,
+          enabled: enabledFor(action, context),
+          separated
+        })
+        firstInGroup = false
+        continue
+      }
+      if ('role' in entry) {
+        items.push({ kind: 'role', role: entry.role, label: entry.label, enabled: true, separated })
+        firstInGroup = false
+        continue
+      }
+      if (context.linkUrl === '') continue
+      items.push({ kind: 'clipboard', label: entry.label, text: context.linkUrl, separated })
+      firstInGroup = false
+    }
+  }
+
+  return items
+}
+
+export const menuActionIds = (items: readonly MenuItem[]): ActionId[] =>
+  items.flatMap((item) => (item.kind === 'action' ? [item.id] : []))
+
+export const firstEnabledIndex = (items: readonly MenuItem[]): number =>
+  items.findIndex((item) => (item.kind === 'role' ? item.enabled : true))

@@ -1,0 +1,135 @@
+/**
+ * The one table that says what the app can do.
+ *
+ * Three surfaces read this file and none of them may grow a private copy of it:
+ *
+ *   the application menu      label + accelerator, so the menu and the key are the same fact
+ *   the command palette       label + keywords, so you can find an action by typing it
+ *   the context menu          scope, so a tab's menu is not a page's menu
+ *
+ * A fourth surface - the keyboard - is the reason this file exists at all. Before it there was no
+ * keyboard path: 34 IPC channels and not one of them reachable without a mouse.
+ *
+ * Kept as plain data with no imports: the main process, the renderer and the tests all read it,
+ * and a module with no dependencies is the only kind that can be read from all three.
+ */
+
+export type ActionScope = 'app' | 'tab' | 'page'
+
+/**
+ * `id` is the contract. It is also the IPC channel name with the `aster:` prefix removed, so
+ * "the action exists" and "something handles it" are checkable against each other rather than
+ * asserted in prose. `tests/action-table.test.ts` holds that assertion.
+ */
+export type ActionId =
+  | 'window:minimize'
+  | 'window:maximize'
+  | 'window:close'
+  | 'tabs:create'
+  | 'tabs:close'
+  | 'tabs:reopen'
+  | 'tabs:next'
+  | 'tabs:previous'
+  | 'tabs:activate'
+  | 'tabs:navigate'
+  | 'tabs:back'
+  | 'tabs:forward'
+  | 'tabs:reload'
+  | 'tabs:stop'
+  | 'history:open'
+  | 'agent:toggle'
+  | 'tabs:takeOver'
+  | 'tabs:handBack'
+  | 'palette:open'
+  | 'settings:open'
+
+export interface AppAction {
+  id: ActionId
+  /** Shown in the menu and the palette. Chinese: the app's own language. */
+  label: string
+  /** Electron accelerator, or null when the action has no key of its own. */
+  accelerator: string | null
+  /**
+   * Where the action makes sense. `app` actions never appear in a tab's context menu;
+   * `tab` actions need a tab to act on and are disabled when there is none.
+   */
+  scope: ActionScope
+  /** Extra words the palette matches on, so "新建" and "new" both find the same row. */
+  keywords?: string[]
+}
+
+export const ACTIONS: readonly AppAction[] = [
+  // --- window ------------------------------------------------------------------------------
+  { id: 'window:minimize', label: '最小化', accelerator: null, scope: 'app' },
+  { id: 'window:maximize', label: '最大化 / 还原', accelerator: null, scope: 'app' },
+  { id: 'window:close', label: '关闭窗口', accelerator: 'Alt+F4', scope: 'app' },
+
+  // --- tabs ---------------------------------------------------------------------------------
+  { id: 'tabs:create', label: '新标签页', accelerator: 'CmdOrCtrl+T', scope: 'app', keywords: ['new', 'tab'] },
+  { id: 'tabs:close', label: '关闭标签页', accelerator: 'CmdOrCtrl+W', scope: 'tab', keywords: ['close', 'tab'] },
+  { id: 'tabs:reopen', label: '重新打开关闭的标签页', accelerator: 'CmdOrCtrl+Shift+T', scope: 'app', keywords: ['reopen', 'undo'] },
+  { id: 'tabs:next', label: '下一个标签页', accelerator: 'Ctrl+Tab', scope: 'app', keywords: ['next', 'tab'] },
+  { id: 'tabs:previous', label: '上一个标签页', accelerator: 'Ctrl+Shift+Tab', scope: 'app', keywords: ['previous', 'tab'] },
+  { id: 'tabs:activate', label: '切换到该标签页', accelerator: null, scope: 'tab' },
+  { id: 'tabs:navigate', label: '聚焦地址栏', accelerator: 'CmdOrCtrl+L', scope: 'app', keywords: ['address', 'location', 'url'] },
+  { id: 'tabs:back', label: '后退', accelerator: 'Alt+Left', scope: 'tab', keywords: ['back'] },
+  { id: 'tabs:forward', label: '前进', accelerator: 'Alt+Right', scope: 'tab', keywords: ['forward'] },
+  { id: 'tabs:reload', label: '刷新', accelerator: 'CmdOrCtrl+R', scope: 'tab', keywords: ['reload', 'refresh'] },
+  { id: 'tabs:stop', label: '停止加载', accelerator: 'Esc', scope: 'tab', keywords: ['stop'] },
+
+  // --- places -------------------------------------------------------------------------------
+  { id: 'history:open', label: '历史记录', accelerator: 'CmdOrCtrl+H', scope: 'app', keywords: ['history'] },
+  { id: 'palette:open', label: '命令面板', accelerator: 'CmdOrCtrl+K', scope: 'app', keywords: ['palette', 'command'] },
+  { id: 'settings:open', label: '设置', accelerator: 'CmdOrCtrl+,', scope: 'app', keywords: ['settings', 'preferences'] },
+
+  // --- agent --------------------------------------------------------------------------------
+  { id: 'agent:toggle', label: '显示 / 隐藏 Agent 面板', accelerator: 'CmdOrCtrl+E', scope: 'app', keywords: ['agent', 'panel'] },
+  { id: 'tabs:takeOver', label: '交由 Agent 接管', accelerator: 'CmdOrCtrl+.', scope: 'tab', keywords: ['takeover', 'agent'] },
+  { id: 'tabs:handBack', label: '交还给用户', accelerator: 'CmdOrCtrl+Shift+.', scope: 'tab', keywords: ['handback', 'agent'] }
+]
+
+const byId = new Map(ACTIONS.map((action) => [action.id, action]))
+
+export const actionById = (id: ActionId): AppAction | undefined => byId.get(id)
+
+/** Actions a given surface may offer. `page` actions are for the page's own context menu. */
+export const actionsForScope = (scope: ActionScope | 'all' = 'all'): AppAction[] =>
+  scope === 'all' ? [...ACTIONS] : ACTIONS.filter((action) => action.scope === scope || action.scope === 'app')
+
+/** Every accelerator in the table, so a test can prove two actions never claim the same key. */
+export const accelerators = (): Array<{ id: ActionId; accelerator: string }> =>
+  ACTIONS.flatMap((action) => (action.accelerator ? [{ id: action.id, accelerator: action.accelerator }] : []))
+
+/**
+ * Palette matching, kept here rather than in the component so it can be tested without a DOM.
+ * Substring on the label and every keyword, case-insensitive; an empty query matches everything.
+ */
+export const matchActions = (query: string, source: readonly AppAction[] = ACTIONS): AppAction[] => {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return [...source]
+  return source.filter((action) =>
+    [action.label, ...(action.keywords ?? [])].some((word) => word.toLowerCase().includes(needle))
+  )
+}
+
+/**
+ * Actions with no `ipcMain.handle` behind them, and why.
+ *
+ * The test below fails on an action that is neither a real channel nor in this table, and it also
+ * fails on an entry here that has since grown a channel - a registry that is allowed to go stale
+ * stops being a registry. The reason column is the point: "renderer-only" is a decision, and a
+ * decision without a reason is how the two copies of a fact drift apart.
+ */
+export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
+  { id: 'tabs:reopen', reason: 'the closed-tab stack lives in the renderer store; reopening never crosses the bridge' },
+  { id: 'tabs:next', reason: 'cycling activates an existing tab through tabs:activate; no new channel' },
+  { id: 'tabs:previous', reason: 'cycling backwards is the same renderer path as forwards; no new channel' },
+  { id: 'history:open', reason: 'opens a tab at aster://history through tabs:create' },
+  { id: 'agent:toggle', reason: 'shows or hides a renderer panel; the panel owns its own visibility' },
+  { id: 'palette:open', reason: 'the palette is a renderer surface, not an IPC endpoint' },
+  { id: 'settings:open', reason: 'the settings surface is renderer-side; the values it edits go through settings:*' }
+]
+
+/** The IPC channel an action ends up on, or null when it stays in the renderer. */
+export const channelFor = (id: ActionId): string | null =>
+  RENDERER_ONLY.some((entry) => entry.id === id) ? null : `aster:${id}`

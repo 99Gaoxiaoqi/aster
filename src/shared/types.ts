@@ -11,6 +11,18 @@ export interface Settings {
   provider: ProviderConfig
   restoreSession: boolean
   agentTabLimit: number
+  /** The five keys the settings surface owns in P0. More arrive with their own batches. */
+  appearance: AppearanceSettings
+}
+
+export interface AppearanceSettings {
+  theme: 'light' | 'dark' | 'system'
+  /** Multiplier on the base font size, 0.8 - 1.4. */
+  fontScale: number
+  newTabUrl: string
+  homepageUrl: string
+  /** Whether the agent panel starts open. */
+  agentPanelOpen: boolean
 }
 
 export interface TabInfo {

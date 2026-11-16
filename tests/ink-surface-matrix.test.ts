@@ -56,6 +56,7 @@ const SURFACE = {
   dangerCard: '--danger-surface',
   foot: '--backboard-foot',
   backboard: '--backboard',
+  side: '--backboard-side',
 } as const;
 
 /**
@@ -66,7 +67,7 @@ const SURFACE = {
  */
 const UNREACHABLE: Record<string, string> = {
   'faint@foot': 'the sidebar footer renders only .foot-label and .model-chip (--ink-muted) plus a debug TabRow (--ink); no faint text there',
-  'faint@backboard': 'body paints --backboard and .shell (styles.css:118) paints --surface-secondary over all of it; nothing renders on the body colour itself',
+  'faint@backboard': 'body paints --backboard and .shell (styles.css:117) paints --backboard-side over all of it; nothing renders on the body colour itself',
 };
 
 /**
@@ -85,19 +86,50 @@ const KNOWN_DUPLICATE_PROPERTIES: Record<string, { count: number; why: string }>
   },
 };
 
-/** Three tiers x six surfaces. Adding either kind of key must change this number on purpose. */
-const EXPECTED_CELLS = 18;
+/** Three tiers x seven surfaces. Adding either kind of key must change this number on purpose. */
+const EXPECTED_CELLS = 21;
 
 const AA_NORMAL = 4.5;
+/** AA relaxes to 3:1 for large text: 24px, or 18.66px when bold. */
+const AA_LARGE = 3;
+const thresholdFor = (size: number | null, weight: number | null): number =>
+  size !== null && (size >= 24 || (size >= 18.66 && weight !== null && weight >= 700)) ? AA_LARGE : AA_NORMAL;
 
 /**
  * One declaration per token, value read to the semicolon and stripped of any trailing comment.
  * Walter writes the reason for a colour on the same line, so a regex that stops at the line end would
  * swallow `/* ... : ... *\/` into the value; one that stops at `;` does not.
  */
+/**
+ * Comments are removed before parsing, and that is not tidiness: a comment that mentions a token and a
+ * ratio - `/* text on --danger-soft: 6.11:1 *\/` - otherwise matches as a second declaration of that
+ * token, so the token "has two values" and every rule using it silently drops out of the check. One
+ * comment in the palette turned 36 judging rules into "translucent" without any colour changing.
+ */
+/**
+ * The value a token has **in effect by default**.
+ *
+ * Read from the plain `:root` block only, not from the whole file. The file-wide version was wrong in a
+ * way that only shows up later: the day a `:root[data-theme='dark']` block redefines these tokens, every
+ * one of them would read as "declared twice" and this file would fail while the stylesheet was correct.
+ * A conditioned block is a different context, not a second value for the same context.
+ *
+ * A token that exists only under a condition is returned anyway, so the caller's "declared N times"
+ * assertion still fires with the value it found rather than an empty list - the failure then names the
+ * real cause instead of looking like a missing token.
+ */
 const declaredValues = (css: string, name: string): string[] => {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const pattern = new RegExp(name.replace(/-/g, '\\-') + '\\s*:\\s*([^;]+);', 'g');
-  return [...css.matchAll(pattern)].map((m) => m[1].split('/*')[0].trim().toLowerCase());
+  const unconditional: string[] = [];
+  const conditioned: string[] = [];
+  for (const block of withoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = block[1].trim().replace(/\s+/g, ' ');
+    const found = [...block[2].matchAll(pattern)].map((m) => m[1].trim().toLowerCase());
+    if (selector === ':root') unconditional.push(...found);
+    else conditioned.push(...found);
+  }
+  return unconditional.length > 0 ? unconditional : conditioned;
 };
 
 const resolveToken = (css: string, name: string): string => {
@@ -145,31 +177,135 @@ test('every token the matrix names resolves to exactly one colour', () => {
   assert.throws(() => resolveToken(css, '--no-such-token'), /declared 0 times/);
 });
 
+/**
+ * Pairs allowed to sit below AA, each with the reason it is allowed.
+ *
+ * Registration is not permission. Three ways a record can rot, all of them red:
+ *
+ *   unregistered   a pair fails AA and is not in this table
+ *   value-mismatch the pair is recorded, but it now measures something else - the reason was written
+ *                  about the old numbers
+ *   stale          the pair is recorded and no longer fails - somebody fixed it, and the note now
+ *                  claims a deficiency that does not exist
+ *
+ * The key is the colour pair, not the selector: one pair can be painted by several rules and it is the
+ * pair that gets fixed. Ratios are recorded to two decimals, matching what the failure prints.
+ */
+type DeviationScope = 'matrix' | 'rules';
+
+/**
+ * Which selectors actually paint on each surface token, found by walking the stylesheet rather than by
+ * reading it: a rule that sets a colour and no background places its text on whatever its ancestors
+ * paint, and every layer between the two that stays transparent keeps it there.
+ *
+ * Written down because the matrix on its own cannot see this. It computes "ink tier x surface" for all
+ * pairs, so an unreachable combination fails the same way a real one does - and the only way to tell
+ * them apart is to know what is drawn where. A cell with no consumer is not a defect; it is a colour
+ * nobody puts text on.
+ */
+const REACHABLE: Record<string, { selectors: string[]; why: string }> = {
+  'faint@side': {
+    selectors: ['.group-label', '.empty-chat', '.tool-time', '.tool-status', '.chat-open small'],
+    why: 'their containers .sidebar / .agent-panel paint --backboard-side and every layer between stays transparent',
+  },
+  'faint@panel': {
+    selectors: ['.permission-rows dt', '.composer textarea'],
+    why: 'a card and the composer paint --surface-secondary; both place faint text on it',
+  },
+  'faint@plate': {
+    selectors: ['.markdown pre'],
+    why: 'the only --plate consumer, and its own text is --ink - no faint text sits here, which is why the cell is measured but not judged',
+  },
+};
+
+const RECORDED_DEVIATIONS: Record<string, { ratio: number; needs: number; reason: string; scope: DeviationScope }> = {
+  '#ffffff on #0485f7': {
+    scope: 'rules',
+    ratio: 3.68,
+    needs: 4.5,
+    reason:
+      'the accent the design is measured against has the same luminance and measures the same with white on it; darkening it is a design change the owner has not asked for',
+  },
+  '#5c6e83 on #c4d4f8': {
+    scope: 'matrix',
+    ratio: 3.52,
+    needs: 4.5,
+    reason:
+      'the sidebar is the blue the owner kept, and a third ink tier does not fit on it at AA; the alternative changes either the palette or the number of tiers',
+  },
+};
+
+/** Every recorded reason has to read like a sentence, or it is a placeholder with a ratio attached. */
+const MIN_REASON_WORDS = 12;
+
+interface Deviation {
+  pair: string;
+  ratio: number;
+  needs: number;
+  where: string;
+}
+
+/**
+ * Scoped, because two checks produce pairs and each must only answer for its own: a matrix cell and a
+ * rule pair can be the same colours, and neither test may call the other's record stale.
+ */
+const assertOnlyRecordedDeviations = (found: Deviation[], scope: DeviationScope): void => {
+  const recorded = Object.entries(RECORDED_DEVIATIONS).filter(([, record]) => record.scope === scope);
+  const unregistered = found
+    .filter((entry) => RECORDED_DEVIATIONS[entry.pair] === undefined)
+    .map((entry) => `${entry.pair} = ${entry.ratio.toFixed(2)}:1 (needs ${entry.needs})  -  ${entry.where}`);
+
+  const mismatched = found
+    .filter((entry) => {
+      const record = RECORDED_DEVIATIONS[entry.pair];
+      return record !== undefined && Math.abs(record.ratio - Number(entry.ratio.toFixed(2))) > 0.001;
+    })
+    .map((entry) => {
+      const record = RECORDED_DEVIATIONS[entry.pair];
+      return `${entry.pair}: recorded ${record.ratio} but measures ${entry.ratio.toFixed(2)} - the reason was written about other numbers`;
+    });
+
+  const unexplained = recorded
+    .filter(([, record]) => record.reason.trim().split(/\s+/).length < MIN_REASON_WORDS)
+    .map(([pair, record]) => `${pair}: reason is ${record.reason.trim().split(/\s+/).length} words, which is a placeholder`);
+
+  const seen = new Set(found.map((entry) => entry.pair));
+  const stale = recorded.map(([pair]) => pair)
+    .filter((pair) => !seen.has(pair))
+    .map((pair) => `${pair}: recorded as a known deviation but no longer fails - fix the record or the check`);
+
+  assert.deepEqual(
+    [...unregistered, ...mismatched, ...unexplained, ...stale],
+    [],
+    'the recorded-deviation table and the findings disagree:\n  ' + [...unregistered, ...mismatched, ...unexplained, ...stale].join('\n  '),
+  );
+};
+
 test('the matrix has no unexplained cell below AA', () => {
   const css = read(STYLES);
   const inkValues = Object.entries(INK).map(([tier, name]) => [tier, resolveToken(css, name)] as const);
   const surfaceValues = Object.entries(SURFACE).map(([surface, name]) => [surface, resolveToken(css, name)] as const);
 
-  const failures: string[] = [];
+  const failures: Deviation[] = [];
   for (const [tier, ink] of inkValues) {
     for (const [surface, plate] of surfaceValues) {
       const key = `${tier}@${surface}`;
       const ratio = contrast(ink, plate);
       if (ratio >= AA_NORMAL) continue;
       if (UNREACHABLE[key] !== undefined) continue;
-      failures.push(`${key}: ${ink} on ${plate} = ${ratio.toFixed(2)}:1 (AA needs ${AA_NORMAL})`);
+      failures.push({ pair: `${ink} on ${plate}`, ratio, needs: AA_NORMAL, where: key });
     }
   }
 
-  assert.deepEqual(failures, [], `text tiers below AA on a reachable surface:\n  ${failures.join('\n  ')}`);
+  assertOnlyRecordedDeviations(failures, 'matrix');
 });
 
 /**
  * A surface the matrix measures must be a surface something paints. `--backboard-side` lost its last
- * consumer on 2026-11-16 (six rules moved to --surface-secondary) and became a token with no surface
- * at all - measuring "the contrast of text on it" would be choosing a colour for ground that does
- * not exist. Kept separate from UNREACHABLE on purpose: unreachable means "a real surface nothing
- * writes on", this means "not a surface".
+ * consumer once (six rules moved to --surface-secondary) and came back when that move was reverted, so
+ * this assertion is what keeps the column honest in both directions: a token with no var() consumer is
+ * not a surface, and measuring "the contrast of text on it" would be choosing a colour for ground that
+ * does not exist.
  */
 const consumerCount = (css: string, name: string): number => {
   const pattern = new RegExp('var\\(\\s*' + name.replace(/-/g, '\\-') + '\\s*\\)', 'g');
@@ -248,4 +384,200 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
       `UNREACHABLE names '${key}', which is not a cell in the matrix`,
     );
   }
+});
+
+/**
+ * A rule that sets its own colour and its own background is a pair nobody has to infer: the two values
+ * are written together. That makes it the one form of contrast check that needs no ancestor walking, and
+ * it is where a whole text-colour family (danger, accent, success) can be judged without the matrix
+ * knowing that family exists.
+ *
+ * Translucent backgrounds are counted, not judged: a wash resolves to an alpha colour, and the ratio of
+ * text against "a colour at 8% over an unknown parent" is not a number this file can compute honestly.
+ */
+/**
+ * Rules whose colour or background cannot be reduced to one opaque hex, so no ratio can be computed.
+ *
+ * The number is 36 and it was 0 for an hour without anybody noticing: this assertion sits *after* the
+ * recorded-deviation check in the same test, and while that one was failing (the danger badge), this one
+ * never ran. A test that fails early hides every assertion below it - the counter said 0 because nothing
+ * had counted.
+ *
+ * What the count contains, by kind: `transparent` backgrounds (text on whatever is behind), the wash and
+ * hover tokens (8-digit alpha over an unknown parent), `inherit`, and one value carrying `!important`.
+ * None of them is a defect; all of them are outside what a colour-pair check can honestly judge.
+ */
+const TRANSLUCENT_PAIRS = 35;
+
+/**
+ * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI
+ * component) rather than 1.4.3 (4.5:1 for text). Each entry names the markup that proves it - a rule
+ * cannot tell you whether its element renders a glyph or a word, and guessing would make this check
+ * fail correctly-written icons.
+ */
+const ICON_RULES: Record<string, string> = {
+  '.brand-mark': 'a span with aria-hidden="true" wrapping an svg (chrome.tsx:269) - the logo, never text',
+  '.empty-mark': 'a div wrapping SparkIcon and nothing else (agent-panel.tsx:285) - decoration',
+};
+const AA_ICON = 3;
+
+/**
+ * What this check does not prove: it judges what a rule *wrote*, not what the page *paints*. A more
+ * specific selector can override either half - `.empty-mark` sets color and background that its own
+ * child rule `.empty-mark svg { color: var(--accent) }` repaints, so the pair is real in the file and
+ * never appears on screen. Rule-level checks cannot see that; keeping the limitation written down is
+ * cheaper than a DOM-driven check, and the honest failure mode here is a false alarm, not a silence.
+ */
+
+const rulePairs = (css: string): { selector: string; color: string; background: string; size: number | null; weight: number | null }[] => {
+  const out: { selector: string; color: string; background: string; size: number | null; weight: number | null }[] = [];
+  const pattern = /([^{}]+)\{([^{}]*)\}/g;
+  for (const match of css.matchAll(pattern)) {
+    const selector = match[1].replace(/\/\*[\s\S]*?\*\//g, '').trim();
+    const body = match[2];
+    const color = /(?:^|[;\s])color\s*:\s*([^;]+)/.exec(body);
+    const background = /(?:^|[;\s])background(?:-color)?\s*:\s*([^;]+)/.exec(body);
+    if (color === null || background === null) continue;
+    const size = /(?:^|[;\s])font-size\s*:\s*([0-9.]+)px/.exec(body);
+    const weight = /(?:^|[;\s])font-weight\s*:\s*([0-9]+)/.exec(body);
+    out.push({
+      selector,
+      color: color[1].trim(),
+      background: background[1].trim(),
+      size: size === null ? null : Number(size[1]),
+      weight: weight === null ? null : Number(weight[1]),
+    });
+  }
+  return out;
+};
+
+const opaque = (value: string, css: string): string | null => {
+  const token = /^var\(\s*(--[a-z0-9-]+)\s*\)$/.exec(value);
+  let raw = value;
+  if (token !== null) {
+    // Deliberately not resolveToken(): that one asserts a six-digit hex, which is right for a surface
+    // the matrix measures directly and wrong here - a wash is a legitimate value this check counts.
+    const values = declaredValues(css, token[1]);
+    if (values.length !== 1) return null;
+    raw = values[0];
+  }
+  return /^#[0-9a-f]{6}$/.test(raw) ? raw : null;
+};
+
+test('a rule that sets its own colour and background meets AA, without anyone inferring an ancestor', () => {
+  const css = read(STYLES);
+  const failuresByPair = new Map<string, { selectors: string[]; ratio: number; needs: number }>();
+  let judged = 0;
+  let translucent = 0;
+  const translucentKinds = new Map<string, number>();
+
+  for (const pair of rulePairs(css)) {
+    const foreground = opaque(pair.color, css);
+    const background = opaque(pair.background, css);
+    if (foreground === null || background === null) {
+      translucent += 1;
+      const kind = foreground === null && background === null ? 'both' : foreground === null ? 'color' : 'background';
+      const raw = foreground === null ? pair.color : pair.background;
+      translucentKinds.set(kind + ': ' + raw, (translucentKinds.get(kind + ': ' + raw) ?? 0) + 1);
+      continue;
+    }
+    judged += 1;
+    const ratio = contrast(foreground, background);
+    const threshold = ICON_RULES[pair.selector] === undefined ? thresholdFor(pair.size, pair.weight) : AA_ICON;
+    if (ratio < threshold) {
+      // Grouped by colour pair, not by selector: several selectors can share one pair, and it is the pair
+      // that gets fixed. Per-selector output makes one colour decision look like several separate bugs.
+      const key = `${foreground} on ${background}`;
+      const group = failuresByPair.get(key) ?? { selectors: [], ratio, needs: threshold };
+      group.selectors.push(pair.selector);
+      failuresByPair.set(key, group);
+    }
+  }
+
+  assertOnlyRecordedDeviations(
+    [...failuresByPair].map(([pair, group]) => ({
+      pair,
+      ratio: group.ratio,
+      needs: group.needs,
+      where: group.selectors.join(', '),
+    })),
+    'rules',
+  );
+  assert.equal(
+    translucent,
+    TRANSLUCENT_PAIRS,
+    `rules with a translucent colour or background went from ${TRANSLUCENT_PAIRS} to ${translucent}; they are counted, not judged - record the new ones deliberately:\n  ` +
+      [...translucentKinds].sort((a, b) => b[1] - a[1]).map(([kind, count]) => count + ' x ' + kind).join('\n  '),
+  );
+  assert.ok(judged >= 1, 'no rule declares both a colour and an opaque background, so this check judged nothing');
+});
+
+/**
+ * The reachability map decides which cells are judged at all, so a stale entry there is worse than a
+ * stale cell: it would keep a cell out of the check while naming selectors that no longer exist. Every
+ * selector it names has to be findable in the stylesheet, and every entry has to say why.
+ */
+test('every selector in the reachability map still exists', () => {
+  const css = read(STYLES);
+  const problems: string[] = [];
+  let named = 0;
+
+  for (const [cell, entry] of Object.entries(REACHABLE)) {
+    if (entry.why.trim().split(/\s+/).length < 8) problems.push(cell + ': the reason is too short to be one');
+    for (const selector of entry.selectors) {
+      named += 1;
+      const head = selector.split(/\s+/)[0];
+      // A boundary, not a substring: `.tool-time` renamed to `.tool-time-renamed` still contains the
+      // old text, and a substring test would keep claiming the selector exists.
+      const pattern = head.startsWith('.')
+        ? new RegExp(head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])')
+        : new RegExp('(?:^|[\\s,{])' + head + '(?![\\w-])');
+      if (!pattern.test(css)) problems.push(cell + ': ' + selector + ' no longer exists in ' + STYLES);
+    }
+  }
+
+  assert.deepEqual(problems, [], 'the reachability map and the stylesheet disagree:\n  ' + problems.join('\n  '));
+  assert.ok(named >= 5, 'the map names ' + named + ' selectors; if it stopped naming any, every cell would silently leave the check');
+});
+
+/**
+ * A custom property declared twice **in the same block**.
+ *
+ * Scoped to one block on purpose, and the first draft was not: it counted the whole file, which would
+ * have failed the moment a second `:root[data-theme='dark']` block redefined the same tokens. Redefining
+ * a token in another block is the cascade doing its job - it is how a theme is written - so a file-wide
+ * count would have called "dark theme exists" a duplicate-definition bug.
+ *
+ * Inside one block the second declaration is dead, silently.
+ *
+ * Worth knowing why this exists at all: `resolveToken` already refuses a token it reads twice, but only
+ * for the ten the matrix names. `--danger-soft` is not one of them, and a comment that mentioned it once
+ * made it read as declared twice; nothing was watching that token, and the only trace was a rule quietly
+ * dropping out of the contrast check.
+ */
+const duplicateTokensInBlocks = (css: string): string[] => {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const problems: string[] = [];
+  for (const block of withoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = block[1].trim().replace(/\s+/g, ' ');
+    const counts = new Map<string, number>();
+    for (const match of block[2].matchAll(/(--[a-z][a-z0-9-]*)\s*:/g)) {
+      counts.set(match[1], (counts.get(match[1]) ?? 0) + 1);
+    }
+    for (const [name, count] of counts) {
+      if (count > 1) problems.push(selector + ' declares ' + name + ' ' + count + ' times');
+    }
+  }
+  return problems;
+};
+
+test('no block declares the same custom property twice', () => {
+  const css = read(STYLES);
+  const problems = duplicateTokensInBlocks(css);
+  assert.deepEqual(problems, [], 'the later declaration wins and the earlier one is dead:\n  ' + problems.join('\n  '));
+
+  // Guard against a scan that found nothing to look at: the file has token blocks by construction.
+  const blocksWithTokens = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((block) => /--[a-z][a-z0-9-]*\s*:/.test(block[2])).length;
+  assert.ok(blocksWithTokens >= 1, 'no block declares any custom property, so this check judged nothing');
 });

@@ -1,9 +1,40 @@
 import { useEffect, useRef } from 'react'
 import { AgentPanel } from './agent-panel'
 import { SettingsDialog, Sidebar, Topbar } from './chrome'
+import { CommandPalette, useActionRunner } from './command-palette'
+import { AppearanceSettingsView } from './settings'
+import { applyAppearance } from './apply-appearance'
 import { useShell } from './store'
 
+/**
+ * Applies the stored theme and font scale at startup.
+ *
+ * The settings dialog applies a change the moment it is made, but that only helps someone who opens
+ * it. A stored scale has to be in force before any dialog is touched, or the app comes up at the
+ * wrong size and corrects itself the first time the user visits settings - which reads as a bug.
+ *
+ * Mounted once, at the root. A null answer means the main process has not built its store yet; that
+ * is the normal state for the first frames, not an error worth surfacing.
+ */
+function useApplyAppearance(): void {
+  useEffect(() => {
+    let cancelled = false
+    void window.aster.settings
+      .read()
+      .then((stored) => {
+        if (cancelled || stored === null) return
+        applyAppearance(stored, document.documentElement)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+}
+
 export default function App() {
+  useApplyAppearance()
+
   const pageRef = useRef<HTMLDivElement>(null)
   const setTabs = useShell((state) => state.setTabs)
   const setAgent = useShell((state) => state.setAgent)
@@ -13,6 +44,9 @@ export default function App() {
   const setMaximized = useShell((state) => state.setMaximized)
   const agentOpen = useShell((state) => state.agentOpen)
   const activeId = useShell((state) => state.activeId)
+  // Mounted once: this subscription is what turns an accelerator pressed in main into an effect
+  // here. Two mounts would run every action twice, so it lives at the root and is passed down.
+  const runAction = useActionRunner()
 
   useEffect(() => {
     let mounted = true
@@ -73,6 +107,8 @@ export default function App() {
         {agentOpen ? <AgentPanel /> : null}
       </main>
       <SettingsDialog />
+      <AppearanceSettingsView />
+      <CommandPalette onRun={runAction} />
     </div>
   )
 }

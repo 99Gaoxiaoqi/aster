@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, WebContentsView } from 'electron'
+import { BrowserWindow, Menu, WebContentsView, clipboard } from 'electron'
 import type {
   TabInfo,
   Rect,
@@ -10,6 +10,7 @@ import type {
 } from '../shared/types'
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
 import type { PermissionStore } from './permission-store'
+import { attachContextMenu, type MenuRuntime } from './context-menu'
 
 interface TabRecord {
   id: number
@@ -36,6 +37,17 @@ interface PersistedTab {
 
 const USER_TAB_COLOR = '#7f95d1' // colour-literal:ok #7f95d1 a 6px tab dot, not a surface: it has to out-saturate the pale backboard to stay visible
 const AGENT_TAB_COLOR = '#4fd1a5' // colour-literal:ok #4fd1a5 same dot, its own hue so the owner is readable at a glance
+
+/**
+ * `Menu` itself does not satisfy `MenuRuntime`: Electron wants a mutable array, the menu builder
+ * hands it a readonly one. One adapter keeps that mismatch here instead of widening the contract.
+ */
+const menuRuntime: MenuRuntime = {
+  // `TemplateItem` mirrors the constructor options this app uses; the cast is here, once, instead
+  // of widening `MenuRuntime` and pushing Electron's mutable-array signature into every caller.
+  buildFromTemplate: (template) =>
+    Menu.buildFromTemplate([...template] as unknown as Electron.MenuItemConstructorOptions[])
+}
 const NEW_TAB_URL = 'aster://newtab'
 const TOTAL_AGENT_TAB_LIMIT = 24
 
@@ -463,6 +475,24 @@ export class BrowserManager {
     wc.setWindowOpenHandler(({ url }) => {
       this.createTab({ url, active: false })
       return { action: 'deny' }
+    })
+    // Bound here rather than in createTab: every tab gets one, and the context is computed per
+    // popup so a tab that navigated says "can go back" only once it actually can.
+    attachContextMenu(wc, {
+      runtime: menuRuntime,
+      window: this.win,
+      run: (id) => {
+        if (!this.win.isDestroyed()) this.win.webContents.send('aster:action', id)
+      },
+      writeText: (text) => clipboard.writeText(text),
+      context: () => ({
+        hasTab: true,
+        ownership: record.agent ? 'agent' : 'user',
+        originAgent: record.agentOwned === true,
+        canGoBack: record.canGoBack,
+        canGoForward: record.canGoForward,
+        loading: record.loading
+      })
     })
   }
 

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { resolveOwnership, useShell, type TabAccess } from './store'
+import { useAction } from './command-palette'
+import { ContextMenu, runTabItem, tabMenuContext, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
 import type { TabInfo, ConfirmAction } from '../../shared/types'
 
@@ -19,7 +21,7 @@ const DEBUG_TAB_ID = -1
 
 
 
-function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership }: {
+function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, onMenu }: {
   tab: TabInfo
   active: boolean
   /** null for a tab the agent never opened: those get no badge and no button, so
@@ -28,6 +30,8 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership }:
   onActivate: () => void
   onClose: () => void
   onToggleOwnership: () => void
+  /** Right-click opens the shared tab menu; the row only reports where and which tab. */
+  onMenu: (event: React.MouseEvent, tab: TabInfo) => void
 }) {
   return (
     <button
@@ -36,6 +40,7 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership }:
       onAuxClick={(event) => {
         if (event.button === 1) onClose()
       }}
+      onContextMenu={(event) => onMenu(event, tab)}
       title={`${tab.title}\n${tab.displayUrl}`}
       type="button"
     >
@@ -84,11 +89,16 @@ export function Sidebar() {
   const tabs = useShell((state) => state.tabs)
   const activeId = useShell((state) => state.activeId)
   const settings = useShell((state) => state.settings)
-  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const setProviderOpen = useShell((state) => state.setProviderOpen)
   const tabAccess = useShell((state) => state.tabAccess)
   const setTabAccess = useShell((state) => state.setTabAccess)
   /** Set by the preload bridge only when the app started with `ASTER_TEST_HOOKS=1`. Without
    *  it the debug row below does not exist at all - not hidden by CSS, not rendered. */
+  // One menu instance for the whole sidebar: two rows each rendering their own would let two
+  // menus open at once. The runner is taken without subscribing - App owns the subscription.
+  const tabMenu = useTabContextMenu()
+  const run = useAction()
+
   const testHooks = window.aster.testHooks === true
 
   const accessFor = (tab: TabInfo): TabAccess | null => {
@@ -151,7 +161,13 @@ export function Sidebar() {
   const userTabs = tabs.filter((tab) => !tab.agent)
   const agentGroups = [...new Set(tabs.filter((tab) => tab.agent).map((tab) => tab.group))]
   const activate = (id: number) => void window.aster.tabs.activate(id)
-  const close = (id: number) => void window.aster.tabs.close(id)
+  const close = (id: number) => {
+    // Remembered before the close lands: afterwards main no longer knows the tab existed, and
+    // tabs:reopen would have nothing to restore.
+    const tab = tabs.find((item) => item.id === id)
+    if (tab) useShell.getState().pushClosedTab(tab)
+    void window.aster.tabs.close(id)
+  }
 
   return (
     <aside className="sidebar">
@@ -167,6 +183,8 @@ export function Sidebar() {
               onActivate={() => activate(tab.id)}
               onClose={() => close(tab.id)}
               onToggleOwnership={() => void toggleOwnership(tab)}
+              onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+
             />
           ))}
         </div>
@@ -184,6 +202,8 @@ export function Sidebar() {
                   onActivate={() => activate(tab.id)}
                   onClose={() => close(tab.id)}
                   onToggleOwnership={() => void toggleOwnership(tab)}
+                  onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+
                 />
               ))}
             </div>
@@ -217,6 +237,7 @@ export function Sidebar() {
             onActivate={triggerDebugFailure}
             onClose={() => setTabAccess(DEBUG_TAB_ID, { busy: false, error: null })}
             onToggleOwnership={triggerDebugFailure}
+            onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
           />
         ) : null}
         <button
@@ -231,13 +252,22 @@ export function Sidebar() {
           <span className="foot-label">History</span>
           <span className="model-chip">Local visits</span>
         </button>
-        <button className="foot-row" onClick={() => setSettingsOpen(true)} type="button">
+        <button className="foot-row" onClick={() => setProviderOpen(true)} type="button">
           <span className="foot-label">Agent model</span>
           <span className="model-chip">
             {settings?.provider.model || 'Not connected'}
           </span>
         </button>
       </footer>
+
+      {tabMenu.menu ? (
+        <ContextMenu
+          items={tabMenu.items}
+          onClose={tabMenu.close}
+          onPick={(item) => runTabItem(item, tabMenu.menu!.tabId, run)}
+          point={tabMenu.menu.point}
+        />
+      ) : null}
     </aside>
   )
 }
@@ -250,7 +280,18 @@ export function Topbar() {
   const setAgentOpen = useShell((state) => state.setAgentOpen)
   const activeTab = tabs.find((tab) => tab.id === activeId)
   const [address, setAddress] = useState('')
+  const addressFocusSignal = useShell((state) => state.addressFocusSignal)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  // Ctrl+L and the palette both ask for the address bar by bumping a counter; a counter rather
+  // than a boolean so a second request while it is already focused still selects the text again.
+  useEffect(() => {
+    if (addressFocusSignal === 0) return
+    const input = inputRef.current
+    if (!input) return
+    input.focus()
+    input.select()
+  }, [addressFocusSignal])
   const addressValue = activeTab?.displayUrl === 'aster://newtab' ? '' : activeTab?.displayUrl ?? ''
 
   useEffect(() => {
@@ -349,8 +390,8 @@ export function Topbar() {
 
 export function SettingsDialog() {
   const settings = useShell((state) => state.settings)
-  const open = useShell((state) => state.settingsOpen)
-  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const open = useShell((state) => state.providerOpen)
+  const setSettingsOpen = useShell((state) => state.setProviderOpen)
   const setSettings = useShell((state) => state.setSettings)
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')

@@ -1,0 +1,260 @@
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ActionId } from '../../shared/actions'
+import {
+  type MenuContext,
+  type MenuItem,
+  menuItemsFor
+} from '../../shared/context-menu'
+
+/**
+ * The tab strip's right-click menu.
+ *
+ * This one is drawn rather than native. The tab strip is app chrome painted by this renderer, so a
+ * native popup would open over whichever window owns the coordinates - and a menu that appears on
+ * the wrong window is worse than no menu. The other three kinds belong to a WebContentsView and are
+ * native, in `src/main/context-menu.ts`.
+ *
+ * Both sides walk the same rows: `menuItemsFor(kind, context)` in `shared/context-menu.ts`. A label
+ * here is a label in the page menu, and an id here is a row in `ACTIONS`.
+ */
+
+interface Point {
+  readonly x: number
+  readonly y: number
+}
+
+const MENU_WIDTH = 208
+
+/**
+ * Keeps the menu inside the window. A menu opened near the right or bottom edge would otherwise be
+ * clipped, and the rows under the cursor are the ones the user aimed at.
+ */
+const place = (point: Point, width: number, rows: number, viewport: { width: number; height: number }): Point => {
+  const height = rows * 26 + 12
+  const x = Math.max(4, Math.min(point.x, viewport.width - width - 4))
+  const y = Math.max(4, Math.min(point.y, viewport.height - height - 4))
+  return { x, y }
+}
+
+const rowStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 12,
+  height: 26,
+  padding: '0 10px',
+  border: 0,
+  borderRadius: 'var(--radius-sm)',
+  background: 'transparent',
+  color: 'var(--ink)',
+  fontSize: 13,
+  textAlign: 'left',
+  width: '100%'
+}
+
+const keyStyle: React.CSSProperties = {
+  color: 'var(--ink-faint)',
+  fontSize: 12
+}
+
+/**
+ * One menu. Presentational on purpose: it knows rows, geometry and keys, and nothing about tabs.
+ */
+export function ContextMenu({ items, point, onPick, onClose }: {
+  items: readonly MenuItem[]
+  point: Point
+  onPick: (item: MenuItem) => void
+  onClose: () => void
+}): React.JSX.Element | null {
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const firstEnabled = useMemo(() => items.findIndex((item) => (item.kind === 'role' ? item.enabled : true)), [items])
+  const [active, setActive] = useState(firstEnabled)
+
+  const enabled = useCallback(
+    (index: number): boolean => (items[index]?.kind === 'role' ? items[index].enabled : items[index] !== undefined),
+    [items]
+  )
+
+  const step = useCallback(
+    (direction: 1 | -1): void => {
+      if (items.length === 0) return
+      let next = active
+      for (let i = 0; i < items.length; i += 1) {
+        next = (next + direction + items.length) % items.length
+        if (enabled(next)) break
+      }
+      setActive(next)
+    },
+    [active, enabled, items.length]
+  )
+
+  useEffect(() => {
+    // A second right-click while a menu is open re-renders this component rather than remounting it,
+    // so the cursor has to be put back on the new menu's first enabled row. Without this, Enter runs
+    // the row that happened to be highlighted in the previous menu.
+    setActive(firstEnabled)
+  }, [firstEnabled, point.x, point.y])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+        return
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        step(1)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        step(-1)
+        return
+      }
+      if (event.key === 'Enter') {
+        const item = items[active]
+        if (item !== undefined && enabled(active)) {
+          event.preventDefault()
+          onPick(item)
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [active, enabled, items, onClose, onPick, step])
+
+  useEffect(() => {
+    const onPointer = (event: PointerEvent): void => {
+      if (menuRef.current !== null && event.target instanceof Node && menuRef.current.contains(event.target)) return
+      onClose()
+    }
+    // The menu is positioned in viewport coordinates, so any scroll or resize leaves it pointing at
+    // the wrong row. Closing is the honest response: a menu that moved with the page would need to
+    // know which container scrolled.
+    const onMove = (): void => onClose()
+    window.addEventListener('pointerdown', onPointer, true)
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointer, true)
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  }, [onClose])
+
+  if (items.length === 0) return null
+
+  const { x, y } = place(point, MENU_WIDTH, items.length, {
+    width: window.innerWidth,
+    height: window.innerHeight
+  })
+
+  return (
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label="上下文菜单"
+      style={{
+        position: 'fixed',
+        left: x,
+        top: y,
+        width: MENU_WIDTH,
+        padding: 6,
+        border: '1px solid var(--separator)',
+        borderRadius: 'var(--radius-md)',
+        background: 'var(--surface)',
+        boxShadow: '0 8px 24px var(--shadow-deep)',
+        zIndex: 40
+      }}
+    >
+      {items.map((item, index) => {
+        const isEnabled = enabled(index)
+        return (
+          <div key={item.kind + ':' + String(index)}>
+            {item.separated ? <div style={{ height: 1, margin: '4px 6px', background: 'var(--separator)' }} /> : null}
+            <button
+              type="button"
+              role="menuitem"
+              aria-disabled={!isEnabled}
+              disabled={!isEnabled}
+              onPointerEnter={() => setActive(index)}
+              onClick={() => {
+                if (isEnabled) onPick(item)
+              }}
+              style={{
+                ...rowStyle,
+                background: index === active && isEnabled ? 'var(--hover)' : 'transparent',
+                opacity: isEnabled ? 1 : 0.45
+              }}
+            >
+              <span>{item.label}</span>
+              {item.kind === 'action' && item.accelerator !== null ? <span style={keyStyle}>{item.accelerator}</span> : null}
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** What the tab row knows, in the shape the shared model expects. `tab` is a `TabInfo`. */
+export const tabMenuContext = (tab: {
+  agent: boolean
+  agentOwned?: boolean
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+}): MenuContext => ({
+  hasTab: true,
+  isActive: false,
+  ownership: tab.agent ? 'agent' : 'user',
+  // `agentOwned` is the origin, and it survives a takeover, so it alone decides "hand back".
+  originAgent: tab.agentOwned === true || tab.agent,
+  canGoBack: tab.canGoBack,
+  canGoForward: tab.canGoForward,
+  loading: tab.loading,
+  linkUrl: '',
+  selectionText: ''
+})
+
+export interface TabMenuState {
+  readonly tabId: number
+  readonly point: Point
+  readonly context: MenuContext
+}
+
+/**
+ * Opens the tab menu from a `contextmenu` event. Kept as a hook so every tab row shares one menu
+ * instance: two rows each rendering their own would let two menus open at once.
+ */
+export const useTabContextMenu = (): {
+  menu: TabMenuState | null
+  open: (event: React.MouseEvent, state: Omit<TabMenuState, 'point'>) => void
+  close: () => void
+  items: MenuItem[]
+} => {
+  const [menu, setMenu] = useState<TabMenuState | null>(null)
+
+  const open = useCallback((event: React.MouseEvent, state: Omit<TabMenuState, 'point'>): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    setMenu({ ...state, point: { x: event.clientX, y: event.clientY } })
+  }, [])
+
+  const close = useCallback((): void => setMenu(null), [])
+
+  const items = useMemo(() => (menu === null ? [] : menuItemsFor('tab', menu.context)), [menu])
+
+  return { menu, open, close, items }
+}
+
+export const runTabItem = (
+  item: MenuItem,
+  tabId: number,
+  run: (id: ActionId, target: { tabId: number }) => void
+): void => {
+  if (item.kind === 'action') run(item.id, { tabId })
+}

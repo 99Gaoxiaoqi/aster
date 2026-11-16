@@ -1,0 +1,61 @@
+import type { AppearanceSettings } from '../../shared/types'
+
+/**
+ * Where an appearance value has to land for it to be visible.
+ *
+ * The store keeps preferences; this is the only place that turns them into something the page can
+ * see. It is separate from the settings dialog on purpose: the panel edits values, and these values
+ * must also apply on startup, before the dialog has ever been opened.
+ *
+ * ## Why an attribute and a custom property, rather than setting colours here
+ *
+ * A theme is not a colour list in this app - it is which rules are in force. Writing colours from
+ * JavaScript would put a second copy of the palette outside `styles.css`, and the first time the two
+ * disagree nobody would know which one painted the screen. So this file names one attribute and one
+ * number, and the stylesheet decides what they mean.
+ */
+
+/** Set on `<html>`; the stylesheet keys its alternate themes off this attribute. */
+export const THEME_ATTR = 'data-theme'
+
+/**
+ * Whether a theme other than the stylesheet's own is offered.
+ *
+ * False, and it must stay false until `styles.css` contains `[data-theme=...]` rules. Writing the
+ * attribute without them changes nothing on screen while the settings page reports "saved" - a switch
+ * that lies is worse than no switch. `tests/appearance-wiring.test.ts` keeps this constant and the
+ * stylesheet in agreement in both directions: turning it on without the rules fails, and adding the
+ * rules without turning it on fails too, so the pair cannot drift apart quietly.
+ */
+export const THEME_ENABLED = false
+
+/** The multiplier the stylesheet applies to its base font size. */
+export const FONT_SCALE_VAR = '--font-scale'
+
+/** The narrow surface this file needs from a root element, so a test can pass a plain object. */
+export interface AppearanceRoot {
+  setAttribute(name: string, value: string): void
+  removeAttribute(name: string): void
+  style: { setProperty(name: string, value: string): void; removeProperty(name: string): void }
+}
+
+/**
+ * Applies a theme and a font scale.
+ *
+ * `system` is written as the attribute value rather than resolved here: resolving it would mean
+ * reading `prefers-color-scheme` in JavaScript and re-applying on every change, which duplicates what
+ * a media query already does. The stylesheet gets `data-theme="system"` and decides.
+ *
+ * The scale is applied as a number with no unit, because it multiplies: a unit here would make the
+ * stylesheet divide to recover the ratio.
+ */
+export const applyAppearance = (values: Pick<AppearanceSettings, 'theme' | 'fontScale'>, root: AppearanceRoot): void => {
+  if (THEME_ENABLED) root.setAttribute(THEME_ATTR, values.theme)
+  root.style.setProperty(FONT_SCALE_VAR, String(values.fontScale))
+}
+
+/** Puts the root back to a documented state. Used when a theme cannot be applied and on teardown. */
+export const clearAppearance = (root: AppearanceRoot): void => {
+  root.removeAttribute(THEME_ATTR)
+  root.style.removeProperty(FONT_SCALE_VAR)
+}

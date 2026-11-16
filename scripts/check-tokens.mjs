@@ -135,6 +135,34 @@ export const tokenValues = (css) => {
 }
 
 /**
+ * The single multiplier font scaling is allowed to use. One name, so the gate can recognise the
+ * idiom instead of whitelisting whole values.
+ */
+export const FONT_SCALE_TOKEN = '--font-scale'
+
+/**
+ * `calc(<step> * var(--font-scale))`, in either operand order, resolved down to the step.
+ *
+ * Returns null for every other shape - a different operator, a second variable, a bare number - so
+ * the caller falls through to the ordinary step check and reports the value it actually saw.
+ */
+export const scaledFontSize = (value, tokens) => {
+  const pattern = new RegExp(
+    `^calc\\(\\s*(.+?)\\s*\\*\\s*var\\(\\s*${FONT_SCALE_TOKEN}\\s*\\)\\s*\\)$`
+  )
+  const reversed = new RegExp(
+    `^calc\\(\\s*var\\(\\s*${FONT_SCALE_TOKEN}\\s*\\)\\s*\\*\\s*(.+?)\\s*\\)$`
+  )
+  const base = pattern.exec(value) ?? reversed.exec(value)
+  if (base === null) return null
+  const resolved = resolveValue(base[1].trim(), tokens)
+  if (resolved === null) return null
+  // A second variable in the base would make the result depend on two knobs; refuse it by
+  // reporting the unresolved text, which then fails the step check with a readable value.
+  return resolved
+}
+
+/**
  * Resolve `var(--x)` (and a fallback, if given) down to a value. Returns null when the
  * token does not exist, which is itself a finding: a misspelled token silently renders as
  * nothing in CSS, but here it fails. Depth-limited so a cycle cannot hang the check.
@@ -325,6 +353,33 @@ export const checkCss = (css, lineOffset = 0) => {
     if (decl.property === 'font-size') {
       const resolved = resolvedOrReport(decl, 'font')
       if (resolved !== null) {
+        // Font scaling is one registered multiplier over a step, never a free expression.
+        // `calc(12px * var(--font-scale))` is allowed; `calc(12px + 2px)` and `calc(11px * ...)`
+        // are not, so the ladder still decides which sizes exist and the scale decides how big
+        // they look. Anything else that reaches this point is judged as a step.
+        const scaled = scaledFontSize(resolved, tokens)
+        if (scaled !== null) {
+          if (!tokens.has(FONT_SCALE_TOKEN)) {
+            violations.push({
+              rule: 'font-scale-undefined',
+              line: decl.line,
+              selector: decl.selector,
+              property: decl.property,
+              value: decl.value,
+              detail: `font-size is scaled by ${FONT_SCALE_TOKEN}, which nothing defines`,
+            })
+          } else if (!FONT_STEPS.includes(scaled)) {
+            violations.push({
+              rule: 'font-step',
+              line: decl.line,
+              selector: decl.selector,
+              property: decl.property,
+              value: decl.value,
+              detail: `scaled font-size ${scaled} is not one of ${FONT_STEPS.join(' / ')}; scale a step, do not invent one`,
+            })
+          }
+          continue
+        }
         for (const token of valueTokens(resolved)) {
           if (!FONT_STEPS.includes(token) && !['0', 'inherit'].includes(token)) {
             violations.push({

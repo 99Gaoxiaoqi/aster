@@ -1,0 +1,278 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { matchActions, type ActionId, type AppAction } from '../../shared/actions'
+import { useShell } from './store'
+import { readableError } from './surface-error'
+
+/**
+ * The command palette: one input, one list, four keys.
+ *
+ * ## Why the runner lives in this file
+ *
+ * The keyboard layer fires `aster:action` with an id and the renderer decides what that means.
+ * That decision needs the same information the palette needs - which tab is active, whether the
+ * agent panel is open - and there must be exactly one place where an id becomes an effect. Two
+ * copies would drift the day one of them learns about a new action and the other does not, which
+ * is the failure this project has paid for repeatedly. So `useActionRunner` is exported from here
+ * and mounted once, by `App`; the palette only borrows it for Enter.
+ *
+ * ## What this file deliberately does not own
+ *
+ * The action table, the accelerators and the IPC channels all belong to `src/shared/actions.ts`
+ * and the main process. Nothing here re-lists an action, spells a key, or names a channel: the
+ * palette renders whatever `matchActions` returns and runs whatever id it is handed.
+ */
+
+/**
+ * What an action acts on, when that is not simply the tab in front.
+ *
+ * A context menu opened on tab 3 has to close tab 3 without activating it - activating first
+ * would make the tab jump into view and then vanish, which is a wrong behaviour and not an
+ * implementation detail. Actions that are not about a particular tab ignore this entirely.
+ */
+export interface ActionTarget {
+  tabId?: number
+}
+
+/**
+ * The runner itself, without subscribing to anything.
+ *
+ * Two surfaces need to *run* an action - the palette and the tab context menu - but only one may
+ * listen for the keyboard layer's event. Two subscriptions would run every accelerator twice, so
+ * the listener lives in `useActionRunner` and everyone else takes this.
+ */
+export function useAction(): (id: ActionId, target?: ActionTarget) => void {
+  return useCallback((id: ActionId, target?: ActionTarget) => {
+    const state = useShell.getState()
+    const activeId = target?.tabId ?? state.activeId
+    const active = state.tabs.find((tab) => tab.id === activeId) ?? null
+
+    const cycle = (delta: number) => {
+      if (state.tabs.length === 0) return
+      const index = state.tabs.findIndex((tab) => tab.id === state.activeId)
+      const next = state.tabs[(index + delta + state.tabs.length) % state.tabs.length]
+      if (next) void window.aster.tabs.activate(next.id)
+    }
+
+    const ownership = async (kind: 'takeOver' | 'handBack') => {
+      if (!active) return
+      state.setTabAccess(active.id, { busy: true, error: null })
+      try {
+        const updated =
+          kind === 'takeOver'
+            ? await window.aster.tabs.takeOver(active.id)
+            : await window.aster.tabs.handBack(active.id)
+        state.setTabAccess(updated.id, { ownership: updated.agent ? 'agent' : 'user', busy: false, error: null })
+      } catch (error) {
+        state.setTabAccess(active.id, { busy: false, error: readableError(error) })
+      }
+    }
+
+    switch (id) {
+      case 'window:minimize':
+        void window.aster.window.minimize()
+        return
+      case 'window:maximize':
+        void window.aster.window.maximize()
+        return
+      case 'window:close':
+        void window.aster.window.close()
+        return
+
+      case 'tabs:create':
+        void window.aster.tabs.create()
+        return
+      case 'tabs:close':
+        if (!active) return
+        // Recorded before the close completes: after it, main no longer knows the tab existed.
+        state.pushClosedTab(active)
+        void window.aster.tabs.close(active.id)
+        return
+      case 'tabs:reopen': {
+        const restored = state.popClosedTab()
+        if (!restored) return
+        void window.aster.tabs.create({ url: restored.url })
+        return
+      }
+      case 'tabs:next':
+        cycle(1)
+        return
+      case 'tabs:previous':
+        cycle(-1)
+        return
+      case 'tabs:activate':
+        // Only meaningful from a surface that names a tab: the tab context menu, or a tab row.
+        if (target?.tabId !== undefined) void window.aster.tabs.activate(target.tabId)
+        return
+      case 'tabs:navigate':
+        state.focusAddress()
+        return
+      case 'tabs:back':
+        void window.aster.tabs.back(activeId ?? undefined)
+        return
+      case 'tabs:forward':
+        void window.aster.tabs.forward(activeId ?? undefined)
+        return
+      case 'tabs:reload':
+        void window.aster.tabs.reload(activeId ?? undefined)
+        return
+      case 'tabs:stop':
+        void window.aster.tabs.stop(activeId ?? undefined)
+        return
+
+      case 'history:open':
+        void window.aster.tabs.create({ url: 'aster://history' })
+        return
+
+      case 'agent:toggle':
+        state.setAgentOpen(!state.agentOpen)
+        return
+      case 'tabs:takeOver':
+        void ownership('takeOver')
+        return
+      case 'tabs:handBack':
+        void ownership('handBack')
+        return
+
+      case 'palette:open':
+        state.setPaletteOpen(!state.paletteOpen)
+        return
+      case 'settings:open':
+        state.setSettingsOpen(true)
+        return
+    }
+  }, [])
+}
+
+/**
+ * The runner plus the one subscription that turns an accelerator pressed in main into an effect
+ * here. Mounted exactly once, by `App`.
+ */
+export function useActionRunner(): (id: ActionId, target?: ActionTarget) => void {
+  const run = useAction()
+  useEffect(() => window.aster.actions.onInvoke((id) => run(id)), [run])
+  return run
+}
+
+/** The accelerator as something a person can read: `CmdOrCtrl+Shift+T` -> `Ctrl+Shift+T`. */
+function readableAccelerator(accelerator: string | null): string {
+  if (!accelerator) return ''
+  return accelerator.replace('CmdOrCtrl', 'Ctrl').replace(/\+/g, '+')
+}
+
+export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
+  const open = useShell((state) => state.paletteOpen)
+  const setPaletteOpen = useShell((state) => state.setPaletteOpen)
+  const [query, setQuery] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  // Whatever had focus before the palette opened gets it back when it closes. Without this,
+  // dismissing the palette drops focus to the body and the next Tab starts from the top of the
+  // window instead of from where the user was.
+  const restoreFocusTo = useRef<HTMLElement | null>(null)
+
+  const results = useMemo(() => matchActions(query), [query])
+
+  // Opening resets the query, so the palette never reopens showing last time's search - which
+  // reads as "my typing is still there" when it is not.
+  useEffect(() => {
+    if (!open) return
+    restoreFocusTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setQuery('')
+    setCursor(0)
+    inputRef.current?.focus()
+    return () => restoreFocusTo.current?.focus()
+  }, [open])
+
+  // Keep the highlighted row visible when the list is longer than the panel.
+  useEffect(() => {
+    const active = listRef.current?.querySelector<HTMLElement>('[data-active="true"]')
+    active?.scrollIntoView({ block: 'nearest' })
+  }, [cursor, results.length])
+
+  if (!open) return null
+
+  const choose = (action: AppAction | undefined) => {
+    if (!action) return
+    setPaletteOpen(false)
+    onRun(action.id)
+  }
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setCursor((index) => (results.length ? (index + 1) % results.length : 0))
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setCursor((index) => (results.length ? (index - 1 + results.length) % results.length : 0))
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      choose(results[cursor])
+      return
+    }
+    if (event.key === 'Escape') {
+      // Held here rather than allowed to bubble: `tabs:stop` is bound to Escape, and an Escape
+      // that closes the palette must not also stop the page from loading.
+      event.preventDefault()
+      event.stopPropagation()
+      setPaletteOpen(false)
+    }
+  }
+
+  return (
+    <div className="palette-scrim" onMouseDown={() => setPaletteOpen(false)}>
+      <div
+        aria-label="命令面板"
+        aria-modal="true"
+        className="palette"
+        onMouseDown={(event) => event.stopPropagation()}
+        role="dialog"
+      >
+        <input
+          aria-activedescendant={results[cursor] ? `palette-option-${results[cursor].id}` : undefined}
+          aria-autocomplete="list"
+          aria-controls="palette-results"
+          className="palette-input"
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setCursor(0)
+          }}
+          onKeyDown={onKeyDown}
+          placeholder="输入命令，例如 新建、历史、接管"
+          ref={inputRef}
+          role="combobox"
+          spellCheck={false}
+          value={query}
+        />
+
+        <ul className="palette-list" id="palette-results" ref={listRef} role="listbox">
+          {results.map((action, index) => (
+            <li
+              aria-selected={index === cursor}
+              className="palette-row"
+              data-active={index === cursor}
+              id={`palette-option-${action.id}`}
+              key={action.id}
+              onMouseEnter={() => setCursor(index)}
+              onMouseDown={(event) => {
+                event.preventDefault()
+                choose(action)
+              }}
+              role="option"
+            >
+              <span className="palette-label">{action.label}</span>
+              {action.accelerator ? (
+                <kbd className="palette-key">{readableAccelerator(action.accelerator)}</kbd>
+              ) : null}
+            </li>
+          ))}
+          {results.length === 0 ? <li className="palette-empty">没有匹配的命令</li> : null}
+        </ul>
+      </div>
+    </div>
+  )
+}

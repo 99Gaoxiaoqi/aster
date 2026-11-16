@@ -9,8 +9,10 @@ import type {
   PromptRequest,
   ProviderConfig,
   Rect,
-  TabInfo
+  TabInfo,
+  AppearanceSettings
 } from '../../shared/types'
+import type { ActionId, AppAction } from '../../shared/actions'
 
 export interface PublicSettings {
   restoreSession: boolean
@@ -63,6 +65,20 @@ export interface AsterApi {
   settings: {
     get: () => Promise<PublicSettings>
     saveProvider: (provider: ProviderConfig) => Promise<PublicSettings>
+    /** The appearance keys the settings surface owns; read/write are the whole contract. */
+    read: () => Promise<AppearanceSettings>
+    write: (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>
+  }
+  /**
+   * The action table and the one event the keyboard layer fires.
+   *
+   * Declared here as well as in the preload on purpose: the renderer cannot import from
+   * src/preload, so this is the only place its shape is checked. A member missing here is a
+   * compile error at the call site instead of an undefined at runtime.
+   */
+  actions: {
+    list: () => Promise<AppAction[]>
+    onInvoke: (listener: (id: ActionId) => void) => () => void
   }
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) => Promise<boolean>

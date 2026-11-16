@@ -16,7 +16,7 @@ export interface Declaration {
 }
 
 export interface Violation {
-  rule: 'colour-literal' | 'font-step' | 'radius-step'
+  rule: 'colour-literal' | 'font-step' | 'font-scale-undefined' | 'radius-step'
   line: number
   selector: string
   property: string
@@ -30,12 +30,14 @@ export interface CheckResult {
 }
 
 export const FONT_STEPS: string[]
+export const FONT_SCALE_TOKEN: string
 export const RADIUS_STEPS: string[]
 export const PILL_SELECTORS: string[]
 
 export function declarations(css: string, lineOffset?: number): Declaration[]
 export function tokenValues(css: string): Map<string, string>
 export function resolveValue(value: string, tokens: Map<string, string>, depth?: number): string | null
+export function scaledFontSize(value: string, tokens: Map<string, string>): string | null
 export function inlineStyleBlocks(source: string): Array<{ css: string; line: number }>
 export function codeColourLiterals(source: string): Array<{ line: number; text: string; kind: string }>
 export function colourLiteralsIn(value: string): Array<{ kind: string; text: string }>

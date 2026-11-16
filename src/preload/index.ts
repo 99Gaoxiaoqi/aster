@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { ActionId } from '../shared/actions'
 import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
 
 export interface PublicSettings {
@@ -51,7 +52,24 @@ const api = {
   settings: {
     get: () => ipcRenderer.invoke('aster:settings:get') as Promise<PublicSettings>,
     saveProvider: (provider: ProviderConfig) =>
-      ipcRenderer.invoke('aster:settings:saveProvider', provider) as Promise<PublicSettings>
+      ipcRenderer.invoke('aster:settings:saveProvider', provider) as Promise<PublicSettings>,
+    /** The five keys the settings surface owns in P0; the rest arrive with their own batches. */
+    read: () => ipcRenderer.invoke('aster:settings:read') as Promise<AppSettings>,
+    write: (patch: Partial<AppSettings>) => ipcRenderer.invoke('aster:settings:write', patch) as Promise<AppSettings>
+  },
+  /**
+   * The action table, and the one event the keyboard layer fires.
+   *
+   * Main owns the accelerators (a key has to be claimed before a page can swallow it), the renderer
+   * owns what an action does (the store already knows how to create, close and switch tabs). So main
+   * sends an id and the renderer decides - a channel per action would duplicate the table.
+   */
+  actions: {
+    onInvoke: (listener: (id: ActionId) => void) => {
+      const wrapped = (_event: unknown, id: ActionId) => listener(id)
+      ipcRenderer.on('aster:action', wrapped)
+      return () => ipcRenderer.removeListener('aster:action', wrapped)
+    }
   },
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) =>
@@ -86,6 +104,14 @@ const api = {
     ipcRenderer.on('aster:event', wrapped)
     return () => ipcRenderer.removeListener('aster:event', wrapped)
   }
+}
+
+export interface AppSettings {
+  theme: 'light' | 'dark' | 'system'
+  fontScale: number
+  newTabUrl: string
+  homepageUrl: string
+  agentPanelOpen: boolean
 }
 
 export type AsterApi = typeof api

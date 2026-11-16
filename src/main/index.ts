@@ -7,7 +7,7 @@ import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
 import { SkillsStore } from './skills-store'
 import { PermissionStore } from './permission-store'
-import type { CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
+import type { AppearanceSettings, CreateTabOptions, PromptRequest, ProviderConfig, ConfirmAction } from '../shared/types'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -399,6 +399,12 @@ function registerIpc(): void {
     browser?.forgetPermission(origin, action)
   )
   ipcMain.handle('aster:settings:get', () => settings?.publicPath())
+  /**
+   * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
+   * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".
+   */
+  ipcMain.handle('aster:settings:read', () => settings?.getAppearance() ?? null)
+  ipcMain.handle('aster:settings:write', (_event, patch: Partial<AppearanceSettings>) => settings?.setAppearance(patch) ?? null)
   ipcMain.handle('aster:settings:saveProvider', (_event, provider: ProviderConfig) => {
     settings?.setProvider(provider)
     void agent?.configure(provider).catch(() => undefined)

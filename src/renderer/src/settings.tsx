@@ -1,0 +1,229 @@
+import { useEffect, useState } from 'react'
+import { useShell } from './store'
+import { applyAppearance, THEME_ENABLED } from './apply-appearance'
+import { readableError } from './surface-error'
+import type { AppearanceSettings } from '../../shared/types'
+
+/**
+ * The five preferences this surface owns, and nothing else.
+ *
+ * It renders inside the shell rather than its own BrowserWindow: a second window would need its own
+ * bounds, its own close path and its own position memory, and none of that is what "settings" means
+ * here yet. `settings:open` is in `RENDERER_ONLY` for the same reason.
+ *
+ * Every write goes straight to the store and the store answers with what it actually kept, so the
+ * fields show the saved value, not the typed one. A field that silently keeps a value the store
+ * refused is the failure this shape exists to prevent - the same reason `setAppearance` returns the
+ * sanitised result instead of void.
+ *
+ * The font size is a list of presets rather than a range input on purpose. A range needs a minimum and
+ * a maximum, and those live in the store (which clamps); a renderer copy of them would be a second
+ * source for one number, and the day they disagree the slider offers a value that is corrected on save
+ * without saying so. Presets inside the offered range cannot drift, and the store still clamps anything
+ * a hand-edited file contains.
+ */
+
+/** Percentages within the range the store accepts; picking one cannot produce an out-of-range value. */
+const SCALE_OPTIONS = [80, 90, 100, 110, 120, 130, 140]
+
+const THEME_OPTIONS: Array<{ value: AppearanceSettings['theme']; label: string }> = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '浅色' },
+  { value: 'dark', label: '深色' }
+]
+
+export function AppearanceSettingsView() {
+  const open = useShell((state) => state.settingsOpen)
+  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const [values, setValues] = useState<AppearanceSettings | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [savedAt, setSavedAt] = useState(0)
+  /**
+   * The two address fields are edited locally and committed on blur or Enter. Writing on every
+   * keystroke would rewrite the settings file once per character - and if a write failed mid-word the
+   * field would reset under the cursor. The store still owns the value; this is only the text that is
+   * on its way there.
+   */
+  const [draft, setDraft] = useState<{ newTabUrl: string; homepageUrl: string } | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void (async () => {
+      try {
+        // The main process answers null when its store has not been constructed yet (it is created
+        // during bootstrap). Treated as "not ready" rather than an error to swallow: a form that sits
+        // on "loading" forever is the version of this that nobody can diagnose from the screen.
+        const read: AppearanceSettings | null = await window.aster.settings.read()
+        if (read === null) {
+          if (!cancelled) setError('设置尚未就绪：主进程还没有初始化设置存储')
+          return
+        }
+        if (!cancelled) {
+          applyAppearance(read, document.documentElement)
+          setValues(read)
+          setDraft({ newTabUrl: read.newTabUrl, homepageUrl: read.homepageUrl })
+          setError(null)
+        }
+      } catch (failure) {
+        // Not fatal: the defaults are already in `values`, so the surface stays usable. Saying so is
+        // the point - a blank form with no message reads as "there are no settings".
+        if (!cancelled) setError(`读取设置失败：${readableError(failure)}`)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  if (!open) return null
+
+  // Nothing is guessed before the store answers: an empty form with real-looking defaults is a form
+  // that shows five values the app does not have.
+  if (values === null) {
+    return (
+      <div className="overlay" role="presentation">
+        <div aria-label="设置" aria-modal="true" className="dialog" role="dialog">
+          <h2>设置</h2>
+          <p className="hint">{error ?? '读取中…'}</p>
+          <div className="dialog-actions">
+            <button className="ghost" onClick={() => setSettingsOpen(false)} type="button">关闭</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  /**
+   * Writes one key and adopts whatever comes back. Only the changed key is sent: sending the whole
+   * object would overwrite a value another surface changed while this dialog was open.
+   */
+  const write = async (patch: Partial<AppearanceSettings>) => {
+    setValues((current) => (current === null ? current : { ...current, ...patch }))
+    try {
+      const stored: AppearanceSettings | null = await window.aster.settings.write(patch)
+      if (stored === null) {
+        setError('设置尚未就绪：主进程还没有初始化设置存储')
+        return
+      }
+      applyAppearance(stored, document.documentElement)
+      setValues(stored)
+      setDraft({ newTabUrl: stored.newTabUrl, homepageUrl: stored.homepageUrl })
+      setError(null)
+      setSavedAt(Date.now())
+    } catch (failure) {
+      setError(`保存失败：${readableError(failure)}`)
+      try {
+        const reread: AppearanceSettings | null = await window.aster.settings.read()
+        if (reread === null) return
+        setValues(reread)
+        setDraft({ newTabUrl: reread.newTabUrl, homepageUrl: reread.homepageUrl })
+      } catch {
+        // If even re-reading fails there is nothing honest left to show, so the message stays and the
+        // optimistic value remains - the user can see it was not confirmed.
+      }
+    }
+  }
+
+  const close = () => setSettingsOpen(false)
+
+  return (
+    <div className="overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
+      <div aria-label="设置" aria-modal="true" className="dialog" role="dialog">
+        <h2>设置</h2>
+
+        <div>
+          {/*
+            The theme row is absent, not disabled, while THEME_ENABLED is false: there is no
+            [data-theme=...] rule in the stylesheet yet, so a control here would save a value and
+            change nothing. A disabled control still says "this exists and is off"; the honest version
+            of "not built yet" is that it is not on the page.
+          */}
+          {THEME_ENABLED ? (
+          <label className="field">
+            <span>主题</span>
+            <select value={values.theme} onChange={(event) => void write({ theme: event.target.value as AppearanceSettings['theme'] })}>
+              {THEME_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+            <small>界面配色的深浅。跟随系统时由操作系统决定。</small>
+          </label>
+          ) : null}
+
+          <label className="field">
+            <span>字号</span>
+            <select
+              aria-label="字号"
+              onChange={(event) => void write({ fontScale: Number(event.target.value) / 100 })}
+              value={String(Math.round(values.fontScale * 100))}
+            >
+              {SCALE_OPTIONS.map((percent) => (
+                <option key={percent} value={String(percent)}>{percent}%</option>
+              ))}
+            </select>
+            <small>只影响界面文字，不影响网页内容。</small>
+          </label>
+
+          <label className="field">
+            <span>新标签页</span>
+            <input
+              aria-label="新标签页"
+              onBlur={() => draft && draft.newTabUrl !== values.newTabUrl && void write({ newTabUrl: draft.newTabUrl })}
+              onChange={(event) => setDraft({ newTabUrl: event.target.value, homepageUrl: draft?.homepageUrl ?? values.homepageUrl })}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur()
+              }}
+              placeholder="留空则用内置新标签页"
+              spellCheck={false}
+              type="text"
+              value={draft?.newTabUrl ?? values.newTabUrl}
+            />
+            <small>新建标签时打开的地址；留空则用内置页。</small>
+          </label>
+
+          <label className="field">
+            <span>主页</span>
+            <input
+              aria-label="主页"
+              onBlur={() => draft && draft.homepageUrl !== values.homepageUrl && void write({ homepageUrl: draft.homepageUrl })}
+              onChange={(event) => setDraft({ newTabUrl: draft?.newTabUrl ?? values.newTabUrl, homepageUrl: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur()
+              }}
+              placeholder="留空表示与新标签页相同"
+              spellCheck={false}
+              type="text"
+              value={draft?.homepageUrl ?? values.homepageUrl}
+            />
+          </label>
+
+          {/*
+            A two-option select rather than a checkbox: `.field input` styles every input as a 37px
+            full-width control, so a checkbox inside `.field` renders as a stretched box. Reusing the
+            select keeps this surface to classes that already exist, instead of asking the stylesheet's
+            owner for one more rule.
+          */}
+          <label className="field">
+            <span>Agent 面板</span>
+            <select
+              aria-label="启动时打开 Agent 面板"
+              onChange={(event) => void write({ agentPanelOpen: event.target.value === 'open' })}
+              value={values.agentPanelOpen ? 'open' : 'closed'}
+            >
+              <option value="open">启动时打开</option>
+              <option value="closed">启动时收起</option>
+            </select>
+          </label>
+        </div>
+
+        {error ? <p className="chat-error" role="alert">{error}</p> : null}
+        {!error && savedAt > 0 ? <p className="hint">已保存</p> : null}
+
+        <div className="dialog-actions">
+          <button className="primary" onClick={close} type="button">完成</button>
+        </div>
+      </div>
+    </div>
+  )
+}

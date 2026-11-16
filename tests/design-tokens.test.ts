@@ -237,3 +237,22 @@ test('code files carry no more colour literals than the budget', async () => {
 
 
 
+
+test('font scaling is one registered multiplier over a step', async () => {
+  const mod = await checker()
+  const withScale = (value: string): string =>
+    ':root {\n  --font-scale: 1.1;\n  --fs-sm: 12px;\n}\n.x {\n  font-size: ' + value + ';\n}\n'
+  const rules = (css: string): string[] => mod.checkCss(css).violations.map((v) => v.rule)
+
+  assert.deepEqual(rules(withScale('calc(12px * var(--font-scale))')), [], 'a scaled step was rejected')
+  assert.deepEqual(rules(withScale('calc(var(--font-scale) * 12px)')), [], 'the reversed operand order was rejected')
+  assert.deepEqual(rules(withScale('calc(var(--fs-sm) * var(--font-scale))')), [], 'a scaled token was rejected')
+
+  assert.deepEqual(rules(withScale('calc(11px * var(--font-scale))')), ['font-step'], 'scaling an off-ladder size was allowed')
+  assert.deepEqual(rules(withScale('calc(12px + var(--font-scale))')), ['font-step'], 'an additive expression slipped past the step check')
+  assert.deepEqual(
+    rules('.x {\n  font-size: calc(12px * var(--font-scale));\n}\n'),
+    ['font-scale-undefined'],
+    'a scale nobody defines was accepted'
+  )
+})
