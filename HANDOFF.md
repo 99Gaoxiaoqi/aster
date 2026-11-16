@@ -229,3 +229,16 @@ If a key does nothing, the first thing to check is **which webContents had focus
 table is right - the table is covered by `tests/action-table.test.ts`, and the wiring by
 `tests/action-table.test.ts` reading `src/main/index.ts`. What no test can see is which window the
 operating system decided to deliver the key to.
+## 外部工具（MCP），v0.16.0
+
+配置在 `%APPDATA%\Aster\mcp.json`（形状见仓库里的 `mcp.example.json`），设置页「外部工具」会列出每个服务的
+状态和它的工具名，还有一个重新加载按钮。**改文件不会自动生效**，点重新加载，或者重启应用。
+
+- 名字会变成 `mcp__<服务>__<工具>`。原因很实在：模型拿到的是一张扁平的函数名表，两个服务都叫 `search`
+  就是同一个名字；前缀让它们在表里分开，也让对话记录里能看出这次调用去了哪儿。
+- 服务起不来时，它的工具会**从表里消失**，理由留在设置页。一个模型能看见但跑不动的工具比没有工具更糟：
+  它会去点，然后用户读到一段听起来像任务本身出错的失败。
+- 配置是被清洗过的，不是被信任的：`command` 里有空格、缺 `name`、重名，都会被拒并给出理由——`spawn`
+  不走 shell，带空格的命令会去找一个名字里带空格的文件。
+- 协议只解析换行分隔的 JSON（MCP 也定义了 Content-Length 帧，但只支持一种、写下来，比支持两种都偷偷错好）。
+- 每次请求都有超时；`stderr` 会被收集进理由里，因为服务把"你的 key 没配"写在 stderr。

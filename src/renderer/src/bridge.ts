@@ -2,6 +2,7 @@ import type {
   AgentState,
   AsterEvent,
   ChatSummary,
+  McpState,
   ConfirmAction,
   CreateTabOptions,
   PromptRequest,
@@ -63,6 +64,11 @@ export interface AsterApi {
     chatOpen: (id: string) => Promise<AgentState>
     chatRename: (id: string, name: string) => Promise<AgentState>
     chatDelete: (id: string) => Promise<AgentState>
+    /** What the configured external MCP servers reported. */
+    mcp: {
+      states: () => Promise<McpState>
+      reload: () => Promise<McpState>
+    }
   }
   settings: {
     get: () => Promise<PublicSettings>

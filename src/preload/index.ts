@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ActionId } from '../shared/actions'
-import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
+import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, McpState, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
 
 export interface PublicSettings {
   restoreSession: boolean
@@ -50,6 +50,10 @@ const api = {
     stop: () => ipcRenderer.invoke('aster:agent:stop'),
     state: () => ipcRenderer.invoke('aster:agent:state') as Promise<AgentState>,
     chats: () => ipcRenderer.invoke('aster:agent:chats') as Promise<ChatSummary[]>,
+    mcp: {
+      states: () => ipcRenderer.invoke('aster:mcp:states') as Promise<McpState>,
+      reload: () => ipcRenderer.invoke('aster:mcp:reload') as Promise<McpState>
+    },
     chatNew: () => ipcRenderer.invoke('aster:agent:chatNew') as Promise<AgentState>,
     chatOpen: (id: string) => ipcRenderer.invoke('aster:agent:chatOpen', id) as Promise<AgentState>,
     chatRename: (id: string, name: string) =>

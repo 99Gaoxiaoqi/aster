@@ -1,0 +1,14 @@
+{
+  "mcpServers": [
+    {
+      "name": "everything",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-everything"]
+    },
+    {
+      "name": "files-in-this-folder",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:\\work"]
+    }
+  ]
+}

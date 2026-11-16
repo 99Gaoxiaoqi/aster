@@ -678,6 +678,8 @@ function registerIpc(): void {
   ipcMain.handle('aster:agent:prompt', (_event, request: PromptRequest) => agent?.prompt(request))
   ipcMain.handle('aster:agent:stop', () => agent?.stop())
   ipcMain.handle('aster:agent:state', () => agent?.state())
+  ipcMain.handle('aster:mcp:states', () => agent?.mcpStates() ?? { states: [], problem: null })
+  ipcMain.handle('aster:mcp:reload', () => agent?.reloadMcp() ?? { states: [], problem: null })
   ipcMain.handle('aster:agent:chats', () => agent?.chats() ?? [])
   ipcMain.handle('aster:agent:chatNew', () => agent?.chatNew())
   ipcMain.handle('aster:agent:chatOpen', (_event, id: string) => agent?.chatOpen(id))

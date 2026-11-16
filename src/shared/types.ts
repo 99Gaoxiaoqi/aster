@@ -195,3 +195,19 @@ export interface ConfirmActionResult {
   /** True when the page navigated while the card waited; the old grant was withdrawn. */
   changed?: boolean
 }
+
+/** What the external MCP servers reported, for the settings page. */
+export type McpServerStatus = 'starting' | 'ready' | 'failed' | 'stopped'
+
+export interface McpServerReport {
+  readonly name: string
+  readonly status: McpServerStatus
+  readonly tools: ReadonlyArray<{ readonly name: string; readonly description: string }>
+  readonly reason?: string
+}
+
+export interface McpState {
+  readonly states: readonly McpServerReport[]
+  /** Why part of `mcp.json` was refused, when it was. */
+  readonly problem: string | null
+}

@@ -8,6 +8,8 @@ export interface AgentConfig {
   provider: ProviderConfig
   skillsDirectory: string
   chatsDirectory: string
+  /** The external-server config file; absent when the install has none. */
+  mcpConfigPath: string
 }
 
 type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: string }
@@ -17,6 +19,8 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
   | { type: 'call'; id: number; method: 'stop'; params: undefined }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
+  | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
+  | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
   | { type: 'call'; id: number; method: 'chats'; params: undefined }
   | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
   | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
@@ -79,8 +83,21 @@ export class AgentHost {
     await this.call('configure', {
       provider,
       skillsDirectory: join(app.getPath('userData'), 'skills'),
-      chatsDirectory: join(app.getPath('userData'), 'chats')
+      chatsDirectory: join(app.getPath('userData'), 'chats'),
+      mcpConfigPath: join(app.getPath('userData'), 'mcp.json')
     })
+  }
+
+  /** What the external servers reported, for the settings page. */
+  async mcpStates(): Promise<{ states: unknown[]; problem: string | null }> {
+    if (!this.child) return { states: [], problem: null }
+    return (await this.call('mcpStates', undefined)) as { states: unknown[]; problem: string | null }
+  }
+
+  /** Re-read mcp.json and restart what changed. */
+  async reloadMcp(): Promise<{ states: unknown[]; problem: string | null }> {
+    if (!this.child) this.start()
+    return (await this.call('mcpReload', undefined)) as { states: unknown[]; problem: string | null }
   }
 
   prompt(params: PromptRequest): Promise<{ accepted: boolean }> {
@@ -127,7 +144,18 @@ export class AgentHost {
   private stoppedIntentionally = false
 
   private call(
-    method: 'configure' | 'prompt' | 'stop' | 'state' | 'chats' | 'chatNew' | 'chatOpen' | 'chatRename' | 'chatDelete',
+    method:
+      | 'configure'
+      | 'prompt'
+      | 'stop'
+      | 'state'
+      | 'chats'
+      | 'chatNew'
+      | 'chatOpen'
+      | 'chatRename'
+      | 'chatDelete'
+      | 'mcpStates'
+      | 'mcpReload',
     params: unknown
   ): Promise<unknown> {
     const child = this.child
