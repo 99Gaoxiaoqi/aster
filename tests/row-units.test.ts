@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+/**
+ * @kind regression
+ * Landed on a clean tree; its reds so far came from planted faults only.
+ *
+ * Promotion to the detection tag happens only when a real-tree red is recorded here, with the commit.
+ * Until then this gate promises "it will not come back", not "it will find the next one".
+ *
+ * Controls that share one visual unit must share one height.
+ *
+ * On 2026-11-16 this file's subject was argued for two hours and settled on a narrow reading: a row of
+ * controls is one unit, and inside a unit the heights must agree. `.rename-form` is the only place in
+ * the app where an input and its buttons stand in one row, and all three are 30px - the row is right.
+ * The same three values are also three separate declarations, so nothing would tell anyone if one of
+ * them moved.
+ *
+ * Why the units are written out by hand instead of inferred from selector prefixes: CSS cannot tell
+ * `.nav-button` (the control), `.nav-button svg` (its child) and `.permission-actions .ghost` (the
+ * control inside a container) apart - all three start with a class followed by something. Grouping by
+ * prefix puts `.nav-button` at the child's 17px and drops its own 34px, which is a silent pass, not a
+ * detection. So the units are a table a person maintains, and the table is guarded in two directions:
+ * a control with no unit is red, and the uncovered declarations are counted and printed.
+ *
+ * That count is the whole point. Without it this gate would be true and useless: 5 units checked,
+ * nothing said about the other forty height declarations in the file. A gate that reports its own
+ * coverage can be trusted to be narrow; one that does not will be mistaken for complete.
+ */
+
+const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
+const STYLES = 'src/renderer/src/styles.css';
+const MAIN = 'src/main/index.ts';
+
+const read = (rel: string): string => {
+  assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
+  return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+};
+
+/**
+ * One visual unit: a container, and the controls that stand in it side by side.
+ * Adding a row here is the only way to have it checked - and CONTROLS below makes an unadded row loud.
+ */
+const ROW_UNITS: Record<string, string[]> = {
+  '.chat-actions': ['.ghost', '.danger'],
+  '.rename-form': ['input', '.primary', '.ghost'],
+  '.permission-actions': ['.ghost', '.primary', '.danger-solid'],
+  '.field': ['input', 'select'],
+  '.grant-section': ['.ghost'],
+};
+
+/**
+ * Every class this app treats as a control. Each one must appear either in a unit above, or in
+ * STANDALONE with a reason - a control that is in neither is a height nobody is watching.
+ */
+const STANDALONE: Record<string, string> = {
+  '.nav-button': 'top-level: stands in the topbar next to the address bar, and the two are deliberately different roles (icon button vs text input)',
+  '.chrome': 'same rule as .nav-button - it shares that declaration block',
+  '.agent-toggle': 'top-level: sits in .top-actions, alone in its row with no sibling control',
+  '.new-tab': 'top-level: alone in the sidebar footer row',
+  '.icon-button': 'top-level: one per agent panel header, no sibling control',
+  '.window-button': 'top-level: window controls, height comes from --top-height so the strip fills edge to edge',
+};
+
+const CONTROLS = [
+  '.ghost',
+  '.primary',
+  '.danger',
+  '.danger-solid',
+  '.nav-button',
+  '.chrome',
+  '.agent-toggle',
+  '.new-tab',
+  '.icon-button',
+  '.window-button',
+];
+
+type Rule = { selectors: string[]; height: string | null };
+
+const parseRules = (css: string): Rule[] => {
+  const rules: Rule[] = [];
+  for (const block of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = block[1]
+      .split(',')
+      .map((s) => s.trim().replace(/\s+/g, ' '))
+      .filter(Boolean);
+    const height = /(?:^|[;\s])height\s*:\s*([^;}]+)/.exec(block[2]);
+    rules.push({ selectors, height: height === null ? null : height[1].trim() });
+  }
+  return rules;
+};
+
+/**
+ * The height a selector ends up with. Later declarations win in CSS, so the last match is the answer -
+ * returning the first one is the same mistake as reading the first of two `background` declarations in
+ * a rule, which already cost this project a wrong conclusion once.
+ */
+const heightOf = (rules: Rule[], selector: string): string | null => {
+  let height: string | null = null;
+  for (const rule of rules) {
+    if (!rule.selectors.includes(selector)) continue;
+    if (rule.height !== null) height = rule.height;
+  }
+  return height;
+};
+
+const rules = (): Rule[] => parseRules(read(STYLES));
+
+/**
+ * The inline pages carry controls too. They are not the same surface as the stylesheet - each block is a
+ * whole document - so they get their own units rather than being folded into the table above. Both are
+ * 36px today: the new-tab search field and its button, and the history page's two actions.
+ *
+ * A block is identified by its position rather than by a name, because inline pages have no stable name
+ * to point at. That makes the position an implicit key: a new <style> block inserted above would shift
+ * every `block` below it onto the wrong css. It cannot slide silently, though - the members would no
+ * longer be found in the block they are supposed to be in, and any height in the block that took their
+ * place is counted as unjudged - so the two inline assertions fail together. Do not "simplify" this into
+ * taking blocks in order without those two assertions behind it.
+ */
+const INLINE_UNITS: { block: number; members: string[] }[] = [
+  { block: 1, members: ['input', 'button'] },
+  { block: 2, members: ['form.search', '.danger', '.quiet'] },
+];
+
+/** Inline height rules outside those units. Zero today; any new one moves this number. */
+const INLINE_UNJUDGED_RULES = 0;
+
+/**
+ * The height rules this gate does not judge (one per rule, not per selector). Recorded as a count, not as a list: the list is
+ * printed on failure so a person can see it, but the assertion is that the size of the unjudged set
+ * does not change quietly. A new height anywhere in the file makes this number move.
+ */
+const UNJUDGED_HEIGHT_RULES = 28;
+
+const judgedSelectors = (): Set<string> => {
+  const judged = new Set<string>();
+  for (const [unit, members] of Object.entries(ROW_UNITS)) {
+    for (const member of members) judged.add(unit + ' ' + member);
+  }
+  return judged;
+};
+
+/**
+ * One entry per CSS rule, not per selector: `.a, .b { height: 10px }` is one declaration that happens
+ * to name two selectors, and counting it twice would make the anchor below drift for a reason nobody
+ * could find later. The whole selector list is printed so the entry still says which elements it covers.
+ */
+const unjudged = (all: Rule[]): string[] => {
+  const judged = judgedSelectors();
+  const out: string[] = [];
+  for (const rule of all) {
+    if (rule.height === null) continue;
+    if (rule.selectors.every((selector) => judged.has(selector))) continue;
+    out.push(rule.selectors.join(', ') + ' { height: ' + rule.height + ' }');
+  }
+  return out;
+};
+
+test('controls in one row share one height', () => {
+  const all = rules();
+  const failures: string[] = [];
+
+  for (const [unit, members] of Object.entries(ROW_UNITS)) {
+    const measured = members.map((member) => {
+      const selector = unit + ' ' + member;
+      return { selector, height: heightOf(all, selector) };
+    });
+
+    const missing = measured.filter((m) => m.height === null).map((m) => m.selector);
+    assert.deepEqual(missing, [], `row unit ${unit} names members with no height rule of their own: ${missing.join(', ')}`);
+
+    const distinct = [...new Set(measured.map((m) => m.height))];
+    if (distinct.length > 1) {
+      failures.push(unit + ': ' + measured.map((m) => m.selector + '=' + m.height).join(' · '));
+    }
+  }
+
+  assert.deepEqual(failures, [], `controls standing in one row disagree on height:\n  ${failures.join('\n  ')}`);
+});
+
+test('every control belongs to a row unit, so a new one cannot arrive unchecked', () => {
+  const seen = new Set<string>();
+  for (const members of Object.values(ROW_UNITS)) for (const member of members) seen.add(member);
+
+  const orphans = CONTROLS.filter((control) => !seen.has(control) && !(control in STANDALONE));
+  assert.deepEqual(
+    orphans,
+    [],
+    `these controls are in CONTROLS but in no row unit and not recorded as standalone: ${orphans.join(', ')}`,
+  );
+
+  // A recorded standalone control that has since joined a unit is a stale record, not coverage.
+  const stale = Object.keys(STANDALONE).filter((control) => seen.has(control));
+  assert.deepEqual(stale, [], `STANDALONE names controls that are now in a row unit: ${stale.join(', ')}`);
+});
+
+/**
+ * A rule that mixes judged and unjudged selectors is the one way this table can lose an element
+ * silently: `.rename-form input, .new-row input { height: 30px }` looks like a sensible way to write
+ * "both are 30", and it would hide `.new-row input` from both the units and the count. So a mixed rule
+ * is its own failure, not a rounding detail.
+ */
+const mixedSelectors = (all: Rule[]): string[] => {
+  const judged = judgedSelectors();
+  const out: string[] = [];
+  for (const rule of all) {
+    if (rule.height === null) continue;
+    const yes = rule.selectors.filter((selector) => judged.has(selector));
+    const no = rule.selectors.filter((selector) => !judged.has(selector));
+    if (yes.length > 0 && no.length > 0) out.push(rule.selectors.join(', ') + ' { height: ' + rule.height + ' }');
+  }
+  return out;
+};
+
+test('no rule mixes judged and unjudged selectors', () => {
+  const mixed = mixedSelectors(rules());
+  assert.deepEqual(
+    mixed,
+    [],
+    'a rule names both a control this table judges and one it does not, so the second one is invisible:\n  ' + mixed.join('\n  '),
+  );
+});
+
+test('the gate reports how much of the file it does not judge', () => {
+  const rest = unjudged(rules());
+
+  assert.equal(
+    rest.length,
+    UNJUDGED_HEIGHT_RULES,
+    `height rules outside every row unit went from ${UNJUDGED_HEIGHT_RULES} to ${rest.length}.\n` +
+      `Either the row table needs a new unit, or the recorded count changes on purpose.\nUnjudged:\n  ${rest.join('\n  ')}`,
+  );
+});
+
+const inlineBlocks = (): string[] => [...read(MAIN).matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+
+test('controls in one inline page share one height', () => {
+  const blocks = inlineBlocks();
+  assert.ok(blocks.length >= 2, `expected at least 2 inline <style> blocks in ${MAIN}, found ${blocks.length}`);
+
+  const failures: string[] = [];
+  for (const unit of INLINE_UNITS) {
+    const css = blocks[unit.block - 1];
+    assert.ok(css !== undefined, `${MAIN} has no inline <style> block ${unit.block}`);
+
+    const parsed = parseRules(css);
+    const measured = unit.members.map((member) => ({ member, height: heightOf(parsed, member) }));
+
+    const missing = measured.filter((m) => m.height === null).map((m) => m.member);
+    assert.deepEqual(missing, [], `block ${unit.block} names members with no height rule: ${missing.join(', ')}`);
+
+    const distinct = [...new Set(measured.map((m) => m.height))];
+    if (distinct.length > 1) {
+      failures.push(`block ${unit.block}: ` + measured.map((m) => m.member + '=' + m.height).join(' · '));
+    }
+  }
+
+  assert.deepEqual(failures, [], `controls in one inline page disagree on height:\n  ${failures.join('\n  ')}`);
+});
+
+test('every inline height rule is inside a unit', () => {
+  const blocks = inlineBlocks();
+  const uncovered: string[] = [];
+
+  blocks.forEach((css, index) => {
+    const unit = INLINE_UNITS.find((u) => u.block === index + 1);
+    const members = new Set(unit === undefined ? [] : unit.members);
+    for (const rule of parseRules(css)) {
+      if (rule.height === null) continue;
+      const covered = rule.selectors.every((selector) => members.has(selector));
+      if (!covered) uncovered.push('block ' + (index + 1) + ': ' + rule.selectors.join(', ') + ' { height: ' + rule.height + ' }');
+    }
+  });
+
+  assert.equal(
+    uncovered.length,
+    INLINE_UNJUDGED_RULES,
+    `inline height rules outside every unit went from ${INLINE_UNJUDGED_RULES} to ${uncovered.length}:\n  ${uncovered.join('\n  ')}`,
+  );
+});

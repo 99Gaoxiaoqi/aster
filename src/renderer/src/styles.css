@@ -17,7 +17,7 @@
      is deeper, and the border around each one sits only two or three
      points away from it. */
   --surface:           #ffffff;
-  --surface-secondary: #f4fdf7;
+  --surface-secondary: #f2f3f5;
   --surface-raised:    #ffffff;
   --plate:             #eef1f5;
 
@@ -30,19 +30,14 @@
   /* Ink, three levels. Hierarchy is expressed here and in weight, so no
      heading has to jump a size to announce itself. */
   --ink:       #2e445e;
-  --ink-muted: #46596f;   /* secondary text: 4.66:1 on --backboard-foot, 6.93 on the panel. #4b5f78 measured 4.25 on the foot, where the 12px foot labels live. */
-  --ink-faint: #5c6e83;   /* meta text: 5.04:1 on --surface-secondary, 5.23 on white. #64768d measured 4.48 on the panel - just under AA for the very text that is smallest. */
+  --ink-muted: #46596f;   /* 4.66:1 on --backboard-foot, where the 12px foot labels live; #4b5f78 measured 4.25 there, under AA. */
+  --ink-faint: #5c6e83;   /* 5.04:1 on --surface-secondary, 4.81:1 on --surface-plate; #64768d measured 4.19 and 4.10, under AA for the smallest text. */
 
   /* One accent, for the one thing that is actionable or active. */
-  --accent:      #95cdab;
-  --accent-ink:  #0b2a1e;
-  --accent-wash: #95cdab1a;
-  --accent-line: #95cdab55;
-  /* The mint above is a surface colour, not a text colour: as text on white it measures
-     1.81:1, well under the 4.5:1 floor. Text and icon strokes use this darker member of the
-     same hue instead (6.52:1 on white, 6.28:1 on --surface-secondary), so the accent stays one
-     hue while staying readable. */
-  --accent-strong: #0e6b4a;
+  --accent:      #0485f7;
+  --accent-ink:  #ffffff;
+  --accent-wash: #0485f71a;
+  --accent-line: #0485f755;
 
   /* Semantic, and nothing beyond these three roles. */
   --success:      #12a150;
@@ -52,12 +47,12 @@
   --warning:      #b26a00;
   --warning-wash: #b26a001a;
 
-  --danger:             #bf2b3a;
+  --danger:             #d32f3f;
   --danger-text:        #a82537;
-  --danger-wash:        #bf2b3a14;
-  --danger-line:        #bf2b3a45;
+  --danger-wash:        #d32f3f14;
+  --danger-line:        #d32f3f45;
   --danger-surface:     #fdecee;
-  --danger-ink:         #7a1f2e;   /* text on --danger-soft: 6.11:1 (was #ffffff, 1.67:1). Dark enough to read on the pale fill, light enough that the badge still reads as a warning red rather than near-black. */
+  --danger-ink:         #ffffff;
   --danger-strong:      #c62b3c;
   --danger-strong-hover: #a82537;
   --danger-soft:        #ffb5bd;
@@ -119,7 +114,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   height: 100%;
   display: grid;
   grid-template-rows: var(--top-height) minmax(0, 1fr);
-  background: var(--surface-secondary);
+  background: var(--backboard-side);
   isolation: isolate;
 }
 
@@ -230,7 +225,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--separator);
-  background: var(--surface-secondary);
+  background: var(--backboard-side);
 }
 .sidebar-scroll {
   flex: 1;
@@ -305,7 +300,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .foot-label { font-size: 12px; }
 .model-chip {
   max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 12px; font-weight: 650; color: var(--accent-strong);
+  font-size: 12px; font-weight: 650; color: var(--accent);
 }
 
 .page-wrap { min-width: 0; min-height: 0; padding: var(--pad-row) 0 var(--pad-row); background: transparent; }
@@ -324,7 +319,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--separator);
-  background: var(--surface-secondary);
+  background: var(--backboard-side);
 }
 .agent-head {
   display: flex; align-items: center; gap: var(--row-gap);
@@ -388,7 +383,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .markdown ul, .markdown ol { padding-left: 1.2em; }
 .markdown code { font-family: "Cascadia Code", "SF Mono", Menlo, Consolas, monospace; font-size: 13px; background: var(--hover); padding: .1em .3em; border-radius: var(--radius); }
 .markdown pre { overflow: auto; padding: var(--pad-row); background: var(--plate); border: 1px solid var(--separator); border-radius: var(--radius); }
-.markdown a { color: var(--accent-strong); }
+.markdown a { color: var(--accent); }
 
 .tool { margin: 2px 0; }
 .tool-details { border: 0; background: transparent; }
@@ -413,7 +408,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .tool-time { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .tool-name { font-weight: 620; color: var(--ink); }
 .tool-status { color: var(--ink-faint); font-size: 12px; margin-left: auto; }
-.tool.running .tool-status { color: var(--accent-strong); }
+.tool.running .tool-status { color: var(--accent); }
 .tool.error .tool-status, .message.error .message-body { color: var(--danger); }
 .tool-body {
   margin: 2px 0 8px 4px;
@@ -649,7 +644,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: var(--accent-wash);
   border-radius: var(--radius-md);
 }
-.empty-mark svg { width: 22px; height: 22px; color: var(--accent-strong); }
+.empty-mark svg { width: 22px; height: 22px; color: var(--accent); }
 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--hover); border: 2px solid transparent; border-radius: var(--radius-lg); background-clip: content-box; }
@@ -672,7 +667,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   border: 1px solid var(--hover-strong);
   white-space: nowrap;
 }
-.tab-owner.agent { color: var(--accent-strong); background: var(--accent-wash); border-color: var(--accent-line); }
+.tab-owner.agent { color: var(--accent); background: var(--accent-wash); border-color: var(--accent-line); }
 .tab-owner.user { color: var(--ink-muted); background: var(--wash); border-color: var(--separator); }
 
 .tab-access {
