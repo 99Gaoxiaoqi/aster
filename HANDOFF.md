@@ -187,3 +187,35 @@ After that, the roadmap is:
 - Screenshots are shown to the user but are not yet sent to the model as image content.
 - No downloads manager, find-in-page, zoom controls, bookmarks, pinned tabs, private windows, extensions, adblock, or translation.
 - Windows unpacked packaging is verified. NSIS, signing, updates, macOS, and Linux are not.
+
+## P0 verification protocol (2026-11-16, blocked)
+
+**State:** `v0.6.2` installed. 148/148 tests, typecheck 0, build 0. The modules for the keyboard
+layer, command palette, context menus and the settings surface all exist and are gated.
+
+**Not verified:** that pressing a key does anything. The agent that wrote this could not take
+foreground on the machine (another app held it; `SetForegroundWindow` returned true while keystrokes
+went elsewhere), so no key press was ever observed reaching Aster. Two defects were found and fixed
+on the way there, and both were found by pressing keys rather than by reading code:
+
+1. `shortcuts.ts` existed with green tests and **nothing called it** - `index.ts` never wired it.
+2. Even wired, the handler sat on the window's `webContents`. A tab is a `WebContentsView` with
+   webContents of its own, and `before-input-event` fires on the **focused** one - so the keyboard
+   worked exactly while nobody was using the page.
+
+**To verify, with a working foreground** (any of these is enough for one action):
+
+```
+1. focus the Aster window
+2. press Ctrl+T      -> a new tab appears and is active
+3. press Ctrl+W      -> that tab closes
+4. press Ctrl+L      -> the address bar takes focus (type a character to confirm)
+5. press Ctrl+K      -> the command palette opens
+6. press Ctrl+,      -> the settings surface opens
+7. press Ctrl+E      -> the agent panel hides / shows
+```
+
+If a key does nothing, the first thing to check is **which webContents had focus**, not whether the
+table is right - the table is covered by `tests/action-table.test.ts`, and the wiring by
+`tests/action-table.test.ts` reading `src/main/index.ts`. What no test can see is which window the
+operating system decided to deliver the key to.
