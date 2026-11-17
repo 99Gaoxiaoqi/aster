@@ -5,6 +5,7 @@ import { AdblockSettings } from './adblock-settings'
 import { BehaviourSettings } from './behaviour-settings'
 import { ClearDataSettings } from './clear-data-settings'
 import { KeybindingSettings } from './keybinding-settings'
+import { UpdateSettings } from './update-settings'
 import { McpSettings } from './mcp-settings'
 import { PermissionsView } from './permissions-view'
 import { SkillsView } from './skills-view'
@@ -252,6 +253,8 @@ export function AppearanceSettingsView() {
         <McpSettings />
 
         <KeybindingSettings />
+
+        <UpdateSettings />
 
         <ClearDataSettings />
 

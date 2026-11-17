@@ -73,6 +73,19 @@ export interface AsterApi {
       reload: () => Promise<McpState>
     }
   }
+  app: {
+    version: () => Promise<string>
+    checkUpdate: (
+      feedUrl: string,
+      current: string
+    ) => Promise<{
+      ok: boolean
+      current?: string
+      text?: string
+      reason?: string
+      verdict?: { kind: string; feed: { version: string; url: string; notes: string } }
+    }>
+  }
   keybindings: {
     get: () => Promise<{
       table: Array<{ id: string; label: string; accelerator: string | null; override: string | null }>

@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { BrowserManager, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { registerShortcuts, type ShortcutReport } from './shortcuts'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
+import { describeVerdict, verdictFor } from './update'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
@@ -851,6 +852,37 @@ function registerIpc(): void {
    * are here; the two file-backed counts come from their stores. A count of 0 has to mean "there
    * was nothing", which is why this never estimates.
    */
+  /**
+   * Ask the feed whether there is something newer.
+   *
+   * The url comes from the renderer so the field can be edited without a restart, and it is required
+   * to be http(s): a `file:` url here would read the local disk on behalf of a text field.
+   */
+  ipcMain.handle('aster:app:version', () => app.getVersion())
+
+  ipcMain.handle('aster:update:check', async (_event, feedUrl: unknown, current: unknown) => {
+    const url = typeof feedUrl === 'string' ? feedUrl.trim() : ''
+    const version = typeof current === 'string' && current.trim() !== '' ? current.trim() : app.getVersion()
+    let parsed: URL | null = null
+    try {
+      parsed = new URL(url)
+    } catch {
+      parsed = null
+    }
+    if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      return { ok: false, reason: '更新地址必须是 http(s)' }
+    }
+    try {
+      const response = await fetch(parsed, { headers: { accept: 'application/json' } })
+      if (!response.ok) return { ok: false, reason: `更新源返回 ${response.status}` }
+      const verdict = verdictFor(version, await response.json())
+      return { ok: true, current: version, text: describeVerdict(version, verdict), verdict }
+    } catch (error) {
+      // Offline is the common case, and it is not an error the person needs to fix.
+      return { ok: false, reason: `连不上更新源：${(error as Error).message}` }
+    }
+  })
+
   ipcMain.handle('aster:keybindings:get', () => {
     const table = ACTIONS.filter((action) => action.accelerator !== null).map((action) => ({
       id: action.id,
