@@ -1,10 +1,20 @@
-import { app, BrowserWindow, nativeTheme, ipcMain, protocol, session as electronSession, shell } from 'electron'
+import { app, BrowserWindow, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { BrowserManager, setSessionSaver, setShortcutBinder } from './browser-manager'
+import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { registerShortcuts, type ShortcutReport } from './shortcuts'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
+import {
+  decisionFor,
+  mapPermission,
+  originOf,
+  requestText,
+  sanitizeDecisions,
+  withDecision,
+  type SitePermission,
+  type SitePermissionDecision
+} from '../shared/site-permissions'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
@@ -118,6 +128,21 @@ function createWindow(): BrowserWindow {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 
   return win
+}
+
+/**
+ * Apply the proxy to every session, not just the default one.
+ *
+ * `setProxy` is per session, and a private tab lives in its own partition - so a proxy set on the
+ * default session alone is a proxy that the private tab walks around. That is worse than no proxy:
+ * the person set it precisely so that the traffic they would not want seen goes through it.
+ */
+function applyProxyToSessions(proxy = settings?.getProxy()): void {
+  if (proxy === undefined) return
+  const rules = toElectronProxy(proxy)
+  for (const session of [electronSession.defaultSession, privateSessionFor()]) {
+    void session.setProxy(rules).catch(() => undefined)
+  }
 }
 
 function broadcast(event: unknown): void {
@@ -328,7 +353,7 @@ async function translateWholePage(text: string): Promise<{ translated?: string; 
   const parts: string[] = []
   for (const [index, chunk] of chunks.entries()) {
     try {
-      const response = await fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
+      const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -369,7 +394,7 @@ async function translatePage(url: URL): Promise<string> {
   }
 
   try {
-    const response = await fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
+    const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -791,7 +816,7 @@ async function bootstrap(): Promise<void> {
   // to take effect on the next title, not on the next launch.
   // Applied at startup and again whenever it changes. `setProxy` is a promise and its failure is
   // not fatal: an unreachable proxy is a page that will not load, not an app that will not open.
-  void electronSession.defaultSession.setProxy(toElectronProxy(settings.getProxy())).catch(() => undefined)
+  applyProxyToSessions()
 
   browser.setBehaviourSource(
     () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
@@ -886,7 +911,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
     const saved = settings?.setProxy(patch) ?? null
     if (saved !== null) {
-      void electronSession.defaultSession.setProxy(toElectronProxy(saved)).catch(() => undefined)
+      applyProxyToSessions(saved ?? undefined)
     }
     return saved
   })
@@ -949,7 +974,7 @@ function registerIpc(): void {
       return { ok: false, reason: '更新地址必须是 http(s)' }
     }
     try {
-      const response = await fetch(parsed, { headers: { accept: 'application/json' } })
+      const response = await net.fetch(parsed.toString(), { headers: { accept: 'application/json' } })
       if (!response.ok) return { ok: false, reason: `更新源返回 ${response.status}` }
       const verdict = verdictFor(version, await response.json())
       return { ok: true, current: version, text: describeVerdict(version, verdict), verdict }

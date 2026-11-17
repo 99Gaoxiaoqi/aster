@@ -734,7 +734,9 @@ export class BrowserManager {
     const records = [...this.tabs.values()].filter((tab) => !tab.agent && !tab.private && !isNewTabUrl(tab.url))
     const activeIndex = Math.max(0, records.findIndex((tab) => tab.id === this.activeId))
     return {
-      tabs: records.map((tab) => ({ url: tab.url, agent: false, group: tab.group })),
+      // A suspended tab is saved at the address it will come back to, not at the about:blank it is
+      // sitting on.
+      tabs: records.map((tab) => ({ url: tab.suspendedUrl ?? tab.url, agent: false, group: tab.group })),
       activeIndex
     }
   }
@@ -748,8 +750,12 @@ export class BrowserManager {
       // The site's own title is what the tab strip is for; tidying it is opt-in, because it edits
       // text the user did not write.
       record.title = this.behaviourSource?.().tidyTabTitles === true ? tidyTitle(raw) : raw
-      record.url = wc.getURL() || record.url
-      record.displayUrl = record.url
+      // A suspended tab has been navigated to about:blank on purpose; taking that as its address would
+      // write a blank page into the session file and restore a blank tab next launch.
+      if (record.suspendedUrl === null) {
+        record.url = wc.getURL() || record.url
+        record.displayUrl = record.url
+      }
       record.loading = wc.isLoading()
       const history = wc.navigationHistory
       record.canGoBack = history.canGoBack()
@@ -1006,7 +1012,7 @@ export class BrowserManager {
  * from "private". No `persist:` prefix is the whole mechanism: Electron keeps it off disk.
  */
 let privateSession: Electron.Session | null = null
-function privateSessionFor(): Electron.Session {
+export function privateSessionFor(): Electron.Session {
   if (privateSession === null) {
     privateSession = session.fromPartition('aster-private', { cache: false })
   }

@@ -203,14 +203,34 @@ export class AgentHost {
     }
   }
 
+  /**
+   * Refuse a tool call aimed at a private tab.
+   *
+   * With no id the tool means "the active tab", and if that is private the answer is the same
+   * refusal - the alternative is that opening a private tab and then asking the agent about
+   * "the page" reads the private one out loud.
+   */
+  private refusePrivate(tabId: number | undefined): void {
+    const target = tabId === undefined ? this.browser.activeTab() : this.browser.listTabs().find((tab) => tab.id === tabId)
+    if (target?.private === true) throw new Error('那个标签是隐私标签页，agent 不能读它。')
+  }
+
   private async executeBrowserMethod(method: string, params: unknown): Promise<unknown> {
     const args = (params ?? {}) as Record<string, unknown>
     switch (method) {
       case 'list_tabs':
-        return this.browser.listTabs().filter((tab) => tab.agent || tab.id === this.browser.activeTab()?.id)
+        // Private tabs are not in the list at all: not filtered for display, but absent, because a list
+        // that shows a private tab's title has already leaked the page. The agent is a separate process
+        // with network access, so "the model can see it" is the same as "it left the machine".
+        return this.browser
+          .listTabs()
+          .filter((tab) => tab.private !== true)
+          .filter((tab) => tab.agent || tab.id === this.browser.activeTab()?.id)
       case 'read_tab':
+        this.refusePrivate(optionalNumber(args.tabId))
         return this.browser.readTab(optionalNumber(args.tabId), optionalNumber(args.maxChars))
       case 'screenshot_tab':
+        this.refusePrivate(optionalNumber(args.tabId))
         return this.browser.screenshotTab(optionalNumber(args.tabId))
       case 'open_tab':
         return this.browser.openAgentTab(requiredString(args.url), optionalString(args.group) ?? 'Agent work')
