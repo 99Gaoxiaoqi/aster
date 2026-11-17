@@ -19,6 +19,12 @@ import type { ActivityEntry, ActivityKind } from './activity-log'
 
 export const ACTIVITY_KINDS: readonly ActivityKind[] = ['tool', 'navigate', 'permission', 'download']
 
+/**
+ * How many recent entries the page renders. Separate from how many exist: a page that reads one window and
+ * then reports its size as the total is using a word it has not earned (500 entries stored, 300 read).
+ */
+export const ACTIVITY_WINDOW = 300
+
 export interface ActivityFilter {
   /** Any string; only a known kind narrows the list. */
   readonly kind?: string

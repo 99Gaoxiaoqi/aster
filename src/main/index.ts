@@ -34,7 +34,7 @@ import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
-import { filterActivity } from './activity-filter'
+import { ACTIVITY_WINDOW, filterActivity } from './activity-filter'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
@@ -969,11 +969,13 @@ async function bootstrap(): Promise<void> {
       // One read, then both numbers from it: the page says "12 条（全部 480 条）", and two reads taken a
       // moment apart can disagree - the same shape as a count and a list from different instants being
       // reported as one fact. The window is 300 rows because a page nobody scrolls past that is a log.
-      const window = activity?.list(300) ?? []
+      const all = activity?.list(1000) ?? []
+      const shown = all.slice(0, ACTIVITY_WINDOW)
       const html = renderActivityPage({
-        entries: filterActivity(window, { kind, query }),
+        entries: filterActivity(shown, { kind, query }),
         filter: { kind, query },
-        total: window.length,
+        total: all.length,
+        window: shown.length,
         notice,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {

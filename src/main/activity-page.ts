@@ -27,8 +27,10 @@ export interface ActivityPageOptions {
   now?: number
   /** The filter the url asked for. Anything unrecognised is "all", never an empty list. */
   filter?: { kind: string; query: string }
-  /** How many entries exist before filtering, so a narrowed list can say what it is narrowed from. */
+  /** How many entries exist. Comes from the same read as `entries`, never from a second one. */
   total?: number
+  /** How many of them the page was given to show. */
+  window?: number
 }
 
 const kindLabel = (kind: ActivityEntry['kind']): string => {
@@ -79,7 +81,8 @@ export const renderActivityPage = ({
   style,
   now = Date.now(),
   filter = { kind: '', query: '' },
-  total
+  total,
+  window: windowSize
 }: ActivityPageOptions): string => {
   const active = normaliseFilter(filter)
   const narrowed = active.kind !== null || active.query !== ''
@@ -126,7 +129,7 @@ export const renderActivityPage = ({
   <main>
     <header>
       <h1>活动记录</h1>
-      <p class="summary">${entries.length} 条${narrowed ? `（全部 ${total ?? entries.length} 条）` : ''}${notice === '' ? '' : ' · ' + escape(notice)}</p>
+      <p class="summary">${entries.length} 条${narrowed ? '（筛选后）' : ''}${windowSize !== undefined && total !== undefined && total > windowSize ? ` · 记录里还有 ${total - windowSize} 条没显示` : ''}${notice === '' ? '' : ' · ' + escape(notice)}</p>
       <form class="filters" method="get">
         <a class="chip" data-on="${active.kind === null && active.query === '' ? 'yes' : 'no'}" href="?">全部</a>
         ${chips}

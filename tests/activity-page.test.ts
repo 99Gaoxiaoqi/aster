@@ -48,11 +48,14 @@ test('the page never presents a number as the whole log, because it cannot know 
 });
 
 test('the words it does use for a narrowed list still say what the list is narrowed from', () => {
-  // The point is not to remove the information, it is to describe it correctly: "3 of 500" is usable,
-  // "全部 500" is not.
-  const html = render({ filter: { kind: 'tool', query: '' }, total: 500 });
-  assert.match(html, /3\s*条/, 'the shown count stays visible');
-  assert.match(html, /500/, 'the window size stays visible');
+  // The point is not to remove the information, it is to describe it correctly: "200 more not shown" is
+  // usable, "全部 500" is not - the store caps at 500, so that number is a window too.
+  const html = render({ filter: { kind: 'navigate', query: '' }, total: 500, window: 300 });
+  assert.match(html, /0\s*条/, 'the shown count stays visible');
+  const kept = render({ filter: { kind: 'tool', query: '' }, total: 500, window: 300 });
+  assert.match(kept, /3\s*条/, 'a filter that keeps everything still says how many it shows');
+  assert.match(html, /还有\s*200\s*条没显示/, 'how many were left out stays visible');
+  assert.doesNotMatch(html, /共\s*\d+\s*条/, 'no total is claimed');
 });
 
 test('an empty list that was filtered says so, instead of reporting an empty log', () => {
