@@ -1,6 +1,6 @@
 {
   "name": "aster",
-  "version": "0.32.7",
+  "version": "0.32.8",
   "description": "Aster: a local-first browser with an agent that works beside you.",
   "main": "./out/main/index.js",
   "scripts": {
