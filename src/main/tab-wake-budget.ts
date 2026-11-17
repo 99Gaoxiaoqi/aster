@@ -112,6 +112,11 @@ export const planWake = (
 /**
  * Whether a queued request has waited long enough to be called a failure.
  *
+ * **No caller today, on purpose.** The wake path refuses immediately and says why through a system
+ * notification, because there is no surface that could show "waiting" - and a queue nobody can see is
+ * just a delay before the same silence. This stays here, with its clock, for the day a queue has
+ * somewhere to be displayed; until then connecting it would turn a visible refusal into a hidden wait.
+ *
  * Called with the time the request was queued, so the caller never has to remember a deadline: the
  * decision and its clock live in one place.
  */
