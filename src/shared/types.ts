@@ -28,6 +28,15 @@ export interface ProxySettings {
 }
 
 export interface BehaviourSettings {
+  /**
+   * Where page content lives. `shared` is the default session (today's behaviour); `split` puts pages in
+   * their own persisted partition so a page cannot reach the shell's session.
+   *
+   * A choice rather than a default: switching to `split` copies cookies forward but not localStorage or
+   * IndexedDB, so some sites come back logged out. That is a trade, not a bug, and it is why the safe value
+   * is the one that changes nothing.
+   */
+  sessionLayout: 'shared' | 'split'
   /** Shorten tab titles that carry a site name and a notification count. */
   tidyTabTitles: boolean
   /** Clean up the filename a server proposes for a download. */

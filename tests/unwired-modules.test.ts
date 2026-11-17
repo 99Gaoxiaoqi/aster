@@ -92,6 +92,17 @@ const configuredEntries = (): string[] => {
 const AWAITING_WIRING: Record<string, string> = {
   'src/agent/external-permissions.ts':
     'the rules are finished and tested, and the spike drives them over a real stdio session, but nothing imports them yet: there is no MCP server to gate. The wiring point is a new aster:mcp:start channel in src/main/index.ts, which must not exist until the grant policy is approved - a gate with no caller is the correct state here, not an oversight',
+  // Recorded from the reason its owner gave in #aster, not invented here: the filter rules are done and
+  // tested, and the thing an import is waiting on is a three-line change in the page that renders them.
+  'src/main/activity-filter.ts':
+    'the filter rules and their tests are finished; nothing imports it because the activity page does not use it yet. The wiring point is src/main/activity-page.ts, which has to import filterActivity and use it for the rendered rows and the summary counts',
+  // Two accounts of this record arrived within minutes and they named different blockers: the tab strip in
+  // src/renderer/src/chrome.tsx (Noel's) and a boundary in tsconfig.web.json (Cindy's). Both are true, and
+  // only one of them blocks: tsconfig.web.json includes src/renderer/** and src/shared/** only, so a
+  // renderer file cannot import a module under src/main at all. The tab strip is not the missing piece - the
+  // file has to be reachable from the renderer first. One record, so the table has one truth.
+  'src/main/tab-groups.ts':
+    'the grouping rules are finished and tested; nothing imports them because the renderer cannot import anything under src/main (tsconfig.web.json includes src/renderer/** and src/shared/** only), so the file has to move to src/shared first - its author call - and then src/renderer/src/chrome.tsx draws sections instead of one flat list',
 };
 
 const MIN_REASON_WORDS = 12;

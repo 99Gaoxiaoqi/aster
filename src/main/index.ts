@@ -44,6 +44,7 @@ import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adbloc
 import { acceptLanguages, chromeUserAgent, clientHintHeaders, describeIdentity } from './browser-identity'
 import { addRoute, type RouteRuleInput } from './route-rules'
 import { learnSearchTemplate, sanitizeProbe } from './site-search'
+import { partitionViolations, planPartitions } from './session-partition'
 import { SiteSearchStore } from './site-search-store'
 import { isDefaultBrowser, parseUserChoice, userChoiceKeys } from './default-browser'
 
@@ -65,6 +66,8 @@ let agent: AgentHost | null = null
 let settings: SettingsStore | null = null
 let history: HistoryStore | null = null
 let siteSearch: SiteSearchStore | null = null
+/** The session page content loads in. The default session unless the layout says otherwise. */
+let webSession: Electron.Session = electronSession.defaultSession
 let skills: SkillsStore | null = null
 let permissions: PermissionStore | null = null
 
@@ -1017,13 +1020,26 @@ async function bootstrap(): Promise<void> {
   // Before the first window paints a page: a handler installed after a page loads is a page that was
   // already allowed to ask.
   adblock = new AdblockStore(join(app.getPath('userData'), 'adblock.json'))
-  applyBrowserIdentity(electronSession.defaultSession)
-  applyBrowserIdentity(privateSessionFor())
-  installAdblock(0, electronSession.defaultSession)
-  installAdblock(1, privateSessionFor())
+  // Where pages live, decided once at startup and never per tab: a tab that switched sessions mid-life
+  // would take its cookies with it into a place the shell can reach.
+  const layout = planPartitions(settings?.getBehaviour().sessionLayout ?? 'shared')
+  webSession = layout.layout === 'split' ? electronSession.fromPartition(layout.web) : electronSession.defaultSession
+  const violations = partitionViolations(layout)
+  if (violations.length > 0) {
+    // Refused rather than repaired: a plan that violates its own invariants would put page cookies where the
+    // shell can read them, which is the whole thing the split is for.
+    throw new Error(`会话分层方案不成立：${violations.join('；')}`)
+  }
+  console.log(`[session] layout=${layout.layout} web=${layout.web}`)
+  // The plan's sessions, not two hardcoded ones. `handlerGaps` in session-partition names what a session
+  // needs; installing into a hand-written list is how a new session ends up without its handlers.
+  const pageSessions = [webSession, privateSessionFor()]
+  pageSessions.forEach((target, index) => {
+    applyBrowserIdentity(target)
+    installAdblock(index, target)
+  })
   loadSitePermissions()
-  installSitePermissions(electronSession.defaultSession)
-  installSitePermissions(privateSessionFor())
+  for (const target of pageSessions) installSitePermissions(target)
   syncThemeSurface()
 
   mainWindow = createWindow()
@@ -1054,6 +1070,7 @@ async function bootstrap(): Promise<void> {
   // not fatal: an unreachable proxy is a page that will not load, not an app that will not open.
   applyProxyToSessions()
 
+  browser.setWebSession(() => webSession)
   browser.setBehaviourSource(
     () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
   )

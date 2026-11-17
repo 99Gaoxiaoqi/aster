@@ -114,6 +114,16 @@ export class BrowserManager {
   private readerKey = 0
   /** Tabs whose page holds unsent form input, refreshed by a probe before each sweep. */
   private readonly inputHolding = new Set<number>()
+  /** Where page content loads. Defaults to the default session, which is the layout every install starts in. */
+  private webSessionSource: (() => Electron.Session) | null = null
+
+  setWebSession(source: () => Electron.Session): void {
+    this.webSessionSource = source
+  }
+
+  private webSession(): Electron.Session {
+    return this.webSessionSource?.() ?? session.defaultSession
+  }
 
   private behaviourSource: (() => {
     tidyTabTitles: boolean
@@ -180,7 +190,10 @@ export class BrowserManager {
         nodeIntegration: false,
         spellcheck: true,
         autoplayPolicy: 'user-gesture-required',
-        ...(privateSession === undefined ? {} : { session: privateSession })
+        // Private tabs get their own in-memory session; everything else gets the one index.ts chose from
+        // the layout plan. Passing it explicitly is what makes `split` reachable at all - a view without a
+        // session silently uses the default one, which is the thing the split exists to stop.
+        ...(privateSession === undefined ? { session: this.webSession() } : { session: privateSession })
       }
     })
 

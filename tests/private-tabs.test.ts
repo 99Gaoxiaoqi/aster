@@ -28,7 +28,11 @@ test('a private tab is created in an in-memory session, not the default one', ()
   // be indistinguishable from a normal one.
   assert.match(text, /fromPartition\('aster-private'/, 'no in-memory partition is created for private tabs')
   assert.match(text, /cache: false/, 'the private partition keeps a disk cache')
-  assert.match(text, /privateSession === undefined \? \{\} : \{ session: privateSession \}/, 'the view is not given the private session')
+  // The premise changed on 2026-11-17: a view is now always given an explicit session, because the layout
+  // plan can put pages in their own partition. The assertion therefore checks both halves of the same
+  // promise - a private tab gets the in-memory one, and no tab falls back to the default by omission.
+  assert.match(text, /\{ session: privateSession \}/, 'the view is not given the private session')
+  assert.match(text, /\{ session: this\.webSession\(\) \}/, 'a non-private view is not given an explicit session')
 })
 
 test('the writers ask first: session restore, history and activity', () => {

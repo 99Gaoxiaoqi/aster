@@ -1,5 +1,6 @@
 
 import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import { parseLayout } from './session-partition'
 import type { StoreFileOps } from './store-file'
 import { join } from 'node:path'
 import type { AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
@@ -76,6 +77,11 @@ export const sanitizeAppearance = (raw: unknown): AppearanceSettings => {
  * true rather than promised.
  */
 export const BEHAVIOUR_DEFAULTS: BehaviourSettings = {
+  // `shared` is today's behaviour: pages live in the default session. `split` puts them in their own
+  // persisted partition, which the scheme in `docs/session-partition-plan.md` describes - and which nobody
+  // should get without choosing it, because migrating a shared session logs sites out (localStorage and
+  // IndexedDB do not move with the cookies).
+  sessionLayout: 'shared',
   tidyTabTitles: false,
   tidyDownloadNames: false,
   cleanAfterMinutes: 0,
@@ -210,6 +216,10 @@ export class SettingsStore {
   setBehaviour(patch: Partial<BehaviourSettings>): BehaviourSettings {
     const current = this.data.behaviour
     const next: BehaviourSettings = {
+      // Read through the same parser the file uses: a caller passing 'SPLIT' should get the stored value,
+      // not a value the next read would reject.
+      sessionLayout:
+        patch.sessionLayout === undefined ? current.sessionLayout : parseLayout(patch.sessionLayout),
       tidyTabTitles: typeof patch.tidyTabTitles === 'boolean' ? patch.tidyTabTitles : current.tidyTabTitles,
       tidyDownloadNames:
         typeof patch.tidyDownloadNames === 'boolean' ? patch.tidyDownloadNames : current.tidyDownloadNames,
