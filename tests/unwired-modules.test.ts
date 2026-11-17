@@ -26,7 +26,7 @@
  * not the imports, for the specific features worth it.
  */
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -193,6 +193,29 @@ test('every module is imported by something, or says why it is not', () => {
     [],
     'these modules are imported by nothing but a test, so the code in them cannot run:\n  ' +
       unrecorded.map((rel) => rel + '\n    (record it in AWAITING_WIRING with what the wiring waits on, or delete it)').join('\n  '),
+  );
+});
+
+/**
+ * The third direction of the same triangle, and the one that stayed green while it was wrong:
+ *
+ *   file → record   a module with no importer must be recorded      (the test below)
+ *   record → wiring a record whose module has an importer is stale  (the test after this)
+ *   record → file   a record pointing at a file that no longer exists
+ *
+ * The last one is a record that can never be satisfied and never complained: when `tab-groups` moved from
+ * `src/main/` to `src/shared/`, the old key described a file that was gone and the gate stayed green, because
+ * nothing ever checked that the path it was talking about was still there.
+ */
+test('a record points at a file that still exists', () => {
+  const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
+  const missing = Object.keys(AWAITING_WIRING).filter((rel) => !existsSync(path.join(REPO_ROOT, rel)));
+  assert.deepEqual(
+    missing,
+    [],
+    'these records point at files that no longer exist;\n' +
+      'if the file moved, update the key; if it was removed, delete the record:\n  ' +
+      missing.join('\n  '),
   );
 });
 
