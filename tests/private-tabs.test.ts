@@ -65,3 +65,19 @@ test('the action and its channel agree, which is what makes the key work', () =>
   assert.match(main, /handle\('aster:tabs:newPrivate'/, 'no handler for the private-tab action')
   assert.match(source('src/shared/actions.ts'), /id: 'tabs:newPrivate'/, 'the action is gone from the table')
 })
+
+test('a private tab never reaches the session file', () => {
+  // The other assertions here are about the session a tab is *created* in. This one is about the file
+  // written at shutdown, which is a separate place the same promise can break: a session file listing the
+  // pages somebody opened privately is the one way "private" survives a restart and becomes a lie.
+  //
+  // Shape rather than behaviour, for the same reason as the rest of this file: `sessionState()` needs a live
+  // BrowserManager. It is the weaker check - it passes if somebody adds the filter somewhere unreachable - so
+  // docs/session-recovery.md keeps the runtime check listed as unverified rather than claiming this covers it.
+  const text = source(MANAGER)
+  const from = text.indexOf('  sessionState():')
+  assert.notStrictEqual(from, -1, 'sessionState is gone; this assertion is pointing at nothing')
+  const body = text.slice(from, text.indexOf('\n  }', from))
+  assert.match(body, /!tab\.private/, 'private tabs are not excluded from the saved session')
+  assert.match(body, /!tab\.agent/, 'agent tabs are not excluded from the saved session')
+})
