@@ -6,6 +6,8 @@ import { registerShortcuts, type ShortcutReport } from './shortcuts'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
+import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES } from './activity-log'
+import { megabytes, sanitizeSelection } from '../shared/clear-data'
 import { SkillsStore } from './skills-store'
 import { PermissionStore } from './permission-store'
 import { ZoomStore } from './zoom-store'
@@ -749,6 +751,67 @@ function registerIpc(): void {
   ipcMain.handle('aster:activity:open', () => browser?.createTab({ url: 'aster://activity' }) ?? null)
   ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
   ipcMain.handle('aster:downloads:open', () => browser?.createTab({ url: 'aster://downloads' }) ?? null)
+  /**
+   * What clearing would cost, read now rather than remembered.
+   *
+   * The cache size and the cookie count are the two that can only be read from Electron, so both
+   * are here; the two file-backed counts come from their stores. A count of 0 has to mean "there
+   * was nothing", which is why this never estimates.
+   */
+  ipcMain.handle('aster:tabs:setMuted', (_event, id: number, muted: boolean) => browser?.setMuted(id, muted) ?? null)
+
+  ipcMain.handle('aster:data:counts', async () => {
+    const session = electronSession.defaultSession
+    let cookies = 0
+    try {
+      cookies = (await session.cookies.get({})).length
+    } catch {
+      cookies = 0
+    }
+    let cache = 0
+    try {
+      cache = megabytes(await session.getCacheSize())
+    } catch {
+      cache = 0
+    }
+    return {
+      history: history?.count() ?? 0,
+      activity: activity?.list(MAX_ACTIVITY_ENTRIES).length ?? 0,
+      cookies,
+      cache
+    }
+  })
+
+  ipcMain.handle('aster:data:clear', async (_event, input: unknown) => {
+    const { kinds, unknown } = sanitizeSelection(input)
+    const done: string[] = []
+    const session = electronSession.defaultSession
+
+    for (const kind of kinds) {
+      if (kind === 'history') {
+        history?.clear()
+        done.push(kind)
+        continue
+      }
+      if (kind === 'activity') {
+        activity?.clear()
+        done.push(kind)
+        continue
+      }
+      if (kind === 'cookies') {
+        // Storage data, not the whole profile: the profile also holds the adblock state and the
+        // settings, which nobody asked to lose.'
+        await session.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] })
+        done.push(kind)
+        continue
+      }
+      await session.clearCache()
+      done.push(kind)
+    }
+
+    return { cleared: done, unknown }
+  })
+
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
   ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
     const saved = bookmarks?.add(url, title) ?? null

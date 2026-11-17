@@ -3,6 +3,7 @@ import { useShell } from './store'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { AdblockSettings } from './adblock-settings'
 import { BehaviourSettings } from './behaviour-settings'
+import { ClearDataSettings } from './clear-data-settings'
 import { McpSettings } from './mcp-settings'
 import { PermissionsView } from './permissions-view'
 import { SkillsView } from './skills-view'
@@ -248,6 +249,8 @@ export function AppearanceSettingsView() {
         <SkillsView />
 
         <McpSettings />
+
+        <ClearDataSettings />
 
         {error ? <p className="chat-error" role="alert">{error}</p> : null}
         {!error && savedAt > 0 ? <p className="hint">已保存</p> : null}

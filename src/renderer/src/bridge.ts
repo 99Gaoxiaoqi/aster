@@ -44,6 +44,7 @@ export interface AsterApi {
     reload: (id?: number) => Promise<unknown>
     stop: (id?: number) => Promise<unknown>
     /** Take an agent-opened page over from the agent: the agent can no longer drive it. */
+    setMuted: (id: number, muted: boolean) => Promise<TabInfo | null>
     peek: (id: number) => Promise<{ tabId: number; dataUrl: string } | null>
     setSplit: (id: number | null) => Promise<number | null>
     splitId: () => Promise<number | null>
@@ -69,6 +70,10 @@ export interface AsterApi {
       states: () => Promise<McpState>
       reload: () => Promise<McpState>
     }
+  }
+  data: {
+    counts: () => Promise<{ history: number; activity: number; cookies: number; cache: number }>
+    clear: (kinds: string[]) => Promise<{ cleared: string[]; unknown: string[] }>
   }
   settings: {
     get: () => Promise<PublicSettings>

@@ -67,6 +67,13 @@ export interface TabInfo {
   group: string
   color: string
   crashed: boolean
+  /**
+   * 这一页是不是被用户静音了。
+   *
+   * 网页自己出声时没有别的办法停下来，所以这个状态要能被看见：只做菜单项而不显示状态，等于
+   * 用户点了之后不知道成功了没有。
+   */
+  muted?: boolean
 }
 
 export interface Rect {

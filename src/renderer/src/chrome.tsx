@@ -66,6 +66,11 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
     >
       <span className="tab-dot" style={{ backgroundColor: tab.color }} />
       <span className="tab-title">{tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}</span>
+      {tab.muted === true ? (
+        <span aria-label="已静音" className="tab-muted" title="这个标签已静音">
+          {'\u{1F507}'}
+        </span>
+      ) : null}
       {access ? (
         <>
           <span className={`tab-owner ${access.ownership}`} title={access.ownership === 'user' ? 'This page is yours: the agent cannot drive it' : 'The agent opened this page and is driving it'}>

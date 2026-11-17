@@ -33,6 +33,7 @@ const api = {
     reload: (id?: number) => ipcRenderer.invoke('aster:tabs:reload', id),
     stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id),
     /** A small picture of a tab, for the hover preview. Null when it cannot be captured. */
+    setMuted: (id: number, muted: boolean) => ipcRenderer.invoke('aster:tabs:setMuted', id, muted) as Promise<TabInfo | null>,
     peek: (id: number) => ipcRenderer.invoke('aster:tabs:peek', id) as Promise<{ tabId: number; dataUrl: string } | null>,
     /** Show a tab beside the active one, or null to stop. */
     setSplit: (id: number | null) => ipcRenderer.invoke('aster:tabs:setSplit', id) as Promise<number | null>,
@@ -59,6 +60,10 @@ const api = {
     chatRename: (id: string, name: string) =>
       ipcRenderer.invoke('aster:agent:chatRename', id, name) as Promise<AgentState>,
     chatDelete: (id: string) => ipcRenderer.invoke('aster:agent:chatDelete', id) as Promise<AgentState>
+  },
+  data: {
+    counts: () => ipcRenderer.invoke('aster:data:counts'),
+    clear: (kinds: string[]) => ipcRenderer.invoke('aster:data:clear', kinds)
   },
   settings: {
     get: () => ipcRenderer.invoke('aster:settings:get') as Promise<PublicSettings>,

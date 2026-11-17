@@ -33,6 +33,7 @@ interface TabRecord {
   group: string
   color: string
   crashed: boolean
+  muted: boolean
   /** Set when the tab was unloaded for being idle; the url to come back to. */
   suspendedUrl: string | null
   /** Last time this tab was the active one, used by the idle sweep. */
@@ -169,6 +170,7 @@ export class BrowserManager {
       group,
       color: agent ? AGENT_TAB_COLOR : USER_TAB_COLOR,
       crashed: false,
+      muted: false,
       suspendedUrl: null,
       lastActiveAt: Date.now()
     }
@@ -395,6 +397,22 @@ export class BrowserManager {
     }
     if (suspended.length > 0) this.publish()
     return suspended
+  }
+
+  /**
+   * Mute or unmute one tab.
+   *
+   * Electron remembers the setting on the webContents, but the tab strip has to be told separately:
+   * the audio state never reaches the renderer, so a menu item that only called setAudioMuted would
+   * work and look like nothing happened.
+   */
+  setMuted(id: number, muted: boolean): TabInfo | null {
+    const record = this.tabs.get(id)
+    if (!record) return null
+    record.muted = muted
+    record.view.webContents.setAudioMuted(muted)
+    this.publish()
+    return this.info(record)
   }
 
   setContentBounds(bounds: Rect): void {
@@ -849,7 +867,8 @@ export class BrowserManager {
       agentOwned: record.agentOwned,
       group: record.group,
       color: record.color,
-      crashed: record.crashed
+      crashed: record.crashed,
+      muted: record.muted
     }
   }
 

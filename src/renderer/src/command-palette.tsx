@@ -88,6 +88,12 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'find:open':
         state.setFindOpen(true)
         return
+      case 'tabs:toggleMute':
+        // The state lives in main; the menu cannot read it, so the row asks for a toggle and main
+        // answers with the tab it changed. The strip redraws from the tab list either way.
+        if (!active) return
+        void window.aster.tabs.setMuted(active.id, active.muted !== true)
+        return
       case 'tabs:close':
         if (!active) return
         // Recorded before the close completes: after it, main no longer knows the tab existed.

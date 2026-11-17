@@ -27,6 +27,7 @@ export type ActionId =
   | 'window:close'
   | 'tabs:create'
   | 'tabs:close'
+  | 'tabs:toggleMute'
   | 'tabs:reopen'
   | 'tabs:next'
   | 'tabs:previous'
@@ -80,6 +81,7 @@ export const ACTIONS: readonly AppAction[] = [
   // --- tabs ---------------------------------------------------------------------------------
   { id: 'tabs:create', label: '新标签页', accelerator: 'CmdOrCtrl+T', scope: 'app', keywords: ['new', 'tab'] },
   { id: 'tabs:close', label: '关闭标签页', accelerator: 'CmdOrCtrl+W', scope: 'tab', keywords: ['close', 'tab'] },
+  { id: 'tabs:toggleMute', label: '静音这个标签', accelerator: null, scope: 'tab', keywords: ['mute', 'silence', '声音'] },
   { id: 'tabs:reopen', label: '重新打开关闭的标签页', accelerator: 'CmdOrCtrl+Shift+T', scope: 'app', keywords: ['reopen', 'undo'] },
   { id: 'tabs:next', label: '下一个标签页', accelerator: 'Ctrl+Tab', scope: 'app', keywords: ['next', 'tab'] },
   { id: 'tabs:previous', label: '上一个标签页', accelerator: 'Ctrl+Shift+Tab', scope: 'app', keywords: ['previous', 'tab'] },
@@ -145,6 +147,7 @@ export const matchActions = (query: string, source: readonly AppAction[] = ACTIO
  */
 export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
   { id: 'tabs:split', reason: 'the split is a layout the browser manager owns; the renderer asks for it and reads back the id' },
+  { id: 'tabs:toggleMute', reason: 'one channel carries the desired state, because the button toggles and main cannot read the renderer menu' },
   { id: 'tabs:reopen', reason: 'the closed-tab stack lives in the renderer store; reopening never crosses the bridge' },
   { id: 'tabs:next', reason: 'cycling activates an existing tab through tabs:activate; no new channel' },
   { id: 'tabs:previous', reason: 'cycling backwards is the same renderer path as forwards; no new channel' },

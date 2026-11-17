@@ -268,6 +268,15 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .tab.active { background: var(--hover-strong); color: var(--ink); }
 .tab-dot { width: 8px; height: 8px; border-radius: var(--radius); }
 .tab.agent .tab-dot { border-radius: var(--radius-lg); }
+/* Muted tabs say so. A menu item that changed nothing visible is a menu item nobody trusts twice. */
+.tab-muted {
+  flex: none;
+  margin-left: 4px;
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1;
+  color: var(--ink-faint);
+}
+
 .tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); }
 .tab-close {
   width: 22px; height: 22px;
@@ -839,6 +848,17 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 /* The address beside a tab row. Truncated first, because the title is the part being searched. */
+/* Clearing rows: one per kind, stacked, because each one carries a sentence about its cost. */
+.clear-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.clear-list li + li {
+  margin-top: 8px;
+}
+
 .palette-detail {
   margin-left: auto;
   padding-left: 12px;
