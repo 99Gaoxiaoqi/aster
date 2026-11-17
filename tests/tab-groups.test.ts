@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @kind regression
  *
  * The four invariants that make "grouped by purpose" a view rather than a rearrangement.
@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { PURPOSE_LABEL, PURPOSE_ORDER, classifyTab, groupTabs, planTabGroups, worthGrouping } from '../src/main/tab-groups';
+import { PURPOSE_LABEL, PURPOSE_ORDER, classifyTab, groupTabs, planTabGroups, worthGrouping } from '../src/shared/tab-groups';
 
 const tab = (url: string, id = url) => ({ id, url });
 

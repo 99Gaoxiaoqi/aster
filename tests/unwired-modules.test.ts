@@ -101,8 +101,6 @@ const AWAITING_WIRING: Record<string, string> = {
   // only one of them blocks: tsconfig.web.json includes src/renderer/** and src/shared/** only, so a
   // renderer file cannot import a module under src/main at all. The tab strip is not the missing piece - the
   // file has to be reachable from the renderer first. One record, so the table has one truth.
-  'src/main/tab-groups.ts':
-    'the grouping rules are finished and tested; nothing imports them because the renderer cannot import anything under src/main (tsconfig.web.json includes src/renderer/** and src/shared/** only), so the file has to move to src/shared first - its author call - and then src/renderer/src/chrome.tsx draws sections instead of one flat list',
 };
 
 const MIN_REASON_WORDS = 12;

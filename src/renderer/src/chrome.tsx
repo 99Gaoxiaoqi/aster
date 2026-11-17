@@ -12,6 +12,7 @@ import { SpacesBar } from './spaces-bar'
 // slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
 const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
+import { planTabGroups, type TabLayout } from '../../shared/tab-groups'
 import type { TabInfo, ConfirmAction } from '../../shared/types'
 
 const PlusIcon = () => (
@@ -189,6 +190,9 @@ export function Sidebar() {
   }
 
   const userTabs = tabs.filter((tab) => !tab.agent)
+  // Grouping is a view of `userTabs`, never a filter: `planTabGroups` refuses to group when the sections do
+  // not add back up, so a heading can never be drawn over a list that lost a tab.
+  const userLayout: TabLayout<(typeof userTabs)[number]> = planTabGroups(userTabs)
   const agentGroups = [...new Set(tabs.filter((tab) => tab.agent).map((tab) => tab.group))]
   const activate = (id: number) => void window.aster.tabs.activate(id)
   const close = (id: number) => {
@@ -210,23 +214,53 @@ export function Sidebar() {
           rather than on one tab, so they read as one block. */}
       <SidebarToolbar />
       <div className="sidebar-scroll">
-        <div className="group-label">Your tabs</div>
-        <div className="tab-list">
-          {userTabs.map((tab) => (
-            <TabRow
-              key={tab.id}
-              tab={tab}
-              active={tab.id === activeId}
-              access={accessFor(tab)}
-              onActivate={() => activate(tab.id)}
-              onClose={() => close(tab.id)}
-              onToggleOwnership={() => void toggleOwnership(tab)}
-              onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
-              onPeek={setPeek}
-
-            />
-          ))}
-        </div>
+        {userLayout.mode === 'grouped' ? (
+          userLayout.groups.map((group) => (
+            <div key={group.purpose}>
+              {/* The heading carries its own count, so the sections can be added up at a glance. */}
+              <div className="group-label">{group.heading}</div>
+              <div className="tab-list">
+                {group.tabs.map((tab) => (
+                  <TabRow
+                    key={tab.id}
+                    tab={tab}
+                    active={tab.id === activeId}
+                    access={accessFor(tab)}
+                    onActivate={() => activate(tab.id)}
+                    onClose={() => close(tab.id)}
+                    onToggleOwnership={() => void toggleOwnership(tab)}
+                    onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+                    onPeek={setPeek}
+                  />
+                ))}
+              </div>
+            </div>
+          ))
+        ) : (
+          <>
+            <div className="group-label">Your tabs</div>
+            {/* `inconsistent` means the sections did not add up. Saying so is the point: a flat list that
+                silently replaced a broken grouping is the failure this branch exists for. */}
+            {userLayout.reason === 'inconsistent' ? (
+              <div className="group-label">分组暂时不可用，已按平铺显示</div>
+            ) : null}
+            <div className="tab-list">
+              {userTabs.map((tab) => (
+                <TabRow
+                  key={tab.id}
+                  tab={tab}
+                  active={tab.id === activeId}
+                  access={accessFor(tab)}
+                  onActivate={() => activate(tab.id)}
+                  onClose={() => close(tab.id)}
+                  onToggleOwnership={() => void toggleOwnership(tab)}
+                  onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+                  onPeek={setPeek}
+                />
+              ))}
+            </div>
+          </>
+        )}
 
         {agentGroups.map((group) => (
           <div key={group}>
