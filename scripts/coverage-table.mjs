@@ -77,6 +77,9 @@ const rows = sources
 const headOf = () => {
   try {
     const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+    // 不要加 `--untracked-files=no`: 本脚本枚举的是文件系统，未跟踪的源文件照样进 sources.length.
+    // 若不计入 dirty, 输出会声称“属于 HEAD”而分母包含 HEAD 里没有的文件 - 同一行自相矛盾.
+    // (实测: 排除未跟踪时打印 @ <sha> 与 100 个模块, 而那个 100 里有 HEAD 没有的文件.)
     const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()
     if (dirty === '') return sha
     const changes = dirty.split('\n').length
