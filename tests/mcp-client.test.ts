@@ -30,6 +30,7 @@ assert.ok(
 
 const echoServer = (name = 'echo') => ({
   name,
+  transport: 'stdio' as const,
   command: process.execPath,
   args: [serverPath],
   timeoutMs: 10_000
@@ -106,7 +107,7 @@ test('a command that cannot start fails with a reason instead of hanging', async
   const host = new McpHost()
   try {
     const states = await host.sync([
-      { name: 'broken', command: 'aster-no-such-command-xyz', args: [], timeoutMs: 5000 }
+      { name: 'broken', transport: 'stdio' as const, command: 'aster-no-such-command-xyz', args: [], timeoutMs: 5000 }
     ])
     assert.equal(states[0]?.status, 'failed', 'a missing command was reported as something other than failed')
     assert.ok((states[0]?.reason ?? '').length > 0, 'a failure with no reason is a failure nobody can fix')
@@ -140,5 +141,66 @@ test('a server removed from the config is stopped, not left running', async () =
     )
   } finally {
     host.stopAll()
+  }
+})
+
+test('a remote http server is discovered and called through a real socket', async () => {
+  // A real server, not a mock: the transport is what is under test here, and a stub would let a wrong
+  // header, a missing session id, or a mis-read content type pass without ever being exercised.
+  const { createServer } = await import('node:http')
+  const seen: Array<{ session: string | undefined; method: string }> = []
+
+  const server = createServer((request, response) => {
+    let body = ''
+    request.setEncoding('utf8')
+    request.on('data', (chunk: string) => {
+      body += chunk
+    })
+    request.on('end', () => {
+      const message = JSON.parse(body) as { id?: number; method?: string }
+      seen.push({ session: request.headers['mcp-session-id'] as string | undefined, method: message.method ?? '' })
+
+      if (message.method === 'notifications/initialized') {
+        response.end('')
+        return
+      }
+
+      if (message.method === 'initialize') response.setHeader('mcp-session-id', 'session-1')
+      response.setHeader('content-type', 'application/json')
+
+      const result =
+        message.method === 'initialize'
+          ? { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'remote', version: '1' } }
+          : message.method === 'tools/list'
+            ? { tools: [{ name: 'ping', description: 'Ping.', inputSchema: { type: 'object', properties: {} } }] }
+            : message.method === 'tools/call'
+              ? { content: [{ type: 'text', text: 'pong' }] }
+              : {}
+
+      response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
+    })
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const address = server.address()
+  const port = typeof address === 'object' && address !== null ? address.port : 0
+
+  const host = new McpHost()
+  try {
+    const states = await host.sync([
+      { name: 'remote', transport: 'http', command: '', args: [], url: `http://127.0.0.1:${port}/mcp`, timeoutMs: 5000 }
+    ])
+    assert.equal(states[0]?.status, 'ready', `not ready: ${states[0]?.reason ?? 'no reason'}`)
+    assert.deepEqual(states[0]?.tools.map((tool) => tool.name), ['ping'])
+    assert.equal(await host.callTool(toolNameFor('remote', 'ping'), {}), 'pong')
+
+    // The session id handed out at initialize has to be echoed, or the server sees a new conversation
+    // on every call and every tool forgets what it was told.
+    const calls = seen.filter((entry) => entry.method === 'tools/call')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0]?.session, 'session-1', 'the session id was not carried forward')
+  } finally {
+    host.stopAll()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })

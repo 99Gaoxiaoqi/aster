@@ -15,9 +15,11 @@ import {
   DEFAULT_TIMEOUT_MS,
   MAX_SERVERS,
   decodeMessages,
+  decodeSse,
   encodeMessage,
   errorFrom,
   resultText,
+  safeJson,
   sanitizeMcpConfig,
   splitToolName,
   toToolFunction,
@@ -32,11 +34,54 @@ test('a normal config is read as written', () => {
   assert.equal(config.servers.length, 1)
   assert.deepEqual(config.servers[0], {
     name: 'files',
+    transport: 'stdio',
     command: 'npx',
     args: ['-y', 'some-server'],
     env: { TOKEN: 'x' },
     timeoutMs: DEFAULT_TIMEOUT_MS
   })
+})
+
+test('a url server is http, and the two forms cannot be mixed', () => {
+  const config = sanitizeMcpConfig({
+    mcpServers: [
+      { name: 'remote', url: 'https://mcp.example.test/mcp' },
+      { name: 'both', url: 'https://mcp.example.test/mcp', command: 'npx' },
+      { name: 'file-url', url: 'file:///c:/servers/x.js' },
+      { name: 'neither' }
+    ]
+  })
+  assert.equal(config.servers.length, 1, JSON.stringify(config.problems))
+  assert.deepEqual(config.servers[0], {
+    name: 'remote',
+    transport: 'http',
+    command: '',
+    args: [],
+    url: 'https://mcp.example.test/mcp',
+    timeoutMs: DEFAULT_TIMEOUT_MS
+  })
+  const reasons = config.problems.map((problem) => problem.reason).join(' | ')
+  assert.match(reasons, /只能选一个/)
+  // `file:` is not a server: fetch would fail in a way that reads like the server is down.
+  assert.match(reasons, /不是 http\(s\)/)
+  assert.match(reasons, /缺少 command/)
+})
+
+test('an sse body yields one message per data line, and framing is not a message', () => {
+  const body = [
+    'event: message',
+    'data: {"jsonrpc":"2.0","id":1,"result":{"tools":[]}}',
+    '',
+    ': keep-alive comment',
+    'data: [DONE]',
+    'data: {not json'
+  ].join('\n')
+  const decoded = decodeSse(body)
+  assert.equal(decoded.messages.length, 1)
+  assert.deepEqual(decoded.messages[0], { jsonrpc: '2.0', id: 1, result: { tools: [] } })
+  assert.equal(decoded.problems.length, 1, 'a malformed data line was not reported')
+  assert.notEqual(safeJson('{"a":1}'), null)
+  assert.equal(safeJson('nope'), null)
 })
 
 test('an absent or unrecognised file is no servers, not an error', () => {

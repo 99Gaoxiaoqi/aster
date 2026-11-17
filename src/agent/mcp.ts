@@ -20,12 +20,16 @@
  *   can see (a payload that happens to contain the header text). One framing, written down.
  */
 
-export type McpTransport = 'stdio'
+export type McpTransport = 'stdio' | 'http'
 
 export interface McpServerConfig {
   readonly name: string
+  readonly transport: McpTransport
+  /** For `stdio`: the program. Absent for `http`. */
   readonly command: string
   readonly args: readonly string[]
+  /** For `http`: the endpoint. Absent for `stdio`. */
+  readonly url?: string
   readonly env?: Readonly<Record<string, string>>
   /** Milliseconds to wait for one request before it is counted as failed. */
   readonly timeoutMs?: number
@@ -122,9 +126,37 @@ export const sanitizeMcpConfig = (raw: unknown): McpConfig => {
       problems.push({ index, reason: `name 重复：${name}` })
       continue
     }
+    const rawUrl = typeof candidate.url === 'string' ? candidate.url.trim() : ''
     const command = typeof candidate.command === 'string' ? candidate.command.trim() : ''
+
+    if (rawUrl !== '' && command !== '') {
+      problems.push({ index, reason: `${name} 同时写了 command 和 url，只能选一个` })
+      continue
+    }
+    if (rawUrl !== '') {
+      let parsed: URL | null = null
+      try {
+        parsed = new URL(rawUrl)
+      } catch {
+        parsed = null
+      }
+      // http(s) only: a `file:` or `ftp:` url here is not a server, and fetch would fail in a way
+      // that reads like the server is down.
+      if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+        problems.push({ index, reason: `${name} 的 url 不是 http(s) 地址` })
+        continue
+      }
+      const timeoutMs =
+        typeof candidate.timeoutMs === 'number' && Number.isFinite(candidate.timeoutMs) && candidate.timeoutMs > 0
+          ? Math.min(candidate.timeoutMs, 120_000)
+          : DEFAULT_TIMEOUT_MS
+      seen.add(name.toLowerCase())
+      servers.push({ name, transport: 'http', command: '', args: [], url: rawUrl, timeoutMs })
+      continue
+    }
+
     if (command === '') {
-      problems.push({ index, reason: `${name} 缺少 command` })
+      problems.push({ index, reason: `${name} 缺少 command（本地服务）或 url（远程服务）` })
       continue
     }
     // A command with a space in it is a command plus arguments written in the wrong field: the spawn
@@ -151,7 +183,7 @@ export const sanitizeMcpConfig = (raw: unknown): McpConfig => {
         : DEFAULT_TIMEOUT_MS
 
     seen.add(name.toLowerCase())
-    servers.push({ name, command, args, ...(Object.keys(env).length === 0 ? {} : { env }), timeoutMs })
+    servers.push({ name, transport: 'stdio', command, args, ...(Object.keys(env).length === 0 ? {} : { env }), timeoutMs })
   }
 
   return { servers, problems }
@@ -204,6 +236,40 @@ export const decodeMessages = (
     }
   }
   return { messages, rest: buffer.slice(cut + 1), problems }
+}
+
+/** JSON or nothing: a body that is not JSON is a failure to report, not a value to guess at. */
+export const safeJson = (body: string): unknown => {
+  try {
+    return JSON.parse(body)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Messages out of an SSE body.
+ *
+ * MCP over http answers a POST either with one JSON object or with an event stream; the stream is
+ * what makes progress notifications possible, and it is also where a naive client hangs - the body
+ * never ends while it waits for more events, so the caller must stop reading once its id is seen.
+ * Everything not shaped like a `data:` line is ignored: comments and `event:` lines are framing.
+ */
+export const decodeSse = (body: string): { messages: unknown[]; problems: string[] } => {
+  const messages: unknown[] = []
+  const problems: string[] = []
+  for (const line of body.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) continue
+    const payload = trimmed.slice('data:'.length).trim()
+    if (payload === '' || payload === '[DONE]') continue
+    try {
+      messages.push(JSON.parse(payload))
+    } catch {
+      problems.push(payload.slice(0, 120))
+    }
+  }
+  return { messages, problems }
 }
 
 /** The error text from a JSON-RPC error object, or null when the message is a normal result. */

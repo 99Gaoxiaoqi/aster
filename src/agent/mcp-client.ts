@@ -23,6 +23,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import {
   DEFAULT_TIMEOUT_MS,
   decodeMessages,
+  decodeSse,
+  safeJson,
   encodeMessage,
   errorFrom,
   resultText,
@@ -55,6 +57,8 @@ interface Connection {
   reason: string | undefined
   buffer: string
   stderr: string
+  /** Handed out by a streamable http server at initialize; echoed on every later request. */
+  sessionId: string | undefined
   nextId: number
   pending: Map<number, Pending>
   /** Serializes requests so one slow call cannot interleave with the handshake. */
@@ -120,6 +124,7 @@ export class McpHost {
         reason: undefined,
         buffer: '',
         stderr: '',
+        sessionId: undefined,
         nextId: 1,
         pending: new Map(),
         queue: Promise.resolve()
@@ -139,6 +144,10 @@ export class McpHost {
   private async start(connection: Connection): Promise<void> {
     const { config } = connection
     try {
+      if (config.transport === 'http') {
+        await this.startHttp(connection)
+        return
+      }
       const child = spawn(config.command, [...config.args], {
         stdio: 'pipe',
         windowsHide: true,
@@ -196,6 +205,109 @@ export class McpHost {
     }
   }
 
+  /**
+   * A remote server: POST one JSON-RPC message, read one answer.
+   *
+   * `Mcp-Session-Id` is echoed back when the server hands one out at initialize - it is the only
+   * thing that makes a stateless POST into a conversation, and a client that drops it gets a fresh
+   * server on every call, which looks like tools that forget what they were asked.
+   */
+  private async startHttp(connection: Connection): Promise<void> {
+    const { config } = connection
+    const initialize = await this.postHttp(connection, {
+      jsonrpc: '2.0',
+      id: connection.nextId++,
+      method: 'initialize',
+      params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'aster', version: '1' } }
+    })
+    if (initialize === null) throw new Error(connection.reason ?? 'handshake failed')
+
+    await this.postHttp(connection, { jsonrpc: '2.0', method: 'notifications/initialized' })
+
+    const listed = (await this.postHttp(connection, {
+      jsonrpc: '2.0',
+      id: connection.nextId++,
+      method: 'tools/list',
+      params: {}
+    })) as { tools?: unknown } | null
+
+    connection.tools = Array.isArray(listed?.tools)
+      ? (listed.tools as unknown[])
+          .map((entry): McpToolSpec | null => {
+            if (entry === null || typeof entry !== 'object') return null
+            const typed = entry as { name?: unknown; description?: unknown; inputSchema?: unknown }
+            if (typeof typed.name !== 'string' || typed.name.trim() === '') return null
+            return {
+              name: typed.name.trim(),
+              ...(typeof typed.description === 'string' ? { description: typed.description } : {}),
+              ...(typed.inputSchema === undefined ? {} : { inputSchema: typed.inputSchema })
+            }
+          })
+          .filter((entry): entry is McpToolSpec => entry !== null)
+      : []
+
+    connection.status = 'ready'
+    connection.reason = undefined
+  }
+
+  /**
+   * One POST. Returns the message whose id matches, or null for a notification.
+   *
+   * The timeout is on the whole exchange, and the error text carries the status and the first part of
+   * the body: a remote server that answers 401 with a sentence is a server whose sentence is the
+   * whole diagnosis.
+   */
+  private async postHttp(connection: Connection, message: Record<string, unknown>): Promise<unknown> {
+    const { config } = connection
+    if (config.url === undefined) throw new Error('这个服务没有 url')
+    const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+    try {
+      const response = await fetch(config.url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'content-type': 'application/json',
+          // Both, in this order: a streamable server may answer either way, and asking for only one
+          // makes the other a protocol error rather than a preference.
+          accept: 'application/json, text/event-stream',
+          ...(connection.sessionId === undefined ? {} : { 'mcp-session-id': connection.sessionId })
+        },
+        body: JSON.stringify(message)
+      })
+
+      const session = response.headers.get('mcp-session-id')
+      if (session !== null) connection.sessionId = session
+
+      const body = await response.text()
+      if (!response.ok) {
+        connection.reason = `HTTP ${response.status}：${body.slice(0, 200)}`
+        throw new Error(connection.reason)
+      }
+      if (message.id === undefined) return null
+
+      const contentType = response.headers.get('content-type') ?? ''
+      const parsed = contentType.includes('text/event-stream') ? decodeSse(body).messages : [safeJson(body)]
+      for (const candidate of parsed) {
+        if (candidate === null || typeof candidate !== 'object') continue
+        if ((candidate as { id?: unknown }).id !== message.id) continue
+        const error = errorFrom(candidate)
+        if (error !== null) throw new Error(error)
+        return (candidate as { result?: unknown }).result
+      }
+      // The answer to this id was not in the body: an event stream that closed early, or a server
+      // that answered a different request. Both are failures that must not look like success.
+      throw new Error('响应里没有这次请求的回复')
+    } catch (error) {
+      if ((error as Error).name === 'AbortError') throw new Error(`请求超时（${timeoutMs}ms）`)
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   private onData(connection: Connection, chunk: string): void {
     connection.buffer += chunk
     const { messages, rest, problems } = decodeMessages(connection.buffer)
@@ -220,6 +332,17 @@ export class McpHost {
 
   /** One request, with the deadline the config asked for. Serialized per server. */
   private request(connection: Connection, method: string, params: unknown): Promise<unknown> {
+    if (connection.config.transport === 'http') {
+      const id = connection.nextId
+      connection.nextId += 1
+      const queued = connection.queue.then(
+        () => this.postHttp(connection, { jsonrpc: '2.0', id, method, params }),
+        () => this.postHttp(connection, { jsonrpc: '2.0', id, method, params })
+      )
+      connection.queue = queued.catch(() => undefined)
+      return queued
+    }
+
     const run = (): Promise<unknown> => {
       const child = connection.child
       if (child === null || child.stdin.destroyed) return Promise.reject(new Error('进程没有在运行'))

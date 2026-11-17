@@ -55,7 +55,8 @@ export function McpSettings(): ReactElement {
     <div>
       <h3>外部工具</h3>
       <p className="hint">
-        在 <code>%APPDATA%\Aster\mcp.json</code> 里列出 MCP 服务，保存后点重新加载。每个服务是一个本地命令，
+        在 <code>%APPDATA%\Aster\mcp.json</code> 里列出 MCP 服务，保存后点重新加载。一个服务要么是本地命令
+        （<code>command</code>），要么是一个 <code>http(s)</code> 地址（<code>url</code>），不能两个都写。
         它的工具会出现在 Agent 的工具列表里，名字以 <code>mcp__</code> 开头。
       </p>
 

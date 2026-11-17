@@ -3,12 +3,23 @@
     {
       "name": "everything",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-everything"]
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-everything"
+      ]
     },
     {
       "name": "files-in-this-folder",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:\\work"]
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "D:\\work"
+      ]
+    },
+    {
+      "name": "some-remote-server",
+      "url": "https://mcp.example.com/mcp"
     }
   ]
 }
