@@ -11,15 +11,11 @@
  * edit - not their browser.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
+import path from 'node:path'
+import type { AdblockReport, AdblockState } from '../shared/types'
 
-export interface AdblockState {
-  enabled: boolean;
-  /** The user's own rules, in the order they wrote them. */
-  rules: string[];
-  /** Hosts the blocker never touches, lowercased. */
-  allowlist: string[];
-}
+export type { AdblockReport, AdblockState };
+
 
 /**
  * A new empty state, not a shared one.

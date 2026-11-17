@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ActionId } from '../shared/actions'
+import type { AdblockReport } from '../main/adblock-store'
 import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, McpState, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
 
 export interface PublicSettings {
@@ -71,6 +72,14 @@ const api = {
   keybindings: {
     get: () => ipcRenderer.invoke('aster:keybindings:get'),
     save: (overrides: Record<string, string | null>) => ipcRenderer.invoke('aster:keybindings:save', overrides)
+  },
+  adblock: {
+    state: () => ipcRenderer.invoke('aster:adblock:state') as Promise<AdblockReport>,
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke('aster:adblock:setEnabled', enabled) as Promise<AdblockReport>,
+    addRule: (rule: string) => ipcRenderer.invoke('aster:adblock:addRule', rule) as Promise<AdblockReport>,
+    removeRule: (rule: string) => ipcRenderer.invoke('aster:adblock:removeRule', rule) as Promise<AdblockReport>,
+    setSiteAllowed: (site: string, allowed: boolean) =>
+      ipcRenderer.invoke('aster:adblock:setSiteAllowed', site, allowed) as Promise<AdblockReport>
   },
   find: {
     start: (text: string, options: { forward: boolean; findNext: boolean }) =>

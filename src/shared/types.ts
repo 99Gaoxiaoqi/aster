@@ -227,3 +227,17 @@ export interface McpState {
   /** Why part of `mcp.json` was refused, when it was. */
   readonly problem: string | null
 }
+
+/** Ad blocking: what the store holds, and what the settings page reads. */
+export interface AdblockState {
+  enabled: boolean
+  /** The user's own rules, in the order they wrote them. */
+  rules: string[]
+  /** Hosts the blocker never touches, lowercased. */
+  allowlist: string[]
+}
+
+export interface AdblockReport extends AdblockState {
+  /** Requests cancelled in this run. Zero on a fresh start is expected, not a failure. */
+  blocked: number
+}

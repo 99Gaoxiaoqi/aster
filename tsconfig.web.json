@@ -5,16 +5,29 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noEmit": true,
     "skipLibCheck": true,
     "paths": {
-      "@shared/*": ["../shared/*"],
-      "@renderer/*": ["./src/*"]
-    }
+      "@shared/*": [
+        "../shared/*"
+      ],
+      "@renderer/*": [
+        "./src/*"
+      ]
+    },
+    "noUnusedLocals": true
   },
-  "include": ["src/renderer/**/*.ts", "src/renderer/**/*.tsx", "src/shared/**/*.ts"]
+  "include": [
+    "src/renderer/**/*.ts",
+    "src/renderer/**/*.tsx",
+    "src/shared/**/*.ts"
+  ]
 }

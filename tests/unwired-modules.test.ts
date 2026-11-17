@@ -76,12 +76,8 @@ const configuredEntries = (): string[] => {
  * These are records, not permissions. The reason field is the load-bearing part: it names what the
  * wiring is waiting on, so whoever reads this list can tell "waiting on preload" from "forgotten".
  */
-const AWAITING_WIRING: Record<string, string> = {
-  'src/main/adblock.ts':
-    'waits on the request hook: Electron needs session.webRequest.onBeforeRequest registered in browser-manager, which is Susan\'s file. The engine itself is finished and tested.',
-  'src/main/adblock-store.ts':
-    'waits on the same hook plus four IPC channels (adblock:read, :set-enabled, :add-rule, :remove-rule) that Cindy owns; a store nothing reads is a file, not a feature.',
-};
+// Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
+const AWAITING_WIRING: Record<string, string> = {};
 
 const MIN_REASON_WORDS = 12;
 

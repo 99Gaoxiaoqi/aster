@@ -20,13 +20,9 @@ import {
  *    network layer, so there is no count to show; "已拦截 0 个" would be indistinguishable from a
  *    broken feature. The label says it is not wired instead of saying zero.
  */
-interface AdblockState {
-  enabled: boolean
-  rules: string[]
-  allowlist: string[]
-}
+import type { AdblockReport as AdblockState } from '../../shared/types'
 
-const EMPTY: AdblockState = { enabled: false, rules: [], allowlist: [] }
+const EMPTY: AdblockState = { enabled: false, rules: [], allowlist: [], blocked: 0 }
 
 export function AdblockSettings(): ReactElement {
   const [state, setState] = useState<AdblockState>(EMPTY)
@@ -56,7 +52,7 @@ export function AdblockSettings(): ReactElement {
 
   const toggle = (enabled: boolean): void => {
     setNotice('')
-    void window.aster.adblock?.setEnabled?.(enabled).then(apply).catch(() => setNotice('保存失败'))
+    void window.aster.adblock.setEnabled(enabled).then(apply).catch(() => setNotice('保存失败'))
   }
 
   const addSite = (): void => {
@@ -79,7 +75,7 @@ export function AdblockSettings(): ReactElement {
   }
 
   const removeSite = (site: string): void => {
-    void window.aster.adblock?.setSiteAllowed?.(site, false).then(apply).catch(() => setNotice('保存失败'))
+    void window.aster.adblock.setSiteAllowed(site, false).then(apply).catch(() => setNotice('保存失败'))
   }
 
   return (
@@ -89,7 +85,7 @@ export function AdblockSettings(): ReactElement {
         <span>启用广告拦截</span>
       </label>
 
-      <p className="adblock-status">{blockCountLabel(state.enabled, 'unwired', 0)}</p>
+      <p className="adblock-status">{blockCountLabel(state.enabled, 'wired', state.blocked)}</p>
 
       {!read ? <p className="adblock-status">尚未读到当前设置（后台没有响应）</p> : null}
 

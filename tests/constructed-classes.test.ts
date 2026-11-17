@@ -42,10 +42,8 @@ const walk = (dir: string): string[] => {
  * A reason shorter than a sentence is not a reason: it cannot tell the next reader whether the class is
  * waiting on something or was forgotten.
  */
-const NEVER_CONSTRUCTED: Record<string, string> = {
-  AdblockStore:
-    'waits on index.ts constructing one next to the other stores and on the aster:adblock:* channels; the class and its file handling are finished and tested',
-};
+// Nothing in this record: `AdblockStore` was the last entry and index.ts constructs one now.
+const NEVER_CONSTRUCTED: Record<string, string> = {};
 
 const MIN_REASON_WORDS = 12;
 

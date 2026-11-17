@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { matchActions, type ActionId, type AppAction } from '../../shared/actions'
+import { matchActions, type ActionId } from '../../shared/actions'
 import { matchTabs, tabRowLabel } from './palette-tabs'
 import { useShell } from './store'
 import { readableError } from './surface-error'

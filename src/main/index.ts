@@ -1,8 +1,8 @@
-import { app, BrowserWindow, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
-import { registerShortcuts, type ShortcutReport } from './shortcuts'
+import { registerShortcuts } from './shortcuts'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
 import {
@@ -37,6 +37,9 @@ import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
+import { AdblockStore } from './adblock-store'
+import { compileRules, shouldBlock } from './adblock'
+import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -142,6 +145,178 @@ function applyProxyToSessions(proxy = settings?.getProxy()): void {
   const rules = toElectronProxy(proxy)
   for (const session of [electronSession.defaultSession, privateSessionFor()]) {
     void session.setProxy(rules).catch(() => undefined)
+  }
+}
+
+/**
+ * Site permissions: ask, remember, refuse everything nobody approved.
+ *
+ * Until this existed nothing answered "may this page use the microphone", which means Electron's default
+ * did - a default that changes between versions and that nobody chose. The handler goes on every session,
+ * because a handler on one is a handler that a second partition walks around.
+ *
+ * The question is a system dialog on purpose: it has to be answerable with the app behind another window,
+ * and a browser that asks from a panel drawn under the page is asking from where the person cannot see.
+ */
+const sitePermissionFile = (): string => join(app.getPath('userData'), 'site-permissions.json')
+let siteDecisions: SitePermissionDecision[] = []
+
+function loadSitePermissions(): void {
+  try {
+    siteDecisions = sanitizeDecisions(JSON.parse(readFileSync(sitePermissionFile(), 'utf8')))
+  } catch {
+    siteDecisions = []
+  }
+}
+
+function writeSitePermissions(): void {
+  try {
+    writeFileSync(sitePermissionFile(), JSON.stringify({ version: 1, decisions: siteDecisions }, null, 2), 'utf8')
+  } catch {
+    // A failed write must not turn into a granted permission somewhere else.
+  }
+}
+
+async function askSitePermission(origin: string, permission: SitePermission): Promise<boolean> {
+  const remembered = decisionFor(siteDecisions, origin, permission)
+  if (remembered !== null) return remembered
+
+  const options: Electron.MessageBoxOptions = {
+    type: 'question',
+    buttons: ['不允许', '允许'],
+    defaultId: 0,
+    cancelId: 0,
+    message: requestText(origin, permission),
+    checkboxLabel: '记住这个决定',
+    checkboxChecked: false
+  }
+  const parent = mainWindow === null || mainWindow.isDestroyed() ? undefined : mainWindow
+  const answer = parent === undefined ? await dialog.showMessageBox(options) : await dialog.showMessageBox(parent, options)
+
+  const allowed = answer.response === 1
+  if (answer.checkboxChecked) {
+    siteDecisions = withDecision(siteDecisions, { origin, permission, allowed, updatedAt: Date.now() })
+    writeSitePermissions()
+  }
+  return allowed
+}
+
+function installSitePermissions(session: Electron.Session): void {
+  session.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    const mapped = mapPermission(permission)
+    const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
+    const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
+    // Unmapped and non-web: refused here rather than delegated, because Electron's default for a kind
+    // nobody handles is not a decision.
+    if (mapped === null || origin === null) {
+      callback(false)
+      return
+    }
+    void askSitePermission(origin, mapped).then((allowed) => callback(allowed), () => callback(false))
+  })
+
+  // The synchronous form too: a page can ask without a request being shown (a feature check), and the
+  // answer has to come from the same decisions rather than a second, disagreeing source.
+  session.setPermissionCheckHandler((_contents, permission, requestingOrigin) => {
+    const mapped = mapPermission(permission)
+    const origin = originOf(requestingOrigin)
+    if (mapped === null || origin === null) return false
+    return decisionFor(siteDecisions, origin, mapped) === true
+  })
+}
+
+/**
+ * Push the appearance setting into the places painted outside the renderer.
+ *
+ * `nativeTheme.themeSource` is the switch Electron gives for exactly this: setting it makes
+ * `prefers-color-scheme` inside every page report the user's choice, which is what the static pages key
+ * their dark block off. `setBackgroundColor` is the other half - the window paints before the renderer
+ * has drawn a pixel, and a light board behind a dark app flashes on every launch.
+ */
+/**
+ * The blocker, attached to the network.
+ *
+ * Until now the engine and its settings existed and nothing on the request path asked either of them
+ * anything - the settings page said so in as many words. A rule engine that is not in the way of a
+ * request is a list of strings.
+ *
+ * Rules are compiled once per change, not per request: compiling thousands of lines inside an
+ * `onBeforeRequest` handler would put the parser on the critical path of every image on every page.
+ */
+let adblock: AdblockStore | null = null
+let compiledFrom = ''
+let compiledRulesCache: ReturnType<typeof compileRules> = { rules: [], invalid: [] }
+const blockedCounts = new Map<number, number>()
+/** The frame's url per webContents: `firstParty` needs it, and only the first request carries it. */
+const frameUrls = new Map<number, string>()
+
+function currentRules(): ReturnType<typeof compileRules> {
+  const state = adblock?.get()
+  const source = state === undefined ? '' : state.rules.join('\n')
+  if (source !== compiledFrom) {
+    compiledRulesCache = compileRules(source)
+    compiledFrom = source
+  }
+  return compiledRulesCache
+}
+
+/** Blocked requests, across every session bucket. */
+function blockedTotal(): number {
+  let total = 0
+  for (const count of blockedCounts.values()) total += count
+  return total
+}
+
+function installAdblock(bucket: number, target: Electron.Session): void {
+  target.webRequest.onBeforeRequest((details, callback) => {
+    const state = adblock?.get()
+    // Off, or not a web request: let it through without even looking at the rules.
+    if (state === undefined || !state.enabled || !judgeable(details.url)) {
+      callback({})
+      return
+    }
+
+    if (details.webContentsId !== undefined && details.resourceType === 'mainFrame') {
+      frameUrls.set(details.webContentsId, details.url)
+    }
+
+    const host = hostOf(details.url)
+    const pageUrl = details.webContentsId === undefined ? null : frameUrls.get(details.webContentsId) ?? null
+    // An allowlisted site is untouched, including its third-party requests: that is what the setting
+    // is for, and a rule that still fires there reads as the allowlist not working.
+    if (
+      host === null ||
+      allowlisted(state.allowlist, host) ||
+      (pageUrl !== null && allowlisted(state.allowlist, hostOf(pageUrl)))
+    ) {
+      callback({})
+      return
+    }
+
+    const decision = shouldBlock(currentRules().rules, {
+      url: details.url,
+      resourceType: toEngineType(details.resourceType),
+      firstParty: sameSite(host, pageUrl === null ? null : hostOf(pageUrl))
+    })
+
+    if (decision.blocked) {
+      blockedCounts.set(bucket, (blockedCounts.get(bucket) ?? 0) + 1)
+      callback({ cancel: true })
+      return
+    }
+    callback({})
+  })
+}
+
+function syncThemeSurface(): void {
+  const theme = settings?.getAppearance().theme ?? 'system'
+  nativeTheme.themeSource = theme
+  if (mainWindow !== null && !mainWindow.isDestroyed()) {
+    // One board per theme, each registered on its own line: the exception mechanism is
+    // per-line and per-value on purpose, so an edit that changes the colour cannot inherit it.
+    const darkBoard = '#0f1620' // colour-literal:ok #0f1620 the dark board, the value [data-theme='dark'] paints
+    const lightBoard = '#bdd9fa' // colour-literal:ok #bdd9fa the light board, the value :root paints
+    mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? darkBoard : lightBoard)
   }
 }
 
@@ -794,6 +969,16 @@ async function bootstrap(): Promise<void> {
     })
   })
 
+  // Before the first window paints a page: a handler installed after a page loads is a page that was
+  // already allowed to ask.
+  adblock = new AdblockStore(join(app.getPath('userData'), 'adblock.json'))
+  installAdblock(0, electronSession.defaultSession)
+  installAdblock(1, privateSessionFor())
+  loadSitePermissions()
+  installSitePermissions(electronSession.defaultSession)
+  installSitePermissions(privateSessionFor())
+  syncThemeSurface()
+
   mainWindow = createWindow()
   if (!mainWindow) throw new Error('The Aster window could not be created.')
   history = new HistoryStore(join(app.getPath('userData'), 'history.jsonl'))
@@ -959,6 +1144,33 @@ function registerIpc(): void {
    * The url comes from the renderer so the field can be edited without a restart, and it is required
    * to be http(s): a `file:` url here would read the local disk on behalf of a text field.
    */
+  const adblockState = (): { enabled: boolean; rules: string[]; allowlist: string[]; blocked: number } => {
+    const state = adblock?.get() ?? { enabled: false, rules: [], allowlist: [] }
+    return { ...state, blocked: blockedTotal() }
+  }
+
+  ipcMain.handle('aster:adblock:state', () => adblockState())
+  ipcMain.handle('aster:adblock:setEnabled', (_event, enabled: boolean) => {
+    const next = adblock?.setEnabled(enabled === true) ?? null
+    if (next === null) return adblockState()
+    // Existing pages keep the decision they loaded with, so the change shows up on the next load; the
+    // count starts from zero because "blocked in this run" is the honest reading of a counter reset.
+    blockedCounts.clear()
+    return adblockState()
+  })
+  ipcMain.handle('aster:adblock:addRule', (_event, rule: string) => {
+    adblock?.addRule(rule)
+    return adblockState()
+  })
+  ipcMain.handle('aster:adblock:removeRule', (_event, rule: string) => {
+    adblock?.removeRule(rule)
+    return adblockState()
+  })
+  ipcMain.handle('aster:adblock:setSiteAllowed', (_event, site: string, allowed: boolean) => {
+    adblock?.setSiteAllowed(site, allowed)
+    return adblockState()
+  })
+
   ipcMain.handle('aster:app:version', () => app.getVersion())
 
   ipcMain.handle('aster:update:check', async (_event, feedUrl: unknown, current: unknown) => {

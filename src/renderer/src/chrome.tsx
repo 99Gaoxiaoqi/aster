@@ -301,6 +301,12 @@ export function Sidebar() {
         </button>
       </footer>
 
+      {/**
+        * The hover preview. It was imported and never placed, so hovering a tab captured a picture and
+        * threw it away - the same shape as a module with no caller, and invisible from the outside.
+        */}
+      {peek !== null ? <Peek capture={(id) => window.aster.tabs.peek(id)} target={peek} /> : null}
+
       {tabMenu.menu ? (
         <ContextMenu
           items={tabMenu.items}

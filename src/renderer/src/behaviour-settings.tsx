@@ -26,13 +26,6 @@ interface BehaviourState {
   routes: RouteRule[]
 }
 
-const EMPTY: BehaviourState = {
-  tidyTabTitles: false,
-  tidyDownloadNames: false,
-  cleanAfterMinutes: 0,
-  routes: []
-}
-
 export function BehaviourSettings(): ReactElement {
   const [values, setValues] = useState<BehaviourState | null>(null)
   const [draft, setDraft] = useState('')

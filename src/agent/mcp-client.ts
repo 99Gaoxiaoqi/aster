@@ -99,7 +99,7 @@ export class McpHost {
   async sync(configs: readonly McpServerConfig[]): Promise<McpServerState[]> {
     const wanted = new Set(configs.map((config) => config.name))
 
-    for (const [name, connection] of [...this.connections]) {
+    for (const name of [...this.connections.keys()]) {
       if (wanted.has(name)) continue
       this.stop(name)
       this.connections.delete(name)
@@ -213,7 +213,6 @@ export class McpHost {
    * server on every call, which looks like tools that forget what they were asked.
    */
   private async startHttp(connection: Connection): Promise<void> {
-    const { config } = connection
     const initialize = await this.postHttp(connection, {
       jsonrpc: '2.0',
       id: connection.nextId++,
