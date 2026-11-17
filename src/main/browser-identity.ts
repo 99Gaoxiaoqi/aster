@@ -1,27 +1,21 @@
 /**
- * The identity Aster presents to a site, as one set of values that agree with each other.
+ * What the probe measured (2026-11-17, Electron 45.3.2, Chromium 156), before this file knew about it:
  *
- * Why a set and not a User-Agent: Electron's UA names Electron and the app, so the UA has to be reduced to
- * Chrome's - but a reduced UA alone is what makes a browser look *embedded*. A sign-in page reads three
- * things a server cannot hide - the UA string, the Accept-Language header and `window.chrome.app` - and a
- * Chrome-shaped UA whose `chrome` object has no `app` is exactly the fingerprint of an in-app webview, so
- * Google answers `/v3/signin/rejected` ("This browser or app may not be secure"). Measured upstream: the
- * laundered UA alone was refused every time; the same UA with `chrome.app` present passed. So the pieces
- * are built together and checked together; shipping any two of the three is a state that must not be
- * expressible by accident.
+ *   UA                 laundered to Chrome/156.0.0.0            ✔
+ *   Accept-Language    sent as configured                        ✔
+ *   window.chrome.app  present                                   ✔
+ *   navigator.userAgentData.brands   [{Not:A-Brand,8},{Chromium,156}]   ✘ no "Google Chrome"
+ *   sec-ch-ua* headers               absent entirely                    ✘
  *
- * Two decisions worth writing down:
+ * A sign-in page was still refusing the browser with "This browser or app may not be secure" while the three
+ * pieces the code set were all in place. The reason is the last two rows: Chromium's client hints describe
+ * *Chromium*, and no stock Google Chrome ever reports `Chromium` without also reporting `Google Chrome`.
+ * The point of this file's first paragraph is that the values must agree with each other; they did not, and
+ * the disagreement was in the half a server reads as headers rather than the half a page reads as objects.
  *
- *   A UA that cannot be parsed is returned untouched. Inventing a Chrome version for a string we did not
- *   understand would produce an identity that is convincing and wrong - and wrong in the direction that
- *   neither the user nor a log can see. Unchanged is honest and visible.
- *
- *   The script only fills what is missing. An extension may already have put members on `window.chrome`;
- *   replacing the object wholesale would break the extension for a header nobody can see, and the page's
- *   own `chrome.app` (where it has one) is a better source than ours.
- *
- * Nothing here imports Electron: the values are plain strings and the caller owns the session, the
- * preload and the header plumbing.
+ * So the set is now five pieces, and the two new ones are derived from the same reduced UA rather than
+ * written twice: the major version and the platform come from the string that is already being sent, which
+ * is the only way the header and the page cannot drift apart.
  */
 
 /** Chrome's UA shape, which is also what its reduced UA (major.0.0.0) reports. */
@@ -112,6 +106,65 @@ export const acceptLanguages = (locale: string): string =>
     .map((tag, index) => (index === 0 ? tag : `${tag};q=${quality(index)}`))
     .join(',')
 
+/** The platform token client hints report, which is shorter than the UA's: `Windows`, not `Windows NT 10.0`. */
+export type HintPlatform = 'Windows' | 'macOS' | 'Linux' | 'Android' | 'iOS'
+
+/**
+ * The platform name a Chromium browser puts in `sec-ch-ua-platform` and in `userAgentData.platform`.
+ *
+ * Derived from the UA's platform group rather than from `process.platform`, because the UA is the thing
+ * being sent: a hint that disagrees with the UA is a stronger signal of tampering than either value alone.
+ * `Windows NT 10.0; Win64; x64` is `Windows`; an unreadable group is `Windows` only because the two have to
+ * agree and the UA's own fallback is Electron's.
+ */
+export const hintPlatform = (platformGroup: string): HintPlatform => {
+  const text = platformGroup.toLowerCase()
+  if (text.includes('android')) return 'Android'
+  if (text.includes('iphone') || text.includes('ipad') || text.includes('ios')) return 'iOS'
+  if (text.includes('mac os') || text.includes('macintosh')) return 'macOS'
+  if (text.includes('linux') || text.includes('x11')) return 'Linux'
+  return 'Windows'
+}
+
+/** The major version the UA claims, or empty when it cannot be read. */
+const majorOf = (userAgent: string): string => CHROME_TOKEN.exec(userAgent)?.[1] ?? ''
+
+/**
+ * The client hints stock Google Chrome sends alongside that UA.
+ *
+ * Why these exist at all: Chromium's own hints name the product "Chromium", and no released Google Chrome
+ * reports `Chromium` without also reporting `Google Chrome`. A page - or a sign-in server - that reads the
+ * hint and the UA together sees a browser that claims to be Chrome while announcing itself as Chromium.
+ *
+ * The grease brand (`Not:A-Brand`) is Chromium's, kept in the position Chromium puts it, so the array
+ * looks like the one this very engine produced a moment ago. Values are quoted exactly as the header
+ * grammar requires - a brand is a quoted string, and `sec-ch-ua-mobile` is `?0` for a desktop UA.
+ */
+export const clientHintHeaders = (userAgent: string): Record<string, string> => {
+  const major = majorOf(userAgent)
+  if (major === '') return {}
+  const platform = hintPlatform(PLATFORM_TOKEN.exec(userAgent)?.[1] ?? '')
+  return {
+    'sec-ch-ua': `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not:A-Brand";v="99"`,
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': `"${platform}"`
+  }
+}
+
+/**
+ * The brands array `navigator.userAgentData.brands` must report for that UA.
+ *
+ * Same reasoning as the headers, one surface further in: the page can read this array, so it has to say
+ * what the header says. `Not:A-Brand` is left as the engine reports it rather than rewritten, because the
+ * grease value is the engine's own and inventing one would be a second claim to keep in step.
+ */
+export const brandList = (userAgent: string, engineBrands: readonly { brand: string; version: string }[]): { brand: string; version: string }[] => {
+  const major = majorOf(userAgent)
+  if (major === '') return [...engineBrands]
+  const rest = engineBrands.filter((entry) => !/chrom|google chrome/i.test(entry.brand))
+  return [{ brand: 'Chromium', version: major }, { brand: 'Google Chrome', version: major }, ...rest]
+}
+
 /**
  * The one thing a server cannot see and a sign-in page still checks: `window.chrome.app`.
  *
@@ -122,22 +175,70 @@ export const acceptLanguages = (locale: string): string =>
  *
  * Runs twice safely: an existing `chrome.app` is left entirely alone, and other `chrome` members
  * (`csi`, `loadTimes`, an extension's own) are never touched.
+ *
+ * The brands patch is here for the same reason as `chrome.app` - it is a page-side value that has to be in
+ * place before the page reads it - and it edits the array in place through the existing getter, so a page
+ * that captured `navigator.userAgentData` earlier still sees the corrected list.
+ */
+/**
+ * The values a page can read that the session cannot set: `window.chrome.app` and `userAgentData.brands`.
+ *
+ * Written as source text because it is injected into every frame's main world, ahead of the page's own
+ * scripts - a page that reads these during parse has to find them already there.
+ *
+ * Two measured facts shaped this, both from probing a live window instead of reasoning about one:
+ *
+ *   `navigator.userAgentData` returns a NEW OBJECT on every access, so patching the instance that was read
+ *   changes nothing at all - the next read gets a fresh one. The getter lives on `NavigatorUAData.prototype`
+ *   and that is what has to be replaced. (The first version of this script did patch the instance; it ran
+ *   without an error, changed nothing, and the probe still showed a Chromium-only brand list.)
+ *
+ *   `userAgentData` does not exist in insecure contexts, so the script may run on a page where there is
+ *   nothing to patch. That is not an error: it is a page with no fingerprint to fix.
+ *
+ * Runs twice safely: the app injects it on both `did-navigate` and `dom-ready` (the navigator is populated
+ * only by the second), and an engine `brands` that already names Google Chrome is left alone. Other
+ * `chrome` members (`csi`, `loadTimes`, an extension's own) are never touched.
  */
 export const IDENTITY_SCRIPT = `(() => {
-  const existing = window.chrome;
-  const root = existing && typeof existing === 'object' ? existing : (window.chrome = {});
-  if (root.app) return;
-  const app = {
-    InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
-    RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
-    getDetails: () => null,
-    getIsInstalled: () => false,
-    installState: (callback) => {
-      if (typeof callback === 'function') callback(app.InstallState.NOT_INSTALLED);
-    },
-    runningState: () => app.RunningState.CANNOT_RUN
-  };
-  root.app = app;
+  const root = window.chrome && typeof window.chrome === 'object' ? window.chrome : (window.chrome = {});
+  if (!root.app) {
+    const member = {
+      InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
+      RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
+      getDetails: () => null,
+      getIsInstalled: () => false,
+      installState: (callback) => {
+        if (typeof callback === 'function') callback(member.InstallState.NOT_INSTALLED);
+      },
+      runningState: () => member.RunningState.CANNOT_RUN
+    };
+    root.app = member;
+  }
+  try {
+    const probe = navigator.userAgentData;
+    if (!probe) return;
+    const proto = Object.getPrototypeOf(probe);
+    const engineGetter = Object.getOwnPropertyDescriptor(proto, 'brands');
+    if (!engineGetter || typeof engineGetter.get !== 'function') return;
+    if (engineGetter.get.__asterPatched) return;
+    const major = (String(navigator.userAgent).match(/Chrome\\/(\\d{1,4})/) || [])[1];
+    if (!major) return;
+    const patched = function () {
+      const engine = engineGetter.get.call(this) || [];
+      if (engine.some((entry) => /google chrome/i.test(String(entry && entry.brand)))) return engine;
+      const rest = engine.filter((entry) => !/chrom|google chrome/i.test(String(entry && entry.brand)));
+      return [
+        { brand: 'Chromium', version: major },
+        { brand: 'Google Chrome', version: major },
+        ...rest
+      ];
+    };
+    patched.__asterPatched = true;
+    Object.defineProperty(proto, 'brands', { configurable: true, get: patched });
+  } catch (error) {
+    void error;
+  }
 })();`
 
 /** What the session says today. Read it from the session and from one probe of a page's `window.chrome`. */
@@ -150,17 +251,21 @@ export interface CurrentIdentity {
   readonly hasChromeApp: boolean
   /** The app's own locale, e.g. `zh-CN`. */
   readonly locale: string
+  /** Whether client hints already name the Chrome brand. Unset means "assume not", which is the safe side. */
+  readonly namesChromeBrand?: boolean
 }
 
-/** The three places the identity lives. A plan names the ones that differ, so a log can say which. */
-export type IdentityAspect = 'userAgent' | 'acceptLanguage' | 'chromeApp'
+/** The places the identity lives. A plan names the ones that differ, so a log can say which. */
+export type IdentityAspect = 'userAgent' | 'acceptLanguage' | 'chromeApp' | 'clientHints'
 
 export interface IdentityPlan {
   /** What the UA must become. */
   readonly userAgent: string
   /** What `Accept-Language` must become. */
   readonly acceptLanguage: string
-  /** Whether `IDENTITY_SCRIPT` has to be injected (the page has no `window.chrome.app`). */
+  /** The headers that must accompany every request. */
+  readonly clientHints: Record<string, string>
+  /** Whether `IDENTITY_SCRIPT` has to be injected (the page has no `window.chrome.app`, or no Chrome brand). */
   readonly injectScript: boolean
   /** The aspects that differ from what the session has now: the list a settings page shows. */
   readonly changes: readonly IdentityAspect[]
@@ -171,19 +276,23 @@ export interface IdentityPlan {
 /**
  * Say what has to change, and to what.
  *
- * The point of listing the changes rather than only the target values is that the three pieces fail one
- * at a time in practice - the UA was reduced and the script was never injected, the script runs and the
- * header was set to the wrong locale - and "which one" is the only useful fact when a login is refused.
+ * The point of listing the changes rather than only the target values is that the pieces fail one at a
+ * time in practice - the UA was reduced and the script was never injected, the script runs and the header
+ * was set to the wrong locale, all five are right and the brands still say Chromium - and "which one" is
+ * the only useful fact when a login is refused.
  */
 export const describeIdentity = (current: CurrentIdentity): IdentityPlan => {
   const userAgent = chromeUserAgent(current.userAgent)
   const acceptLanguage = acceptLanguages(current.locale)
-  const injectScript = !current.hasChromeApp
+  const clientHints = clientHintHeaders(userAgent)
+  const namesChromeBrand = current.namesChromeBrand === true
+  const injectScript = !current.hasChromeApp || !namesChromeBrand
 
   const changes: IdentityAspect[] = []
   if (loose(userAgent) !== loose(current.userAgent)) changes.push('userAgent')
   if (loose(current.acceptLanguage) !== loose(acceptLanguage)) changes.push('acceptLanguage')
-  if (injectScript) changes.push('chromeApp')
+  if (!namesChromeBrand) changes.push('clientHints')
+  if (!current.hasChromeApp) changes.push('chromeApp')
 
-  return { userAgent, acceptLanguage, injectScript, changes, complete: changes.length === 0 }
+  return { userAgent, acceptLanguage, clientHints, injectScript, changes, complete: changes.length === 0 }
 }

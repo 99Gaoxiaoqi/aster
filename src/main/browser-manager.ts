@@ -876,9 +876,16 @@ export class BrowserManager {
     // but this object lives in the page's own world and Electron ships it empty - which is precisely
     // what a sign-in page reads as "this is an embedded browser". Injected on every navigation,
     // because a new document has a new window.
-    wc.on('did-navigate', () => {
+    // Twice, on purpose. `did-navigate` is early enough for `window.chrome.app` (the page's own scripts can
+    // depend on it existing) but too early for `navigator.userAgentData`, which is not there yet - a probe
+    // against a live window measured exactly that: `chrome.app` present, brands still saying "Chromium".
+    // `dom-ready` is the earliest point where the navigator is populated, and the script is written to run
+    // twice without changing its own answer, so the second call is free.
+    const injectIdentity = (): void => {
       void wc.executeJavaScript(IDENTITY_SCRIPT, true).catch(() => undefined)
-    })
+    }
+    wc.on('did-navigate', injectIdentity)
+    wc.on('dom-ready', injectIdentity)
     wc.on('did-navigate', () => {
       refresh()
       // A zoom level belongs to the site, so it has to be re-applied when the site changes - the

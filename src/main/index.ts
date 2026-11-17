@@ -41,7 +41,7 @@ import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { compileRules, shouldBlock } from './adblock'
 import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
-import { acceptLanguages, chromeUserAgent, describeIdentity } from './browser-identity'
+import { acceptLanguages, chromeUserAgent, clientHintHeaders, describeIdentity } from './browser-identity'
 import { isDefaultBrowser, parseUserChoice, userChoiceKeys } from './default-browser'
 
 protocol.registerSchemesAsPrivileged([
@@ -284,16 +284,23 @@ function blockedTotal(): number {
 function applyBrowserIdentity(target: Electron.Session): void {
   const locale = app.getLocale() === '' ? 'zh-CN' : app.getLocale()
   const userAgent = chromeUserAgent(target.getUserAgent())
+  const hints = clientHintHeaders(userAgent)
   target.setUserAgent(userAgent, acceptLanguages(locale))
   target.webRequest.onBeforeSendHeaders((details, callback) => {
-    // Only the header, not the whole set: replacing the object would drop cookies and referrers.
+    // Only headers, never the whole set: replacing the object would drop cookies, referrers and the origin.
+    // Client hints are set here rather than left to Chromium because Chromium's own say "Chromium", and no
+    // released Google Chrome reports that brand without also reporting "Google Chrome".
     details.requestHeaders['Accept-Language'] = acceptLanguages(locale)
+    for (const [name, value] of Object.entries(hints)) details.requestHeaders[name] = value
     callback({ requestHeaders: details.requestHeaders })
   })
   const plan = describeIdentity({
     userAgent: target.getUserAgent(),
-    acceptLanguage: target.getUserAgent().includes('Chrome') ? '' : '',
+    // The session cannot tell us what it sends, so the plan is given the value that is about to be set:
+    // reporting a change that was never needed is noise, and reporting none when one is needed is worse.
+    acceptLanguage: acceptLanguages(locale),
     hasChromeApp: false,
+    namesChromeBrand: false,
     locale
   })
   // The plan, not a boolean: when a login is refused, "which of the three was still wrong" is the only

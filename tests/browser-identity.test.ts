@@ -12,6 +12,14 @@
  *
  * Not covered: whether a real site accepts the result. That needs a window, a session and a Google login,
  * and only an owner at the keyboard can answer it.
+ *
+ * ## Why the plan has five pieces now and not three
+ *
+ * A sign-in page refused the browser while all three of the original pieces were in place. A probe of the
+ * live session showed why: `navigator.userAgentData.brands` reported `Chromium` and no `Google Chrome`, and
+ * no `sec-ch-ua` header was sent at all. Both are values a server and a page read, and both said "Chromium"
+ * while the UA said "Chrome". The premise of the three-piece test changed because the measurement did, so
+ * the expectations below changed with it - and `clientHints` is now one of the aspects the plan can name.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -19,8 +27,11 @@ import test from 'node:test'
 import {
   IDENTITY_SCRIPT,
   acceptLanguages,
+  brandList,
   chromeUserAgent,
+  clientHintHeaders,
   describeIdentity,
+  hintPlatform,
   languageTags,
   type CurrentIdentity
 } from '../src/main/browser-identity.js'
@@ -37,9 +48,12 @@ const appOf = (window: Record<string, unknown>): Record<string, unknown> =>
   (window.chrome as Record<string, unknown>).app as Record<string, unknown>
 
 /** Run the injected source against a stand-in `window`, as the page's main world would. */
-const inject = (window: Record<string, unknown>): Record<string, unknown> => {
-  const run = new Function('window', IDENTITY_SCRIPT) as (target: Record<string, unknown>) => void
-  run(window)
+const inject = (window: Record<string, unknown>, navigator: Record<string, unknown> = {}): Record<string, unknown> => {
+  const run = new Function('window', 'navigator', IDENTITY_SCRIPT) as (
+    target: Record<string, unknown>,
+    nav: Record<string, unknown>
+  ) => void
+  run(window, navigator)
   return window
 }
 
@@ -186,11 +200,12 @@ test('the plan names every piece that is wrong, so a refused login can be traced
     locale: 'zh-CN'
   }
   const plan = describeIdentity(session)
-  assert.deepEqual(plan.changes, ['userAgent', 'acceptLanguage', 'chromeApp'])
+  assert.deepEqual(plan.changes, ['userAgent', 'acceptLanguage', 'clientHints', 'chromeApp'])
   assert.equal(plan.complete, false)
   assert.equal(plan.injectScript, true)
   assert.equal(plan.userAgent, STOCK_UA)
   assert.equal(plan.acceptLanguage, 'zh-CN,zh;q=0.9,en;q=0.8')
+  assert.match(plan.clientHints['sec-ch-ua'] ?? '', /Google Chrome/)
 })
 
 test('a session that already agrees with itself has nothing to change', () => {
@@ -198,6 +213,7 @@ test('a session that already agrees with itself has nothing to change', () => {
     userAgent: STOCK_UA,
     acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8',
     hasChromeApp: true,
+    namesChromeBrand: true,
     locale: 'zh-CN'
   })
   assert.deepEqual(plan.changes, [])
@@ -210,9 +226,93 @@ test('one piece missing is reported as one piece, not as "the identity is wrong"
     userAgent: STOCK_UA,
     acceptLanguage: 'en-US,en;q=0.9',
     hasChromeApp: true,
+    namesChromeBrand: true,
     locale: 'en-US'
   }
   assert.deepEqual(describeIdentity({ ...base, hasChromeApp: false }).changes, ['chromeApp'])
+  assert.deepEqual(describeIdentity({ ...base, namesChromeBrand: false }).changes, ['clientHints'])
   assert.deepEqual(describeIdentity({ ...base, locale: 'zh-CN' }).changes, ['acceptLanguage'])
   assert.deepEqual(describeIdentity({ ...base, acceptLanguage: '' }).changes, ['acceptLanguage'])
 })
+
+test('the client hints name Google Chrome, and agree with the UA they travel with', () => {
+  const hints = clientHintHeaders(STOCK_UA)
+  // The exact failure that was measured: Chromium says "Chromium" and never "Google Chrome", so a server
+  // that reads the hint and the UA together sees a browser impersonating itself.
+  assert.match(hints['sec-ch-ua'] ?? '', /"Google Chrome";v="142"/)
+  assert.match(hints['sec-ch-ua'] ?? '', /"Chromium";v="142"/)
+  assert.equal(hints['sec-ch-ua-mobile'], '?0')
+  assert.equal(hints['sec-ch-ua-platform'], '"Windows"')
+  // A UA whose version cannot be read gets no hints at all rather than invented ones: a hint that argues
+  // with the UA is a stronger sign of tampering than either value alone.
+  assert.deepEqual(clientHintHeaders('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), {})
+})
+
+test("the brand list gains Google Chrome and keeps the engine's own grease brand", () => {
+  const engine = [
+    { brand: 'Not:A-Brand', version: '8' },
+    { brand: 'Chromium', version: '156' }
+  ]
+  const brands = brandList(STOCK_UA, engine)
+  assert.deepEqual(brands, [
+    { brand: 'Chromium', version: '142' },
+    { brand: 'Google Chrome', version: '142' },
+    { brand: 'Not:A-Brand', version: '8' }
+  ])
+  // Already correct input is not restated twice.
+  assert.equal(brands.filter((entry) => entry.brand === 'Google Chrome').length, 1)
+})
+
+test('the hint platform is read from the UA group, because the hint has to agree with the UA', () => {
+  assert.equal(hintPlatform('Windows NT 10.0; Win64; x64'), 'Windows')
+  assert.equal(hintPlatform('Macintosh; Intel Mac OS X 10_15_7'), 'macOS')
+  assert.equal(hintPlatform('X11; Linux x86_64'), 'Linux')
+  assert.equal(hintPlatform('Linux; Android 14'), 'Android')
+  assert.equal(hintPlatform('iPad; CPU OS 17_0 like Mac OS X'), 'iOS')
+})
+
+test('the injected script patches the class prototype, because the instance is a new object each access', () => {
+  // Measured, not assumed: `navigator.userAgentData` returned a different object on every read, so the
+  // first version of this script patched a throwaway - it ran without error and changed nothing, and the
+  // probe still showed a Chromium-only brand list. The assertion below is that the patch lands on the
+  // prototype, which is the only place that survives the next read.
+  let engineBrands = [
+    { brand: 'Not:A-Brand', version: '8' },
+    { brand: 'Chromium', version: '156' }
+  ]
+  const proto = {
+    get brands() {
+      return engineBrands
+    }
+  }
+  const makeInstance = (): Record<string, unknown> => Object.create(proto)
+  const navigator: Record<string, unknown> = {}
+  Object.defineProperty(navigator, 'userAgentData', { get: makeInstance, configurable: true })
+  Object.defineProperty(navigator, 'userAgent', { value: STOCK_UA, configurable: true })
+
+  inject({}, navigator)
+  const first = (makeInstance() as { brands: { brand: string }[] }).brands.map((entry) => entry.brand)
+  const second = (makeInstance() as { brands: { brand: string }[] }).brands.map((entry) => entry.brand)
+  assert.deepEqual(first, ['Chromium', 'Google Chrome', 'Not:A-Brand'])
+  // A fresh instance gets the same answer: the patch is on the prototype, not on one object.
+  assert.deepEqual(second, first)
+  // Running the injection again must not stack a second wrapper.
+  inject({}, navigator)
+  const third = (makeInstance() as { brands: { brand: string }[] }).brands.map((entry) => entry.brand)
+  assert.deepEqual(third, first)
+
+  // An engine that already names Chrome is left alone rather than replaced: the engine's own answer is a
+  // better source than ours, and rewriting it would be a second thing to keep in step.
+  const already = [{ brand: 'Google Chrome', version: '156' }]
+  engineBrands = already
+  const fourth = (makeInstance() as { brands: { brand: string }[] }).brands
+  assert.deepEqual(fourth, already)
+})
+
+test('an insecure context has no userAgentData, and the script says nothing rather than throwing', () => {
+  // `data:` and `about:` pages have no navigator.userAgentData at all; injecting there is not an error.
+  const window: Record<string, unknown> = {}
+  assert.doesNotThrow(() => inject(window, {}))
+  assert.ok(appOf(window))
+})
+
