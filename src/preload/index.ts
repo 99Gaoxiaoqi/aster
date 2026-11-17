@@ -200,6 +200,11 @@ const api = {
     list: (options: { query?: string; limit?: number } = {}) =>
       ipcRenderer.invoke('aster:history:list', options) as Promise<
         Array<{ id: string; title: string; url: string; visitedAt: number }>
+      >,
+    /** One row per url, ranked. `visits` and `lastVisitedAt` are what the address bar sorts by. */
+    suggest: (options: { query?: string; limit?: number } = {}) =>
+      ipcRenderer.invoke('aster:history:suggest', options) as Promise<
+        Array<{ url: string; title: string; visits: number; lastVisitedAt: number; firstVisitedAt: number }>
       >
   },
   skills: {

@@ -17,7 +17,6 @@ import test from 'node:test';
 import {
   estimateTokens,
   fitToBudget,
-  skillCatalogSection,
   type WireMessageLike,
 } from '../src/agent/context-budget';
 
@@ -283,76 +282,7 @@ test('这些断言有机会失败：两个天真实现在同一批输入上会�
   assert.deepEqual(textOf(real.messages, 'user'), [cjk(400)]);
 });
 
-// ---------------------------------------------------------------- 技能目录
 
-test('没有技能时返回空串，不是一句「暂无技能」', () => {
-  assert.equal(skillCatalogSection([]), '');
-  assert.equal(skillCatalogSection([{ name: '   ', description: '空白名字' }]), '', '空白名字不算一条技能');
-  // 一句"（暂无技能）"要付 token，还会让模型去调 list_skills 确认一遍——空就是什么都不说。
-  assert.equal(skillCatalogSection([], 10), '');
-});
+// 技能目录的断言搬去了 skill-catalog.test.ts：那里守的是真正被系统提示词调用的那一个实现。
+// 原先这里还有一份同名同义的 `skillCatalogSection`，两处各写一遍，改一处忘一处的风险比多测一遍高。
 
-test('名字加一句话描述，一行一条，能直接拼进系统提示词', () => {
-  const section = skillCatalogSection([
-    { name: 'deploy', description: 'Ship the site to production.' },
-    { name: 'changelog' },
-  ]);
-  assert.equal(
-    section,
-    [
-      'Skills saved on this computer (read one with read_skill before a task it covers):',
-      '- deploy: Ship the site to production.',
-      '- changelog',
-    ].join('\n'),
-  );
-  assert.equal(section.endsWith('\n'), false, '结尾留空行会在拼接处多出一段空白');
-});
-
-test('超过上限就截断，并说清还有几个、去哪儿看', () => {
-  const skills = Array.from({ length: 5 }, (_, index) => ({ name: `skill-${index}`, description: 'does one thing' }));
-  const section = skillCatalogSection(skills, 3);
-  const lines = section.split('\n');
-  assert.equal(lines.filter((line) => line.startsWith('- ')).length, 3, '只列 maxEntries 条');
-  assert.match(section, /skill-0/);
-  assert.doesNotMatch(section, /skill-3/, '第四条的正文不许漏出来，否则截断没意义');
-  assert.match(section, /2 more not listed/, '还有几个要说数字');
-  assert.match(section, /list_skills/, '还要给出查剩下的办法，否则模型不知道下一步做什么');
-});
-
-test('默认上限是 20 条', () => {
-  const skills = Array.from({ length: 30 }, (_, index) => ({ name: `s${index}` }));
-  const section = skillCatalogSection(skills);
-  assert.equal(section.split('\n').filter((line) => line.startsWith('- ')).length, 20);
-  assert.match(section, /10 more not listed/);
-});
-
-test('描述里的换行被压平，超长被截断：目录是一行一条的索引，不是正文', () => {
-  const section = skillCatalogSection([
-    { name: 'multi', description: 'first line\nsecond line\t\tthird line' },
-    { name: 'long', description: 'x'.repeat(400) },
-  ]);
-  const lines = section.split('\n');
-  assert.equal(lines.length, 3, '两条技能就是两行：描述里的换行不许把目录撑开');
-  assert.match(lines[1] ?? '', /^\- multi: first line second line third line$/);
-  const long = lines[2] ?? '';
-  assert.ok(long.length < 200, '一段 400 字的描述会把索引的体积吃回正文的量级');
-  assert.ok(long.endsWith('…'), '截断要留痕迹，否则读的人以为描述就这么短');
-});
-
-test('同名技能只列一次，上限按去重之后的条数算', () => {
-  const section = skillCatalogSection(
-    [
-      { name: 'same', description: 'first' },
-      { name: 'Same', description: 'second' },
-    ],
-    1,
-  );
-  assert.equal(section.split('\n').filter((line) => line.startsWith('- ')).length, 1);
-  assert.match(section, /first/);
-  assert.doesNotMatch(section, /second/);
-  assert.doesNotMatch(section, /more not listed/, '去重之后没有剩的，就不该说有剩下的');
-});
-
-test('maxEntries 为 0 时不要目录', () => {
-  assert.equal(skillCatalogSection([{ name: 'a' }], 0), '');
-});

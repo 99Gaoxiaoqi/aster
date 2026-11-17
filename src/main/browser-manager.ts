@@ -137,14 +137,16 @@ export class BrowserManager {
     private readonly win: BrowserWindow,
     private readonly emit: (event: { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }) => void,
     private readonly agentTabLimit = 12,
-    private readonly onVisit?: (visit: { title: string; url: string }) => void,
+    private readonly onVisit?: (visit: { title: string; url: string; owner: 'user' | 'agent' }) => void,
     private readonly permissionStore?: PermissionStore,
     private readonly onPermission?: (card: PermissionCard | null) => void,
     /**
      * Where activity goes. Optional and injected so this file stays testable without a log on disk, and
      * so the four event sites below can be read as a list rather than searched for in a store.
      */
-    private readonly onActivity?: (input: ActivityInput) => void
+    private readonly onActivity?: (input: ActivityInput) => void,
+    /** Which urls are pinned. Last in the list so the positional callers written before it still line up. */
+    private readonly pinnedUrls?: () => readonly string[]
   ) {}
 
   /**
@@ -256,23 +258,51 @@ export class BrowserManager {
       agent: record.agent,
       awake: record.suspendedUrl === null,
       lastActiveAt: record.lastActiveAt,
-      pinned: false
+      pinned: this.pinnedUrls?.().includes(record.suspendedUrl ?? '') === true
     }))
     const target = tabs.find((tab) => tab.id === String(id))
     // The tab being woken is reported as asleep before the plan runs, because that is the question being
     // asked ("may it wake?") - and `already-awake` is an answer, not a failure.
     if (target !== undefined) target.awake = false
     const plan = planWake(tabs, String(id), DEFAULT_WAKE_LIMITS)
-    if (plan.outcome !== 'wake') return []
+
+    if (plan.outcome !== 'wake') {
+      // Said out loud. The first version of this returned `[]` for both `queue` and `refuse`, so a person
+      // clicking a tab got nothing at all - no switch, no message, no trace. (Found by review, not by a
+      // test: the module is tested, the call site was not.)
+      const why = plan.outcome === 'queue' ? 'no tab may be suspended to make room' : plan.reason
+      console.warn(`[wake] tab #${id} could not be woken: ${why}`)
+      return []
+    }
+
     const slept: string[] = []
-    for (const victimId of plan.suspend) {
+    const skipped: string[] = []
+    const candidates = [...plan.suspend]
+    // `planWake` spends a slot per victim; a victim that cannot actually be put to sleep (a blank page, an
+    // internal page) frees nothing, so the next candidate is tried rather than the budget silently staying
+    // over its limit.
+    const fallback = tabs
+      .filter((tab) => tab.awake && tab.id !== String(id) && !tab.pinned)
+      .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
+      .map((tab) => tab.id)
+    for (const victimId of [...candidates, ...fallback]) {
+      if (slept.length >= plan.suspend.length) break
+      if (slept.includes(victimId)) continue
       const record = this.tabs.get(Number(victimId))
       if (!record || record.suspendedUrl !== null) continue
       const url = record.view.webContents.isDestroyed() ? '' : record.view.webContents.getURL()
-      if (url === '' || url.startsWith('aster://')) continue
+      if (url === '' || url.startsWith('aster://')) {
+        skipped.push(victimId)
+        continue
+      }
       record.suspendedUrl = url
       void record.view.webContents.loadURL('about:blank').catch(() => undefined)
       slept.push(victimId)
+    }
+    if (skipped.length > 0) {
+      // The count is reported because the plan and the outcome can disagree: "three were supposed to sleep"
+      // and "two did" is the kind of difference that is invisible until the machine swaps.
+      console.warn(`[wake] ${skipped.length} planned victim(s) had nothing to suspend: ${skipped.join(', ')}`)
     }
     if (slept.length > 0) console.log(`[wake] suspended ${slept.length} tab(s) to make room for #${id}`)
     return slept
@@ -939,7 +969,7 @@ export class BrowserManager {
       // list tomorrow is the exact failure the mode exists to prevent.
       if (record.private) return
       if (!record.agent && /^https?:/i.test(url)) {
-        this.onVisit?.({ title: wc.getTitle() || url, url })
+        this.onVisit?.({ title: wc.getTitle() || url, url, owner: record.agent ? 'agent' : 'user' })
       }
       // Recorded for every tab, not just the user's: an agent that navigated somewhere is exactly the
       // thing a person later wants to look up. `scrubUrl` decides what may be stored - internal pages

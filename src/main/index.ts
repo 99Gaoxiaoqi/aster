@@ -1039,6 +1039,9 @@ async function bootstrap(): Promise<void> {
       activity?.append({ kind: 'navigate', label: visit.title || visit.url, detail: visit.url, ok: true })
     },
     permissions,
+    // Read at call time, not copied: a pin added in the settings page has to protect its tab immediately,
+    // and a snapshot taken at startup would keep protecting the tabs that used to be pinned.
+    () => spaces?.state().pins.map((pin) => pin.url) ?? [],
     (card) => broadcast({ type: 'permission', card })
   )
   // Read through the settings store rather than copied: a toggle changed while a tab is open has
@@ -1455,6 +1458,13 @@ function registerIpc(): void {
 
   ipcMain.handle('aster:history:list', (_event, options: { query?: string; limit?: number } = {}) => {
     return history?.list(options) ?? []
+  })
+  // A separate channel from `list`, because the two questions are different: the history page shows the
+  // stream (one line per visit, in order), and the address bar shows one row per url ranked by how often
+  // and how recently it was visited. Folding the stream in the page would hide repeat visits, and ranking
+  // in the address bar without folding puts the same site on ten lines.
+  ipcMain.handle('aster:history:suggest', (_event, options: { query?: string; limit?: number } = {}) => {
+    return history?.suggest(options) ?? []
   })
   ipcMain.handle('aster:skills:list', () => skills?.list() ?? [])
   ipcMain.handle('aster:skills:read', (_event, name: string) => skills?.read(name) ?? '')
