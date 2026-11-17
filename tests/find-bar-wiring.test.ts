@@ -22,6 +22,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+import { findBarStatus } from '../src/renderer/src/find-bar-status';
+
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
@@ -128,7 +130,20 @@ test('the bar can tell "not wired" from "no results"', () => {
   // real object - but a preload that lost the member must still read as "nothing was asked", not as
   // "no matches", which is why the branch and the string stay.
   assert.match(findBar, /available:\s*\(\)[^}]*typeof/, 'the bridge no longer reports whether anything is listening')
-  assert.match(findBar, /!wired \?/, 'the count has no un-wired branch')
+  // Behaviour, not shape. The first version of these three lines asserted the text of the ternary, so
+  // extracting the same logic into a helper would have reddened them while the behaviour stayed correct.
+  assert.deepEqual(
+    [
+      findBarStatus(null, { current: 0, total: 0 }),
+      findBarStatus(false, { current: 0, total: 0 }),
+      findBarStatus(true, { current: 0, total: 0 }),
+      findBarStatus(true, { current: 2, total: 7 }),
+    ],
+    ['probing', 'not-wired', 'none', 'count'],
+  )
+  assert.match(findBar, /useState<boolean \| null>\(null\)/, 'the probe state must be able to say "not looked yet"')
+  assert.doesNotMatch(findBar, /useState\(true\)/, 'the bar must not claim the query is wired before probing')
+  assert.match(findBar, /findBarStatus\(wired, result\)/, 'the markup must ask the helper instead of deciding for itself')
   const notWired = /查找尚未接线/.test(findBar);
   const noResults = /无结果/.test(findBar);
   assert.ok(notWired && noResults, 'the bar uses the same text for "not wired" and "no results"')

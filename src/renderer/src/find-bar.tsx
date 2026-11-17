@@ -44,13 +44,20 @@ const bridge = {
   available: (): boolean => typeof findApi()?.start === 'function'
 }
 
+import { findBarStatus } from './find-bar-status'
+
 export function FindBar(): ReactElement | null {
   const findOpen = useShell((state) => state.findOpen)
   const setFindOpen = useShell((state) => state.setFindOpen)
 
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<FindResult>({ current: 0, total: 0 })
-  const [wired, setWired] = useState(true)
+  /**
+   * Three states, not two. `null` means "I have not looked yet" - starting at `true` would let this surface
+   * claim the query is wired before anything has been probed, and starting at `false` would flash "not wired"
+   * on every open. The message must only ever appear after a real probe said no.
+   */
+  const [wired, setWired] = useState<boolean | null>(null)
   const input = useRef<HTMLInputElement>(null)
 
   // Selecting rather than focusing: opening the bar with a query already in it should let the next
@@ -117,7 +124,13 @@ export function FindBar(): ReactElement | null {
         }}
       />
       <span className="find-bar-count" aria-live="polite">
-        {!wired ? '查找尚未接线' : result.total === 0 ? '无结果' : result.current + ' / ' + result.total}
+        {(() => {
+          const status = findBarStatus(wired, result)
+          if (status === 'probing') return ''
+          if (status === 'not-wired') return '查找尚未接线'
+          if (status === 'none') return '无结果'
+          return result.current + ' / ' + result.total
+        })()}
       </span>
       <button className="find-bar-button" type="button" aria-label="上一个" onClick={() => search(false, true)}>
         上一个
