@@ -30,6 +30,12 @@ const api = {
     create: (options: CreateTabOptions = {}) => ipcRenderer.invoke('aster:tabs:create', options) as Promise<TabInfo>,
     activate: (id: number) => ipcRenderer.invoke('aster:tabs:activate', id),
     close: (id: number) => ipcRenderer.invoke('aster:tabs:close', id),
+    /** Closes every tab but the active one; the answer carries what can be reopened. */
+    closeOthers: () =>
+      ipcRenderer.invoke('aster:tabs:closeOthers') as Promise<{
+        closed: number
+        restorable: Array<{ url: string; title: string }>
+      }>,
     navigate: (id: number | undefined, input: string) => ipcRenderer.invoke('aster:tabs:navigate', id, input),
     back: (id?: number) => ipcRenderer.invoke('aster:tabs:back', id),
     forward: (id?: number) => ipcRenderer.invoke('aster:tabs:forward', id),

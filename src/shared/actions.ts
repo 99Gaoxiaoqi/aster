@@ -28,6 +28,7 @@ export type ActionId =
   | 'tabs:create'
   | 'tabs:newPrivate'
   | 'tabs:close'
+  | 'tabs:closeOthers'
   | 'tabs:toggleMute'
   | 'tabs:reopen'
   | 'tabs:next'
@@ -91,6 +92,13 @@ export const ACTIONS: readonly AppAction[] = [
     keywords: ['private', 'incognito', '隐私', '无痕']
   },
   { id: 'tabs:close', label: '关闭标签页', accelerator: 'CmdOrCtrl+W', scope: 'tab', keywords: ['close', 'tab'] },
+  {
+    id: 'tabs:closeOthers',
+    label: '关闭其他标签',
+    accelerator: null,
+    scope: 'tab',
+    keywords: ['close', 'others', 'clear', '关闭', '其他']
+  },
   { id: 'tabs:toggleMute', label: '静音这个标签', accelerator: null, scope: 'tab', keywords: ['mute', 'silence', '声音'] },
   { id: 'tabs:reopen', label: '重新打开关闭的标签页', accelerator: 'CmdOrCtrl+Shift+T', scope: 'app', keywords: ['reopen', 'undo'] },
   { id: 'tabs:next', label: '下一个标签页', accelerator: 'Ctrl+Tab', scope: 'app', keywords: ['next', 'tab'] },

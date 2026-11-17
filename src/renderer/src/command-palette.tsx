@@ -104,6 +104,20 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         state.pushClosedTab(active)
         void window.aster.tabs.close(active.id)
         return
+      case 'tabs:closeOthers': {
+        // The tabs main closed go onto the same closed-tab stack that `tabs:reopen` walks back, so undo is
+        // one mechanism rather than a second one nobody remembers. Pushed oldest-first so reopening brings
+        // them back in the order they were closed.
+        void window.aster.tabs.closeOthers().then((result) => {
+          for (const tab of result.restorable) {
+            const known = state.tabs.find((item) => item.url === tab.url)
+            state.pushClosedTab(
+              known ?? ({ id: -1, title: tab.title, url: tab.url, displayUrl: tab.url, agent: false } as (typeof state.tabs)[number])
+            )
+          }
+        })
+        return
+      }
       case 'tabs:reopen': {
         const restored = state.popClosedTab()
         if (!restored) return

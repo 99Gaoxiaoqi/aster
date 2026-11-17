@@ -11,7 +11,10 @@ import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
  * decides what a stored value means. Nothing else in `src/` should carry a second copy of either.
  */
 export const APPEARANCE_DEFAULTS: AppearanceSettings = {
-  theme: 'system',
+  // Light, not `system`, and that is a decision rather than an oversight: a first launch should look like the
+  // screenshots and like the thing that was reviewed. The owner asked for it explicitly; `system` stays
+  // available as a choice in the settings surface.
+  theme: 'light',
   fontScale: 1,
   newTabUrl: 'aster://newtab',
   homepageUrl: '',
@@ -87,7 +90,7 @@ const DEFAULTS: Settings = {
     protocol: 'openai-chat'
   },
   restoreSession: true,
-  agentTabLimit: 12,
+  agentTabLimit: 20,
   appearance: APPEARANCE_DEFAULTS,
   behaviour: BEHAVIOUR_DEFAULTS,
   proxy: PROXY_DEFAULTS

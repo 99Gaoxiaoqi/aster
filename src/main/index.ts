@@ -1157,6 +1157,12 @@ function registerIpc(): void {
   ipcMain.handle('aster:behaviour:read', () => settings?.getBehaviour() ?? null)
   ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => settings?.setBehaviour(patch) ?? null)
   ipcMain.handle('aster:routes:list', () => settings?.getBehaviour().routes ?? [])
+  // Reachable from the tab context menu and from the palette. The snapshot comes back to the renderer so
+  // `tabs:reopen` can undo it - one undo mechanism, not two.
+  ipcMain.handle('aster:tabs:closeOthers', () => {
+    const pinned = spaces?.state().pins.map((pin) => pin.url) ?? []
+    return browser?.closeOtherTabs(pinned) ?? { closed: 0, restorable: [] }
+  })
   ipcMain.handle('aster:routes:add', (_event, input: RouteRuleInput) => {
     const current = settings?.getBehaviour().routes ?? []
     // Refused before it is stored, and the refusal says which part is wrong: a rule written into the file

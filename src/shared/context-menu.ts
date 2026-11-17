@@ -95,7 +95,7 @@ const copyText = (label: string): LayoutEntry => ({ clipboard: label, label })
 
 /** Row order, grouped by separators. Written out so "generated" never means "arbitrary order". */
 const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
-  tab: [['tabs:activate'], ['tabs:close', 'tabs:reopen', 'tabs:toggleMute'], ['tabs:takeOver', 'tabs:handBack']],
+  tab: [['tabs:activate'], ['tabs:close', 'tabs:closeOthers', 'tabs:reopen', 'tabs:toggleMute'], ['tabs:takeOver', 'tabs:handBack']],
   page: [
     [role('copy'), role('selectAll')],
     ['tabs:back', 'tabs:forward', 'tabs:reload', 'tabs:stop'],

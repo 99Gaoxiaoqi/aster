@@ -50,6 +50,8 @@ export interface AsterApi {
     reader: (id?: number) => Promise<boolean>
     createPrivate: () => Promise<TabInfo | null>
     setMuted: (id: number, muted: boolean) => Promise<TabInfo | null>
+    /** Every tab but the active one, with what can be reopened: the undo is `tabs:reopen`. */
+    closeOthers: () => Promise<{ closed: number; restorable: Array<{ url: string; title: string }> }>
     peek: (id: number) => Promise<{ tabId: number; dataUrl: string } | null>
     setSplit: (id: number | null) => Promise<number | null>
     splitId: () => Promise<number | null>

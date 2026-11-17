@@ -90,8 +90,6 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
-  'src/main/clear-tabs.ts':
-    'planClear returns a plan and a snapshot but closes nothing; the menu and shortcut that would apply it live in src/main/index.ts and src/renderer/src/chrome.tsx, which are not this file',
   'src/main/site-search.ts':
     'the learning rules are finished and tested; nothing records a search yet because no probe handler calls them - the wiring point is aster:site-search:probe in index.ts, which imports sanitizeProbe and learnSearchTemplate',
 };

@@ -15,6 +15,7 @@ import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { IDENTITY_SCRIPT } from './browser-identity'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
+import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
 import { wakeTabView } from './wake-tab-view'
 import { selectionProblem } from './translate'
@@ -124,7 +125,7 @@ export class BrowserManager {
   constructor(
     private readonly win: BrowserWindow,
     private readonly emit: (event: { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }) => void,
-    private readonly agentTabLimit = 12,
+    private readonly agentTabLimit = 20,
     private readonly onVisit?: (visit: { title: string; url: string; owner: 'user' | 'agent' }) => void,
     private readonly permissionStore?: PermissionStore,
     private readonly onPermission?: (card: PermissionCard | null) => void,
@@ -331,6 +332,42 @@ export class BrowserManager {
     this.publish()
     this.scheduleSave()
     return this.info(record)
+  }
+
+  /**
+   * Close every tab except the one the user is looking at, and say what could be put back.
+   *
+   * The decision is `planClear` (tested, no Electron in it); this carries it out. The active tab always
+   * stays, and so do pinned tabs - "close the others" is not a request to throw away the things somebody
+   * said to keep.
+   *
+   * The snapshot goes back to the caller rather than being kept here: the renderer already has a
+   * closed-tab stack behind `tabs:reopen`, and an undo that lives in a second place would be a second
+   * behaviour to learn. Thirty seconds is `planClear`'s window; the stack keeps the tabs until it is full.
+   */
+  closeOtherTabs(pinnedUrls: readonly string[] = []): { closed: number; restorable: Array<{ url: string; title: string }> } {
+    const tabs = [...this.tabs.values()]
+    const activeId = this.activeId
+    const plan = planClear(
+      tabs.map((record) => ({
+        id: String(record.id),
+        url: record.suspendedUrl ?? record.url,
+        title: record.title,
+        active: record.id === activeId,
+        pinned: pinnedUrls.includes(record.suspendedUrl ?? record.url),
+        agent: record.agent
+      })),
+      'others'
+    )
+    const restorable: Array<{ url: string; title: string }> = []
+    for (const entry of plan.restore) {
+      // Recorded before the close: afterwards main no longer knows the tab existed, and a snapshot taken
+      // then is a list of things that cannot be reopened.
+      if (entry.url !== '' && !entry.url.startsWith('aster://')) restorable.push({ url: entry.url, title: entry.title })
+      this.closeTab(Number(entry.id))
+    }
+    if (plan.kept.length > 0) console.log(`[tabs] closeOthers kept ${plan.kept.length} tab(s): ${plan.kept.map((entry) => entry.why).join(', ')}`)
+    return { closed: plan.close.length, restorable }
   }
 
   closeTab(id: number): void {
