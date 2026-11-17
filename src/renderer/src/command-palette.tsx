@@ -94,6 +94,9 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         if (!active) return
         void window.aster.tabs.setMuted(active.id, active.muted !== true)
         return
+      case 'tabs:newPrivate':
+        void window.aster.tabs.createPrivate()
+        return
       case 'tabs:close':
         if (!active) return
         // Recorded before the close completes: after it, main no longer knows the tab existed.

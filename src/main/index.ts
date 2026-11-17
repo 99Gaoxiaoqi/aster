@@ -988,6 +988,8 @@ function registerIpc(): void {
 
   ipcMain.handle('aster:page:reader', (_event, id?: number) => browser?.openReader(id) ?? false)
 
+  ipcMain.handle('aster:tabs:newPrivate', () => browser?.createTab({ private: true }) ?? null)
+
   ipcMain.handle('aster:tabs:setMuted', (_event, id: number, muted: boolean) => browser?.setMuted(id, muted) ?? null)
 
   ipcMain.handle('aster:data:counts', async () => {

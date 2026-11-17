@@ -35,6 +35,7 @@ const api = {
     /** A small picture of a tab, for the hover preview. Null when it cannot be captured. */
     translatePage: (id?: number) => ipcRenderer.invoke('aster:page:translatePage', id) as Promise<boolean>,
     reader: (id?: number) => ipcRenderer.invoke('aster:page:reader', id) as Promise<boolean>,
+    createPrivate: () => ipcRenderer.invoke('aster:tabs:newPrivate') as Promise<TabInfo | null>,
     setMuted: (id: number, muted: boolean) => ipcRenderer.invoke('aster:tabs:setMuted', id, muted) as Promise<TabInfo | null>,
     peek: (id: number) => ipcRenderer.invoke('aster:tabs:peek', id) as Promise<{ tabId: number; dataUrl: string } | null>,
     /** Show a tab beside the active one, or null to stop. */

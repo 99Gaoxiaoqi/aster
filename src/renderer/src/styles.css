@@ -336,6 +336,14 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .tab-dot { width: 8px; height: 8px; border-radius: var(--radius); }
 .tab.agent .tab-dot { border-radius: var(--radius-lg); }
 /* Muted tabs say so. A menu item that changed nothing visible is a menu item nobody trusts twice. */
+.tab-private {
+  flex: none;
+  margin-left: 4px;
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1;
+  color: var(--ink-faint);
+}
+
 .tab-muted {
   flex: none;
   margin-left: 4px;

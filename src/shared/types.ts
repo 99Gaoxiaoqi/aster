@@ -68,6 +68,13 @@ export interface TabInfo {
   color: string
   crashed: boolean
   /**
+   * 隐私标签页：用的是内存会话，不写历史、不写活动记录、不进会话恢复。
+   *
+   * 它不是私密窗口。写清楚是因为「私密窗口」和「隐私标签页」在收尾上差得很远：前者要另一套窗口层，
+   * 后者是同一层窗口里的一页；把后者说成前者，是对用户撒谎。
+   */
+  private?: boolean
+  /**
    * 这一页是不是被用户静音了。
    *
    * 网页自己出声时没有别的办法停下来，所以这个状态要能被看见：只做菜单项而不显示状态，等于
@@ -88,6 +95,8 @@ export interface CreateTabOptions {
   active?: boolean
   agent?: boolean
   group?: string
+  /** Opens in the in-memory session and is left out of history, activity, downloads and restore. */
+  private?: boolean
 }
 
 export interface AgentToolCall {

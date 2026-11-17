@@ -66,6 +66,11 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
     >
       <span className="tab-dot" style={{ backgroundColor: tab.color }} />
       <span className="tab-title">{tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}</span>
+      {tab.private === true ? (
+        <span aria-label="隐私标签页" className="tab-private" title="这一页用的是内存会话：不写历史、不写活动记录、不进会话恢复">
+          {'\u{1F576}'}
+        </span>
+      ) : null}
       {tab.muted === true ? (
         <span aria-label="已静音" className="tab-muted" title="这个标签已静音">
           {'\u{1F507}'}

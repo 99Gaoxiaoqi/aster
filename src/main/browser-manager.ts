@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, Menu, WebContentsView, clipboard, shell } from 'electron'
+import { BrowserWindow, Menu, WebContentsView, clipboard, session, shell } from 'electron'
 import type {
   TabInfo,
   Rect,
@@ -35,6 +35,7 @@ interface TabRecord {
   color: string
   crashed: boolean
   muted: boolean
+  private: boolean
   /** Set when the tab was unloaded for being idle; the url to come back to. */
   suspendedUrl: string | null
   /** Last time this tab was the active one, used by the idle sweep. */
@@ -146,6 +147,12 @@ export class BrowserManager {
     const id = this.nextTabId++
     const url = options.url || NEW_TAB_URL
     const agent = options.agent === true
+    const isPrivate = options.private === true
+
+    // A partition without the `persist:` prefix lives in memory only: no cookies on disk, no cache on
+    // disk, and nothing to inherit from the normal session. `cache: false` on top of that is what
+    // makes the in-memory claim true for the page cache as well.
+    const privateSession = isPrivate ? privateSessionFor() : undefined
     const group = options.group ?? (agent ? 'Agent work' : 'Workspace')
     const view = new WebContentsView({
       webPreferences: {
@@ -153,7 +160,8 @@ export class BrowserManager {
         contextIsolation: true,
         nodeIntegration: false,
         spellcheck: true,
-        autoplayPolicy: 'user-gesture-required'
+        autoplayPolicy: 'user-gesture-required',
+        ...(privateSession === undefined ? {} : { session: privateSession })
       }
     })
 
@@ -176,6 +184,7 @@ export class BrowserManager {
       color: agent ? AGENT_TAB_COLOR : USER_TAB_COLOR,
       crashed: false,
       muted: false,
+      private: isPrivate,
       suspendedUrl: null,
       lastActiveAt: Date.now()
     }
@@ -720,7 +729,9 @@ export class BrowserManager {
     // says who owned each tab instead of leaving the reader to infer it from the filter above.
     // The new-tab test is a pattern, not string equality: Chromium resolves `aster://newtab` to the
     // stored form `aster://newtab/`, so an equality check against the constant never filtered one.
-    const records = [...this.tabs.values()].filter((tab) => !tab.agent && !isNewTabUrl(tab.url))
+    // Private tabs are not saved. A session file that lists the pages somebody opened privately is the
+    // one place where "private" would be a lie that survives a restart.
+    const records = [...this.tabs.values()].filter((tab) => !tab.agent && !tab.private && !isNewTabUrl(tab.url))
     const activeIndex = Math.max(0, records.findIndex((tab) => tab.id === this.activeId))
     return {
       tabs: records.map((tab) => ({ url: tab.url, agent: false, group: tab.group })),
@@ -758,6 +769,10 @@ export class BrowserManager {
       this.applyStoredZoom(record)
       this.withdrawTabPermissions(record.id)
       const url = wc.getURL()
+      // A private tab is not visited as far as anything on disk is concerned: no history entry, no
+      // activity line. Both are written down, and a page somebody opened privately that shows up in a
+      // list tomorrow is the exact failure the mode exists to prevent.
+      if (record.private) return
       if (!record.agent && /^https?:/i.test(url)) {
         this.onVisit?.({ title: wc.getTitle() || url, url })
       }
@@ -958,7 +973,8 @@ export class BrowserManager {
       group: record.group,
       color: record.color,
       crashed: record.crashed,
-      muted: record.muted
+      muted: record.muted,
+      private: record.private
     }
   }
 
@@ -980,6 +996,21 @@ export class BrowserManager {
       // Persistence failures must not break browsing.
     }
   }
+}
+
+/**
+ * The in-memory session a private tab lives in.
+ *
+ * Created once and reused, because creating one per tab would also give each tab its own cookies -
+ * so signing in on one private tab would not carry to the next, which is not what anybody expects
+ * from "private". No `persist:` prefix is the whole mechanism: Electron keeps it off disk.
+ */
+let privateSession: Electron.Session | null = null
+function privateSessionFor(): Electron.Session {
+  if (privateSession === null) {
+    privateSession = session.fromPartition('aster-private', { cache: false })
+  }
+  return privateSession
 }
 
 export let sessionSaver: ((state: { tabs: RestorableTab[]; activeIndex: number }) => void) | null = null
