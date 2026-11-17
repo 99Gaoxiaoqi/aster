@@ -15,6 +15,7 @@ import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { IDENTITY_SCRIPT } from './browser-identity'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
+import { wakeTabView } from './wake-tab-view'
 import { selectionProblem } from './translate'
 import { tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
@@ -253,13 +254,19 @@ export class BrowserManager {
    * and both have somewhere to report "no room". Silently ignoring it would be the defect this replaces.
    */
   private applyWakeBudget(id: number): string[] {
-    const tabs: WakeTab[] = [...this.tabs.values()].map((record) => ({
-      id: String(record.id),
-      agent: record.agent,
-      awake: record.suspendedUrl === null,
-      lastActiveAt: record.lastActiveAt,
-      pinned: this.pinnedUrls?.().includes(record.suspendedUrl ?? '') === true
-    }))
+    // The mapping lives in `wake-tab-view` because that is where both bugs were: `pinned: false` for
+    // every tab, then `includes(record.suspendedUrl ?? '')`, which for an awake tab is `includes('')`
+    // and therefore false for every real pin. Both looked right and neither had a failing test.
+    const tabs: WakeTab[] = wakeTabView(
+      [...this.tabs.values()].map((record) => ({
+        id: record.id,
+        agent: record.agent,
+        suspendedUrl: record.suspendedUrl,
+        url: record.url,
+        lastActiveAt: record.lastActiveAt
+      })),
+      this.pinnedUrls?.() ?? []
+    )
     const target = tabs.find((tab) => tab.id === String(id))
     // The tab being woken is reported as asleep before the plan runs, because that is the question being
     // asked ("may it wake?") - and `already-awake` is an answer, not a failure.
@@ -653,6 +660,9 @@ export class BrowserManager {
     title: string
     url: string
     dataUrl: string
+    /** The capture's own size. Present because a size rule cannot fire on a field nobody fills. */
+    width: number
+    height: number
   }> {
     const record = this.getTab(id)
     if (!record || !this.accessibleToAgent(record.id)) {
@@ -660,7 +670,11 @@ export class BrowserManager {
     }
     const image = await record.view.webContents.capturePage()
     const dataUrl = image.toDataURL()
-    return { tabId: record.id, title: record.title, url: record.url, dataUrl }
+    // The size travels with the capture: `screenshot-policy` has a pixel limit, and that rule read 0x0 for
+    // every capture because this object never carried the dimensions - so it was correct and could never
+    // fire. An input defect, which is why the module's tests stayed green.
+    const size = image.getSize()
+    return { tabId: record.id, title: record.title, url: record.url, dataUrl, width: size.width, height: size.height }
   }
 
   /**
