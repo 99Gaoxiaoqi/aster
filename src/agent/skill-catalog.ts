@@ -17,7 +17,7 @@ export interface CatalogEntry {
 export const CATALOG_LIMIT = 12
 
 /** Longest summary kept inline; a paragraph in a prompt crowdts out the instructions around it. */
-export const SUMMARY_LIMIT = 80
+const SUMMARY_LIMIT = 80
 
 /**
  * One readable line from a skill's markdown, or an empty string if there is nothing to say.

@@ -1,5 +1,6 @@
 
 import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import type { StoreFileOps } from './store-file'
 import { join } from 'node:path'
 import type { AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
@@ -122,10 +123,24 @@ export class SettingsStore {
 
   private data: Settings
   private readonly file: string
+  /**
+   * Injected file operations, so the mode this class passes can be **observed** instead of inferred.
+   *
+   * Permission bits are a system call, not a return value: on Windows `stat().mode` reports roughly 0666
+   * whatever was asked for, so an assertion about the mode on disk is either red on this platform forever or
+   * a green ornament. An injected recorder sees the value that was actually requested, on every platform.
+   */
+  private readonly ops: Partial<StoreFileOps> | undefined
 
-  constructor(file: string = defaultFile()) {
+  constructor(file: string = defaultFile(), ops?: Partial<StoreFileOps>) {
     this.file = file
+    this.ops = ops
     this.data = this.load()
+  }
+
+  /** The mode is fixed, not inherited, and this is the one place that decides it. */
+  private fileOps(): Partial<StoreFileOps> {
+    return { ...this.ops, mode: () => PRIVATE_FILE_MODE }
   }
 
   /**
@@ -144,7 +159,7 @@ export class SettingsStore {
         provider: { ...DEFAULTS.provider, ...(parsed.provider ?? {}), protocol: parsed.provider?.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat' },
         appearance: sanitizeAppearance(parsed.appearance)
       }
-    }, structuredClone(DEFAULTS), { ops: { mode: () => PRIVATE_FILE_MODE } })
+    }, structuredClone(DEFAULTS), { ops: this.fileOps() })
     if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file
     return read.value
   }
@@ -238,6 +253,6 @@ export class SettingsStore {
   private write(): void {
     // Mode is inherited from the existing file by the write layer, so this stays 0600 instead of becoming
     // readable to every account on the machine.
-    writeJsonFileAtomic(this.file, this.data, { ops: { mode: () => PRIVATE_FILE_MODE } })
+    writeJsonFileAtomic(this.file, this.data, { ops: this.fileOps() })
   }
 }
