@@ -8,8 +8,33 @@
 ① 有包无 tag      0      包是凭空来的吗
 ② 有 tag 无包     60 / 3 包是丢了吗（60 = 全历史；3 = 版本 ≥ 最老幸存安装包）
 ③ 名字 ≠ 内容     10/10  文件名说的版本，是不是包里那版的版本
-④ 内容 ≠ 该 tag   1/10   包里的代码，是不是那个 tag 的代码（工具已就绪，只跑过 1 个）
+④ 内容 ≠ 该 tag   1/10   包里的代码，是不是那个 tag 的代码（0.33.1 走通了整条链）
 ```
+
+## ④ 整条链（已走通一次，`v0.33.1`）
+
+```
+tag v0.33.1 = 3884e19
+  → dist:win 构建出 out\main\index.js	e5c7beb54d89664f…
+  → record-build 写下 release\0.33.1.build.json	{ oid: 3884e19, outMainSha256: e5c7beb… }
+  → 从安装包里解出 app.asar，算归档内 out\main\index.js 的 sha256
+  ⇒ 与本机 out 哈希逐字节相同 ⇒ 包里就是这次构建的产物，而记录说这次构建来自 3884e19
+```
+
+**这条链的边界（不许越界读）**：
+```
+哈希能证明   安装包里的 bundle == 这台机器上那次构建的产物
+哈希不能证明 那次构建的产物 == 那个 tag 的源码
+⇒ 中间那环只有 build.json 的记录（oid + tag + dirty），它是记录不是证明
+⇒ 构建可重复性没验：同一棵树构建两次是否字节相同，跨机器比哈希更不成立
+```
+
+**写记录的守卫**（第一版没有，于是写出了一条假记录）：`release\win-unpacked\…\app.asar` 的版本必须等于要记的版本；没有 win-unpacked 时，`out\main\index.js` 必须新于 30 分钟。两条都实测拒过：
+```
+refusing to record 0.33.0: the packaged build is 0.32.4
+refusing to record 0.33.0: the bundle is 51 minutes old
+```
+
 
 ## ④ 怎么跑
 
