@@ -203,6 +203,19 @@ const api = {
     forget: (origin: string, action: ConfirmAction) =>
       ipcRenderer.invoke('aster:permission:forget', origin, action) as Promise<void>
   },
+  siteSearch: {
+    /** Reads the given tab (or the active one) and stores what it learns. */
+    probe: (tabId?: number) =>
+      ipcRenderer.invoke('aster:site-search:probe', tabId) as Promise<
+        | { ok: true; host: string; template: { url: string; param: string; source: 'form' | 'opensearch' } }
+        | { ok: false; reason: string }
+      >,
+    list: () =>
+      ipcRenderer.invoke('aster:site-search:list') as Promise<
+        Array<{ host: string; search: { url: string; param: string; source: 'form' | 'opensearch'; learnedAt: string } }>
+      >,
+    forget: (host: string) => ipcRenderer.invoke('aster:site-search:forget', host) as Promise<boolean>
+  },
   history: {
     list: (options: { query?: string; limit?: number } = {}) =>
       ipcRenderer.invoke('aster:history:list', options) as Promise<

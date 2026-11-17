@@ -207,6 +207,16 @@ export interface AsterApi {
     list: () => Promise<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>
     forget: (origin: string, action: ConfirmAction) => Promise<void>
   }
+  siteSearch: {
+    probe: (tabId?: number) => Promise<
+      | { ok: true; host: string; template: { url: string; param: string; source: 'form' | 'opensearch' } }
+      | { ok: false; reason: string }
+    >
+    list: () => Promise<
+      Array<{ host: string; search: { url: string; param: string; source: 'form' | 'opensearch'; learnedAt: string } }>
+    >
+    forget: (host: string) => Promise<boolean>
+  },
   history: {
     list: (options?: { query?: string; limit?: number }) => Promise<Array<{ id: string; title: string; url: string; visitedAt: number }>>
     /** One row per url, ranked. The typed shape here is a mirror of `RankedVisit`, which the bridge cannot

@@ -17,6 +17,7 @@ import { IDENTITY_SCRIPT } from './browser-identity'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
+import { SEARCH_PROBE_SCRIPT } from './site-search-probe'
 import { wakeTabView } from './wake-tab-view'
 import { selectionProblem } from './translate'
 import { tidyTitle } from './tidy'
@@ -345,6 +346,27 @@ export class BrowserManager {
    * closed-tab stack behind `tabs:reopen`, and an undo that lives in a second place would be a second
    * behaviour to learn. Thirty seconds is `planClear`'s window; the stack keeps the tabs until it is full.
    */
+  /**
+   * Read one tab's own description of how it searches, so main can decide whether it is a search form.
+   *
+   * The reading is here rather than in the caller because the caller has no `webContents`; the deciding is
+   * in `site-search.ts`, where it is tested. Returns null rather than throwing when the tab is gone: a tab
+   * that closed between the click and the read is not an error worth showing anybody.
+   */
+  async probeSearch(id?: number): Promise<{ probe: unknown; url: string } | null> {
+    const record = this.getTab(id)
+    if (!record || record.view.webContents.isDestroyed()) return null
+    const url = record.view.webContents.getURL()
+    if (!/^https?:/i.test(url)) return null
+    try {
+      const probe = await record.view.webContents.executeJavaScript(SEARCH_PROBE_SCRIPT, true)
+      return { probe, url }
+    } catch {
+      // A page that refuses to be read has no learned search. Silence upward, not an exception.
+      return null
+    }
+  }
+
   closeOtherTabs(pinnedUrls: readonly string[] = []): { closed: number; restorable: Array<{ url: string; title: string }> } {
     const tabs = [...this.tabs.values()]
     const activeId = this.activeId

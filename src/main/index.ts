@@ -43,6 +43,8 @@ import { compileRules, shouldBlock } from './adblock'
 import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
 import { acceptLanguages, chromeUserAgent, clientHintHeaders, describeIdentity } from './browser-identity'
 import { addRoute, type RouteRuleInput } from './route-rules'
+import { learnSearchTemplate, sanitizeProbe } from './site-search'
+import { SiteSearchStore } from './site-search-store'
 import { isDefaultBrowser, parseUserChoice, userChoiceKeys } from './default-browser'
 
 protocol.registerSchemesAsPrivileged([
@@ -62,6 +64,7 @@ let browser: BrowserManager | null = null
 let agent: AgentHost | null = null
 let settings: SettingsStore | null = null
 let history: HistoryStore | null = null
+let siteSearch: SiteSearchStore | null = null
 let skills: SkillsStore | null = null
 let permissions: PermissionStore | null = null
 
@@ -1026,6 +1029,7 @@ async function bootstrap(): Promise<void> {
   mainWindow = createWindow()
   if (!mainWindow) throw new Error('The Aster window could not be created.')
   history = new HistoryStore(join(app.getPath('userData'), 'history.jsonl'))
+  siteSearch = new SiteSearchStore(join(app.getPath('userData'), 'site-search.json'))
   skills = new SkillsStore(join(app.getPath('userData'), 'skills'))
   permissions = new PermissionStore(join(app.getPath('userData'), 'permissions.json'))
   browser = new BrowserManager(
@@ -1469,6 +1473,27 @@ function registerIpc(): void {
   // stream (one line per visit, in order), and the address bar shows one row per url ranked by how often
   // and how recently it was visited. Folding the stream in the page would hide repeat visits, and ranking
   // in the address bar without folding puts the same site on ten lines.
+  /**
+   * Watch the current page do its own search and remember what it saw.
+   *
+   * The page-side reading is `SEARCH_PROBE_SCRIPT` (browser-manager owns the webContents); the deciding is
+   * `learnSearchTemplate`, which is tested without a browser. Nothing is stored unless a template comes
+   * back: an empty answer means "this page has no discoverable search", and writing that down would make
+   * the settings page show rows that cannot search.
+   */
+  ipcMain.handle('aster:site-search:probe', async (_event, tabId?: number) => {
+    const read = await browser?.probeSearch(tabId)
+    if (!read) return { ok: false as const, reason: '这个页面读不到（可能已经关闭，或不是 http 页面）' }
+    const template = learnSearchTemplate(sanitizeProbe(read.probe), read.url)
+    if (template === null) return { ok: false as const, reason: '这个页面没有可学的搜索框' }
+    const stored = siteSearch?.remember(read.url, { ...template, learnedAt: new Date().toISOString() })
+    if (stored === undefined) return { ok: false as const, reason: '搜索模板没能存下来' }
+    if (!stored.ok) return { ok: false as const, reason: stored.invalid }
+    return { ok: true as const, host: stored.host, template }
+  })
+  ipcMain.handle('aster:site-search:list', () => siteSearch?.all() ?? [])
+  ipcMain.handle('aster:site-search:forget', (_event, host: string) => siteSearch?.forget(host) ?? false)
+
   ipcMain.handle('aster:history:suggest', (_event, options: { query?: string; limit?: number } = {}) => {
     return history?.suggest(options) ?? []
   })

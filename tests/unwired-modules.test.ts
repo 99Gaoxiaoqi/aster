@@ -90,8 +90,8 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
-  'src/main/site-search.ts':
-    'the learning rules are finished and tested; nothing records a search yet because no probe handler calls them - the wiring point is aster:site-search:probe in index.ts, which imports sanitizeProbe and learnSearchTemplate',
+  'src/agent/external-permissions.ts':
+    'the rules are finished and tested, and the spike drives them over a real stdio session, but nothing imports them yet: there is no MCP server to gate. The wiring point is a new aster:mcp:start channel in src/main/index.ts, which must not exist until the grant policy is approved - a gate with no caller is the correct state here, not an oversight',
 };
 
 const MIN_REASON_WORDS = 12;
