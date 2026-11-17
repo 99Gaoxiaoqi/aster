@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @kind regression
  *
  * The three rules that decide what history contributes to the command palette.
@@ -34,7 +34,10 @@ test('the row keeps the title as its label, and falls back to the host when ther
 
 test('the detail drops the scheme, because two pages of one site differ after the host', () => {
   assert.equal(historyRow(visit('https://github.com/a/b', 'x')).detail, 'github.com/a/b');
-  assert.equal(historyRow(visit('aster://history', 'History')).detail, 'aster://history', 'only the scheme shape we know is stripped');
+  // Any `scheme://` is stripped, internal pages included: `aster://history` reads as `history`. That is a
+  // consequence worth pinning down rather than glossing over - the row's label still says what the page is,
+  // and the alternative (special-casing our own schemes) buys a distinction nobody compares in this list.
+  assert.equal(historyRow(visit('aster://history', 'History')).detail, 'history');
 });
 
 test('a visit count appears only when it says something', () => {
