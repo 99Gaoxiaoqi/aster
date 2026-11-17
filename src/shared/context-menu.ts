@@ -99,7 +99,8 @@ const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
   page: [
     [role('copy'), role('selectAll')],
     ['tabs:back', 'tabs:forward', 'tabs:reload', 'tabs:stop'],
-    ['page:reader', 'page:print', 'page:viewSource', 'page:devTools'],
+    ['page:reader', 'page:translatePage'],
+    ['page:print', 'page:viewSource', 'page:devTools'],
     ['history:open', 'settings:open']
   ],
   link: [[copyText('复制链接地址')], [role('copy')]],

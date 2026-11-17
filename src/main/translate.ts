@@ -59,6 +59,44 @@ export const translatePrompt = (text: string, into = '中文'): string =>
     '>>>'
   ].join('\n')
 
+/**
+ * Split a long text into requests the provider will accept.
+ *
+ * By paragraph, never inside one: a chunk boundary that lands mid-sentence produces a translation
+ * with a seam in it, and the seam is invisible in the result - it just reads wrong. A single
+ * paragraph longer than the limit is cut at the limit, which is the only case where a seam is
+ * unavoidable, and it is the price of translating a page at all.
+ */
+export const chunkForTranslation = (text: string, maxChars: number = MAX_SELECTION_CHARS): string[] => {
+  const paragraphs = text
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+  const chunks: string[] = []
+  let current = ''
+
+  const flush = (): void => {
+    if (current !== '') chunks.push(current)
+    current = ''
+  }
+
+  for (const paragraph of paragraphs) {
+    if (paragraph.length > maxChars) {
+      flush()
+      for (let at = 0; at < paragraph.length; at += maxChars) chunks.push(paragraph.slice(at, at + maxChars))
+      continue
+    }
+    if (current === '') current = paragraph
+    else if (current.length + 2 + paragraph.length <= maxChars) current = `${current}\n\n${paragraph}`
+    else {
+      flush()
+      current = paragraph
+    }
+  }
+  flush()
+  return chunks
+}
+
 /** The request body for a provider, in the shape its protocol expects. */
 export const translateBody = (
   protocol: TranslateProtocol,

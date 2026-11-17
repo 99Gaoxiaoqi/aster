@@ -44,6 +44,7 @@ export interface AsterApi {
     reload: (id?: number) => Promise<unknown>
     stop: (id?: number) => Promise<unknown>
     /** Take an agent-opened page over from the agent: the agent can no longer drive it. */
+    translatePage: (id?: number) => Promise<boolean>
     reader: (id?: number) => Promise<boolean>
     setMuted: (id: number, muted: boolean) => Promise<TabInfo | null>
     peek: (id: number) => Promise<{ tabId: number; dataUrl: string } | null>

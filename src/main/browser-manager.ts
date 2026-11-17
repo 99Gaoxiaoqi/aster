@@ -540,6 +540,43 @@ export class BrowserManager {
     return this.readerResults.get(id)
   }
 
+  /**
+   * Translate the whole page: extract here, translate in main, show the result as a tab.
+   *
+   * Not in-place. Rewriting the page's own text nodes is what Chrome does, and it fails in ways this
+   * app cannot afford: a page that re-renders overwrites the translation, and one whose text lives in
+   * attributes keeps the original. A tab beside the original is a comparison, and it is honest about
+   * what is machine text.
+   */
+  async openPageTranslation(id?: number): Promise<boolean> {
+    const record = id === undefined ? (this.activeId === null ? undefined : this.tabs.get(this.activeId)) : this.tabs.get(id)
+    if (record === undefined) return false
+    const wc = record.view.webContents
+    if (wc.isDestroyed()) return false
+
+    let raw: unknown = null
+    try {
+      raw = await wc.executeJavaScript(EXTRACT_SCRIPT, true)
+    } catch {
+      raw = null
+    }
+    const outcome = readable(raw)
+    if (!outcome.ok) {
+      this.createTab({ url: `aster://reader?state=empty&reason=${encodeURIComponent(outcome.reason)}` })
+      return true
+    }
+
+    const key = this.readerKey += 1
+    this.readerResults.set(key, { ...outcome.value, url: wc.getURL() })
+    this.createTab({ url: `aster://translate?page=${key}` })
+    return true
+  }
+
+  /** The extracted article behind a page translation, if it is still held. */
+  readerSource(key: number): ReaderResult | undefined {
+    return this.readerResults.get(key)
+  }
+
   async translateSelection(record: TabRecord): Promise<void> {
     const wc = record.view.webContents
     if (wc.isDestroyed()) return

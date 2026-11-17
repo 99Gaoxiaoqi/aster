@@ -52,6 +52,7 @@ export type ActionId =
   | 'page:devTools'
   | 'page:reader'
   | 'page:translateSelection'
+  | 'page:translatePage'
   | 'bookmarks:add'
   | 'bookmarks:open'
   | 'downloads:open'
@@ -98,6 +99,7 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'find:open', label: '在页面中查找', accelerator: 'CmdOrCtrl+F', scope: 'page', keywords: ['find', 'search'] },
   { id: 'page:print', label: '打印页面', accelerator: 'CmdOrCtrl+P', scope: 'page', keywords: ['print'] },
   { id: 'page:viewSource', label: '查看页面源码', accelerator: 'CmdOrCtrl+U', scope: 'page', keywords: ['source'] },
+  { id: 'page:translatePage', label: '翻译整页', accelerator: null, scope: 'page', keywords: ['translate', 'page', '整页'] },
   { id: 'page:translateSelection', label: '翻译选中文字', accelerator: null, scope: 'page', keywords: ['translate'] },
   { id: 'page:reader', label: '阅读模式', accelerator: null, scope: 'page', keywords: ['reader', 'article', 'readability', '正文'] },
   { id: 'page:devTools', label: '开发者工具', accelerator: 'F12', scope: 'page', keywords: ['devtools', 'inspector'] },

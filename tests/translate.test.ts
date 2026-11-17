@@ -13,6 +13,7 @@ import test from 'node:test'
 
 import {
   MAX_SELECTION_CHARS,
+  chunkForTranslation,
   selectionProblem,
   translateBody,
   translateEndpoint,
@@ -47,6 +48,33 @@ test('the fence is not something a page is likely to contain', () => {
   // forwarded mail, so the pair is used and the text is not escaped into it.
   const prompt = translatePrompt('const a = 1')
   assert.equal(prompt.split('<<<').length, 3, 'expected the instruction mention plus one opening fence')
+})
+
+test('chunks break between paragraphs, never inside one', () => {
+  const a = 'x'.repeat(30)
+  const b = 'y'.repeat(30)
+  const c = 'z'.repeat(30)
+  const chunks = chunkForTranslation(`${a}\n\n${b}\n\n${c}`, 70)
+  assert.deepEqual(chunks, [`${a}\n\n${b}`, c], 'the split did not land on a paragraph break')
+  for (const chunk of chunks) {
+    assert.ok(chunk.length <= 70, `a chunk is ${chunk.length} chars, over the limit`)
+  }
+})
+
+test('a single paragraph longer than the limit is cut at the limit, and nothing is lost', () => {
+  const long = 'q'.repeat(25)
+  const chunks = chunkForTranslation(long, 10)
+  assert.deepEqual(chunks, ['q'.repeat(10), 'q'.repeat(10), 'q'.repeat(5)])
+  assert.equal(chunks.join('').length, long.length, 'characters went missing in the split')
+})
+
+test('empty paragraphs do not become empty requests', () => {
+  assert.deepEqual(chunkForTranslation('\n\n\n\n'), [])
+  assert.deepEqual(chunkForTranslation('  a  \n\n  \n\n b '), ['a\n\nb'])
+})
+
+test('a page under the limit is one request', () => {
+  assert.deepEqual(chunkForTranslation('one\n\ntwo'), ['one\n\ntwo'])
 })
 
 test('each protocol gets the body its api expects', () => {

@@ -16,7 +16,7 @@ import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
 import { ActivityLog } from './activity-log'
-import { selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
+import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
@@ -245,6 +245,45 @@ const esc = (value: string): string =>
  * lives in this process, and a page that could ask a model anything would be a way around the
  * agent's own tool permissions.
  */
+/**
+ * Translate every chunk of a page, in order, and join the answers with the original paragraph breaks.
+ *
+ * Sequential rather than parallel on purpose: a page is twenty requests and providers rate-limit, and
+ * a failure in the middle that still shows the rest is easier to read than a 429 for the whole page.
+ * The first failure stops it, because a half-translated page with no explanation is a page that looks
+ * like the model gave up.
+ */
+async function translateWholePage(text: string): Promise<{ translated?: string; error?: string }> {
+  const provider = settings?.get().provider
+  if (provider === undefined || provider.apiKey.trim() === '' || provider.baseUrl.trim() === '') {
+    return { error: '还没有配置模型：先在设置里填好服务地址和密钥。' }
+  }
+
+  const chunks = chunkForTranslation(text)
+  const parts: string[] = []
+  for (const [index, chunk] of chunks.entries()) {
+    try {
+      const response = await fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(provider.protocol === 'anthropic-messages'
+            ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
+            : { authorization: `Bearer ${provider.apiKey}` })
+        },
+        body: JSON.stringify(translateBody(provider.protocol, provider.model, chunk))
+      })
+      if (!response.ok) return { error: `第 ${index + 1}/${chunks.length} 段失败：服务返回 ${response.status}` }
+      const translated = translateResult(provider.protocol, await response.json())
+      if (translated === null) return { error: `第 ${index + 1}/${chunks.length} 段没有译文` }
+      parts.push(translated)
+    } catch (error) {
+      return { error: `第 ${index + 1}/${chunks.length} 段请求失败：${(error as Error).message}` }
+    }
+  }
+  return { translated: parts.join('\n\n') }
+}
+
 async function translatePage(url: URL): Promise<string> {
   const text = url.searchParams.get('text') ?? ''
   const state = url.searchParams.get('state') ?? ''
@@ -548,6 +587,33 @@ async function bootstrap(): Promise<void> {
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
     if (url.hostname === 'translate' || url.pathname === '/translate') {
+      const pageKey = Number(url.searchParams.get('page') ?? '')
+      if (Number.isFinite(pageKey) && url.searchParams.get('page') !== null) {
+        const article = browser?.readerSource(pageKey)
+        if (article === undefined) {
+          return new Response(
+            renderTranslatePage({
+              state: 'error',
+              reason: '这一页的内容已经回收了：重新点一次「翻译整页」。',
+              escape: esc,
+              style: PAGE_TOKENS + TRANSLATE_CSS
+            }),
+            { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }
+          )
+        }
+        const outcome = await translateWholePage(article.text)
+        const html =
+          outcome.translated === undefined
+            ? renderTranslatePage({ state: 'error', reason: outcome.error ?? '翻译失败', escape: esc, style: PAGE_TOKENS + TRANSLATE_CSS })
+            : renderTranslatePage({
+                state: 'done',
+                translated: outcome.translated,
+                original: article.text,
+                escape: esc,
+                style: PAGE_TOKENS + TRANSLATE_CSS
+              })
+        return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+      }
       const html = await translatePage(url)
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
@@ -772,6 +838,8 @@ function registerIpc(): void {
    * are here; the two file-backed counts come from their stores. A count of 0 has to mean "there
    * was nothing", which is why this never estimates.
    */
+  ipcMain.handle('aster:page:translatePage', (_event, id?: number) => browser?.openPageTranslation(id) ?? false)
+
   ipcMain.handle('aster:page:reader', (_event, id?: number) => browser?.openReader(id) ?? false)
 
   ipcMain.handle('aster:tabs:setMuted', (_event, id: number, muted: boolean) => browser?.setMuted(id, muted) ?? null)
