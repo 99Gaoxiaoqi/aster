@@ -27,7 +27,7 @@ export const THEME_ATTR = 'data-theme'
  * stylesheet in agreement in both directions: turning it on without the rules fails, and adding the
  * rules without turning it on fails too, so the pair cannot drift apart quietly.
  */
-export const THEME_ENABLED = false
+export const THEME_ENABLED = true
 
 /** The multiplier the stylesheet applies to its base font size. */
 export const FONT_SCALE_VAR = '--font-scale'
@@ -49,8 +49,25 @@ export interface AppearanceRoot {
  * The scale is applied as a number with no unit, because it multiplies: a unit here would make the
  * stylesheet divide to recover the ratio.
  */
-export const applyAppearance = (values: Pick<AppearanceSettings, 'theme' | 'fontScale'>, root: AppearanceRoot): void => {
-  if (THEME_ENABLED) root.setAttribute(THEME_ATTR, values.theme)
+/**
+ * The theme that actually gets painted.
+ *
+ * `system` is resolved here rather than in a media query, and the reason is drift: a duplicated
+ * `@media (prefers-color-scheme: dark)` block would be a second copy of every dark value, and the
+ * first time the two copies disagree one of them is silently wrong. One palette, one lookup.
+ */
+export const resolveTheme = (theme: AppearanceSettings['theme'], prefersDark: boolean): 'light' | 'dark' => {
+  if (theme === 'light' || theme === 'dark') return theme
+  return prefersDark ? 'dark' : 'light'
+}
+
+export const applyAppearance = (
+  values: Pick<AppearanceSettings, 'theme' | 'fontScale'>,
+  root: AppearanceRoot,
+  /** Passed in rather than read here: this module has no DOM, so it can be tested without one. */
+  prefersDark = false
+): void => {
+  if (THEME_ENABLED) root.setAttribute(THEME_ATTR, resolveTheme(values.theme, prefersDark))
   root.style.setProperty(FONT_SCALE_VAR, String(values.fontScale))
 }
 

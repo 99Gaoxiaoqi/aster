@@ -12,6 +12,9 @@ import { SkillsView } from './skills-view'
 import { readableError } from './surface-error'
 import type { AppearanceSettings } from '../../shared/types'
 
+/** Whether the operating system is in dark mode right now. */
+const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
+
 /**
  * The five preferences this surface owns, and nothing else.
  *
@@ -68,7 +71,7 @@ export function AppearanceSettingsView() {
           return
         }
         if (!cancelled) {
-          applyAppearance(read, document.documentElement)
+          applyAppearance(read, document.documentElement, prefersDark())
           setValues(read)
           setDraft({ newTabUrl: read.newTabUrl, homepageUrl: read.homepageUrl })
           setError(null)
@@ -114,7 +117,7 @@ export function AppearanceSettingsView() {
         setError('设置尚未就绪：主进程还没有初始化设置存储')
         return
       }
-      applyAppearance(stored, document.documentElement)
+      applyAppearance(stored, document.documentElement, prefersDark())
       setValues(stored)
       setDraft({ newTabUrl: stored.newTabUrl, homepageUrl: stored.homepageUrl })
       setError(null)

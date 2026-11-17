@@ -83,13 +83,29 @@ const paletteProblems = (palette: Set<string>, surfaces: WindowSurface[]): strin
   return problems;
 };
 
-const paletteValues = (): { names: Map<string, string>; values: Set<string> } => {
-  const css = read(STYLES);
+/**
+ * The palette, per theme.
+ *
+ * Two palettes now live in one file, so "a declared value" has to be read per block: light is the
+ * `:root` block, dark is `[data-theme='dark']`. A window background may be either - a dark app opens on
+ * a dark board - so the set the literal is checked against is the union, while the light map is what the
+ * "is this still the palette" floor counts.
+ */
+const blockOf = (css: string, header: RegExp): Map<string, string> => {
+  const block = header.exec(css);
   const names = new Map<string, string>();
-  for (const m of css.matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\s*;/g)) {
+  if (block === null) return names;
+  for (const m of (block[1] ?? '').matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\s*;/g)) {
     names.set(m[1], m[2].toLowerCase());
   }
-  return { names, values: new Set(names.values()) };
+  return names;
+};
+
+const paletteValues = (): { names: Map<string, string>; values: Set<string> } => {
+  const css = read(STYLES);
+  const names = blockOf(css, /:root\s*\{([\s\S]*?)\}/);
+  const dark = blockOf(css, /\[data-theme='dark'\]\s*\{([\s\S]*?)\}/);
+  return { names, values: new Set([...names.values(), ...dark.values()]) };
 };
 
 test('the window surface is found in src/main, not assumed', () => {

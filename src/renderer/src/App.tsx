@@ -7,6 +7,9 @@ import { AppearanceSettingsView } from './settings'
 import { applyAppearance } from './apply-appearance'
 import { MODAL_FLAGS, useShell } from './store'
 
+/** Whether the operating system is in dark mode right now. */
+const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
+
 /**
  * Applies the stored theme and font scale at startup.
  *
@@ -24,7 +27,7 @@ function useApplyAppearance(): void {
       .read()
       .then((stored) => {
         if (cancelled || stored === null) return
-        applyAppearance(stored, document.documentElement)
+        applyAppearance(stored, document.documentElement, prefersDark())
       })
       .catch(() => undefined)
     return () => {

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol, session as electronSession, shell } from 'electron'
+import { app, BrowserWindow, nativeTheme, ipcMain, protocol, session as electronSession, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { BrowserManager, setSessionSaver, setShortcutBinder } from './browser-manager'
@@ -177,6 +177,31 @@ function newTabPage(): string {
     --accent: #0485f7;
     --accent-ink: #ffffff;
   }
+  /* Dark follows the app: main sets nativeTheme.themeSource from the appearance setting, so a page
+     that asks prefers-color-scheme gets the theme the user picked. Copies the dark values in the
+     renderer's stylesheet; the parity gate checks that the copy is still a copy. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --backboard: #0f1620;
+      --surface: #1b2431;
+      --surface-secondary: #212b3a;
+      --border: #33404f;
+      --separator: #2b3646;
+      --ink: #e7edf5;
+      --ink-muted: #b3c1d1;
+      --ink-faint: #93a3b5;
+      --accent: #4ba3ff;
+      --accent-ink: #08131f;
+      --danger: #ff6b7a;
+      --danger-text: #ffa8b0;
+      --danger-surface: #3a1a20;
+      --danger-ink: #ffd0d4;
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+    }
+  }
   * { box-sizing: border-box; }
   body {
     min-height: 100vh; margin: 0; display: grid; place-items: center;
@@ -244,6 +269,32 @@ const PAGE_TOKENS = `
     --radius-sm: 4px;
     --radius-md: 8px;
     --radius-lg: 12px;
+  }
+
+  /* Dark follows the app: main sets nativeTheme.themeSource from the appearance setting, so a page
+     that asks prefers-color-scheme gets the theme the user picked, not the one Windows happens to
+     be in. Values are the same as [data-theme='dark'] in the renderer's stylesheet. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --backboard: #0f1620;
+      --surface: #1b2431;
+      --surface-secondary: #212b3a;
+      --border: #33404f;
+      --separator: #2b3646;
+      --ink: #e7edf5;
+      --ink-muted: #b3c1d1;
+      --ink-faint: #93a3b5;
+      --accent: #4ba3ff;
+      --accent-ink: #08131f;
+      --danger: #ff6b7a;
+      --danger-text: #ffa8b0;
+      --danger-surface: #3a1a20;
+      --danger-ink: #ffd0d4;
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+    }
   }
 `
 const esc = (value: string): string =>
@@ -438,6 +489,31 @@ function historyPage(url: URL): string {
     --danger: #d32f3f;
     --danger-text: #a82537;
     --danger-surface: #fdecee;
+  }
+  /* Dark follows the app: main sets nativeTheme.themeSource from the appearance setting, so a page
+     that asks prefers-color-scheme gets the theme the user picked. Copies the dark values in the
+     renderer's stylesheet; the parity gate checks that the copy is still a copy. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --backboard: #0f1620;
+      --surface: #1b2431;
+      --surface-secondary: #212b3a;
+      --border: #33404f;
+      --separator: #2b3646;
+      --ink: #e7edf5;
+      --ink-muted: #b3c1d1;
+      --ink-faint: #93a3b5;
+      --accent: #4ba3ff;
+      --accent-ink: #08131f;
+      --danger: #ff6b7a;
+      --danger-text: #ffa8b0;
+      --danger-surface: #3a1a20;
+      --danger-ink: #ffd0d4;
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+    }
   }
   * { box-sizing: border-box; }
   body {

@@ -55,6 +55,19 @@ const rootOf = (block: string): string | null => {
 };
 
 /**
+ * The palettes, per theme.
+ *
+ * Two live in one file now: light is the `:root` block, dark is `[data-theme='dark']`. A copy is compared
+ * against the block it claims to be - an inline page's `:root` against light, its
+ * `@media (prefers-color-scheme: dark)` block against dark - because comparing a dark copy against light
+ * would report drift every time, and a gate that always cries is a gate nobody reads.
+ */
+const paletteFor = (css: string, header: RegExp): Map<string, string> => {
+  const block = header.exec(css);
+  return new Map(hexDecls((block?.[1] ?? '') + ';').map((decl) => [decl.name, decl.value]));
+};
+
+/**
  * The one rule, as a pure function so it can be tested against samples it has never seen in a
  * file. Returns one readable problem per bad declaration, empty when the copies are copies.
  */
@@ -96,11 +109,22 @@ test('the inline pages are found, not remembered', () => {
 });
 
 test('every inline colour declaration is still a copy of the palette', () => {
-  const palette = new Map(hexDecls(read(STYLES)).map((decl) => [decl.name, decl.value]));
-  assert.ok(palette.size >= 40, `${STYLES} declares only ${palette.size} colour variables - is this still the palette?`);
+  const css = read(STYLES);
+  const light = paletteFor(css, /:root\s*\{([\s\S]*?)\}/);
+  const dark = paletteFor(css, /\[data-theme='dark'\]\s*\{([\s\S]*?)\}/);
+  assert.ok(light.size >= 30, `${STYLES} declares only ${light.size} light colour variables - is this still the palette?`);
+  assert.ok(dark.size >= 20, `${STYLES} declares only ${dark.size} dark colour variables - the dark palette is gone`);
 
-  const copies = inlineBlocks(read(MAIN)).flatMap((block) => hexDecls(rootOf(block) ?? ''));
-  const problems = parityProblems(palette, copies);
+  const problems = inlineBlocks(read(MAIN)).flatMap((block, index) => {
+    const lightProblems = parityProblems(light, hexDecls(rootOf(block) ?? ''));
+    const darkMedia = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{([\s\S]*?)\n\s*\}/.exec(block);
+    // A static page with no dark block stays white inside a dark app - exactly the fault this file
+    // exists to make visible, so its absence is a problem and not a pass.
+    if (darkMedia === null) {
+      return [...lightProblems, `inline block ${index + 1} has no @media (prefers-color-scheme: dark) block`];
+    }
+    return [...lightProblems, ...parityProblems(dark, hexDecls(darkMedia[1] ?? ''))];
+  });
 
   assert.deepEqual(
     problems,
@@ -170,7 +194,9 @@ const walkSources = (dir: string): string[] => {
 };
 
 test('a palette copied into any source file is compared against the stylesheet', () => {
-  const palette = new Map(hexDecls(read(STYLES)).map((decl) => [decl.name, decl.value]));
+  const css = read(STYLES);
+  const light = paletteFor(css, /:root\s*\{([\s\S]*?)\}/);
+  const dark = paletteFor(css, /\[data-theme='dark'\]\s*\{([\s\S]*?)\}/);
   const problems: string[] = [];
   let copies = 0;
   let files = 0;
@@ -178,12 +204,20 @@ test('a palette copied into any source file is compared against the stylesheet',
   for (const rel of walkSources('src')) {
     if (rel.endsWith('.d.ts')) continue;
     const source = read(rel);
-    const roots = [...source.matchAll(/:root\s*\{([\s\S]*?)\}/g)].map((match) => match[1]);
+    const roots = [...source.matchAll(/:root\s*\{([\s\S]*?)\}/g)];
     if (roots.length === 0) continue;
     files += 1;
-    const decls = roots.flatMap((root) => hexDecls(root + ';'));
-    copies += decls.length;
-    for (const problem of parityProblems(palette, decls)) problems.push(rel + ': ' + problem);
+    for (const root of roots) {
+      const decls = hexDecls(root[1] + ';');
+      // Which palette this block claims to be: one that sits inside a
+      // `@media (prefers-color-scheme: dark)` block is a dark copy, everything else is light. The
+      // marker is looked for in the text just before the block, not in the whole file — a file holds
+      // both, and judging the whole file would compare every copy against the wrong palette.
+      const before = source.slice(Math.max(0, (root.index ?? 0) - 400), root.index ?? 0);
+      const isDark = /@media\s*\(prefers-color-scheme:\s*dark\)[\s\S]*$/.test(before);
+      copies += decls.length;
+      for (const problem of parityProblems(isDark ? dark : light, decls)) problems.push(rel + ': ' + problem);
+    }
   }
 
   // A scan that found nothing is not agreement. Today at least index.ts carries a palette copy.
