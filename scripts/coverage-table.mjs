@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+/**
+ * Which source modules no test mentions.
+ *
+ * A report, not a gate. The repository already has gates that can be red for a reason (`unwired-modules`,
+ * `tag-freshness`); a coverage count is not one of them, because "a test mentions this file" and "this file
+ * is tested" are different claims and only the second matters. What this prints is the first, so a person
+ * can look at the files that have *no* mention at all - that list is short enough to be read, and it is the
+ * one that grows silently.
+ *
+ * Two deliberate choices in how a mention is counted:
+ *
+ *   By import, not by name. A file counts as mentioned only when a test imports its module path: a test that
+ *   happens to mention "zoom" in a string is not testing `zoom.ts`.
+ *
+ *   Test-only helpers count as sources and will show as untested. That is correct here: the report's job is
+ *   to show what nothing exercises, and hiding helper files would be the report deciding what matters.
+ *
+ * Usage: node scripts/coverage-table.mjs [--json]
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+
+const ROOT = process.cwd()
+const SRC = 'src'
+const TESTS = 'tests'
+
+const walk = (dir) => {
+  const absolute = path.join(ROOT, dir)
+  return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+    const rel = path.posix.join(dir, entry.name)
+    if (entry.isDirectory()) return walk(rel)
+    return /\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.d.ts') ? [rel] : []
+  })
+}
+
+/** `src/main/zoom.ts` -> `zoom`, the stem a test's import path has to contain. */
+const stemOf = (file) => path.posix.basename(file).replace(/\.(ts|tsx)$/, '')
+
+const sources = walk(SRC)
+const testFiles = walk(TESTS)
+const testText = testFiles.map((file) => ({
+  file,
+  text: readFileSync(path.join(ROOT, file), 'utf8')
+}))
+
+/**
+ * A module is mentioned when some test's import statements name it.
+ *
+ * Anchored on `from '...'` so a substring inside prose does not count. The trailing boundary keeps
+ * `zoom-store` from being credited to an import of `zoom`.
+ */
+const mentionedBy = (file) => {
+  const stem = stemOf(file)
+  const pattern = new RegExp(`from\\s+['"][^'"]*\\/${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\.js)?['"]`)
+  return testText.filter((test) => pattern.test(test.text)).map((test) => test.file)
+}
+
+const rows = sources
+  .map((file) => ({ file, tests: mentionedBy(file) }))
+  .map((row) => ({ ...row, tested: row.tests.length > 0 }))
+  .sort((a, b) => (a.tested === b.tested ? a.file.localeCompare(b.file) : a.tested ? 1 : -1))
+
+if (process.argv.includes('--json')) {
+  process.stdout.write(`${JSON.stringify({ sources: sources.length, tests: testFiles.length, rows }, null, 2)}\n`)
+} else {
+  const untested = rows.filter((row) => !row.tested)
+  console.log(`${sources.length} source modules, ${testFiles.length} test files, ${untested.length} with no importing test\n`)
+  console.log('NO IMPORTING TEST')
+  for (const row of untested) console.log(`  ${row.file}`)
+  console.log('\nTESTED (how many test files import it)')
+  for (const row of rows.filter((item) => item.tested)) {
+    console.log(`  ${String(row.tests.length).padStart(2)}  ${row.file}`)
+  }
+  // The exit code is 0 on purpose: this is a reading, and a number that turns a build red for being large
+  // makes people shrink the number instead of the gap.
+  console.log('\nThis counts imports, not assertions: a file can be imported and still have nothing checked.')
+  console.log(
+    'Entry points (index.ts, preload) and React components cannot be imported by a node test at all; they are\n' +
+      'expected here. The rows worth reading are the plain modules - a store or a rule file with no importing test.'
+  )
+}
