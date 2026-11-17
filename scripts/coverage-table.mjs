@@ -18,6 +18,7 @@
  *
  * Usage: node scripts/coverage-table.mjs [--json]
  */
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -61,10 +62,35 @@ const rows = sources
   .map((row) => ({ ...row, tested: row.tests.length > 0 }))
   .sort((a, b) => (a.tested === b.tested ? a.file.localeCompare(b.file) : a.tested ? 1 : -1))
 
+/**
+ * The commit this reading belongs to, and whether the tree it was taken on is that commit.
+ *
+ * Every count in this report is a property of one tree, and the tree changes while people read the number -
+ * the plain-module total went from 8 to 7 within an hour tonight because somebody added a test. Asking a
+ * person to append "as of <sha>" does not work: that sentence expires the same way, and it is the first
+ * thing forgotten. So the reading carries its own commit.
+ *
+ * It also has to say when the tree is *not* that commit. A reading taken with an uncommitted test file is a
+ * real reading of a tree that does not exist in history - printing only the sha would attribute it to the
+ * last commit and make it look reproducible when it is not.
+ */
+const headOf = () => {
+  try {
+    const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+    const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()
+    if (dirty === '') return sha
+    const changes = dirty.split('\n').length
+    return `${sha}+dirty(${changes})`
+  } catch {
+    return 'no-git'
+  }
+}
+
 if (process.argv.includes('--json')) {
-  process.stdout.write(`${JSON.stringify({ sources: sources.length, tests: testFiles.length, rows }, null, 2)}\n`)
+  process.stdout.write(`${JSON.stringify({ head: headOf(), sources: sources.length, tests: testFiles.length, rows }, null, 2)}\n`)
 } else {
   const untested = rows.filter((row) => !row.tested)
+  console.log(`@ ${headOf()}`)
   console.log(`${sources.length} source modules, ${testFiles.length} test files, ${untested.length} with no importing test\n`)
   console.log('NO IMPORTING TEST')
   for (const row of untested) console.log(`  ${row.file}`)
