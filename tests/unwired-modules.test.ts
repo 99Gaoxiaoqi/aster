@@ -91,7 +91,7 @@ const configuredEntries = (): string[] => {
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
   'src/main/clear-tabs.ts':
-    'planClear returns a plan and a snapshot but closes nothing; the menu and shortcut that would apply it live in index.ts and chrome.tsx, which are not this file',
+    'planClear returns a plan and a snapshot but closes nothing; the menu and shortcut that would apply it live in src/main/index.ts and src/renderer/src/chrome.tsx, which are not this file',
   'src/main/site-search.ts':
     'the learning rules are finished and tested; nothing records a search yet because no probe handler calls them - the wiring point is aster:site-search:probe in index.ts, which imports sanitizeProbe and learnSearchTemplate',
 };
@@ -208,6 +208,19 @@ test('a module recorded as unwired has actually been wired since, and must be re
     assert.ok(
       reason.trim().split(/\s+/).length >= MIN_REASON_WORDS,
       rel + ': the reason is too short to say what the wiring waits on',
+    );
+
+    // Length is not the only failure mode, and tonight it was not the one that mattered. A reason of the
+    // right length that names the wrong place - "the address bar and the palette that would call it" - reads
+    // as an explanation and sends the next person to a directory where nothing is missing. The gate cannot
+    // check whether a reason is TRUE; it can require a pointer specific enough to be wrong: a repository
+    // path or a channel name. A reason that names neither is a sentence, not a record.
+    assert.match(
+      reason,
+      /(src\/[\w./-]+\.tsx?|aster:[\w:-]+)/,
+      rel +
+        ': the reason names no file and no channel, so nobody can check it - say where the wiring would go, ' +
+        'as `src/...` or `aster:...`',
     );
   }
 });
