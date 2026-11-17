@@ -1,16 +1,21 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { MAX_VISITS, type OwnerCounts, type RankedVisit, type VisitOwner, countByOwner, rankForAddressBar } from './history-rank'
+
 export interface Visit {
   id: string
   title: string
   url: string
   visitedAt: number
+  /** Absent on every line written before the agent could navigate on its own; read as `user`. */
+  owner?: VisitOwner
 }
 
 export interface VisitInput {
   title: string
   url: string
+  owner?: VisitOwner
 }
 
 interface StoredVisit extends Visit {
@@ -21,16 +26,28 @@ interface StoredVisit extends Visit {
 export class HistoryStore {
   constructor(private readonly file: string) {}
 
+  /**
+   * Parsed visits, kept between keystrokes.
+   *
+   * `suggest()` is called once per typed character. Reading and parsing the whole file each time costs
+   * about 14 ms of the 26 ms a query takes at the 5000-visit cap, and every keystroke pays it again. The
+   * cache is invalidated by every mutation below, so it can never be older than the file.
+   */
+  private cachedVisits: Visit[] | null = null
+
   append(input: VisitInput): void {
     const visit: StoredVisit = {
       id: crypto.randomUUID(),
       title: input.title.slice(0, 500),
       url: input.url.slice(0, 4_000),
       visitedAt: Date.now(),
-      kind: 'visit'
+      kind: 'visit',
+      owner: input.owner ?? 'user'
     }
     mkdirSync(dirname(this.file), { recursive: true })
     appendFileSync(this.file, `${JSON.stringify(visit)}\n`, { encoding: 'utf8' })
+    this.cachedVisits = null
+    this.pruneToLimit()
   }
 
   list(options: { query?: string; limit?: number } = {}): Visit[] {
@@ -52,6 +69,40 @@ export class HistoryStore {
     return this.lines().reduce((total, line) => total + (parseVisit(line) ? 1 : 0), 0)
   }
 
+  /**
+   * Suggestions for the address bar. Folds the stream by url and puts a domain prefix above a mere
+   * substring match; `list()` keeps the raw stream because the history page shows what happened, in order.
+   */
+  suggest(options: { query?: string; limit?: number } = {}): RankedVisit[] {
+    return rankForAddressBar(this.visits(), options.query ?? '', options.limit)
+  }
+
+  /** "Pages I visited" and "pages the agent visited" are two numbers, not one. */
+  counts(): OwnerCounts {
+    return countByOwner(this.visits())
+  }
+
+  private visits(): Visit[] {
+    if (this.cachedVisits !== null) return this.cachedVisits
+    const visits: Visit[] = []
+    for (const line of this.lines()) {
+      const visit = parseVisit(line)
+      if (visit) visits.push(visit)
+    }
+    this.cachedVisits = visits
+    return visits
+  }
+
+  /**
+   * The log used to grow forever. One rewrite when the cap is crossed keeps the file append-only in the
+   * common case and bounded in the bad one.
+   */
+  private pruneToLimit(): void {
+    const lines = this.lines()
+    if (lines.length <= MAX_VISITS) return
+    this.writeLines(lines.slice(lines.length - MAX_VISITS))
+  }
+
   delete(id: string): boolean {
     const lines = this.lines()
     const kept: string[] = []
@@ -64,12 +115,16 @@ export class HistoryStore {
       }
       kept.push(line)
     }
-    if (found) this.writeLines(kept)
+    if (found) {
+      this.writeLines(kept)
+      this.cachedVisits = null
+    }
     return found
   }
 
   clear(): void {
     this.writeLines([])
+    this.cachedVisits = null
   }
 
   private lines(): string[] {
@@ -98,7 +153,8 @@ function parseVisit(line: string): Visit | null {
       id: typeof parsed.id === 'string' ? parsed.id : crypto.randomUUID(),
       title: typeof parsed.title === 'string' ? parsed.title : parsed.url,
       url: parsed.url,
-      visitedAt: typeof parsed.visitedAt === 'number' ? parsed.visitedAt : 0
+      visitedAt: typeof parsed.visitedAt === 'number' ? parsed.visitedAt : 0,
+      ...(parsed.owner === 'agent' ? { owner: 'agent' as const } : {})
     }
   } catch {
     return null
