@@ -23,8 +23,10 @@
  * here: a space may legitimately hold `aster://history`, and the decision about what a url means belongs
  * to the browser, not to the store that remembers it.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, unlinkSync } from 'node:fs'
+
+import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import { join } from 'node:path'
 
 export interface Space {
   id: string
@@ -159,6 +161,13 @@ const clone = (state: SpacesState): SpacesState => ({
 })
 
 export class SpacesStore {
+  /** Where an unreadable spaces file was moved; a caller can report it instead of showing an empty bar. */
+  private corruptCopy: string | null = null
+
+  corruptFile(): string | null {
+    return this.corruptCopy
+  }
+
   private data: SpacesState
   private readonly file: string
   private counter = 0
@@ -168,21 +177,19 @@ export class SpacesStore {
     this.data = this.load()
   }
 
+  /**
+   * Read through the shared file layer, which copies an unreadable file aside before falling back. Without
+   * that copy the next save would overwrite the only version of the tab lists somebody may want back.
+   */
   private load(): SpacesState {
-    try {
-      if (!existsSync(this.file)) return sanitizeSpaces({})
-      return sanitizeSpaces(JSON.parse(readFileSync(this.file, 'utf8')))
-    } catch {
-      return sanitizeSpaces({})
-    }
+    const read = readJsonFile<SpacesState>(this.file, (raw) => sanitizeSpaces(raw), sanitizeSpaces({}))
+    if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file
+    return read.value
   }
 
   private write(): void {
     try {
-      mkdirSync(dirname(this.file), { recursive: true })
-      const tmp = this.file + '.tmp'
-      writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8')
-      renameSync(tmp, this.file)
+      writeJsonFileAtomic(this.file, this.data)
     } catch {
       // A space that cannot be written must not take the window down with it.
     }

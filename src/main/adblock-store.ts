@@ -10,12 +10,12 @@
  * hand, which makes it the one most likely to be broken, and a broken file must cost the user their last
  * edit - not their browser.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path'
+
+import { readJsonFile, writeJsonFileAtomic } from './store-file'
+
 import type { AdblockReport, AdblockState } from '../shared/types'
 
 export type { AdblockReport, AdblockState };
-
 
 /**
  * A new empty state, not a shared one.
@@ -77,23 +77,33 @@ export const sanitizeAdblockState = (raw: unknown): AdblockState => {
  * thing to the caller - start from empty and let the next write repair it.
  */
 export class AdblockStore {
+  /** Where an unreadable rules file was moved, so a surface can say "your rules were not read". */
+  private corruptCopy: string | null = null;
+
+  corruptFile(): string | null {
+    return this.corruptCopy;
+  }
+
   private state: AdblockState = emptyState();
 
   constructor(private readonly file: string) {
     this.load();
   }
 
+  /**
+   * The rules file is hand-edited, so it is the one most likely to arrive broken - and the one whose
+   * contents are worth keeping. The shared layer copies it aside before this class falls back to defaults.
+   */
   private load(): void {
-    try {
-      this.state = sanitizeAdblockState(JSON.parse(readFileSync(this.file, 'utf8')));
-    } catch {
-      this.state = emptyState();
-    }
+    const read = readJsonFile<AdblockState>(this.file, (raw) => sanitizeAdblockState(raw), emptyState());
+    if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file;
+    this.state = read.value;
   }
 
   private save(): void {
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file, JSON.stringify(this.state, null, 2), 'utf8');
+    // Written through the shared layer so a crash mid-save cannot leave a half file behind - the same
+    // failure the read side recovers from, and one this class used to create.
+    writeJsonFileAtomic(this.file, this.state);
   }
 
   get(): AdblockState {

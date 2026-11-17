@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+
+import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import { join } from 'node:path'
 import type { AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 
@@ -102,7 +103,23 @@ const defaultFile = (): string => {
 }
 
 /** Tiny atomic-enough JSON store for local settings. */
+/**
+ * 0600, and passed in rather than inherited.
+ *
+ * The file layer keeps an existing file's mode and uses the system default when there is none - correct for
+ * a bookmark list, wrong for a file holding a provider key: a first launch would create it readable by every
+ * account on the machine. This is not a preference, so it is not left to the default.
+ */
+const PRIVATE_FILE_MODE = 0o600
+
 export class SettingsStore {
+  /** Where an unreadable settings file was moved, so a caller can say so instead of showing defaults. */
+  private corruptCopy: string | null = null
+
+  corruptFile(): string | null {
+    return this.corruptCopy
+  }
+
   private data: Settings
   private readonly file: string
 
@@ -111,19 +128,25 @@ export class SettingsStore {
     this.data = this.load()
   }
 
+  /**
+   * The same rule as the bookmark store, and it matters more here: this file holds the provider key, so the
+   * copy that must not be overwritten is the only copy of a secret the user may have to retype.
+   */
   private load(): Settings {
-    try {
-      if (!existsSync(this.file)) return structuredClone(DEFAULTS)
-      const parsed = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Settings>
+    // A rejected shape is treated as a corrupt file, not as a partial read: a settings file that merges
+    // half of what it found would hide the loss inside a plausible-looking result.
+    const read = readJsonFile<Settings>(this.file, (raw) => {
+      const parsed = (raw ?? {}) as Partial<Settings>
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('settings root is not an object')
       return {
         ...structuredClone(DEFAULTS),
         ...parsed,
         provider: { ...DEFAULTS.provider, ...(parsed.provider ?? {}), protocol: parsed.provider?.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat' },
         appearance: sanitizeAppearance(parsed.appearance)
       }
-    } catch {
-      return structuredClone(DEFAULTS)
-    }
+    }, structuredClone(DEFAULTS), { ops: { mode: () => PRIVATE_FILE_MODE } })
+    if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file
+    return read.value
   }
 
   get(): Settings {
@@ -213,16 +236,8 @@ export class SettingsStore {
   }
 
   private write(): void {
-    mkdirSync(dirname(this.file), { recursive: true })
-    const temp = `${this.file}.${process.pid}.tmp`
-    writeFileSync(temp, JSON.stringify(this.data, null, 2) + '\n', { mode: 0o600 })
-    try {
-      // Windows allows overwrite through renameSync's implementation; this keeps a torn
-      // settings file from replacing a good one.
-      renameSync(temp, this.file)
-    } catch (error) {
-      unlinkSync(temp)
-      throw error
-    }
+    // Mode is inherited from the existing file by the write layer, so this stays 0600 instead of becoming
+    // readable to every account on the machine.
+    writeJsonFileAtomic(this.file, this.data, { ops: { mode: () => PRIVATE_FILE_MODE } })
   }
 }

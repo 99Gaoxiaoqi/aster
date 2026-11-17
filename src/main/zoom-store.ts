@@ -12,8 +12,10 @@
  * arithmetic allows - `clampZoom` is the single place that decides what a number means, and this file
  * does not get to bypass it.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, unlinkSync } from 'node:fs'
+
+import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import { join } from 'node:path'
 
 import { clampZoom, zoomKey } from './zoom'
 
@@ -52,6 +54,13 @@ export const sanitizeZoomLevels = (raw: unknown): ZoomLevels => {
 }
 
 export class ZoomStore {
+  /** Where an unreadable zoom file was moved, so the loss can be reported rather than discovered. */
+  private corruptCopy: string | null = null
+
+  corruptFile(): string | null {
+    return this.corruptCopy
+  }
+
   private data: ZoomLevels
   private readonly file: string
 
@@ -60,23 +69,19 @@ export class ZoomStore {
     this.data = this.load()
   }
 
+  /**
+   * Losing a zoom level is a small loss, but it is still a loss: the file goes through the shared layer so a
+   * broken one is copied aside instead of being overwritten by the next save.
+   */
   private load(): ZoomLevels {
-    try {
-      if (!existsSync(this.file)) return {}
-      return sanitizeZoomLevels(JSON.parse(readFileSync(this.file, 'utf8')))
-    } catch {
-      // A truncated file is a file that was being written when the app died. Falling back to "no
-      // zoom remembered" is the only loss, and it is not worth refusing to start over.
-      return {}
-    }
+    const read = readJsonFile<ZoomLevels>(this.file, (raw) => sanitizeZoomLevels(raw), {})
+    if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file
+    return read.value
   }
 
   private write(): void {
     try {
-      mkdirSync(dirname(this.file), { recursive: true })
-      const tmp = this.file + '.tmp'
-      writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8')
-      renameSync(tmp, this.file)
+      writeJsonFileAtomic(this.file, this.data)
     } catch {
       // Losing a zoom level must never take the window down with it.
     }

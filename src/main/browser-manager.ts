@@ -11,9 +11,11 @@ import type {
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
 import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
+import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
+import { IDENTITY_SCRIPT } from './browser-identity'
 import { selectionProblem } from './translate'
-import { shouldClean, tidyTitle } from './tidy'
+import { tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
@@ -77,6 +79,28 @@ const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string): boolean => NEW_TAB_PATTERN.test(url)
 const TOTAL_AGENT_TAB_LIMIT = 24
 
+/**
+ * Does this page hold something the user typed and did not send?
+ *
+ * The rule is Chrome's Memory Saver rule, in its own words: a field that is not empty, and whose value
+ * is not what it started with. Toast text, placeholder values and a field the page reset all have to
+ * read as "nothing of mine here", or a tab is kept alive by markup nobody typed into.
+ */
+const INPUT_PROBE = `(() => {
+  const fields = document.querySelectorAll('input, textarea, [contenteditable="true"]');
+  for (const field of fields) {
+    if (field.tagName === 'INPUT') {
+      const type = (field.type || 'text').toLowerCase();
+      if (['hidden', 'submit', 'button', 'reset', 'checkbox', 'radio', 'file', 'image'].includes(type)) continue;
+    }
+    const value = field.tagName === 'INPUT' || field.tagName === 'TEXTAREA' ? field.value : field.innerText;
+    if (typeof value !== 'string' || value.trim() === '') continue;
+    if (value === field.defaultValue) continue;
+    return true;
+  }
+  return false;
+})()`
+
 export class BrowserManager {
   private readonly tabs = new Map<number, TabRecord>()
   private readonly permissions = new Map<string, (result: ConfirmActionResult) => void>()
@@ -97,6 +121,8 @@ export class BrowserManager {
   /** Reader results, keyed by a number the page url carries. Bounded; see `openReader`. */
   private readonly readerResults = new Map<number, ReaderResult>()
   private readerKey = 0
+  /** Tabs whose page holds unsent form input, refreshed by a probe before each sweep. */
+  private readonly inputHolding = new Set<number>()
 
   private behaviourSource: (() => {
     tidyTabTitles: boolean
@@ -394,16 +420,50 @@ export class BrowserManager {
    *
    * Called on a timer, so it must be cheap and must do nothing when the setting is off.
    */
+  /**
+   * Ask every page whether it holds unsent input, and remember the answer per tab.
+   *
+   * This is the one sleep condition the main process cannot see: it lives in the DOM. Asking on a timer
+   * rather than listening means a field the page itself cleared is noticed too - the alternative is a
+   * tab pinned open forever by a chat box the page already emptied.
+   */
+  async refreshInputHolding(): Promise<void> {
+    for (const record of this.tabs.values()) {
+      const wc = record.view.webContents
+      if (wc.isDestroyed()) continue
+      try {
+        const holding = (await wc.executeJavaScript(INPUT_PROBE, true)) === true
+        if (holding) this.inputHolding.add(record.id)
+        else this.inputHolding.delete(record.id)
+      } catch {
+        // A page that will not answer is not a page holding your input.
+        this.inputHolding.delete(record.id)
+      }
+    }
+  }
+
   suspendIdleTabs(now: number = Date.now()): number[] {
     const minutes = this.behaviourSource?.().cleanAfterMinutes ?? 0
     if (minutes <= 0) return []
+
+    // The decision is a pure function in `tab-lifecycle`: seven conditions, each with a sentence, rather
+    // than a handful of `continue`s here that nobody can enumerate later.
+    const ordered = this.orderedForSweep()
+    const policy = { ...SWEEP_POLICY, idleMs: minutes * 60_000 }
+    const chosen = new Set(
+      pickForSweep(
+        ordered.map((record, index) => this.signalsFor(record, now, index)),
+        now,
+        policy
+      )
+    )
+
     const suspended: number[] = []
-    for (const record of this.tabs.values()) {
-      if (record.id === this.activeId || record.agent) continue
-      if (record.suspendedUrl !== null) continue
-      if (!shouldClean(record.lastActiveAt, now, minutes)) continue
+    for (const record of ordered) {
+      if (!chosen.has(record.id)) continue
       const url = record.view.webContents.getURL()
-      // A blank or internal page has nothing worth keeping loaded.
+      // A blank or internal page has nothing worth keeping loaded; `sleepVerdict` already refuses it,
+      // but the url is re-read here because the record's may be the pre-navigation one.
       if (url === '' || url.startsWith('aster://')) continue
       record.suspendedUrl = url
       void record.view.webContents.loadURL('about:blank').catch(() => undefined)
@@ -413,6 +473,36 @@ export class BrowserManager {
     return suspended
   }
 
+  /** The tabs in the order `pickForSweep` wants them: most recently used first, so rank is the index. */
+  private orderedForSweep(): TabRecord[] {
+    return [...this.tabs.values()].sort((left, right) => right.lastActiveAt - left.lastActiveAt)
+  }
+
+  /**
+   * What the lifecycle rules need to know about one tab.
+   *
+   * `playing`, `capturing` and `holdsInput` are asked of the page rather than remembered, because they
+   * change without an event this process listens to: a video starts, a call ends, a field is emptied by
+   * the page itself. They are cheap - two synchronous calls - and this runs once a minute.
+   */
+  private signalsFor(record: TabRecord, now: number, rank = 0): TabSignals {
+    const wc = record.view.webContents
+    const alive = !wc.isDestroyed()
+    return {
+      id: record.id,
+      active: record.id === this.activeId,
+      pinned: false,
+      agent: record.agent,
+      agentNeeds: record.agent || this.splitId === record.id,
+      playing: alive ? wc.isCurrentlyAudible() : false,
+      muted: record.muted,
+      capturing: alive ? wc.isBeingCaptured() : false,
+      asking: false,
+      holdsInput: this.inputHolding.has(record.id),
+      lastActiveAt: record.lastActiveAt,
+      rank
+    }
+  }
   /**
    * Mute or unmute one tab.
    *
@@ -782,6 +872,13 @@ export class BrowserManager {
     wc.on('page-title-updated', refresh)
     wc.on('did-start-loading', refresh)
     wc.on('did-stop-loading', refresh)
+    // The third leg of the identity: `window.chrome.app`. The session can set the UA and the header,
+    // but this object lives in the page's own world and Electron ships it empty - which is precisely
+    // what a sign-in page reads as "this is an embedded browser". Injected on every navigation,
+    // because a new document has a new window.
+    wc.on('did-navigate', () => {
+      void wc.executeJavaScript(IDENTITY_SCRIPT, true).catch(() => undefined)
+    })
     wc.on('did-navigate', () => {
       refresh()
       // A zoom level belongs to the site, so it has to be re-applied when the site changes - the

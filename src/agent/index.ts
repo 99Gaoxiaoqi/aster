@@ -5,6 +5,8 @@ import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage
 import { fetchPage } from './fetch-page'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
+import { buildSkillCatalog, summarizeSkill } from './skill-catalog'
+import { fitToBudget } from './context-budget'
 
 interface UtilityPort {
   on(event: 'message', listener: (event: { data: unknown }) => void): void
@@ -78,9 +80,14 @@ Be concrete, concise, and cite the tab title or URL you used. Answer in the user
  * function table but not in the prompt is a tool the model does not know it has - which is exactly
  * what happened to fetch_page, navigate_tab and close_tab before the prompt learned to mention them.
  */
-function systemPrompt(): string {
+function systemPrompt(catalog: string): string {
   const external = mcp.toolFunctions()
   const lines = [SYSTEM_PROMPT]
+  // The catalog goes in the prompt, not behind a tool. A tool that lists skills is only useful to a model
+  // that already thought to call it - which is the same failure `fetch_page` had: present in the function
+  // table, absent from the prompt, never called. The names and one line each cost a few hundred tokens and
+  // remove the guesswork.
+  if (catalog !== '') lines.push(`\n${catalog}`)
   if (external.length > 0) {
     lines.push(
       [
@@ -594,14 +601,23 @@ async function streamCompletion(token: string): Promise<CompletionResult> {
   return streamOpenAiCompletion(token)
 }
 
+/**
+ * The budget one turn is allowed to send, in estimated tokens.
+ *
+ * Deliberately generous: this exists to stop an unbounded history from growing until the provider
+ * refuses, not to trim by a few percent. Below it, the conversation is sent as-is, because trimming a
+ * short conversation only loses detail.
+ */
+const contextBudgetTokens = 60_000
+
 async function streamOpenAiCompletion(token: string): Promise<CompletionResult> {
   if (!provider) throw new Error('Configure a model provider first.')
   const startedAt = Date.now()
-  const messages: Array<
+  const wire: Array<
     | { role: 'system' | 'user' | 'tool'; content: string; tool_call_id?: string }
     | { role: 'assistant'; content: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> }
   > = [
-    { role: 'system', content: systemPrompt() },
+    { role: 'system', content: systemPrompt(await skillCatalog()) },
     ...wireHistory.map((message) => {
       if (message.role === 'user') return { role: 'user' as const, content: message.content }
       if (message.role === 'assistant') {
@@ -626,6 +642,17 @@ async function streamOpenAiCompletion(token: string): Promise<CompletionResult> 
       }
     })
   ]
+  // The budget is applied here rather than while building: the array has to be a real message list first,
+  // because the trimming rule is about tool results and turns, which only exist once every message is shaped.
+  const fitted = fitToBudget(
+    wire as unknown as ReadonlyArray<{ role: string; content: string }>,
+    contextBudgetTokens
+  )
+  if (fitted.dropped > 0) {
+    // Said out loud rather than silently: the model behaves differently when earlier turns vanished, and
+    // whoever reads the transcript later deserves to know why it forgot something.
+    console.log(`[context] ${fitted.note}`)
+  }
   const response = await fetch(`${provider.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -634,7 +661,7 @@ async function streamOpenAiCompletion(token: string): Promise<CompletionResult> 
     },
     body: JSON.stringify({
       model: provider.model,
-      messages,
+      messages: fitted.messages,
       tools: allToolFunctions().map((tool) => ({ type: 'function', function: tool })),
       tool_choice: 'auto',
       stream: true
@@ -795,7 +822,7 @@ async function streamAnthropicCompletion(token: string): Promise<CompletionResul
     },
     body: JSON.stringify({
       model: provider.model,
-      system: systemPrompt(),
+      system: systemPrompt(await skillCatalog()),
       messages: anthropicMessages(),
       max_tokens: 16_384,
       tools: allToolFunctions().map((tool) => ({
@@ -1009,6 +1036,34 @@ async function executeTool(name: string, args: Record<string, unknown>): Promise
     return fetchPage(String(args.url), maxChars === undefined ? {} : { maxChars })
   }
   return browserCall(name, args)
+}
+
+/**
+ * The skills as a prompt fragment, with one line of summary each.
+ * 
+ * Read per turn rather than cached: a skill the user saved a minute ago should be usable in the next
+ * message, and the read is a handful of small files.
+ */
+async function skillCatalog(): Promise<string> {
+  if (!skillsDirectory) return ''
+  try {
+    const entries = await listSkills()
+    const catalog = []
+    for (const entry of entries) {
+      let content = ''
+      try {
+        content = await readSkill(entry.name)
+      } catch {
+        content = ''
+      }
+      catalog.push({ name: entry.name, summary: summarizeSkill(content) })
+    }
+    return buildSkillCatalog(catalog)
+  } catch {
+    // A directory that cannot be read is not a reason to fail a turn: the prompt simply has no catalog,
+    // and `read_skill` still works by name.
+    return ''
+  }
 }
 
 async function listSkills(): Promise<Array<{ name: string; file: string; updatedAt: number }>> {

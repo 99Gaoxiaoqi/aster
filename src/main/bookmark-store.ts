@@ -14,8 +14,10 @@
  * Everything is validated on load: a hand-edited file must not be able to produce a row that is not a
  * link, or a list long enough to hang the page.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, unlinkSync } from 'node:fs'
+
+import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import { join } from 'node:path'
 
 export interface Bookmark {
   url: string
@@ -73,6 +75,17 @@ export const sanitizeBookmarks = (raw: unknown): Bookmark[] => {
 }
 
 export class BookmarkStore {
+  /**
+   * Where the unreadable file was moved, if there was one. A surface can show this instead of pretending
+   * the list is simply empty - "your bookmarks could not be read; the old file is at X" is a different
+   * message from "you have no bookmarks".
+   */
+  private corruptCopy: string | null = null;
+
+  corruptFile(): string | null {
+    return this.corruptCopy
+  }
+
   private data: Bookmark[]
   private readonly file: string
 
@@ -81,23 +94,33 @@ export class BookmarkStore {
     this.data = this.load()
   }
 
+  /**
+   * Read the file, and move an unreadable one aside before starting empty.
+   *
+   * The move matters more than the fallback: without it, the next save would overwrite the only copy of a
+   * file the user might still be able to repair by hand. Keep the bytes, lose the feature for one launch.
+   */
   private load(): Bookmark[] {
-    try {
-      if (!existsSync(this.file)) return []
-      return sanitizeBookmarks(JSON.parse(readFileSync(this.file, 'utf8')))
-    } catch {
-      // A truncated file is a write that was interrupted. Losing bookmarks is bad; refusing to start
-      // because of them is worse, and the user can still add the important ones again.
-      return []
-    }
+    const read = readJsonFile<Bookmark[]>(
+      this.file,
+      (raw) => {
+        // Strict on the root only. A file that parses but is not a list is corrupt, not empty: merging it
+        // would hide the loss inside a plausible-looking result, and the list would then be overwritten.
+        if (!Array.isArray(raw)) throw new Error('the bookmarks file is not a list')
+        return sanitizeBookmarks(raw)
+      },
+      [],
+    )
+    if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file
+    return read.value
   }
 
   private write(): void {
+    // The same layer that reads: a write that touches the real file directly can leave it half-written, and
+    // half-written is exactly the state the read side has to recover from. Fixing only the read half would
+    // have left the creator of corrupt files in place.
     try {
-      mkdirSync(dirname(this.file), { recursive: true })
-      const tmp = this.file + '.tmp'
-      writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8')
-      renameSync(tmp, this.file)
+      writeJsonFileAtomic(this.file, this.data)
     } catch {
       // A bookmark that cannot be written must not take the window down with it.
     }

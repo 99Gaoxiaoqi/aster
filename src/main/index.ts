@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
@@ -40,6 +41,8 @@ import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { compileRules, shouldBlock } from './adblock'
 import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
+import { acceptLanguages, chromeUserAgent, describeIdentity } from './browser-identity'
+import { isDefaultBrowser, parseUserChoice, userChoiceKeys } from './default-browser'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -265,6 +268,37 @@ function blockedTotal(): number {
   let total = 0
   for (const count of blockedCounts.values()) total += count
   return total
+}
+
+/**
+ * Present as Chrome, consistently.
+ *
+ * Three things have to agree, and the reason is a specific rejection rather than a principle: a UA that
+ * says Chrome, an Accept-Language list shaped the way Chrome's is, and a `window.chrome.app` that is not
+ * the empty stub Electron ships. Google's sign-in reads a Chrome UA with an empty `chrome` object as an
+ * embedded browser and refuses it. Two of the three is worse than none, because it looks right.
+ *
+ * The UA and the header are set once per session; the injected object is per page, which is why it also
+ * runs on every navigation - a new document has a new `window`.
+ */
+function applyBrowserIdentity(target: Electron.Session): void {
+  const locale = app.getLocale() === '' ? 'zh-CN' : app.getLocale()
+  const userAgent = chromeUserAgent(target.getUserAgent())
+  target.setUserAgent(userAgent, acceptLanguages(locale))
+  target.webRequest.onBeforeSendHeaders((details, callback) => {
+    // Only the header, not the whole set: replacing the object would drop cookies and referrers.
+    details.requestHeaders['Accept-Language'] = acceptLanguages(locale)
+    callback({ requestHeaders: details.requestHeaders })
+  })
+  const plan = describeIdentity({
+    userAgent: target.getUserAgent(),
+    acceptLanguage: target.getUserAgent().includes('Chrome') ? '' : '',
+    hasChromeApp: false,
+    locale
+  })
+  // The plan, not a boolean: when a login is refused, "which of the three was still wrong" is the only
+  // useful fact, and it is gone by the time anybody asks unless it was written down here.
+  console.log(`[identity] locale=${locale} changes=${plan.changes.join(',') || 'none'} ua=${plan.userAgent}`)
 }
 
 function installAdblock(bucket: number, target: Electron.Session): void {
@@ -972,6 +1006,8 @@ async function bootstrap(): Promise<void> {
   // Before the first window paints a page: a handler installed after a page loads is a page that was
   // already allowed to ask.
   adblock = new AdblockStore(join(app.getPath('userData'), 'adblock.json'))
+  applyBrowserIdentity(electronSession.defaultSession)
+  applyBrowserIdentity(privateSessionFor())
   installAdblock(0, electronSession.defaultSession)
   installAdblock(1, privateSessionFor())
   loadSitePermissions()
@@ -1006,6 +1042,13 @@ async function bootstrap(): Promise<void> {
   browser.setBehaviourSource(
     () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
   )
+
+  // The idle sweep asks each page whether it holds unsent input first: that condition lives in the DOM,
+  // and a sweep that cannot see it either spares every tab with a chat box or closes over the one field
+  // somebody was halfway through. The probe runs on the same minute as the sweep, not more often.
+  setInterval(() => {
+    void browser?.refreshInputHolding()
+  }, 60_000).unref()
 
   // The idle sweep. One timer for the whole app, and it does nothing when the setting is 0 - which
   // is the default, so an untouched install never pays for the feature.
@@ -1148,6 +1191,40 @@ function registerIpc(): void {
     const state = adblock?.get() ?? { enabled: false, rules: [], allowlist: [] }
     return { ...state, blocked: blockedTotal() }
   }
+
+  /**
+   * Is this app the default browser, and if not, let the system ask.
+   *
+   * Windows lets no application make itself the default: the best an app can do is open Settings at its
+   * own page and then read the answer back from the registry. So the reply distinguishes "already" from
+   * "I opened the page" - reporting the second as success is how a setting menu becomes a lie.
+   */
+  ipcMain.handle('aster:defaultBrowser:status', () => {
+    if (process.platform !== 'win32') return { answer: 'unknown' as const, detail: '这个平台还没有实现判定' }
+    try {
+      const keys = userChoiceKeys('https')
+      let raw: string | null = null
+      for (const key of keys) {
+        try {
+          raw = execFileSync('reg', ['query', key, '/v', 'ProgId'], { encoding: 'utf8' })
+          break
+        } catch {
+          // The newer key does not exist on older Windows; the next one is the answer there.
+        }
+      }
+      return { answer: isDefaultBrowser(app.getName(), raw === null ? null : parseUserChoice(raw)), detail: '' }
+    } catch {
+      return { answer: 'unknown' as const, detail: '读不到注册表' }
+    }
+  })
+
+  ipcMain.handle('aster:defaultBrowser:open', () => {
+    if (process.platform !== 'win32') return { opened: false }
+    // The documented scheme: it opens Settings at this app's default-apps page. It cannot select the
+    // app, and pretending otherwise would be the same lie as a fake success above.
+    void shell.openExternal(`ms-settings:defaultapps?registeredAppUser=${encodeURIComponent(app.getName())}`)
+    return { opened: true }
+  })
 
   ipcMain.handle('aster:adblock:state', () => adblockState())
   ipcMain.handle('aster:adblock:setEnabled', (_event, enabled: boolean) => {

@@ -73,6 +73,10 @@ const api = {
     get: () => ipcRenderer.invoke('aster:keybindings:get'),
     save: (overrides: Record<string, string | null>) => ipcRenderer.invoke('aster:keybindings:save', overrides)
   },
+  defaultBrowser: {
+    status: () => ipcRenderer.invoke('aster:defaultBrowser:status') as Promise<{ answer: 'yes' | 'no' | 'unknown'; detail: string }>,
+    open: () => ipcRenderer.invoke('aster:defaultBrowser:open') as Promise<{ opened: boolean }>
+  },
   adblock: {
     state: () => ipcRenderer.invoke('aster:adblock:state') as Promise<AdblockReport>,
     setEnabled: (enabled: boolean) => ipcRenderer.invoke('aster:adblock:setEnabled', enabled) as Promise<AdblockReport>,

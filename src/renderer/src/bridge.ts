@@ -189,6 +189,10 @@ export interface AsterApi {
    * and reports "尚未读到当前设置" rather than pretending the switch saved.
    */
   /** The blocker: required now that main answers on these channels. */
+  defaultBrowser: {
+    status: () => Promise<{ answer: 'yes' | 'no' | 'unknown'; detail: string }>
+    open: () => Promise<{ opened: boolean }>
+  }
   adblock: {
     state: () => Promise<AdblockReport>
     setEnabled: (enabled: boolean) => Promise<AdblockReport>
