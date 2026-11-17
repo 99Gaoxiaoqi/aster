@@ -94,8 +94,6 @@ const AWAITING_WIRING: Record<string, string> = {
     'the rules are finished and tested, and the spike drives them over a real stdio session, but nothing imports them yet: there is no MCP server to gate. The wiring point is a new aster:mcp:start channel in src/main/index.ts, which must not exist until the grant policy is approved - a gate with no caller is the correct state here, not an oversight',
   // Recorded from the reason its owner gave in #aster, not invented here: the filter rules are done and
   // tested, and the thing an import is waiting on is a three-line change in the page that renders them.
-  'src/main/activity-filter.ts':
-    'the filter rules and their tests are finished; nothing imports it because the activity page does not use it yet. The wiring point is src/main/activity-page.ts, which has to import filterActivity and use it for the rendered rows and the summary counts',
   // Two accounts of this record arrived within minutes and they named different blockers: the tab strip in
   // src/renderer/src/chrome.tsx (Noel's) and a boundary in tsconfig.web.json (Cindy's). Both are true, and
   // only one of them blocks: tsconfig.web.json includes src/renderer/** and src/shared/** only, so a

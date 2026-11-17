@@ -34,6 +34,7 @@ import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
+import { filterActivity } from './activity-filter'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
@@ -961,8 +962,14 @@ async function bootstrap(): Promise<void> {
         activity?.clear()
         notice = '记录已清空'
       }
+      // The filters come from the url, so the page stays a static document: a link is a filter, and
+      // reloading the page keeps it. `filterActivity` decides; this only reads the two parameters.
+      const kind = url.searchParams.get('kind') ?? ''
+      const query = url.searchParams.get('q') ?? ''
       const html = renderActivityPage({
-        entries: activity?.list(300) ?? [],
+        entries: filterActivity(activity?.list(300) ?? [], { kind, query }),
+        filter: { kind, query },
+        total: (activity?.list(1000) ?? []).length,
         notice,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {

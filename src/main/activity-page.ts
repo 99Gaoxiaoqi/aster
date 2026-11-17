@@ -12,6 +12,7 @@
  * palette, and a second copy of either is how the two drift apart silently.
  */
 import type { ActivityEntry } from './activity-log'
+import { ACTIVITY_KINDS, normaliseFilter } from './activity-filter'
 
 export type Escape = (value: string) => string
 
@@ -24,6 +25,10 @@ export interface ActivityPageOptions {
   style: string
   /** Rendered client-side as a date; the page itself is static html. */
   now?: number
+  /** The filter the url asked for. Anything unrecognised is "all", never an empty list. */
+  filter?: { kind: string; query: string }
+  /** How many entries exist before filtering, so a narrowed list can say what it is narrowed from. */
+  total?: number
 }
 
 const kindLabel = (kind: ActivityEntry['kind']): string => {
@@ -67,7 +72,24 @@ const row = (entry: ActivityEntry, escape: Escape, now: number): string => `
  * Grouped by day rather than listed flat: an activity log is read as "what happened this morning",
  * and a flat list makes that a scanning exercise.
  */
-export const renderActivityPage = ({ entries, notice, escape, style, now = Date.now() }: ActivityPageOptions): string => {
+export const renderActivityPage = ({
+  entries,
+  notice,
+  escape,
+  style,
+  now = Date.now(),
+  filter = { kind: '', query: '' },
+  total
+}: ActivityPageOptions): string => {
+  const active = normaliseFilter(filter)
+  const narrowed = active.kind !== null || active.query !== ''
+  // A filter row rather than a javascript control: the page is a static document, so a filter is a link
+  // and a reload keeps it. That also makes each state addressable, which a client-side toggle is not.
+  const chips = ACTIVITY_KINDS.map((kind) => {
+    const on = active.kind === kind
+    const href = on ? '?' : `?kind=${kind}`
+    return `<a class="chip" data-on="${on ? 'yes' : 'no'}" href="${href}">${escape(kindLabel(kind))}</a>`
+  }).join(' ')
   const groups: Array<{ day: string; rows: string[] }> = []
   for (const entry of entries) {
     const day = dayOf(entry.at, now)
@@ -78,7 +100,9 @@ export const renderActivityPage = ({ entries, notice, escape, style, now = Date.
 
   const body =
     entries.length === 0
-      ? '<p class="empty">还没有活动记录。打开页面或让 Agent 干活之后，这里会开始记事。</p>'
+      ? narrowed
+        ? '<p class="empty">没有符合条件的记录。<a href="?">看全部</a></p>'
+        : '<p class="empty">还没有活动记录。打开页面或让 Agent 干活之后，这里会开始记事。</p>'
       : groups
           .map(
             (group) => `
@@ -102,7 +126,13 @@ export const renderActivityPage = ({ entries, notice, escape, style, now = Date.
   <main>
     <header>
       <h1>活动记录</h1>
-      <p class="summary">${entries.length} 条${notice === '' ? '' : ' · ' + escape(notice)}</p>
+      <p class="summary">${entries.length} 条${narrowed ? `（全部 ${total ?? entries.length} 条）` : ''}${notice === '' ? '' : ' · ' + escape(notice)}</p>
+      <form class="filters" method="get">
+        <a class="chip" data-on="${active.kind === null && active.query === '' ? 'yes' : 'no'}" href="?">全部</a>
+        ${chips}
+        <input class="query" name="q" placeholder="搜标签或地址" type="search" value="${escape(active.query)}">
+        ${active.kind === null ? '' : `<input name="kind" type="hidden" value="${escape(active.kind)}">`}
+      </form>
       ${entries.length === 0 ? '' : '<a class="danger" href="?action=clear">清空记录</a>'}
     </header>
     ${body}
@@ -123,6 +153,11 @@ export const ACTIVITY_CSS = `
   }
   .row[data-ok='no'] { border-color: var(--danger-line); background: var(--danger-surface); }
   .when, .kind { color: var(--ink-faint); font-size: 12px; }
+  /* Chips reuse the token layer: no new colours, no new spacing scale. */
+  .filters { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0 0 8px; }
+  .chip { color: var(--ink-muted); text-decoration: none; border: 1px solid var(--surface-raised); border-radius: 4px; padding: 2px 6px; font-size: 13px; }
+  .chip[data-on='yes'] { color: var(--ink); border-color: var(--accent); }
+  .query { background: transparent; border: 1px solid var(--surface-raised); border-radius: 4px; color: var(--ink); font-size: 13px; padding: 2px 6px; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .mark { color: var(--ink-faint); font-size: 12px; text-align: center; }
   .row[data-ok='no'] .mark { color: var(--danger-text); }
