@@ -72,6 +72,16 @@ const api = {
     get: () => ipcRenderer.invoke('aster:keybindings:get'),
     save: (overrides: Record<string, string | null>) => ipcRenderer.invoke('aster:keybindings:save', overrides)
   },
+  find: {
+    start: (text: string, options: { forward: boolean; findNext: boolean }) =>
+      ipcRenderer.invoke('aster:find:start', text, options) as Promise<{ started: boolean; reason: string }>,
+    stop: () => ipcRenderer.invoke('aster:find:stop') as Promise<boolean>,
+    onResult: (listener: (result: { current: number; total: number }) => void) => {
+      const handler = (_event: unknown, result: { current: number; total: number }): void => listener(result)
+      ipcRenderer.on('aster:find:result', handler)
+      return () => ipcRenderer.removeListener('aster:find:result', handler)
+    }
+  },
   data: {
     counts: () => ipcRenderer.invoke('aster:data:counts'),
     clear: (kinds: string[]) => ipcRenderer.invoke('aster:data:clear', kinds)

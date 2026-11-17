@@ -26,41 +26,22 @@ interface FindResult {
   total: number
 }
 
-/**
- * The shape this file expects from the preload bridge.
- *
- * Declared here rather than imported from `AsterApi` on purpose: the channel names are the one thing in
- * this component that belongs to somebody else's file, and a local shape keeps the dependency visible
- * as one cast in one place. When `aster:find:*` lands in the preload for real, the cast can go and the
- * interface can move next to the other api types - until then, this file must not pretend to type-check
- * against a field that does not exist yet.
- */
-interface FindBridge {
-  open: (options: { text: string; forward: boolean; findNext: boolean }) => void | Promise<unknown>
-  close: () => void | Promise<unknown>
-  onResult: (listener: (result: FindResult) => void) => () => void
-}
+/** The one place this component reaches the preload, so a renamed channel is a one-line change. */
+const findApi = () => window.aster.find
 
-const findBridge = (): FindBridge | undefined =>
-  (window.aster as unknown as { find?: FindBridge } | undefined)?.find
-
-/** One place for the bridge, so a renamed channel is a one-line change. */
 const bridge = {
   open: (text: string, forward: boolean, findNext: boolean): void => {
-    void findBridge()?.open({ text, forward, findNext })
+    void findApi().start(text, { forward, findNext })
   },
   close: (): void => {
-    void findBridge()?.close()
+    void findApi().stop()
   },
-  onResult: (listener: (result: FindResult) => void): (() => void) => findBridge()?.onResult(listener) ?? (() => undefined),
+  onResult: (listener: (result: FindResult) => void): (() => void) => findApi().onResult(listener),
   /**
-   * Whether anything is listening on the other end.
-   *
-   * This exists because the honest failure of an unbuilt channel is not "no results": the bar would say
-   * 无结果 for a query that was never sent anywhere, which is the same lie as a theme switch that saves a
-   * value and changes nothing. Until `aster:find:*` exists, the count says so instead of guessing.
+   * Whether the other end answers. It does now; the check stays because a bridge that went away would
+   * otherwise read as "no matches", which is the same lie as a switch that saves and paints nothing.
    */
-  available: (): boolean => findBridge() !== undefined
+  available: (): boolean => typeof findApi()?.start === 'function'
 }
 
 export function FindBar(): ReactElement | null {

@@ -104,10 +104,10 @@ test('the bridge calls live in one place, so a renamed channel is one edit', () 
   // object. A second accessor in a handler means a rename has to be found by grep instead of by reading
   // one function.
   const touches = [...findBar.matchAll(/window\.aster\b/g)].length;
-  assert.equal(touches, 1, 'window.aster is touched ' + touches + ' times; the bridge accessor should be the only one');
-  assert.match(findBar, /const findBridge = /, 'the bridge accessor is gone');
+  assert.equal(touches, 1, 'window.aster is touched ' + touches + ' times; the accessor should be the only one');
+  assert.match(findBar, /const findApi = \(\) => window\.aster\.find/, 'the accessor is gone or no longer reads .find');
 
-  const calls = [...findBar.matchAll(/findBridge\(\)\?\./g)].length;
+  const calls = [...findBar.matchAll(/findApi\(\)\./g)].length;
   assert.ok(calls >= 2, 'the bar reaches the bridge ' + calls + ' time(s); open and close both go through it');
 });
 
@@ -124,16 +124,44 @@ test('the bridge calls live in one place, so a renamed channel is one edit', () 
 test('the bar can tell "not wired" from "no results"', () => {
   const findBar = code(FIND_BAR);
 
-  assert.match(
-    findBar,
-    /available:\s*\(\)\s*(?::\s*\w+\s*)?=>\s*findBridge\(\)\s*!==\s*undefined/,
-    'the bridge no longer reports whether anything is listening, so an unbuilt channel looks like an empty result',
-  );
-  assert.match(findBar, /!wired \?/, 'the count has no un-wired branch; a query nobody received would read as 无结果');
-  assert.match(findBar, /wired/, 'nothing tracks the bridge state');
-
-  // The three strings have to be distinct, or the branch above proves nothing.
-  const notWired = /查询尚未接线|查找尚未接线/.test(findBar);
+  // The three states still have to be three states. The channel exists now, so `available()` reads the
+  // real object - but a preload that lost the member must still read as "nothing was asked", not as
+  // "no matches", which is why the branch and the string stay.
+  assert.match(findBar, /available:\s*\(\)[^}]*typeof/, 'the bridge no longer reports whether anything is listening')
+  assert.match(findBar, /!wired \?/, 'the count has no un-wired branch')
+  const notWired = /查找尚未接线/.test(findBar);
   const noResults = /无结果/.test(findBar);
-  assert.ok(notWired && noResults, 'the bar uses the same text for "not wired" and "no results"');
-});
+  assert.ok(notWired && noResults, 'the bar uses the same text for "not wired" and "no results"')
+})
+
+/**
+ * The chain, now that it exists.
+ *
+ * This file used to say a real search could not be asserted without a window. The *highlight* still
+ * cannot be - that is Chromium's - but every link before it can: the component calls the preload, the
+ * preload names a channel, main handles that channel, and main's handler is the thing that calls
+ * `findInPage`. A break in any link leaves the bar looking fine and doing nothing, which is exactly
+ * what this chain was before.
+ */
+test('the whole chain from the bar to findInPage is connected', () => {
+  const findBar = code(FIND_BAR);
+  const preload = code('src/preload/index.ts');
+  const main = code('src/main/index.ts');
+
+  // 1. the component calls start and stop
+  assert.match(findBar, /findApi\(\)\.start\(/, 'the bar never starts a search')
+  assert.match(findBar, /findApi\(\)\.stop\(/, 'the bar never stops one')
+
+  // 2. the preload exposes them on the channels main has to answer
+  assert.match(preload, /invoke\('aster:find:start'/, 'the preload does not call aster:find:start')
+  assert.match(preload, /invoke\('aster:find:stop'/, 'the preload does not call aster:find:stop')
+
+  // 3. main handles both, and the start handler is what calls findInPage
+  assert.match(main, /handle\('aster:find:start'/, 'nothing in main answers aster:find:start')
+  assert.match(main, /handle\('aster:find:stop'/, 'nothing in main answers aster:find:stop')
+  assert.match(main, /findInPage\(/, 'main never calls findInPage, so the channel answers without searching')
+
+  // 4. the result travels back on one name, spelled the same on both sides
+  assert.match(main, /send\('aster:find:result'/, 'main never emits the count')
+  assert.match(preload, /on\('aster:find:result'/, 'the preload listens for a different event')
+})

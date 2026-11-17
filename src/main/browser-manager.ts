@@ -603,6 +603,21 @@ export class BrowserManager {
     this.createTab({ url: `aster://translate?state=pending&text=${encodeURIComponent(text.trim())}` })
   }
 
+  /** Stop the highlight, and say which flavour: clearing leaves the selection on the match. */
+  stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void {
+    const active = this.activeId === null ? undefined : this.tabs.get(this.activeId)
+    const wc = active?.view.webContents
+    if (wc === undefined || wc.isDestroyed()) return
+    wc.stopFindInPage(action)
+  }
+
+  /** The webContents a find request should run on, or null when no page is showing. */
+  activeWebContents(): Electron.WebContents | null {
+    const active = this.activeId === null ? undefined : this.tabs.get(this.activeId)
+    const wc = active?.view.webContents
+    return wc === undefined || wc.isDestroyed() ? null : wc
+  }
+
   async peekCapture(id: number): Promise<{ tabId: number; dataUrl: string } | null> {
     const record = this.tabs.get(id)
     if (!record || record.view.webContents.isDestroyed()) return null

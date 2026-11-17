@@ -1013,6 +1013,51 @@ function registerIpc(): void {
 
   ipcMain.handle('aster:page:reader', (_event, id?: number) => browser?.openReader(id) ?? false)
 
+  /**
+   * Find in the page, through Chromium's own finder.
+   *
+   * The count is not this app's arithmetic: `findInPage` returns a request id and reports the match
+   * through a `found-in-page` event, per webContents. So the listener is attached to the page that is
+   * showing right now, and the answer is forwarded to the window as `aster:find:result`.
+   *
+   * The listener is removed before the next search, because one left attached to a page that has since
+   * navigated reports matches for a page nobody is looking at.
+   */
+  ipcMain.handle('aster:find:start', (_event, text: unknown, options: unknown) => {
+    const query = typeof text === 'string' ? text : ''
+    const wc = browser?.activeWebContents() ?? null
+    if (wc === null) return { started: false, reason: '没有在显示的页面' }
+    if (query === '') {
+      wc.stopFindInPage('clearSelection')
+      return { started: false, reason: '' }
+    }
+    const forward = (options as { forward?: boolean } | null)?.forward !== false
+    const findNext = (options as { findNext?: boolean } | null)?.findNext === true
+
+    const listener = (_eventInner: Electron.Event, result: Electron.FoundInPageResult): void => {
+      if (mainWindow === null || mainWindow.isDestroyed()) return
+      mainWindow.webContents.send('aster:find:result', {
+        current: result.activeMatchOrdinal,
+        total: result.matches
+      })
+    }
+    wc.removeAllListeners('found-in-page')
+    wc.on('found-in-page', listener)
+    // `findNext` with a text means "continue this search", which is what Enter does; without it the
+    // search starts over, which is what typing another character means.
+    wc.findInPage(query, { forward, findNext })
+    return { started: true, reason: '' }
+  })
+
+  ipcMain.handle('aster:find:stop', () => {
+    const wc = browser?.activeWebContents() ?? null
+    if (wc === null) return false
+    wc.removeAllListeners('found-in-page')
+    // keepSelection: closing the bar leaves the found text selected, the way every browser does.
+    browser?.stopFindInPage('keepSelection')
+    return true
+  })
+
   ipcMain.handle('aster:tabs:newPrivate', () => browser?.createTab({ private: true }) ?? null)
 
   ipcMain.handle('aster:tabs:setMuted', (_event, id: number, muted: boolean) => browser?.setMuted(id, muted) ?? null)

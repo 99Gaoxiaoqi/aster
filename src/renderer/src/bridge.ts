@@ -94,6 +94,11 @@ export interface AsterApi {
     }>
     save: (overrides: Record<string, string | null>) => Promise<{ saved: boolean; reason?: string; problems: Array<{ id: string; reason: string }> }>
   }
+  find: {
+    start: (text: string, options: { forward: boolean; findNext: boolean }) => Promise<{ started: boolean; reason: string }>
+    stop: () => Promise<boolean>
+    onResult: (listener: (result: { current: number; total: number }) => void) => () => void
+  }
   data: {
     counts: () => Promise<{ history: number; activity: number; cookies: number; cache: number }>
     clear: (kinds: string[]) => Promise<{ cleared: string[]; unknown: string[] }>
@@ -115,16 +120,6 @@ export interface AsterApi {
   actions: {
     list: () => Promise<AppAction[]>
     onInvoke: (listener: (id: ActionId) => void) => () => void
-  }
-  /**
-   * In-page text search. Optional on purpose: the preload does not expose this yet, so the renderer's
-   * optional calls currently do nothing. Make it required once it is implemented - that is what turns
-   * "silently absent" into something the compiler reports.
-   */
-  find?: {
-    open: (options: { text: string; forward?: boolean; findNext?: boolean }) => Promise<void>
-    close: () => Promise<void>
-    onResult: (listener: (result: { current: number; total: number }) => void) => () => void
   }
   zoom: {
     step: (direction: 1 | -1) => Promise<number>
