@@ -42,6 +42,7 @@ import { AdblockStore } from './adblock-store'
 import { compileRules, shouldBlock } from './adblock'
 import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
 import { acceptLanguages, chromeUserAgent, clientHintHeaders, describeIdentity } from './browser-identity'
+import { addRoute, type RouteRuleInput } from './route-rules'
 import { isDefaultBrowser, parseUserChoice, userChoiceKeys } from './default-browser'
 
 protocol.registerSchemesAsPrivileged([
@@ -1153,10 +1154,14 @@ function registerIpc(): void {
   ipcMain.handle('aster:behaviour:read', () => settings?.getBehaviour() ?? null)
   ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => settings?.setBehaviour(patch) ?? null)
   ipcMain.handle('aster:routes:list', () => settings?.getBehaviour().routes ?? [])
-  ipcMain.handle('aster:routes:add', (_event, rule: { pattern: string; kind: 'external' | 'rewrite'; target?: string }) => {
+  ipcMain.handle('aster:routes:add', (_event, input: RouteRuleInput) => {
     const current = settings?.getBehaviour().routes ?? []
-    // New rules go last: the first match wins, so an older rule keeps winning where it already did.
-    return settings?.setBehaviour({ routes: [...current, rule] }).routes ?? []
+    // Refused before it is stored, and the refusal says which part is wrong: a rule written into the file
+    // but unable to match anything looks exactly like a rule that never matched, and by then the person
+    // who typed it has no way to tell the two apart.
+    const verdict = addRoute(current, input)
+    if (!verdict.ok) return verdict
+    return { ok: true as const, routes: settings?.setBehaviour({ routes: [...verdict.routes] }).routes ?? [] }
   })
   ipcMain.handle('aster:routes:remove', (_event, pattern: string) => {
     const current = settings?.getBehaviour().routes ?? []

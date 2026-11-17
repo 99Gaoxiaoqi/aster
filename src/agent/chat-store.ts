@@ -9,7 +9,20 @@ export interface StoredToolCall {
 }
 
 export type StoredWireMessage =
-  | { role: 'user'; content: string }
+  | {
+      role: 'user'
+      content: string
+      /**
+       * Images the model is meant to look at, attached to this turn.
+       *
+       * Base64, kept beside the text rather than inside it, because the two providers want the same
+       * bytes in different envelopes and neither wants them as a string in the message body.
+       *
+       * Not persisted: `ChatStore` drops this field before writing, so a screenshot does not quietly
+       * turn a chat file into megabytes (see `strippedForStorage` in index.ts).
+       */
+      images?: ReadonlyArray<{ readonly mediaType: string; readonly data: string }>
+    }
   | { role: 'assistant'; content: string; toolCalls?: StoredToolCall[] }
   | { role: 'tool'; toolCallId: string; content: string }
 

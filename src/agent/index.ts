@@ -2,6 +2,8 @@ import { readFile, readdir, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import type { AgentMessage, AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
+import { decideScreenshot, shouldSendImage, type CaptureMeta } from './screenshot-policy'
+import { describeStop, stopWithin, type PendingWork } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
@@ -381,16 +383,29 @@ function beginPrompt(request: PromptRequest): { accepted: boolean } {
 // Captured synchronously before the async run starts.
 let generationToken = '0'
 
-function stop(): { stopped: boolean } {
-  if (status !== 'running') return { stopped: false }
+/**
+ * Every tool call that is still in flight, by name, so a stop can wait for them and report the ones that
+ * did not end. Before this, `stop()` set the status to idle and returned at once: the run looked stopped
+ * while a capture or an MCP request kept running, and the next prompt started on top of it.
+ */
+const inflight = new Map<string, Promise<unknown>>()
+
+async function stop(): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-to-stop' | 'gave-up'; text: string }> {
+  if (status !== 'running') {
+    const outcome = await stopWithin([])
+    return { stopped: false, status: outcome.status, text: describeStop(outcome) }
+  }
   generation++
   abortController?.abort()
   status = 'idle'
-  runtimeError = 'Run stopped.'
   markStopped()
+  const outcome = await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+  // The sentence says which calls are still running, because 'stopped' followed by a spinning capture is
+  // the kind of claim that makes every other status in the app distrustful.
+  runtimeError = describeStop(outcome)
   persistChat()
   emitState()
-  return { stopped: true }
+  return { stopped: true, status: outcome.status, text: describeStop(outcome) }
 }
 
 function ensureChat(): ChatRecord {
@@ -419,7 +434,14 @@ function persistChat(): void {
   chat = {
     ...chat,
     messages,
-    wireHistory: structuredClone(wireHistory)
+    // Images are dropped on the way to disk: a screenshot is worth megabytes once base64-encoded, and a
+    // chat file that grows that way stops being something you can copy, sync or read. The text notice
+    // stays, so a reloaded conversation still says a capture happened.
+    wireHistory: structuredClone(wireHistory).map((message) => {
+      if (message.role !== 'user' || message.images === undefined) return message
+      const { images: _images, ...rest } = message
+      return rest
+    })
   }
   chats.save(chat)
 }
@@ -554,11 +576,15 @@ async function run(token: string): Promise<void> {
       emitState()
 
       try {
-        const result = await executeTool(call.name, parseToolArguments(call.arguments))
-        const modelResult =
-          call.name === 'screenshot_tab'
-            ? { ...(result as Record<string, unknown>), dataUrl: '[screenshot shown to the user in Aster]' }
-            : result
+        const work = executeTool(call.name, parseToolArguments(call.arguments))
+        const workName = `${call.name}`
+        inflight.set(workName, work)
+        const result = await work.finally(() => inflight.delete(workName))
+        // A screenshot is the one tool whose result the model could not read: the capture was replaced by a
+        // sentence saying it had been shown to the user, while the tool description promised the model could
+        // see the layout. Deciding what to do with the bytes is a policy (screenshot-policy.ts); carrying them
+        // is plumbing, and that is what happens here.
+        const capture = call.name === 'screenshot_tab' ? captureForModel(result) : null
 
         updateToolMessage(messageId, {
           status: 'done',
@@ -568,8 +594,13 @@ async function run(token: string): Promise<void> {
         wireHistory.push({
           role: 'tool',
           toolCallId: call.id,
-          content: JSON.stringify(modelResult)
+          content: JSON.stringify(capture === null ? result : { ...(result as Record<string, unknown>), dataUrl: capture.notice })
         })
+        if (capture !== null && capture.image !== undefined) {
+          // A user turn with an image, not an image inside the tool result: every provider accepts images in
+          // a user turn, while image parts in a tool result are a newer and less uniformly supported shape.
+          wireHistory.push({ role: 'user', content: capture.notice, images: [capture.image] })
+        }
       } catch (error) {
         const messageText = error instanceof Error ? error.message : String(error)
         updateToolMessage(messageId, {
@@ -608,18 +639,64 @@ async function streamCompletion(token: string): Promise<CompletionResult> {
  * refuses, not to trim by a few percent. Below it, the conversation is sent as-is, because trimming a
  * short conversation only loses detail.
  */
+/**
+ * What to tell the model about a capture, and whether to hand it the image.
+ *
+ * Kept next to the call site rather than inside the policy module because it is the only place that knows
+ * the shape the tool returns; the policy module only decides. A capture without a usable data URL is
+ * treated as user-only: the model must not be told it is looking at something it was never given.
+ */
+function captureForModel(result: unknown): { notice: string; image?: { mediaType: string; data: string } } | null {
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) return null
+  const record = result as Record<string, unknown>
+  const dataUrl = typeof record.dataUrl === 'string' ? record.dataUrl : ''
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
+  const meta: CaptureMeta = {
+    mimeType: match?.[1] ?? 'unknown',
+    byteLength: match?.[2] === undefined ? 0 : Math.floor((match[2].length * 3) / 4),
+    width: typeof record.width === 'number' ? record.width : 0,
+    height: typeof record.height === 'number' ? record.height : 0
+  }
+  const verdict = decideScreenshot(meta)
+  if (!shouldSendImage(verdict) || match === null) return { notice: verdict.notice }
+  return { notice: verdict.notice, image: { mediaType: match[1] ?? 'image/png', data: match[2] ?? '' } }
+}
+
 const contextBudgetTokens = 60_000
 
 async function streamOpenAiCompletion(token: string): Promise<CompletionResult> {
   if (!provider) throw new Error('Configure a model provider first.')
   const startedAt = Date.now()
   const wire: Array<
-    | { role: 'system' | 'user' | 'tool'; content: string; tool_call_id?: string }
+    | { role: 'system' | 'tool'; content: string; tool_call_id?: string }
+    | {
+        role: 'user'
+        content:
+          | string
+          | Array<
+              | { type: 'text'; text: string }
+              | { type: 'image_url'; image_url: { url: string } }
+            >
+      }
     | { role: 'assistant'; content: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> }
   > = [
     { role: 'system', content: systemPrompt(await skillCatalog()) },
     ...wireHistory.map((message) => {
-      if (message.role === 'user') return { role: 'user' as const, content: message.content }
+      if (message.role === 'user') {
+        if (message.images === undefined || message.images.length === 0) {
+          return { role: 'user' as const, content: message.content }
+        }
+        return {
+          role: 'user' as const,
+          content: [
+            { type: 'text' as const, text: message.content },
+            ...message.images.map((image) => ({
+              type: 'image_url' as const,
+              image_url: { url: `data:${image.mediaType};base64,${image.data}` }
+            }))
+          ]
+        }
+      }
       if (message.role === 'assistant') {
         return {
           role: 'assistant' as const,
@@ -790,7 +867,12 @@ interface AnthropicToolResultBlock {
   content: string
 }
 
-type AnthropicContentBlock = AnthropicTextBlock | AnthropicToolUseBlock | AnthropicToolResultBlock
+interface AnthropicImageBlock {
+  type: 'image'
+  source: { type: 'base64'; media_type: string; data: string }
+}
+
+type AnthropicContentBlock = AnthropicTextBlock | AnthropicToolUseBlock | AnthropicToolResultBlock | AnthropicImageBlock
 
 interface AnthropicMessage {
   role: 'user' | 'assistant'
@@ -937,7 +1019,11 @@ function anthropicMessages(): AnthropicMessage[] {
 
   for (const entry of wireHistory) {
     if (entry.role === 'user') {
-      append({ role: 'user', content: [{ type: 'text', text: entry.content }] })
+      const content: AnthropicContentBlock[] = [{ type: 'text', text: entry.content }]
+      for (const image of entry.images ?? []) {
+        content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
+      }
+      append({ role: 'user', content })
       continue
     }
     if (entry.role === 'assistant') {

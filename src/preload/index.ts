@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ActionId } from '../shared/actions'
 import type { AdblockReport } from '../main/adblock-store'
+import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, McpState, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
 
 export interface PublicSettings {
@@ -149,8 +150,9 @@ const api = {
   /** The route table: which urls go somewhere other than the page view. */
   routes: {
     list: () => ipcRenderer.invoke('aster:routes:list'),
-    add: (rule: { pattern: string; kind: 'external' | 'rewrite'; target?: string }) =>
-      ipcRenderer.invoke('aster:routes:add', rule),
+    // The answer is a verdict, not the new list: a rule that cannot match is refused here and the reason
+    // travels back with it, because the caller that added it is the only one who can still fix it.
+    add: (rule: RouteRuleInput): Promise<RouteAddResult> => ipcRenderer.invoke('aster:routes:add', rule),
     remove: (pattern: string) => ipcRenderer.invoke('aster:routes:remove', pattern),
     resolve: (url: string) => ipcRenderer.invoke('aster:routes:resolve', url)
   },
