@@ -75,13 +75,25 @@ const configuredEntries = (): string[] => {
  *
  * These are records, not permissions. The reason field is the load-bearing part: it names what the
  * wiring is waiting on, so whoever reads this list can tell "waiting on preload" from "forgotten".
+ *
+ * What membership MEANS, precisely, because the distinction changes what a status report may say:
+ *
+ *   in this table        no production code imports the module at all. Its rules have never run against a
+ *                        real page, so the third layer of evidence (a real window) does not exist yet - it
+ *                        is not "unverified", it is "has not happened".
+ *   NOT in this table    some production code imports it. That says the file is no island; it says nothing
+ *                        about whether the caller is reachable, reachable-but-unused, or exercised. Those
+ *                        need their own evidence (the constructed-classes gate covers one of them).
+ *
+ * A module can therefore be green everywhere and still have no user-visible behaviour - which is exactly
+ * the state a report must not describe as "implemented".
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
   'src/main/clear-tabs.ts':
     'planClear returns a plan and a snapshot but closes nothing; the menu and shortcut that would apply it live in index.ts and chrome.tsx, which are not this file',
   'src/main/site-search.ts':
-    'the learning rules are finished and tested; nothing records a search yet because the address bar and the palette that would call it are in the renderer files Cindy and Walter own',
+    'the learning rules are finished and tested; nothing records a search yet because no probe handler calls them - the wiring point is aster:site-search:probe in index.ts, which imports sanitizeProbe and learnSearchTemplate',
 };
 
 const MIN_REASON_WORDS = 12;
