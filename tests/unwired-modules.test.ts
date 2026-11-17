@@ -77,7 +77,12 @@ const configuredEntries = (): string[] => {
  * wiring is waiting on, so whoever reads this list can tell "waiting on preload" from "forgotten".
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
-const AWAITING_WIRING: Record<string, string> = {};
+const AWAITING_WIRING: Record<string, string> = {
+  'src/main/clear-tabs.ts':
+    'planClear returns a plan and a snapshot but closes nothing; the menu and shortcut that would apply it live in index.ts and chrome.tsx, which are not this file',
+  'src/main/site-search.ts':
+    'the learning rules are finished and tested; nothing records a search yet because the address bar and the palette that would call it are in the renderer files Cindy and Walter own',
+};
 
 const MIN_REASON_WORDS = 12;
 
