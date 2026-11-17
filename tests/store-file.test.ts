@@ -198,6 +198,22 @@ test('an atomic write leaves the right content and no temporary file behind', ()
   assert.deepEqual(readJsonFile(file, parseShape, { items: [] }), { ok: 'read', value: { items: ['a', 'b'] } });
 });
 
+/**
+ * Skipped on Windows, and that skip is the interesting part.
+ *
+ * Windows synthesises `stat().mode`: it reports something like 0666 whatever the file's actual access
+ * control says, and `chmod` only toggles the read-only bit. So an assertion on the mode read back from disk
+ * cannot distinguish "0600 was honoured" from "0600 was ignored" - it would be red forever on our own target
+ * platform, or (worse) it would be relaxed into a test that always passes.
+ *
+ * The behaviour is still covered, through an observable instead of a read-back: `tests/settings-mode.test.ts`
+ * injects file operations and asserts that the *requested* mode is 0600 on every write, including the very
+ * first one where there is no existing file to inherit from. On Windows that is the strongest claim available:
+ * we can prove what was asked for, not what the filesystem did with it. The handover says so in those words.
+ *
+ * Skipped on win32 **unconditionally**, not "when the environment is unsuitable": our main target is Windows,
+ * so this line means the read-back is never checked where it matters most.
+ */
 test('writing over an existing file keeps its permissions rather than widening them', { skip: process.platform === 'win32' }, () => {
   const { file } = fresh();
   writeFileSync(file, '{"items": []}', { encoding: 'utf8', mode: 0o600 });
