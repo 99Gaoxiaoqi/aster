@@ -13,10 +13,12 @@
 ## 1. 已经验证到哪一步（可复现）
 
 ```
-npm test                                            我的 22 条全绿；全程 710、707 过、2 红、1 跳过（两红都不是这一份）
+npm test                                            我的 22 条全绿；01:22 全套 720 / 719 过 / 0 红 / 1 跳过
 node scripts/external-agent-spike.mjs --permissions  12 项全绿，exit=0
 node scripts/external-agent-spike.mjs --selftest     上一轮的 7 项仍然全绿，exit=0
 ```
+
+（全套那个数带时刻，因为它每小时都在变：这一轮 710 → 720，中间几红都是别人正在写的。**以你自己跑的那一次为准**；不变的是“我这份 22 条”和下面两行脚本。）
 
 （测试不能直接 `node --test tests/*.ts` 跑：本仓库是 `"type": "commonjs"`，`.ts` 里的 `import` 会被当 CJS 拒掉 —— 入口是 `npm test`，它先编译再跑 `node:test`。）
 
