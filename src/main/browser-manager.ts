@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, Menu, WebContentsView, clipboard, session, shell } from 'electron'
+import { BrowserWindow, Menu, Notification, WebContentsView, clipboard, session, shell } from 'electron'
 import type {
   TabInfo,
   Rect,
@@ -270,8 +270,20 @@ export class BrowserManager {
       // Said out loud. The first version of this returned `[]` for both `queue` and `refuse`, so a person
       // clicking a tab got nothing at all - no switch, no message, no trace. (Found by review, not by a
       // test: the module is tested, the call site was not.)
-      const why = plan.outcome === 'queue' ? 'no tab may be suspended to make room' : plan.reason
+      // A person clicked a tab. Saying nothing - which the first version did for both `queue` and
+      // `refuse` - makes the click look broken. The note is a system notification rather than anything
+      // inside the window, because the window's appearance is frozen this round and the tab strip has
+      // nowhere to put a sentence.
+      const why =
+        plan.outcome === 'queue'
+          ? '没有可以休眠的标签腾出名额：固定标签和正在使用的标签都不能动'
+          : plan.reason === 'already-awake'
+            ? '这个标签已经是活的'
+            : '这个标签已经不在了'
       console.warn(`[wake] tab #${id} could not be woken: ${why}`)
+      if (plan.outcome === 'queue' && Notification.isSupported()) {
+        new Notification({ title: '这个标签暂时打不开', body: why }).show()
+      }
       return []
     }
 
