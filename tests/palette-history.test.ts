@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @kind regression
  *
  * The three rules that decide what history contributes to the command palette.
