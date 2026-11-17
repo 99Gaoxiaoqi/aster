@@ -14,6 +14,7 @@ import { splitRects } from './split-layout'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { IDENTITY_SCRIPT } from './browser-identity'
+import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { selectionProblem } from './translate'
 import { tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
@@ -239,12 +240,51 @@ export class BrowserManager {
     void record.view.webContents.loadURL(url).catch(() => undefined)
   }
 
+  /**
+   * Wake the tabs that have to sleep so `id` can hold a page, and say which ones slept.
+   *
+   * The limit is on pages that are *loaded*, not on tabs that exist: twenty restored tabs are cheap until
+   * twenty renderers are alive. `planWake` decides (and is testable); this only carries it out, because a
+   * module that calls `webContents` cannot be tested without the thing under test.
+   *
+   * A plan that queues is not retried here: the caller is a person clicking a tab or an agent opening one,
+   * and both have somewhere to report "no room". Silently ignoring it would be the defect this replaces.
+   */
+  private applyWakeBudget(id: number): string[] {
+    const tabs: WakeTab[] = [...this.tabs.values()].map((record) => ({
+      id: String(record.id),
+      agent: record.agent,
+      awake: record.suspendedUrl === null,
+      lastActiveAt: record.lastActiveAt,
+      pinned: false
+    }))
+    const target = tabs.find((tab) => tab.id === String(id))
+    // The tab being woken is reported as asleep before the plan runs, because that is the question being
+    // asked ("may it wake?") - and `already-awake` is an answer, not a failure.
+    if (target !== undefined) target.awake = false
+    const plan = planWake(tabs, String(id), DEFAULT_WAKE_LIMITS)
+    if (plan.outcome !== 'wake') return []
+    const slept: string[] = []
+    for (const victimId of plan.suspend) {
+      const record = this.tabs.get(Number(victimId))
+      if (!record || record.suspendedUrl !== null) continue
+      const url = record.view.webContents.isDestroyed() ? '' : record.view.webContents.getURL()
+      if (url === '' || url.startsWith('aster://')) continue
+      record.suspendedUrl = url
+      void record.view.webContents.loadURL('about:blank').catch(() => undefined)
+      slept.push(victimId)
+    }
+    if (slept.length > 0) console.log(`[wake] suspended ${slept.length} tab(s) to make room for #${id}`)
+    return slept
+  }
+
   activate(id: number): TabInfo | null {
     const record = this.tabs.get(id)
     if (!record) return null
     for (const tab of this.tabs.values()) {
       if (tab.id !== id) this.win.contentView.removeChildView(tab.view)
     }
+    this.applyWakeBudget(id)
     this.win.contentView.addChildView(record.view)
     record.view.setBackgroundColor('#ffffff') // colour-literal:ok #ffffff --surface: arbitrary sites are mostly white, so a blue wait behind a white page would flash twice
     this.activeId = id
