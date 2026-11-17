@@ -11,6 +11,7 @@ import type {
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
 import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
+import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { selectionProblem } from './translate'
 import { shouldClean, tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
@@ -92,6 +93,10 @@ export class BrowserManager {
    * route can be changed while a tab is open, and a copy taken at startup would keep applying the
    * setting the user has just turned off.
    */
+  /** Reader results, keyed by a number the page url carries. Bounded; see `openReader`. */
+  private readonly readerResults = new Map<number, ReaderResult>()
+  private readerKey = 0
+
   private behaviourSource: (() => {
     tidyTabTitles: boolean
     cleanAfterMinutes: number
@@ -491,6 +496,50 @@ export class BrowserManager {
    * answer is rendered as a page the user can keep, copy or close. A panel would have been the
    * obvious shape and the wrong one - it would sit under the native view like every other overlay.
    */
+  /**
+   * Open the current tab's article in reading mode.
+   *
+   * The extraction script runs in the page (isolated world, so a page that redefines `document`
+   * cannot reach it), the answer is validated here, and the result becomes its own tab. A page with
+   * no article gets a sentence rather than an empty reader.
+   */
+  async openReader(id?: number): Promise<boolean> {
+    const record = id === undefined ? (this.activeId === null ? undefined : this.tabs.get(this.activeId)) : this.tabs.get(id)
+    if (record === undefined) return false
+    const wc = record.view.webContents
+    if (wc.isDestroyed()) return false
+    const url = wc.getURL()
+
+    let raw: unknown = null
+    try {
+      raw = await wc.executeJavaScript(EXTRACT_SCRIPT, true)
+    } catch (error) {
+      raw = null
+    }
+
+    const outcome = readable(raw)
+    if (!outcome.ok) {
+      this.createTab({ url: `aster://reader?state=empty&reason=${encodeURIComponent(outcome.reason)}` })
+      return true
+    }
+    const key = this.readerKey += 1
+    this.readerResults.set(key, { ...outcome.value, url })
+    // Bounded: reading mode is a comparison tool, not a library. Twenty is more than a person reads
+    // side by side, and the map is only here so the text does not have to fit in a url.
+    while (this.readerResults.size > 20) {
+      const oldest = this.readerResults.keys().next().value
+      if (oldest === undefined) break
+      this.readerResults.delete(oldest)
+    }
+    this.createTab({ url: `aster://reader?id=${key}` })
+    return true
+  }
+
+  /** The article behind `aster://reader?id=N`, or undefined once it has been evicted. */
+  readerArticle(id: number): ReaderResult | undefined {
+    return this.readerResults.get(id)
+  }
+
   async translateSelection(record: TabRecord): Promise<void> {
     const wc = record.view.webContents
     if (wc.isDestroyed()) return
@@ -706,6 +755,10 @@ export class BrowserManager {
         // One row is answered here rather than forwarded: the selection lives in this page, and
         // sending it to the renderer would mean it has to come back for the text. A row that a menu
         // offers and nothing handles is the failure the menu gates exist to refuse.
+        if (id === 'page:reader') {
+          void this.openReader(record.id)
+          return
+        }
         if (id === 'page:translateSelection') {
           void this.translateSelection(record)
           return

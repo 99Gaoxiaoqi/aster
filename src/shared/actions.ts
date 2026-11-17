@@ -50,6 +50,7 @@ export type ActionId =
   | 'page:print'
   | 'page:viewSource'
   | 'page:devTools'
+  | 'page:reader'
   | 'page:translateSelection'
   | 'bookmarks:add'
   | 'bookmarks:open'
@@ -98,6 +99,7 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'page:print', label: '打印页面', accelerator: 'CmdOrCtrl+P', scope: 'page', keywords: ['print'] },
   { id: 'page:viewSource', label: '查看页面源码', accelerator: 'CmdOrCtrl+U', scope: 'page', keywords: ['source'] },
   { id: 'page:translateSelection', label: '翻译选中文字', accelerator: null, scope: 'page', keywords: ['translate'] },
+  { id: 'page:reader', label: '阅读模式', accelerator: null, scope: 'page', keywords: ['reader', 'article', 'readability', '正文'] },
   { id: 'page:devTools', label: '开发者工具', accelerator: 'F12', scope: 'page', keywords: ['devtools', 'inspector'] },
   { id: 'bookmarks:add', label: '收藏此页', accelerator: 'CmdOrCtrl+D', scope: 'page', keywords: ['bookmark', 'favorite'] },
   { id: 'activity:open', label: '活动记录', accelerator: 'CmdOrCtrl+Shift+A', scope: 'app', keywords: ['activity', 'log'] },

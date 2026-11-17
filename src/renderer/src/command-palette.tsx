@@ -157,6 +157,10 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         void ownership('handBack')
         return
 
+      case 'page:reader':
+        void window.aster.tabs.reader(active?.id)
+        return
+
       case 'page:translateSelection':
         // Handled in main: the selection never crosses the bridge, and neither does the result -
         // it opens as its own tab.

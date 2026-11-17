@@ -18,6 +18,7 @@ import { SpacesStore } from './spaces-store'
 import { ActivityLog } from './activity-log'
 import { selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
+import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { createPageCommandListener } from './page-commands-ipc'
@@ -533,6 +534,19 @@ async function bootstrap(): Promise<void> {
         }
       })
     }
+    if (url.hostname === 'reader' || url.pathname === '/reader') {
+      const id = Number(url.searchParams.get('id') ?? '')
+      const article = Number.isFinite(id) ? browser?.readerArticle(id) : undefined
+      const reason = url.searchParams.get('reason')
+      const html =
+        article === undefined
+          ? renderReaderNotice(
+              reason ?? '这篇文章的内容已经被回收了：重新打开一次阅读模式即可。',
+              PAGE_TOKENS + READER_CSS
+            )
+          : renderReaderPage(article, PAGE_TOKENS + READER_CSS)
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+    }
     if (url.hostname === 'translate' || url.pathname === '/translate') {
       const html = await translatePage(url)
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
@@ -758,6 +772,8 @@ function registerIpc(): void {
    * are here; the two file-backed counts come from their stores. A count of 0 has to mean "there
    * was nothing", which is why this never estimates.
    */
+  ipcMain.handle('aster:page:reader', (_event, id?: number) => browser?.openReader(id) ?? false)
+
   ipcMain.handle('aster:tabs:setMuted', (_event, id: number, muted: boolean) => browser?.setMuted(id, muted) ?? null)
 
   ipcMain.handle('aster:data:counts', async () => {
