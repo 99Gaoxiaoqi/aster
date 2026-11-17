@@ -1,8 +1,34 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+
+import { after } from 'node:test';
+
+/**
+ * Scratch directories are tracked and removed when the run ends.
+ *
+ * This file used to create a directory per test and never delete one: a full suite left hundreds of empty
+ * folders in %TEMP%, and nothing went red about it. Litter is not a result, and a cleanup that fails must
+ * not turn a green run red - hence the swallowed error.
+ */
+const createdDirs: string[] = [];
+const scratchDir = (prefix: string): string => {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
+};
+
+after(() => {
+  for (const dir of createdDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Litter, not a result.
+    }
+  }
+});
 import { PermissionStore } from '../src/main/permission-store';
 
 /** Each case gets its own file so the tests cannot see each other's grants. */

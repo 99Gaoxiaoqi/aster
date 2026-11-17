@@ -13,14 +13,29 @@
  * are emitted at the right moments. Those need wiring that does not exist yet.
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 import { ActivityLog, MAX_ENTRIES, normalizeEntry, scrubUrl } from '../src/main/activity-log';
 
-const scratch = (): string => path.join(mkdtempSync(path.join(tmpdir(), 'aster-activity-')), 'activity.jsonl');
+const created: string[] = [];
+// Every scratch directory is removed when the file finishes. Leaving them behind made this suite grow
+// `%TEMP%` by one directory per test, which is the same defect the ACL test carried: a check whose own
+// side effect is what it is supposed to detect.
+const cleanUp = (): void => {
+  for (const directory of created.splice(0)) rmSync(directory, { recursive: true, force: true });
+};
+after(cleanUp);
+// The runner starts this file as its own process; `exit` catches the paths where a hook would not run.
+process.on('exit', cleanUp);
+
+const scratch = (): string => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'aster-activity-'));
+  created.push(directory);
+  return path.join(directory, 'activity.jsonl');
+};
 
 test('a stored url keeps its origin and path and drops everything that identifies the visit', () => {
   assert.equal(scrubUrl('https://example.com/a/b?token=abc#frag'), 'https://example.com/a/b');
