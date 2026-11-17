@@ -12,14 +12,40 @@
  * a restart" that can be checked without Electron, and the report says so rather than calling it verified.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+/**
+ * Every scratch directory this file creates, so the run can remove them.
+ *
+ * A test that leaves directories behind in %TEMP% is a test that slowly fills the machine it runs on. The
+ * defect next door is worse - a test that leaves a WORLD-WRITABLE directory behind - but the class is the
+ * same one: the test creates something and nobody owns cleaning it up.
+ */
+const createdDirs: string[] = [];
+const scratchDir = (prefix: string): string => {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
+};
+
+import { after } from 'node:test';
+
+after(() => {
+  for (const dir of createdDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // A directory that will not delete must not turn a green run red; it is litter, not a result.
+    }
+  }
+});
+
 import { SPACE_COLOURS, SpacesStore, sanitizeSpaces } from '../src/main/spaces-store';
 
-const file = (): string => path.join(mkdtempSync(path.join(tmpdir(), 'aster-spaces-')), 'spaces.json');
+const file = (): string => path.join(scratchDir('aster-spaces-'), 'spaces.json');
 
 test('a missing file is one default space, and reading does not create it', () => {
   const target = file();
@@ -128,7 +154,7 @@ test('a truncated file reads as one default space instead of throwing at startup
 });
 
 test('no temp file is left behind, and the file holds what was saved', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'aster-spaces-'));
+  const dir = scratchDir('aster-spaces-');
   const target = path.join(dir, 'spaces.json');
   new SpacesStore(target).create('Work', 'iris');
 

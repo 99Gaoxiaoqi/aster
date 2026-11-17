@@ -13,10 +13,36 @@
  * as corruption rather than as a partial read.
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+
+/**
+ * Every scratch directory this file creates, so the run can remove them.
+ *
+ * A test that leaves directories behind in %TEMP% is a test that slowly fills the machine it runs on. The
+ * defect next door is worse - a test that leaves a WORLD-WRITABLE directory behind - but the class is the
+ * same one: the test creates something and nobody owns cleaning it up.
+ */
+const createdDirs: string[] = [];
+const scratchDir = (prefix: string): string => {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
+};
+
+import { after } from 'node:test';
+
+after(() => {
+  for (const dir of createdDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // A directory that will not delete must not turn a green run red; it is litter, not a result.
+    }
+  }
+});
 
 import { AdblockStore } from '../src/main/adblock-store';
 import { BookmarkStore } from '../src/main/bookmark-store';
@@ -24,7 +50,7 @@ import { SettingsStore } from '../src/main/settings-store';
 import { SpacesStore } from '../src/main/spaces-store';
 import { ZoomStore } from '../src/main/zoom-store';
 
-const fresh = (name = 'store.json'): string => path.join(mkdtempSync(path.join(tmpdir(), 'aster-corrupt-')), name);
+const fresh = (name = 'store.json'): string => path.join(scratchDir('aster-corrupt-'), name);
 
 const backups = (file: string): string[] =>
   readdirSync(path.dirname(file)).filter((name) => name.includes('.corrupt-'));

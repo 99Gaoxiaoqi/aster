@@ -14,15 +14,41 @@
  * calling it "verified across restarts".
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+/**
+ * Every scratch directory this file creates, so the run can remove them.
+ *
+ * A test that leaves directories behind in %TEMP% is a test that slowly fills the machine it runs on. The
+ * defect next door is worse - a test that leaves a WORLD-WRITABLE directory behind - but the class is the
+ * same one: the test creates something and nobody owns cleaning it up.
+ */
+const createdDirs: string[] = [];
+const scratchDir = (prefix: string): string => {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
+};
+
+import { after } from 'node:test';
+
+after(() => {
+  for (const dir of createdDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // A directory that will not delete must not turn a green run red; it is litter, not a result.
+    }
+  }
+});
+
 import { ZoomStore, sanitizeZoomLevels } from '../src/main/zoom-store';
 import { ZOOM_MAX, ZOOM_MIN } from '../src/main/zoom';
 
-const scratch = (): string => mkdtempSync(path.join(tmpdir(), 'aster-zoom-'));
+const scratch = (): string => scratchDir('aster-zoom-');
 
 const storeAt = (file: string): ZoomStore => new ZoomStore(file);
 

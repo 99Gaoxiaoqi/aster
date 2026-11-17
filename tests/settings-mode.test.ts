@@ -10,15 +10,32 @@
  * this was lost the first time: the write path was moved to a shared layer and inherited its default.
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 import { SettingsStore } from '../src/main/settings-store';
 import { nodeStoreFileOps } from '../src/main/store-file';
 
-const fresh = (): string => path.join(mkdtempSync(path.join(tmpdir(), 'aster-mode-')), 'settings.json');
+/** Every scratch directory this file creates, removed when the run ends. */
+const createdDirs: string[] = [];
+
+const fresh = (): string => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aster-mode-'));
+  createdDirs.push(dir);
+  return path.join(dir, 'settings.json');
+};
+
+after(() => {
+  for (const dir of createdDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Litter, not a result: a directory that will not delete must not turn a green run red.
+    }
+  }
+});
 
 test('the settings file is written 0600 on the first save, not inherited from the system default', () => {
   const requested: Array<number | undefined> = [];

@@ -24,7 +24,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -79,21 +79,27 @@ const aclProblems = (output: string): string[] => {
     .map((ace) => `${ace.principal} can write (${ace.rights})`)
 }
 
-test('the acl check objects when a directory really has been opened to everyone', () => {
-  if (!WINDOWS) return
+test('the acl check objects when a directory really has been opened to everyone', { skip: !WINDOWS }, () => {
   // A real grant, made by the same tool that reports it: not a fixture of what an unsafe ACL looks like.
   const open = mkdtempSync(path.join(tmpdir(), 'aster-acl-open-'))
-  execFileSync('icacls', [open, '/grant', '*S-1-1-0:(OI)(CI)(W)'], { encoding: 'utf8' })
-  const file = path.join(open, 'inherited.json')
-  writeFileSync(file, '{}', 'utf8')
+  try {
+    execFileSync('icacls', [open, '/grant', '*S-1-1-0:(OI)(CI)(W)'], { encoding: 'utf8' })
+    const file = path.join(open, 'inherited.json')
+    writeFileSync(file, '{}', 'utf8')
 
-  const problems = aclProblems(aclOf(file))
-  assert.ok(problems.length > 0, 'a world-writable directory must be reported, not accepted')
-  assert.match(problems.join('; '), /Every|Users/i)
+    const problems = aclProblems(aclOf(file))
+    assert.ok(problems.length > 0, 'a world-writable directory must be reported, not accepted')
+    assert.match(problems.join('; '), /Every|Users/i)
+  } finally {
+    // The test creates a world-writable directory on purpose, so it has to take the grant back before
+    // deleting it. Deleting alone would leave a world-writable directory behind whenever the delete
+    // fails - a check against world-writable files that produces them is worse than no check.
+    execFileSync('icacls', [open, '/remove:g', '*S-1-1-0', '/T'], { encoding: 'utf8' })
+    rmSync(open, { recursive: true, force: true })
+  }
 });
 
-test('a file written under the per-user app data directory has no foreign writer', () => {
-  if (!WINDOWS) return
+test('a file written under the per-user app data directory has no foreign writer', { skip: !WINDOWS }, () => {
   const directory = path.join(process.env.APPDATA ?? '', 'aster')
   // Absent on a machine that has never run the app: that is "unknown", and this test does not claim it.
   let output: string
