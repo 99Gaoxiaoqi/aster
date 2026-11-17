@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+/**
+ * tag-freshness.mjs - are the bytes we tested the bytes we tagged?
+ *
+ * Twice tonight a release went out from a tree that was not the tree somebody had run: once because a
+ * newly added test carried a wrong assertion and was committed before it was ever executed, and once
+ * because a "fix" was described as done while the file stood unchanged. Both have the same shape - **the
+ * claim happened before the check** - and neither can be caught by the test suite, because the suite only
+ * ever sees the working tree.
+ *
+ * This script compares three things that people assume are the same:
+ *
+ *   HEAD                     the commit
+ *   the tag on it            what a checkout reproduces
+ *   the working tree         what was actually tested
+ *
+ * Usage:  node scripts/tag-freshness.mjs            # use the tag on HEAD
+ *         node scripts/tag-freshness.mjs v0.27.0   # check a specific tag
+ *
+ * What it proves: the tracked files in the working tree are byte-identical to the tag's.
+ * What it does NOT prove: that those files pass. A tag whose tests are wrong is perfectly fresh - that is
+ * exactly what went wrong tonight, and no amount of diffing would have caught it. The two questions are
+ * different, and this script answers only the first.
+ */
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+
+const run = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+
+let failed = false;
+const report = (ok, message, detail = '') => {
+  if (!ok) failed = true;
+  console.log((ok ? 'ok    ' : 'FAIL  ') + message + (detail === '' ? '' : '  [' + detail + ']'));
+};
+
+const head = run(['rev-parse', '--short', 'HEAD']);
+const requested = process.argv[2];
+const tagsHere = run(['tag', '--points-at', 'HEAD']).split(/\r?\n/).filter(Boolean);
+
+const tag = requested ?? tagsHere[0] ?? null;
+report(tag !== null, 'a tag was found to check against', tag ?? 'none points at HEAD (' + head + ')');
+
+if (tag !== null) {
+  // 1. Is there anything uncommitted? A dirty tree means "the thing I ran" is not "the thing that shipped".
+  //
+  // Modified tracked files and untracked files are reported separately, because they are different risks
+  // and merging them produces the worst outcome of both: the checker's own untracked file makes every run
+  // red for a reason that has nothing to do with the tree, which is how a check stops being read. A
+  // modified tracked file is the dangerous one - the 0.27.1 and 0.27.2 tags both shipped a red test for
+  // exactly this reason: the fix existed in the working tree and nobody committed it.
+  const status = run(['status', '--porcelain']).split(/\r?\n/).filter((line) => line.trim() !== '');
+  const modified = status.filter((line) => !line.startsWith('??'));
+  const untracked = status.filter((line) => line.startsWith('??'));
+  report(
+    modified.length === 0,
+    'no tracked file has uncommitted changes',
+    modified.length === 0 ? '' : modified.length + ' file(s), first: ' + modified[0],
+  );
+  if (untracked.length > 0) {
+    console.log(
+      'note  ' +
+        untracked.length +
+        ' untracked path(s) will not be in any tag until added: ' +
+        untracked.slice(0, 5).join(', ') +
+        (untracked.length > 5 ? ', …' : ''),
+    );
+  }
+
+  // 2. Does the tag point at HEAD, or somewhere else? A tag on an older commit is not wrong, but it means
+  //    the checks above and below describe different trees unless someone says so out loud.
+  report(tagsHere.includes(tag), 'the tag points at HEAD', tag + ' → ' + head);
+
+  // 3. The real question: same bytes - but "same bytes" needs a qualification that no plain diff makes.
+  //
+  // A UTF-8 BOM or a line-ending flip makes git report a modified file forever while changing nothing a
+  // compiler or a reader would notice. Failing on that is how a useful check gets switched off (tonight's
+  // lesson, twice over), so the difference is classified: content that survives normalisation is reported
+  // as a note, and only real changes fail.
+  const changed = run(['diff', '--name-only', tag, '--']).split(/\r?\n/).filter(Boolean);
+  if (changed.length === 0) {
+    report(true, 'tracked files are byte-identical to the tag', tag);
+  } else {
+    const normalise = (text) => text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+    const real = [];
+    const cosmetic = [];
+    for (const file of changed) {
+      let work = '';
+      try {
+        work = fs.readFileSync(file, 'utf8');
+      } catch {
+        real.push(file + ' (missing from the working tree)');
+        continue;
+      }
+      const tagged = execFileSync('git', ['show', tag + ':' + file], { encoding: 'utf8' });
+      if (normalise(work) === normalise(tagged)) cosmetic.push(file);
+      else real.push(file);
+    }
+    if (cosmetic.length > 0) {
+      console.log('note  these differ only by BOM or line endings: ' + cosmetic.join(', '));
+    }
+    report(
+      real.length === 0,
+      'tracked files match the tag once BOM and line endings are ignored',
+      real.length === 0 ? tag : real.length + ' real change(s): ' + real.slice(0, 5).join(', '),
+    );
+  }
+}
+
+/**
+ * The last line is the one people quote in a report, so it has to say WHICH TREE the numbers belong to.
+ *
+ * "640 pass" is not a fact about the release; it is a fact about the working tree at the moment it ran. Twice
+ * tonight those were different trees, and both times the sentence in the channel was true and the tagged
+ * artefact was red. A status line that does not name its tree is the sentence that does the damage.
+ */
+console.log('');
+console.log(
+  failed
+    ? 'readouts: any `npm test` counts describe the WORKING TREE only - ' +
+        tag +
+        ' does not contain the uncommitted content listed above.'
+    : 'readouts: the working tree and ' + tag + ' have the same tracked content, so test counts describe both.',
+);
+console.log(
+  'This script does not run the tests. Fresh bytes and passing tests are different questions: a tag whose\n' +
+    'tests are wrong is perfectly fresh, and that is exactly what went wrong tonight.',
+);
+process.exit(failed ? 1 : 0);
