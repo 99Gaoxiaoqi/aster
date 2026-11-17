@@ -15,6 +15,7 @@ import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { IDENTITY_SCRIPT } from './browser-identity'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
+import { INPUT_PROBE } from './input-probe'
 import { wakeTabView } from './wake-tab-view'
 import { selectionProblem } from './translate'
 import { tidyTitle } from './tidy'
@@ -88,20 +89,6 @@ const TOTAL_AGENT_TAB_LIMIT = 24
  * is not what it started with. Toast text, placeholder values and a field the page reset all have to
  * read as "nothing of mine here", or a tab is kept alive by markup nobody typed into.
  */
-const INPUT_PROBE = `(() => {
-  const fields = document.querySelectorAll('input, textarea, [contenteditable="true"]');
-  for (const field of fields) {
-    if (field.tagName === 'INPUT') {
-      const type = (field.type || 'text').toLowerCase();
-      if (['hidden', 'submit', 'button', 'reset', 'checkbox', 'radio', 'file', 'image'].includes(type)) continue;
-    }
-    const value = field.tagName === 'INPUT' || field.tagName === 'TEXTAREA' ? field.value : field.innerText;
-    if (typeof value !== 'string' || value.trim() === '') continue;
-    if (value === field.defaultValue) continue;
-    return true;
-  }
-  return false;
-})()`
 
 export class BrowserManager {
   private readonly tabs = new Map<number, TabRecord>()
