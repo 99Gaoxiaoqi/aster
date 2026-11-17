@@ -33,7 +33,7 @@ import { PermissionStore } from '../src/main/permission-store';
 
 /** Each case gets its own file so the tests cannot see each other's grants. */
 const freshStore = (): { store: PermissionStore; file: string } => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'aster-perm-'));
+  const dir = scratchDir('aster-perm-');
   const file = path.join(dir, 'permissions.json');
   return { store: new PermissionStore(file), file };
 };

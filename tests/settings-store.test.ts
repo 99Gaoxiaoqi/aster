@@ -50,7 +50,7 @@ import {
 
 /** Each case gets its own file so the tests cannot see each other's values. */
 const freshStore = (seed?: string): { store: SettingsStore; file: string } => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'aster-settings-'));
+  const dir = scratchDir('aster-settings-');
   const file = path.join(dir, 'settings.json');
   if (seed !== undefined) writeFileSync(file, seed, 'utf8');
   return { store: new SettingsStore(file), file };

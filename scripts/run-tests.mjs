@@ -87,64 +87,37 @@ if (files.length === 0) {
 }
 
 /**
- * The directories this suite is allowed to create, listed before the run so the leftovers can be counted.
- * 
- * A test that makes a temp directory and forgets it is invisible: the suite is green, the machine slowly
- * fills, and nothing ever says so. Tonight two people found this independently, one with 6 leftovers and
- * one with 200 - and both only because somebody happened to look. A check that compares the count before
- * and after does not depend on anybody happening to look.
- * 
- * It checks the result, not the habit: whether a file remembers to clean up is a review question, whether
- * the folder grew is a fact.
+ * Each run gets its own temp root, because a count of the whole machine's temp folder cannot be attributed.
+ *
+ * The first version of this check scanned `os.tmpdir()` before and after. It reported 36, 47, 72 and 64 in
+ * four consecutive runs of the same suite with no code change - because this machine runs more than one
+ * agent, and every other run (and every manual cleanup) moved the same number. A measurement that several
+ * people's processes share is a measurement of nothing in particular.
+ *
+ * Pointing the child's TEMP at a directory nobody else knows about makes the number mean exactly one thing:
+ * what this run left behind. A test that makes a temp directory and forgets it is invisible otherwise - the
+ * suite is green, the disk fills, and nobody is told.
  */
-const tempDirs = () => {
-  const root = os.tmpdir();
-  const found = new Set();
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    if (!entry.name.startsWith('aster-')) continue;
-    // This runner's own output directory is not a leak: it is created here and removed here (or kept
-    // on a failure on purpose, which the message says).
-    if (entry.name === path.basename(OUT)) continue;
-    found.add(entry.name);
-  }
-  return found;
-};
-
-const before = tempDirs();
+const RUN_TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aster-run-'));
 
 const run = spawnSync(process.execPath, ['--test', ...files], {
   cwd: ROOT,
   stdio: 'inherit',
-  env: { ...process.env, ASTER_REPO_ROOT: ROOT },
+  env: { ...process.env, ASTER_REPO_ROOT: ROOT, TEMP: RUN_TEMP, TMP: RUN_TEMP },
 });
 
 const status = run.status ?? 1;
 
-/**
- * How many leftovers this suite is allowed to add per run, recorded rather than wished away.
- *
- * The first run of this check found 36 new directories in one pass - so the leak is real, broad, and not
- * something one person's fix closed. Failing outright would block every run until all of them are cleaned,
- * which is how a good check gets deleted. Instead the number is recorded: it may only go down. Fix five,
- * lower it to five fewer; leave it, and the next person sees exactly what is still owed.
- */
-const TEMP_LEAK_BUDGET = 36
-
-// Leftovers, reported as a fact with names: "the suite leaks temp directories" is a mystery, "these
-// three are from this run" is a chore.
-const leaked = [...tempDirs()].filter((name) => !before.has(name));
-if (leaked.length > TEMP_LEAK_BUDGET) {
-  console.error(`\nthis run left ${leaked.length} director(ies) under ${os.tmpdir()}, over the recorded budget of ${TEMP_LEAK_BUDGET}:`)
+// Leftovers inside this run's own temp root, named: "the suite leaks temp directories" is a mystery,
+// "aster-settings-6H3Khj is still here" is a chore.
+const leaked = fs.readdirSync(RUN_TEMP).sort();
+if (leaked.length > 0) {
+  console.error(`\nthis run left ${leaked.length} entr(ies) in its temp root:`)
   for (const name of leaked.slice(0, 15)) console.error(`  ${name}`)
   console.error('a test that creates a temp directory owns removing it; a check that opens a permission owns revoking it')
-  // A warning, not a failure: the number is not stable across runs yet (36, 47 and 72 measured within ten
-  // minutes, because each test file that leaks adds its own), and a check that turns a green suite red for a
-  // number nobody has explained yet gets deleted within a day. It reports; the budget is what makes it red
-  // once the count is understood.
-} else if (leaked.length > 0) {
-  console.error(`\n${leaked.length} director(ies) left under ${os.tmpdir()} (budget ${TEMP_LEAK_BUDGET}, both may only go down)`)
+  console.error('a warning, not a failure: the number is not understood yet, and a check that turns a green suite red for an unexplained number gets deleted')
 }
+fs.rmSync(RUN_TEMP, { recursive: true, force: true });
 if (status === 0) {
   fs.rmSync(OUT, { recursive: true, force: true });
 } else {
