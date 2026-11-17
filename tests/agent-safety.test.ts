@@ -20,6 +20,12 @@ import {
 } from '../src/agent/screenshot-policy';
 import { STOP_BUDGET_MS, describeStop, stopWithin, type PendingWork } from '../src/agent/stop-timeout';
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
+const readSource = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+
 const capture = (over: Partial<CaptureMeta> = {}): CaptureMeta => ({
   mimeType: 'image/png',
   byteLength: 240_000,
@@ -58,6 +64,15 @@ test('a capture with an absurd pixel count is withheld, even when it compresses 
   const verdict = decideScreenshot(capture({ width: MAX_IMAGE_EDGE + 1, height: MAX_IMAGE_EDGE + 1, byteLength: 1024 }));
   assert.equal(verdict.code, 'too-many-pixels', 'a 1024-byte image can still be 4097×4097 pixels of flat colour');
   assert.equal(shouldSendImage(verdict), false);
+});
+
+test('a capture whose dimensions are unknown is described as unknown, not as 0×0', () => {
+  // This is the shape of a check that cannot fail: with width 0 the pixel rule is skipped silently, and a
+  // notice reading "0×0" would tell the model something false about the picture it is being shown.
+  const verdict = decideScreenshot(capture({ width: 0, height: 0 }));
+  assert.equal(verdict.kind, 'model');
+  assert.match(verdict.notice, /dimensions unknown/);
+  assert.doesNotMatch(verdict.notice, /0×0/);
 });
 
 test('every accepted type is actually accepted, so the list is not a decoration', () => {
@@ -128,4 +143,32 @@ test('a failed tool does not make the stop look unfinished', async () => {
 
 test('the default budget is short enough for a UI to show it', () => {
   assert.ok(STOP_BUDGET_MS > 0 && STOP_BUDGET_MS <= 5000, 'a stop budget of ' + STOP_BUDGET_MS + ' ms is not a budget');
+});
+
+
+/* ---------------------------------------------------------------- the contract around the policy */
+
+/**
+ * The pixel rule is only as good as the numbers it is given.
+ *
+ * This is the defect that survived a "fix": the policy was correct, tested, and never fired, because the
+ * capture never reported its dimensions and the consumer defaulted them to 0. Nothing failed - 0 is a
+ * number, 0 * 0 is below the limit, and the notice described a real picture as "0×0".
+ *
+ * A type assertion cannot guard this: the capture crosses an IPC boundary as \`Record<string, unknown>\`,
+ * which is exactly what let the missing field pass. So the two ends of the contract are pinned as text, and
+ * the failure message says what breaks if either end drifts.
+ */
+test('the capture reports its dimensions, and the policy is fed them', () => {
+  const manager = readSource('src/main/browser-manager.ts');
+  const agent = readSource('src/agent/index.ts');
+
+  assert.match(
+    manager,
+    /width:\s*size\.width/,
+    'the capture no longer reports width: without it the pixel rule can never fire, and nothing else fails',
+  );
+  assert.match(manager, /height:\s*size\.height/, 'the capture no longer reports height');
+  assert.match(agent, /record\.width/, 'the agent side stopped reading the width the capture sends');
+  assert.match(agent, /record\.height/, 'the agent side stopped reading the height the capture sends');
 });

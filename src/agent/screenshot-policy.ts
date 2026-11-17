@@ -54,8 +54,18 @@ export const MAX_IMAGE_EDGE = 4096
 
 export const MAX_IMAGE_PIXELS = MAX_IMAGE_EDGE * MAX_IMAGE_EDGE
 
-const describe = (meta: CaptureMeta): string =>
-  meta.width + '×' + meta.height + ' ' + meta.mimeType + ', ' + Math.round(meta.byteLength / 1024) + ' KB'
+/**
+ * A description that never claims more than it knows.
+ *
+ * The capture path in `index.ts` builds this from the data URL, and the capture itself does not report
+ * dimensions - so `width` and `height` arrive as 0 today. Printing "0×0" would be a false statement to the
+ * model about a picture it is about to look at; saying "dimensions unknown" is true and tells a reader that
+ * the pixel rule below cannot have run.
+ */
+const describe = (meta: CaptureMeta): string => {
+  const size = meta.width > 0 && meta.height > 0 ? meta.width + '×' + meta.height : 'dimensions unknown'
+  return size + ' ' + meta.mimeType + ', ' + Math.round(meta.byteLength / 1024) + ' KB'
+}
 
 /**
  * Decide, and say why.
