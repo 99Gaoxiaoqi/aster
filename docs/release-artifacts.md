@@ -8,8 +8,29 @@
 ① 有包无 tag      0      包是凭空来的吗
 ② 有 tag 无包     60 / 3 包是丢了吗（60 = 全历史；3 = 版本 ≥ 最老幸存安装包）
 ③ 名字 ≠ 内容     10/10  文件名说的版本，是不是包里那版的版本
-④ 内容 ≠ 该 tag   1/10   包里的代码，是不是那个 tag 的代码（只有 1 个做过现场取证）
+④ 内容 ≠ 该 tag   1/10   包里的代码，是不是那个 tag 的代码（工具已就绪，只跑过 1 个）
 ```
+
+## ④ 怎么跑
+
+```
+node scripts/check-artifact.mjs <app.asar> <期望版本> <必须存在的串> <必须不存在的串>
+```
+
+`app.asar` 不在安装包里，在 NSIS 的 `$PLUGINSDIR\app-64.7z` 里：
+
+```
+7z x "release\Aster Setup 0.32.4.exe" -o%TEMP%\artcheck -y
+7z x "%TEMP%\artcheck\$PLUGINSDIR\app-64.7z" -o%TEMP%\artcheck\app -y
+⇒ %TEMP%\artcheck\app\resources\app.asar
+```
+
+（PowerShell 里 `$PLUGINSDIR` 会被当成空变量，用 `Join-Path` 拼字面量，别写双引号字符串。）
+
+**探针必须是打包器保留的符号，不能是文件名。** 实测：拿 `input-probe`（模块名）当探针跑 `0.32.4`，`present string` 假红——esbuild 内联模块后**模块路径不存在了**，函数名 `holdsInput` 在。**一个假红会让人去查包，而包是好的。**
+
+**阴性对照跑过**（两个都叫得对）：版本写错 ⇒ `FAIL version`；探针换成一个一定不存在的串 ⇒ `FAIL present string`。
+
 
 **②的两行不是矛盾，是两个范围**：
 
