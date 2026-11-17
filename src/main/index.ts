@@ -966,10 +966,14 @@ async function bootstrap(): Promise<void> {
       // reloading the page keeps it. `filterActivity` decides; this only reads the two parameters.
       const kind = url.searchParams.get('kind') ?? ''
       const query = url.searchParams.get('q') ?? ''
+      // One read, then both numbers from it: the page says "12 条（全部 480 条）", and two reads taken a
+      // moment apart can disagree - the same shape as a count and a list from different instants being
+      // reported as one fact. The window is 300 rows because a page nobody scrolls past that is a log.
+      const window = activity?.list(300) ?? []
       const html = renderActivityPage({
-        entries: filterActivity(activity?.list(300) ?? [], { kind, query }),
+        entries: filterActivity(window, { kind, query }),
         filter: { kind, query },
-        total: (activity?.list(1000) ?? []).length,
+        total: window.length,
         notice,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
