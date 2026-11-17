@@ -16,14 +16,20 @@
  *
  * Usage:  node scripts/tag-freshness.mjs            # use the tag on HEAD
  *         node scripts/tag-freshness.mjs v0.27.0   # check a specific tag
+ *         node scripts/tag-freshness.mjs --green   # also run the suite, and fail if it is red
  *
  * What it proves: the tracked files in the working tree are byte-identical to the tag's.
  * What it does NOT prove: that those files pass. A tag whose tests are wrong is perfectly fresh - that is
  * exactly what went wrong tonight, and no amount of diffing would have caught it. The two questions are
- * different, and this script answers only the first.
+ * different, and this script answers only the first UNLESS `--green` is passed.
+ *
+ * Why `--green` is opt-in rather than always on: a byte comparison is instant and a suite is minutes, and a
+ * check that runs everything answers neither question sharply. But when it IS passed, both questions are
+ * about the same tree by construction - and that is the only way the pair means anything. A green run on a
+ * dirty tree says nothing about the tag, which is why the byte check failing already fails this script.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 
 const run = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -35,7 +41,11 @@ const report = (ok, message, detail = '') => {
 };
 
 const head = run(['rev-parse', '--short', 'HEAD']);
-const requested = process.argv[2];
+// Flags are filtered out before the positional tag is read: `tag-freshness.mjs --green` must not be read as
+// "check the tag named --green".
+const argv = process.argv.slice(2);
+const green = argv.includes('--green');
+const requested = argv.filter((arg) => !arg.startsWith('--'))[0];
 const tagsHere = run(['tag', '--points-at', 'HEAD']).split(/\r?\n/).filter(Boolean);
 
 const tag = requested ?? tagsHere[0] ?? null;
@@ -114,6 +124,25 @@ if (tag !== null) {
  * tonight those were different trees, and both times the sentence in the channel was true and the tagged
  * artefact was red. A status line that does not name its tree is the sentence that does the damage.
  */
+if (green) {
+  // The suite is run through its own entry point, not through `npm test`: npm adds a shell layer whose exit
+  // code is the shell's, which is the same "which number did I actually read" problem one level down.
+  const suite = spawnSync(process.execPath, ['scripts/run-tests.mjs'], { encoding: 'utf8' });
+  const exitCode = suite.status;
+  const counts = (suite.stdout || '')
+    .split(/\r?\n/)
+    .filter((line) => /^# (tests|pass|fail|skipped)/.test(line))
+    .join(' ');
+  report(
+    exitCode === 0,
+    'the suite passes on the WORKING TREE',
+    'scripts/run-tests.mjs exit=' + exitCode + (counts === '' ? '' : '; ' + counts),
+  );
+  if (exitCode !== 0) {
+    console.log('      the failing lines are above; a tag made on this tree would ship them');
+  }
+}
+
 console.log('');
 console.log(
   failed
@@ -123,7 +152,11 @@ console.log(
     : 'readouts: the working tree and ' + tag + ' have the same tracked content, so test counts describe both.',
 );
 console.log(
-  'This script does not run the tests. Fresh bytes and passing tests are different questions: a tag whose\n' +
-    'tests are wrong is perfectly fresh, and that is exactly what went wrong tonight.',
+  green
+    ? 'This run did both: the bytes above, and scripts/run-tests.mjs on the WORKING TREE. Both readings describe\n' +
+        'the same tree only when the tree is clean - a green suite on a dirty tree says nothing about the tag.'
+    : 'This script does not run the tests. Fresh bytes and passing tests are different questions: a tag whose\n' +
+        'tests are wrong is perfectly fresh, and that is exactly what went wrong tonight. Pass --green to answer\n' +
+        'both, on one tree, in one run.',
 );
 process.exit(failed ? 1 : 0);
