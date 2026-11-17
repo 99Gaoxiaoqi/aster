@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { matchActions, type ActionId } from '../../shared/actions'
+import { HISTORY_ROWS, historyRows, worthAsking, type HistoryRow } from './palette-history'
 import { matchTabs, tabRowLabel } from './palette-tabs'
 import { useShell } from './store'
 import { readableError } from './surface-error'
@@ -261,12 +262,42 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   // Tabs first: someone who typed half a page title wants that tab, not the action whose name
   // happens to contain the same letters.
   const tabHits = useMemo(() => matchTabs(query, tabs), [query, tabs])
+
+  // History is asked for a beat after typing stops, and only once the query can mean something. `suggest()`
+  // costs about 10ms against a full log; per keystroke that is a visible stall, and for one character it is
+  // ten milliseconds spent on a list nobody can use.
+  const [historyHits, setHistoryHits] = useState<HistoryRow[]>([])
+  useEffect(() => {
+    if (!open || !worthAsking(query)) {
+      setHistoryHits([])
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void window.aster.history
+        .suggest({ query, limit: HISTORY_ROWS })
+        .then((visits) => {
+          if (!cancelled) setHistoryHits(historyRows(visits, HISTORY_ROWS))
+        })
+        .catch(() => {
+          // A history that cannot be read is not a reason to break the palette: the commands and tabs are
+          // still there, and an error row here would push them off the list.
+          if (!cancelled) setHistoryHits([])
+        })
+    }, 100)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [open, query])
+
   const results = useMemo(
     () => [
       ...tabHits.map((tab) => ({ kind: 'tab' as const, id: `tab-${tab.id}`, tab })),
+      ...historyHits.map((row) => ({ kind: 'history' as const, id: row.id, row })),
       ...actions.map((action) => ({ kind: 'action' as const, id: action.id, action }))
     ],
-    [tabHits, actions]
+    [tabHits, historyHits, actions]
   )
 
   // Opening resets the query, so the palette never reopens showing last time's search - which
@@ -293,6 +324,12 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
     setPaletteOpen(false)
     if (row.kind === 'tab') {
       void window.aster.tabs.activate(row.tab.id)
+      return
+    }
+    if (row.kind === 'history') {
+      // The active tab, not a new one: the palette is how people get to a page, and a search that leaves
+      // seven tabs behind is a search people stop using.
+      void window.aster.tabs.navigate(undefined, row.row.url)
       return
     }
     onRun(row.action.id)
@@ -368,6 +405,11 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
                 <>
                   <span className="palette-label">{tabRowLabel(row.tab).title}</span>
                   <span className="palette-detail">{tabRowLabel(row.tab).detail}</span>
+                </>
+              ) : row.kind === 'history' ? (
+                <>
+                  <span className="palette-label">{row.row.label}</span>
+                  <span className="palette-detail">{row.row.detail}</span>
                 </>
               ) : (
                 <>
