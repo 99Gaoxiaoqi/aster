@@ -26,9 +26,21 @@ const INNER = 'out\\main\\index.js' // backslashes: that is how the archive stor
 // ERR_UNSUPPORTED_ESM_URL_SCHEME on the first run, which is why this line exists rather than `import(path)`.
 const asar = await import(pathToFileURL(path.join(ROOT, 'node_modules', '@electron', 'asar', 'lib', 'asar.js')).href)
 
-const [archivePath, expectedVersion, present, absent] = process.argv.slice(2)
-if (!archivePath || !expectedVersion || !present || !absent) {
-  console.error('usage: node scripts/check-artifact.mjs <app.asar> <expected-version> <present-string> <absent-string>')
+const args = process.argv.slice(2)
+const [archivePath, expectedVersion, present, absent] = args
+const hashFlag = args.indexOf('--hash')
+const reference = hashFlag >= 0 ? args[hashFlag + 1] : ''
+
+// Two ways to answer "is this the code from that tree", and they answer it at different strengths:
+//
+//   --hash <file>   compare the archive member with a file we built. Byte equality, so encoding, minification
+//                   and tree shaking are all already decided by whoever produced both sides. This is the
+//                   strong answer, and it is available whenever the build output is still around.
+//   two strings     one that must be present and one that must be absent. This is the weak answer: a marker
+//                   can be tree-shaken away, renamed, or inlined, so a miss proves the string is missing and
+//                   nothing else. It exists for the case where the build output is gone.
+if (!archivePath || !expectedVersion || (reference === '' && (!present || !absent))) {
+  console.error('usage: node scripts/check-artifact.mjs <app.asar> <expected-version> [<present-string> <absent-string> | --hash <built-file>]')
   process.exit(2)
 }
 
@@ -69,8 +81,17 @@ try {
 if (treeVersion !== '' && treeVersion !== pkg.version) {
   console.log(`     note           [the tree is ${treeVersion}, this archive is ${pkg.version} - a stale install is not a bad build]`)
 }
-check('present string', text.includes(present), present)
-check('absent string', !text.includes(absent), `${absent} -> ${text.includes(absent) ? 'exists' : 'missing'}`)
+if (reference !== '') {
+  // Byte equality, not text: minification and tree shaking have already happened on both sides, so equal
+  // bytes is the only claim that does not depend on how the bundle was built.
+  const { createHash } = await import('node:crypto')
+  const digest = (buffer) => createHash('sha256').update(buffer).digest('hex')
+  const built = readFileSync(reference)
+  check('content', digest(built) === digest(main), `${digest(main).slice(0, 12)} == ${digest(built).slice(0, 12)} (${built.length} bytes)`)
+} else {
+  check('present string', text.includes(present), present)
+  check('absent string', !text.includes(absent), `${absent} -> ${text.includes(absent) ? 'exists' : 'missing'}`)
+}
 
 /**
  * The self test is the part that decides whether the other three mean anything.
@@ -82,13 +103,38 @@ check('absent string', !text.includes(absent), `${absent} -> ${text.includes(abs
  */
 const byteSearch = (needle) => main.includes(Buffer.from(needle, 'utf8'))
 const agreement = (needle) => byteSearch(needle) === text.includes(needle)
-const selfTest = agreement(present) && agreement(absent) && text.length > 0
-check(
-  'self test',
-  selfTest,
-  agreement(present) && agreement(absent)
-    ? 'bytes and text agree on both probes'
-    : `bytes/text disagree (present ${byteSearch(present)}/${text.includes(present)}, absent ${byteSearch(absent)}/${text.includes(absent)})`,
-)
+
+/**
+ * The decoder is checked by round trip, not by a sample string.
+ *
+ * Re-encoding the decoded text must reproduce the original bytes exactly. That claim needs no assumption
+ * about what the file contains: a sample string only proves the decoder handles that one string, and a
+ * version number is not even in the bundle (it lives in package.json), which is how the first version of
+ * this check managed to fail on a perfectly good archive.
+ */
+const roundTrip = Buffer.from(text, 'utf8').equals(main)
+
+/**
+ * A failed round trip means one of two things, and they must not be reported as the same red.
+ *
+ *   the decoder is broken   → in string mode this invalidates the probes, so it must fail
+ *   the file is not UTF-8   → nothing is broken; bytes that are not valid UTF-8 become U+FFFD and cannot be
+ *                             re-encoded. String probes simply do not apply to this member.
+ *
+ * In hash mode the comparison is on bytes, so a non-UTF-8 member is not a problem at all: the decode is only
+ * used to print size. Reporting it as a failed check there would be a false alarm about an archive that is
+ * byte-identical to the build.
+ */
+if (reference !== '' && !roundTrip) {
+  console.log('     note           [the member is not valid UTF-8; content was compared as bytes, so this does not matter here]')
+}
+const selfTest = reference !== '' ? text.length > 0 : roundTrip && agreement(present) && agreement(absent) && text.length > 0
+const selfTestDetail =
+  reference !== ''
+    ? `round trip ${roundTrip ? 'ok' : 'BROKEN'} (${text.length} chars)`
+    : agreement(present) && agreement(absent)
+      ? 'bytes and text agree on both probes'
+      : `bytes/text disagree (present ${byteSearch(present)}/${text.includes(present)}, absent ${byteSearch(absent)}/${text.includes(absent)})`
+check('self test', selfTest, selfTestDetail)
 
 process.exit(results.every(Boolean) ? 0 : 1)
