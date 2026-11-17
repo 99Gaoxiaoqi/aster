@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ActionId } from '../shared/actions'
 import type { AdblockReport } from '../main/adblock-store'
+import type { RankedVisit } from '../main/history-rank'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, McpState, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
 
@@ -201,11 +202,15 @@ const api = {
       ipcRenderer.invoke('aster:history:list', options) as Promise<
         Array<{ id: string; title: string; url: string; visitedAt: number }>
       >,
-    /** One row per url, ranked. `visits` and `lastVisitedAt` are what the address bar sorts by. */
+    /**
+     * One row per url, ranked. `visitCount` and `visitedAt` (the latest) are what the address bar sorts by.
+     *
+     * The type is `RankedVisit` imported from the module that produces it, rather than a hand-written shape:
+     * the first version of this line guessed `visits` and `lastVisitedAt`, neither of which exists, so every
+     * consumer would have read `undefined` and the ordering would have failed with no error anywhere.
+     */
     suggest: (options: { query?: string; limit?: number } = {}) =>
-      ipcRenderer.invoke('aster:history:suggest', options) as Promise<
-        Array<{ url: string; title: string; visits: number; lastVisitedAt: number; firstVisitedAt: number }>
-      >
+      ipcRenderer.invoke('aster:history:suggest', options) as Promise<RankedVisit[]>
   },
   skills: {
     list: () => ipcRenderer.invoke('aster:skills:list') as Promise<Array<{ name: string; file: string; updatedAt: number }>>,
