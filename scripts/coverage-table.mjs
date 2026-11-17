@@ -82,6 +82,9 @@ const headOf = () => {
     // (实测: 排除未跟踪时打印 @ <sha> 与 100 个模块, 而那个 100 里有 HEAD 没有的文件.)
     const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()
     if (dirty === '') return sha
+    // This counts porcelain *lines*, not files. An untracked directory is one line for everything under it,
+    // and a rename is one line for both sides - so the number says "how many entries git reported", which is
+    // what decides whether the tree is HEAD. Reading it as a file count would make it mean something else.
     const changes = dirty.split('\n').length
     return `${sha}+dirty(${changes})`
   } catch {
