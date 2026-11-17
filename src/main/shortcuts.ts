@@ -156,9 +156,18 @@ export const inspectShortcuts = (actions: readonly AppAction[] = ACTIONS): Short
  */
 export const registerShortcuts = (
   win: BrowserWindow,
-  actions: readonly AppAction[] = ACTIONS
+  actions: readonly AppAction[] = ACTIONS,
+  /** Per-action key changes from the settings page. `null` means the user unbound the action. */
+  overrides: Readonly<Record<string, string | null>> = {}
 ): { dispose: () => void; attach: (contents: Electron.WebContents) => void; report: ShortcutReport } => {
-  const report = inspectShortcuts(actions)
+  // The table with the overrides applied. Everything below reads this, so an unbound action is
+  // simply absent and nothing else has to know about `null`.
+  const effective: AppAction[] = actions.map((action) => {
+    const override = overrides[action.id]
+    if (override === undefined) return action
+    return { ...action, accelerator: override }
+  })
+  const report = inspectShortcuts(effective)
   if (report.unparsed.length > 0 || report.conflicts.length > 0) {
     // Refuse rather than half-register: a keyboard map with a silent hole is worse than none,
     // because the hole is invisible until someone presses the key that stopped working.

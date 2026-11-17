@@ -73,6 +73,13 @@ export interface AsterApi {
       reload: () => Promise<McpState>
     }
   }
+  keybindings: {
+    get: () => Promise<{
+      table: Array<{ id: string; label: string; accelerator: string | null; override: string | null }>
+      collisions: Array<{ accelerator: string; ids: string[] }>
+    }>
+    save: (overrides: Record<string, string | null>) => Promise<{ saved: boolean; reason?: string; problems: Array<{ id: string; reason: string }> }>
+  }
   data: {
     counts: () => Promise<{ history: number; activity: number; cookies: number; cache: number }>
     clear: (kinds: string[]) => Promise<{ cleared: string[]; unknown: string[] }>

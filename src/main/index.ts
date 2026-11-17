@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { dirname, join } from 'node:path'
 import { BrowserManager, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { registerShortcuts, type ShortcutReport } from './shortcuts'
+import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
+import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
@@ -51,6 +53,8 @@ if (!gotSingleInstance) {
 }
 
 let shortcutBinding: ReturnType<typeof registerShortcuts> | null = null
+/** The user's key changes, read once at startup and replaced on save. */
+let keyOverrides: KeyOverrides = {}
 let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
@@ -94,8 +98,17 @@ function createWindow(): BrowserWindow {
   // page has seen the event, so Ctrl+W would close the tab and the page would act on it too.
   // Disposed with the window - a listener left holding a destroyed webContents throws on the next
   // keystroke, and the crash happens somewhere unrelated to the cause.
+  // Read before registering: a user's key has to be in place for the first keystroke, not the second
+  // launch.
+  try {
+    keyOverrides = sanitizeOverrides(JSON.parse(readFileSync(join(app.getPath('userData'), 'keybindings.json'), 'utf8'))).overrides
+  } catch {
+    // No file yet, or one somebody edited into nonsense: the table's own keys are the fallback.
+    keyOverrides = {}
+  }
+
   win.on('closed', () => shortcutBinding?.dispose())
-  shortcutBinding = registerShortcuts(win)
+  shortcutBinding = registerShortcuts(win, ACTIONS, keyOverrides)
   // Tabs are WebContentsViews: each has its own webContents, and only the focused one sees the key.
   setShortcutBinder({ attach: shortcutBinding.attach })
 
@@ -838,6 +851,31 @@ function registerIpc(): void {
    * are here; the two file-backed counts come from their stores. A count of 0 has to mean "there
    * was nothing", which is why this never estimates.
    */
+  ipcMain.handle('aster:keybindings:get', () => {
+    const table = ACTIONS.filter((action) => action.accelerator !== null).map((action) => ({
+      id: action.id,
+      label: action.label,
+      accelerator: action.accelerator,
+      override: keyOverrides[action.id] === undefined ? null : keyOverrides[action.id]
+    }))
+    return { table, collisions: collisions(keyOverrides) }
+  })
+
+  ipcMain.handle('aster:keybindings:save', (_event, raw: unknown) => {
+    const { overrides, problems } = sanitizeOverrides(raw)
+    const problem = overrideProblem(overrides)
+    if (problem !== null) return { saved: false, reason: problem, problems }
+    keyOverrides = overrides
+    writeFileSync(join(app.getPath('userData'), 'keybindings.json'), JSON.stringify(overrides, null, 2), 'utf8')
+    // Re-register on the live window: the new key works now, not after a restart.
+    if (mainWindow !== null && !mainWindow.isDestroyed()) {
+      shortcutBinding?.dispose()
+      shortcutBinding = registerShortcuts(mainWindow, ACTIONS, keyOverrides)
+      setShortcutBinder({ attach: shortcutBinding.attach })
+    }
+    return { saved: true, problems }
+  })
+
   ipcMain.handle('aster:page:translatePage', (_event, id?: number) => browser?.openPageTranslation(id) ?? false)
 
   ipcMain.handle('aster:page:reader', (_event, id?: number) => browser?.openReader(id) ?? false)

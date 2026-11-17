@@ -63,6 +63,10 @@ const api = {
       ipcRenderer.invoke('aster:agent:chatRename', id, name) as Promise<AgentState>,
     chatDelete: (id: string) => ipcRenderer.invoke('aster:agent:chatDelete', id) as Promise<AgentState>
   },
+  keybindings: {
+    get: () => ipcRenderer.invoke('aster:keybindings:get'),
+    save: (overrides: Record<string, string | null>) => ipcRenderer.invoke('aster:keybindings:save', overrides)
+  },
   data: {
     counts: () => ipcRenderer.invoke('aster:data:counts'),
     clear: (kinds: string[]) => ipcRenderer.invoke('aster:data:clear', kinds)

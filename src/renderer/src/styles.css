@@ -848,6 +848,41 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 /* The address beside a tab row. Truncated first, because the title is the part being searched. */
+/* Key rows: label on the left, the key itself is the button. */
+.key-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.key-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--separator);
+}
+
+.key-label {
+  flex: 1;
+  font-size: calc(13px * var(--font-scale));
+}
+
+.key-value, .key-reset {
+  font-size: calc(12px * var(--font-scale));
+  color: var(--ink-muted);
+  background: var(--surface-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+}
+
+.key-reset {
+  color: var(--accent);
+  border: 0;
+  padding: 4px 6px;
+}
+
 /* Clearing rows: one per kind, stacked, because each one carries a sentence about its cost. */
 .clear-list {
   margin: 0 0 12px;

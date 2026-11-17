@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { ReactElement } from 'react'
+
+/**
+ * Rebinding, on the settings page.
+ *
+ * The capture is the whole feature, and it is easy to get wrong in a way that loses data: while it is
+ * armed, the app's own shortcuts have to be ignored, or pressing Ctrl+W to rebind something closes the
+ * tab you were reading. So the capture listens on its own input, calls `preventDefault` and
+ * `stopPropagation`, and reads the modifiers off the event rather than letting the key travel.
+ *
+ * What is saved is only what changed: a row that was never touched keeps `null` here (no override) and
+ * the table's own key wins. Clearing a row saves `null` as an override - deliberately unbound - because
+ * "put it back on next launch" is not what anybody means by clearing it.
+ */
+interface Row {
+  id: string
+  label: string
+  accelerator: string | null
+  override: string | null
+}
+
+interface KeybindingState {
+  table: Row[]
+  collisions: Array<{ accelerator: string; ids: string[] }>
+}
+
+const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta'])
+
+/** `{key: 'T', ctrlKey: true, shiftKey: true}` -> `CmdOrCtrl+Shift+T`. */
+export const acceleratorFromEvent = (event: {
+  key: string
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  metaKey: boolean
+}): string | null => {
+  if (MODIFIER_KEYS.has(event.key)) return null
+  const key = event.key.length === 1 ? event.key.toUpperCase() : event.key
+  const named: Record<string, string> = {
+    Escape: 'Escape',
+    Enter: 'Enter',
+    Tab: 'Tab',
+    Backspace: 'Backspace',
+    Delete: 'Delete',
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right',
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    ' ': 'Space',
+    '+': 'Plus'
+  }
+  const name = named[event.key] ?? key
+  const parts: string[] = []
+  // CmdOrCtrl, not Ctrl: the same file has to make sense on a Mac, and the matcher already reads it.
+  if (event.ctrlKey || event.metaKey) parts.push('CmdOrCtrl')
+  if (event.shiftKey) parts.push('Shift')
+  if (event.altKey) parts.push('Alt')
+  // A bare letter is not a shortcut: it would fire while typing in the address bar.
+  if (parts.length === 0) return null
+  return [...parts, name].join('+')
+}
+
+export function KeybindingSettings(): ReactElement {
+  const [state, setState] = useState<KeybindingState | null>(null)
+  const [armed, setArmed] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+
+  const adopt = useCallback((next: unknown) => {
+    if (next === null || typeof next !== 'object') return
+    const typed = next as KeybindingState
+    setState({ table: Array.isArray(typed.table) ? typed.table : [], collisions: [] })
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void window.aster.keybindings
+      .get()
+      .then((next) => {
+        if (!cancelled) adopt(next)
+      })
+      .catch(() => {
+        if (!cancelled) setError('读不到快捷键设置')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [adopt])
+
+  const save = async (rows: Row[]) => {
+    // Only rows whose current key differs from the table's own are written; everything else is "no
+    // opinion", which is what keeps a later change to the table's defaults visible to this user.
+    const overrides: Record<string, string | null> = {}
+    for (const row of rows) {
+      if (row.override !== null) overrides[row.id] = row.override
+      else if (row.accelerator === null) overrides[row.id] = null
+    }
+    try {
+      const result = await window.aster.keybindings.save(overrides)
+      if (!result.saved) {
+        setError(result.reason ?? '保存失败')
+        return
+      }
+      setError(null)
+      setSaved(true)
+      window.setTimeout(() => setSaved(false), 2500)
+      adopt(await window.aster.keybindings.get())
+    } catch {
+      setError('保存失败')
+    }
+  }
+
+  if (state === null) return <p className="hint">{error ?? '读取中…'}</p>
+
+  return (
+    <div>
+      <h3>快捷键</h3>
+      <p className="hint">
+        点一行右边的键位，然后按下新的组合键。Esc 取消，Backspace 清掉这个快捷键（清掉是记住了「不要键」，
+        不是恢复默认）。
+      </p>
+
+      <ul className="key-list">
+        {state.table.map((row) => (
+          <li key={row.id}>
+            <span className="key-label">{row.label}</span>
+            <button
+              className="key-value"
+              onBlur={() => setArmed(null)}
+              onKeyDown={(event) => {
+                if (armed !== row.id) return
+                event.preventDefault()
+                event.stopPropagation()
+                if (event.key === 'Escape') {
+                  setArmed(null)
+                  return
+                }
+                if (event.key === 'Backspace') {
+                  setArmed(null)
+                  void save(state.table.map((entry) => (entry.id === row.id ? { ...entry, override: null, accelerator: null } : entry)))
+                  return
+                }
+                const next = acceleratorFromEvent(event)
+                if (next === null) return
+                setArmed(null)
+                void save(state.table.map((entry) => (entry.id === row.id ? { ...entry, override: next } : entry)))
+              }}
+              onClick={() => setArmed(row.id)}
+              type="button"
+            >
+              {armed === row.id ? '按下新的组合键…' : (row.override ?? row.accelerator ?? '（没有）')}
+            </button>
+            {row.override !== null && row.override !== row.accelerator ? (
+              <button
+                className="key-reset"
+                onClick={() => void save(state.table.map((entry) => (entry.id === row.id ? { ...entry, override: null } : entry)))}
+                type="button"
+              >
+                恢复默认
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+
+      {error !== null ? (
+        <p className="chat-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {saved ? <p className="hint">已保存，现在就生效。</p> : null}
+    </div>
+  )
+}
