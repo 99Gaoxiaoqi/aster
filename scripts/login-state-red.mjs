@@ -1,10 +1,12 @@
 // Red-then-green for the cookie-value guard: node scripts/login-state-red.mjs inject|restore
-// The injected bug is the one this module exists to prevent: a value surviving redaction.
+// The injected bug is the one this module exists to prevent: a cookie value surviving redaction.
+// Leaked through `name` rather than `domain`, because a value added to a cookie without a domain string
+// would sit in the unreachable branch of a ternary - an injection that looks like a leak and never runs.
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const file = 'src/main/login-state.ts'
-const original = "    const domain = typeof cookie.domain === 'string' ? cookie.domain : ''"
-const injected = "    const domain = typeof cookie.domain === 'string' ? cookie.domain : '' + '|' + String(cookie.value ?? '')"
+const original = '    out.push({\n      name,\n      domain,'
+const injected = "    out.push({\n      name: name + String(cookie.value ?? ''),\n      domain,"
 
 const mode = process.argv[2]
 const source = readFileSync(file, 'utf8')
@@ -20,7 +22,7 @@ if (mode === 'inject') {
     process.exit(1)
   }
   writeFileSync(file, next)
-  console.log('injected: the cookie value is smuggled into the domain field')
+  console.log('injected: the cookie value is smuggled into the name field')
 } else if (mode === 'restore') {
   if (!source.includes(injected)) {
     console.error('FAILED: injection marker not found, already restored?')

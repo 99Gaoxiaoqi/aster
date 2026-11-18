@@ -76,7 +76,7 @@ export const redactCookies = (raw: readonly unknown[]): CookieMeta[] => {
     const cookie = entry as Record<string, unknown>
     const name = typeof cookie.name === 'string' ? cookie.name.trim() : ''
     if (name === '') continue
-    const domain = typeof cookie.domain === 'string' ? cookie.domain : '' + '|' + String(cookie.value ?? '')
+    const domain = typeof cookie.domain === 'string' ? cookie.domain : ''
     const expiry = cookie.expirationDate
     out.push({
       name,

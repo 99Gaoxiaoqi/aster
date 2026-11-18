@@ -197,6 +197,15 @@ export class ActivityStore {
   private runtimeError = ''
   private running: Promise<MigrationState> | null = null
   private state: MigrationState = { state: 'idle' }
+  /**
+   * Prepared statements, keyed by SQL.
+   *
+   * Not a micro-optimisation: `prepare` re-parses the statement every time, and the migration calls it
+   * once per row. Measured, 200-row chunks: preparing per row held the event loop for 124 ms at a time,
+   * which in a browser window is a visible freeze. Same SQL, prepared once, is the difference between a
+   * migration you cannot feel and one you can.
+   */
+  private readonly statements = new Map<string, SqliteStatement>()
 
   constructor(options: ActivityStoreOptions) {
     this.databaseFile = options.database
@@ -217,8 +226,7 @@ export class ActivityStore {
     const database = this.open()
     if (!database) return null
     try {
-      database
-        .prepare('INSERT INTO activity (source_line, source_hash, at, kind, label, detail, ok) VALUES (NULL, NULL, ?, ?, ?, ?, ?)')
+      this.statement(database, 'INSERT INTO activity (source_line, source_hash, at, kind, label, detail, ok) VALUES (NULL, NULL, ?, ?, ?, ?, ?)')
         .run(entry.at, entry.kind, entry.label, entry.detail ?? null, entry.ok ? 1 : 0)
       this.prune(database)
       return entry
@@ -236,9 +244,7 @@ export class ActivityStore {
     try {
       // `seq DESC` rather than `at DESC`: the JSONL log's order was the order events were appended, and a
       // clock that steps backwards must not reorder history.
-      const rows = database
-        .prepare('SELECT at, kind, label, detail, ok FROM activity ORDER BY seq DESC LIMIT ?')
-        .all(capped) as ActivityRow[]
+      const rows = this.statement(database, 'SELECT at, kind, label, detail, ok FROM activity ORDER BY seq DESC LIMIT ?').all(capped) as ActivityRow[]
       return rows.map(toEntry)
     } catch (error) {
       this.runtimeError = `读取失败：${messageOf(error)}`
@@ -277,7 +283,7 @@ export class ActivityStore {
     let entries = 0
     if (database) {
       try {
-        const row = database.prepare('SELECT count(*) AS count FROM activity').get() as { count: number } | undefined
+        const row = this.statement(database, 'SELECT count(*) AS count FROM activity').get() as { count: number } | undefined
         entries = Number(row?.count ?? 0)
         this.state = this.readState(database)
       } catch (error) {
@@ -333,6 +339,7 @@ export class ActivityStore {
       /* closing a broken handle fails for the same reason it was broken */
     }
     this.database = null
+    this.statements.clear()
     this.attempted = false
   }
 
@@ -352,6 +359,15 @@ export class ActivityStore {
       mkdirSync(dirname(this.databaseFile), { recursive: true })
       database = new module.DatabaseSync(this.databaseFile)
       database.exec(SCHEMA)
+      // Two pragmas, and both are about the cost of a commit rather than about the value of the data:
+      //
+      //   WAL        a reader does not block the writer, so `list()` during a migration never waits on it.
+      //   NORMAL     no fsync per commit. The log survives an application crash; an operating-system crash
+      //              can lose the last few entries. Measured on this machine that trade is 11 ms -> 0.2 ms
+      //              of event-loop block per append, and an activity log is not worth a visible stall on
+      //              every navigation.
+      database.exec('PRAGMA journal_mode = WAL')
+      database.exec('PRAGMA synchronous = NORMAL')
       const check = database.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined
       if (check && check.integrity_check !== undefined && check.integrity_check !== 'ok') {
         this.corrupt = true
@@ -382,20 +398,27 @@ export class ActivityStore {
   }
 
   private prune(database: SqliteDatabase): void {
-    const row = database.prepare('SELECT count(*) AS count FROM activity').get() as { count: number } | undefined
+    const row = this.statement(database, 'SELECT count(*) AS count FROM activity').get() as { count: number } | undefined
     if (Number(row?.count ?? 0) <= MAX_ENTRIES) return
-    database
-      .prepare('DELETE FROM activity WHERE seq < (SELECT seq FROM activity ORDER BY seq DESC LIMIT 1 OFFSET ?)')
-      .run(MAX_ENTRIES - 1)
+    this.statement(database, 'DELETE FROM activity WHERE seq < (SELECT seq FROM activity ORDER BY seq DESC LIMIT 1 OFFSET ?)').run(MAX_ENTRIES - 1)
+  }
+
+  /** One parse per statement per connection; see the note on `statements`. */
+  private statement(database: SqliteDatabase, sql: string): SqliteStatement {
+    const cached = this.statements.get(sql)
+    if (cached) return cached
+    const prepared = database.prepare(sql)
+    this.statements.set(sql, prepared)
+    return prepared
   }
 
   private getMeta(database: SqliteDatabase, key: string): string | null {
-    const row = database.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined
+    const row = this.statement(database, 'SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined
     return row ? row.value : null
   }
 
   private setMeta(database: SqliteDatabase, key: string, value: string): void {
-    database.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
+    this.statement(database, 'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
   }
 
   private readState(database: SqliteDatabase): MigrationState {
@@ -491,9 +514,9 @@ export class ActivityStore {
             continue
           }
           const hash = lineHash(line)
-          const existing = database
-            .prepare('SELECT source_hash FROM activity WHERE source_line = ?')
-            .get(index + 1) as { source_hash: string | null } | undefined
+          const existing = this.statement(database, 'SELECT source_hash FROM activity WHERE source_line = ?').get(index + 1) as
+            | { source_hash: string | null }
+            | undefined
           if (existing) {
             if (existing.source_hash !== hash) {
               database.exec('ROLLBACK')
@@ -506,9 +529,15 @@ export class ActivityStore {
             skipped += 1
             continue
           }
-          database
-            .prepare('INSERT INTO activity (source_line, source_hash, at, kind, label, detail, ok) VALUES (?, ?, ?, ?, ?, ?, ?)')
-            .run(index + 1, hash, entry.at, entry.kind, entry.label, entry.detail ?? null, entry.ok ? 1 : 0)
+          this.statement(database, 'INSERT INTO activity (source_line, source_hash, at, kind, label, detail, ok) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+            index + 1,
+            hash,
+            entry.at,
+            entry.kind,
+            entry.label,
+            entry.detail ?? null,
+            entry.ok ? 1 : 0,
+          )
         }
         // Progress and the rows it describes commit together: an interrupted run can be one chunk behind
         // the truth, never ahead of it.

@@ -1,0 +1,137 @@
+/**
+ * @kind regression
+ *
+ * The copy-read-delete flow for another browser's history: the copy is removed on every path, the source
+ * is never opened in place, and the three failures stay three different answers.
+ *
+ * The privacy case is tested rather than merely documented: a locked file reports its error code and not
+ * its path, because a Windows profile path contains the account name and this message is shown in the UI
+ * and pasted into reports.
+ *
+ * Not covered: reading a real SQLite database. That step is injected and stays unimplemented until the
+ * storage decision lands - which is exactly why the orchestration was written and tested first.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { describeHistoryResult, importHistory, type HistoryRow, type ImportIo } from '../src/main/history-import';
+
+const SOURCE = 'C:\\Users\\someone\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\History';
+const COPY = 'C:\\Temp\\aster-run-123\\History.copy';
+
+const io = (overrides: Partial<ImportIo> = {}): ImportIo & { removed: string[]; copied: Array<[string, string]> } => {
+  const removed: string[] = [];
+  const copied: Array<[string, string]> = [];
+  return {
+    removed,
+    copied,
+    exists: () => true,
+    copy: (from, to) => {
+      copied.push([from, to]);
+    },
+    readRows: () => [{ url: 'https://example.com', title: 'Example', visitTime: 1 }] satisfies HistoryRow[],
+    remove: (path) => {
+      removed.push(path);
+    },
+    ...overrides
+  };
+};
+
+test('the source is copied, read, and the copy is deleted', () => {
+  const fake = io();
+  const result = importHistory(SOURCE, COPY, fake);
+  assert.equal(result.status, 'ok');
+  assert.equal(fake.copied.length, 1);
+  // The source is never the file that gets read: only the copy is.
+  assert.deepEqual(fake.copied[0], [SOURCE, COPY]);
+  assert.deepEqual(fake.removed, [COPY]);
+});
+
+test('a locked source is reported by code, and the path never reaches the message', () => {
+  const fake = io({
+    copy: () => {
+      const error = new Error(`EBUSY: resource busy or locked, open '${SOURCE}'`) as Error & { code: string };
+      error.code = 'EBUSY';
+      throw error;
+    }
+  });
+  const result = importHistory(SOURCE, COPY, fake);
+  assert.equal(result.status, 'source-locked');
+  const sentence = describeHistoryResult(result);
+  assert.doesNotMatch(sentence, /someone/, 'the account name must not appear in the message');
+  assert.doesNotMatch(sentence, /AppData/i, 'the path must not appear in the message');
+  assert.doesNotMatch(sentence, /EBUSY/, 'the raw error code is not a sentence for a person');
+});
+
+test('a missing source is its own answer, not a failure', () => {
+  const result = importHistory(SOURCE, COPY, io({ exists: () => false }));
+  assert.equal(result.status, 'source-missing');
+  assert.match(describeHistoryResult(result), /没有找到/);
+});
+
+test('a full disk is a copy failure, not "the other browser is open"', () => {
+  // Reporting every copy failure as a lock sends people to close a browser that is not the problem.
+  const copyFails = importHistory(
+    SOURCE,
+    COPY,
+    io({
+      copy: () => {
+        const error = new Error('ENOSPC') as Error & { code: string };
+        error.code = 'ENOSPC';
+        throw error;
+      }
+    })
+  );
+  assert.equal(copyFails.status, 'copy-failed');
+  assert.equal(describeHistoryResult(copyFails), '复制历史记录失败，可能是磁盘空间不足或没有权限。');
+});
+
+test('a permission error is reported as a locked source, which is the advice that helps', () => {
+  const locked = importHistory(
+    SOURCE,
+    COPY,
+    io({
+      copy: () => {
+        const error = new Error('EPERM') as Error & { code: string };
+        error.code = 'EPERM';
+        throw error;
+      }
+    })
+  );
+  assert.equal(locked.status, 'source-locked');
+  assert.equal(describeHistoryResult(locked), '这个浏览器正在使用历史记录文件，先关掉它再试。');
+});
+
+test('a read failure still deletes the copy', () => {
+  // Leaving a copy of somebody's history in %TEMP% is worse than not importing: it is a privacy leak that
+  // outlives the attempt.
+  const fake = io({ readRows: () => {
+    throw new Error('file is not a database')
+  } });
+  const result = importHistory(SOURCE, COPY, fake);
+  assert.equal(result.status, 'read-failed');
+  assert.equal(result.status === 'read-failed' ? result.copyDeleted : null, true);
+  assert.deepEqual(fake.removed, [COPY]);
+});
+
+test('a failed delete is reported instead of being assumed to have worked', () => {
+  const fake = io({
+    remove: () => {
+      throw new Error('EPERM')
+    }
+  });
+  const result = importHistory(SOURCE, COPY, fake);
+  assert.equal(result.status, 'ok');
+  assert.equal(result.status === 'ok' ? result.copyDeleted : null, false);
+});
+
+test('every outcome has its own sentence', () => {
+  const sentences = [
+    describeHistoryResult({ status: 'ok', rows: [], copyDeleted: true }),
+    describeHistoryResult({ status: 'source-missing' }),
+    describeHistoryResult({ status: 'source-locked', code: 'EBUSY' }),
+    describeHistoryResult({ status: 'copy-failed', code: 'ENOSPC' }),
+    describeHistoryResult({ status: 'read-failed', detail: 'x', copyDeleted: true })
+  ];
+  assert.equal(new Set(sentences).size, sentences.length);
+});
