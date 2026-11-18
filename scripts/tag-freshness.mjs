@@ -69,11 +69,19 @@ if (tag !== null) {
   const tscWeb = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.web.json', '--noEmit'], {
     encoding: 'utf8'
   });
+  // The tests have their own project, and it was covered by nobody: a type error under tests/ made the suite
+  // exit 2, and the report said "suite FAIL" - so the reader concluded the tests were failing when in fact not
+  // one of them ran, which makes every runtime number in that run meaningless. The signal already existed
+  // (run-tests.mjs distinguishes exit 2); it just was not named. This line names it, at about +1.3s.
+  const tscTests = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.test.json', '--noEmit'], {
+    encoding: 'utf8'
+  });
   report(
     tsc.status === 0 && tscWeb.status === 0,
     'tsc typechecks the WORKING TREE',
     'node exit=' + tsc.status + ' web exit=' + tscWeb.status
   );
+  report(tscTests.status === 0, 'tsc typechecks the TESTS', 'test exit=' + tscTests.status)
 
   // The scripts themselves are the carrier of every other reading here, and no tsconfig covers them: somebody
   // editing this file is not told it stopped parsing, they just see the next command fail for no stated reason.
