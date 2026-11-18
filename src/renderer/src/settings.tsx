@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useShell } from './store'
+import { useTranslate } from './use-i18n'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { AdblockSettings } from './adblock-settings'
 import { BehaviourSettings } from './behaviour-settings'
 import { ClearDataSettings } from './clear-data-settings'
+import { ImportSettings } from './import-settings'
 import { KeybindingSettings } from './keybinding-settings'
 import { DefaultBrowserSettings } from './default-browser-settings'
 import { UpdateSettings } from './update-settings'
@@ -39,12 +41,13 @@ const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dar
 const SCALE_OPTIONS = [80, 90, 100, 110, 120, 130, 140]
 
 const THEME_OPTIONS: Array<{ value: AppearanceSettings['theme']; label: string }> = [
-  { value: 'system', label: '跟随系统' },
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' }
+  { value: 'system', label: 'theme.system' },
+  { value: 'light', label: 'theme.light' },
+  { value: 'dark', label: 'theme.dark' }
 ]
 
 export function AppearanceSettingsView() {
+  const t = useTranslate()
   const open = useShell((state) => state.settingsOpen)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const [values, setValues] = useState<AppearanceSettings | null>(null)
@@ -68,7 +71,7 @@ export function AppearanceSettingsView() {
         // on "loading" forever is the version of this that nobody can diagnose from the screen.
         const read: AppearanceSettings | null = await window.aster.settings.read()
         if (read === null) {
-          if (!cancelled) setError('设置尚未就绪：主进程还没有初始化设置存储')
+          if (!cancelled) setError(t('settings.notReady'))
           return
         }
         if (!cancelled) {
@@ -80,7 +83,7 @@ export function AppearanceSettingsView() {
       } catch (failure) {
         // Not fatal: the defaults are already in `values`, so the surface stays usable. Saying so is
         // the point - a blank form with no message reads as "there are no settings".
-        if (!cancelled) setError(`读取设置失败：${readableError(failure)}`)
+        if (!cancelled) setError(t('settings.readFailed', { detail: readableError(failure) }))
       }
     })()
     return () => {
@@ -95,11 +98,11 @@ export function AppearanceSettingsView() {
   if (values === null) {
     return (
       <div className="overlay" role="presentation">
-        <div aria-label="设置" aria-modal="true" className="dialog" role="dialog">
-          <h2>设置</h2>
-          <p className="hint">{error ?? '读取中…'}</p>
+        <div aria-label={t('settings.title')} aria-modal="true" className="dialog" role="dialog">
+          <h2>{t('settings.title')}</h2>
+          <p className="hint">{error ?? t('settings.reading')}</p>
           <div className="dialog-actions">
-            <button className="ghost" onClick={() => setSettingsOpen(false)} type="button">关闭</button>
+            <button className="ghost" onClick={() => setSettingsOpen(false)} type="button">{t('settings.close')}</button>
           </div>
         </div>
       </div>
@@ -115,7 +118,7 @@ export function AppearanceSettingsView() {
     try {
       const stored: AppearanceSettings | null = await window.aster.settings.write(patch)
       if (stored === null) {
-        setError('设置尚未就绪：主进程还没有初始化设置存储')
+        setError(t('settings.notReady'))
         return
       }
       applyAppearance(stored, document.documentElement, prefersDark())
@@ -124,7 +127,7 @@ export function AppearanceSettingsView() {
       setError(null)
       setSavedAt(Date.now())
     } catch (failure) {
-      setError(`保存失败：${readableError(failure)}`)
+      setError(t('settings.saveFailed', { detail: readableError(failure) }))
       try {
         const reread: AppearanceSettings | null = await window.aster.settings.read()
         if (reread === null) return
@@ -141,8 +144,8 @@ export function AppearanceSettingsView() {
 
   return (
     <div className="overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
-      <div aria-label="设置" aria-modal="true" className="dialog" role="dialog">
-        <h2>设置</h2>
+      <div aria-label={t('settings.title')} aria-modal="true" className="dialog" role="dialog">
+        <h2>{t('settings.title')}</h2>
 
         <div>
           {/*
@@ -153,20 +156,20 @@ export function AppearanceSettingsView() {
           */}
           {THEME_ENABLED ? (
           <label className="field">
-            <span>主题</span>
+            <span>{t('settings.theme')}</span>
             <select value={values.theme} onChange={(event) => void write({ theme: event.target.value as AppearanceSettings['theme'] })}>
               {THEME_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
+                <option key={option.value} value={option.value}>{t(option.label)}</option>
               ))}
             </select>
-            <small>界面配色的深浅。跟随系统时由操作系统决定。</small>
+            <small>{t('settings.themeHint')}</small>
           </label>
           ) : null}
 
           <label className="field">
-            <span>字号</span>
+            <span>{t('settings.fontScale')}</span>
             <select
-              aria-label="字号"
+              aria-label={t('settings.fontScale')}
               onChange={(event) => void write({ fontScale: Number(event.target.value) / 100 })}
               value={String(Math.round(values.fontScale * 100))}
             >
@@ -174,36 +177,36 @@ export function AppearanceSettingsView() {
                 <option key={percent} value={String(percent)}>{percent}%</option>
               ))}
             </select>
-            <small>只影响界面文字，不影响网页内容。</small>
+            <small>{t('settings.fontScaleHint')}</small>
           </label>
 
           <label className="field">
-            <span>新标签页</span>
+            <span>{t('settings.newTab')}</span>
             <input
-              aria-label="新标签页"
+              aria-label={t('settings.newTab')}
               onBlur={() => draft && draft.newTabUrl !== values.newTabUrl && void write({ newTabUrl: draft.newTabUrl })}
               onChange={(event) => setDraft({ newTabUrl: event.target.value, homepageUrl: draft?.homepageUrl ?? values.homepageUrl })}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.currentTarget.blur()
               }}
-              placeholder="留空则用内置新标签页"
+              placeholder={t('settings.newTabPlaceholder')}
               spellCheck={false}
               type="text"
               value={draft?.newTabUrl ?? values.newTabUrl}
             />
-            <small>新建标签时打开的地址；留空则用内置页。</small>
+            <small>{t('settings.newTabHint')}</small>
           </label>
 
           <label className="field">
-            <span>主页</span>
+            <span>{t('settings.homepage')}</span>
             <input
-              aria-label="主页"
+              aria-label={t('settings.homepage')}
               onBlur={() => draft && draft.homepageUrl !== values.homepageUrl && void write({ homepageUrl: draft.homepageUrl })}
               onChange={(event) => setDraft({ newTabUrl: draft?.newTabUrl ?? values.newTabUrl, homepageUrl: event.target.value })}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.currentTarget.blur()
               }}
-              placeholder="留空表示与新标签页相同"
+              placeholder={t('settings.homepagePlaceholder')}
               spellCheck={false}
               type="text"
               value={draft?.homepageUrl ?? values.homepageUrl}
@@ -217,14 +220,14 @@ export function AppearanceSettingsView() {
             owner for one more rule.
           */}
           <label className="field">
-            <span>Agent 面板</span>
+            <span>{t('settings.agentPanel')}</span>
             <select
-              aria-label="启动时打开 Agent 面板"
+              aria-label={t('settings.agentPanelLabel')}
               onChange={(event) => void write({ agentPanelOpen: event.target.value === 'open' })}
               value={values.agentPanelOpen ? 'open' : 'closed'}
             >
-              <option value="open">启动时打开</option>
-              <option value="closed">启动时收起</option>
+              <option value="open">{t('settings.agentOpen')}</option>
+              <option value="closed">{t('settings.agentClosed')}</option>
             </select>
           </label>
         </div>
@@ -262,13 +265,14 @@ export function AppearanceSettingsView() {
 
         <UpdateSettings />
 
+        <ImportSettings />
         <ClearDataSettings />
 
         {error ? <p className="chat-error" role="alert">{error}</p> : null}
-        {!error && savedAt > 0 ? <p className="hint">已保存</p> : null}
+        {!error && savedAt > 0 ? <p className="hint">{t('settings.saved')}</p> : null}
 
         <div className="dialog-actions">
-          <button className="primary" onClick={close} type="button">完成</button>
+          <button className="primary" onClick={close} type="button">{t('settings.done')}</button>
         </div>
       </div>
     </div>
