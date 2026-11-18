@@ -21,6 +21,7 @@ import {
   describeHistoryResult,
   importHistory,
   nodeSqliteDriver,
+  toUnixMs,
   readHistoryRows,
   sqliteHistoryReader,
   type HistoryRow,
@@ -40,7 +41,7 @@ const io = (overrides: Partial<ImportIo> = {}): ImportIo & { removed: string[]; 
     copy: (from, to) => {
       copied.push([from, to]);
     },
-    readRows: () => [{ url: 'https://example.com', title: 'Example', visitTime: 1 }] satisfies HistoryRow[],
+    readRows: () => [{ url: 'https://example.com', title: 'Example', visitedAt: 1 }] satisfies HistoryRow[],
     remove: (path) => {
       removed.push(path);
     },
@@ -199,8 +200,8 @@ test('a real Chrome-shaped sqlite file is read through the copy, and the copy is
     // The title column survives empty, rather than becoming the string "undefined".
     assert.equal(result.rows[1]?.title, '');
     // Chrome's timestamps are past 2^53; they must arrive as numbers, not throw and not become 0.
-    assert.equal(typeof result.rows[0]?.visitTime, 'number');
-    assert.ok((result.rows[0]?.visitTime ?? 0) > 1e16);
+    // Chrome's 13300000000000000 microseconds is 2022-06-18T04:26:40.000Z, and must arrive as Unix ms.
+    assert.equal(new Date(result.rows[0]?.visitedAt ?? 0).toISOString(), '2022-06-18T04:26:40.000Z');
     assert.equal(result.copyDeleted, true);
     // The copy is gone and the source is untouched.
     assert.equal(existsSync(copy), false);
@@ -233,8 +234,7 @@ test('a file that is not a database is a read failure, not a crash, and the copy
   }
 });
 
-test('rows without an http url are dropped, including null and internal pages', () => {
-  const rows = readHistoryRows({
+test('rows without an http url are dropped, including null and internal pages', () => {  const rows = readHistoryRows({
     prepare: () => ({
       all: () => [
         { url: 'https://ok.example.com', title: 'ok', visitTime: 5 },
@@ -249,4 +249,15 @@ test('rows without an http url are dropped, including null and internal pages', 
     rows.map((row) => row.url),
     ['https://ok.example.com']
   );
+});
+
+test('a Chrome timestamp is converted at the boundary, exactly, from BigInt', () => {
+  // 13300000000000000 microseconds since 1601 is past 2^53; the BigInt path is exact and this is the value
+  // measured in a real Electron/Node 24 process.
+  assert.equal(toUnixMs(13_300_000_000_000_000n), Date.parse('2022-06-18T04:26:40.000Z'));
+  // The CAST(... AS TEXT) fallback yields the same digits as a string and must agree with it.
+  assert.equal(toUnixMs('13300000000000000'), Date.parse('2022-06-18T04:26:40.000Z'));
+  // Garbage is "unknown", not 1601 and not NaN.
+  assert.equal(toUnixMs('not a number'), 0);
+  assert.equal(toUnixMs(undefined), 0);
 });

@@ -107,6 +107,21 @@ const api = {
     counts: () => ipcRenderer.invoke('aster:data:counts'),
     clear: (kinds: string[]) => ipcRenderer.invoke('aster:data:clear', kinds)
   },
+  import: {
+    /** Which of that browser's profiles have bookmarks this app could read. */
+    scan: (browser: 'chrome' | 'edge') =>
+      ipcRenderer.invoke('aster:import:scan', browser) as Promise<{
+        profiles: Array<{ path: string; bookmarkCount: number; readable: boolean }>
+        problems: string[]
+      }>,
+    /** Adds the chosen files' bookmarks, skipping any url already present. */
+    apply: (choice: { files: string[] }) =>
+      ipcRenderer.invoke('aster:import:apply', choice) as Promise<{
+        added: number
+        skipped: number
+        problems: string[]
+      }>
+  },
   firstRun: {
     /** Called once, by the wizard, when it has been answered or declined. */
     done: () => ipcRenderer.invoke('aster:firstrun:done') as Promise<boolean>

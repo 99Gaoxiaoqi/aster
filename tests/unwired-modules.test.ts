@@ -90,11 +90,6 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
-  // Recorded from its author's report in #aster:#19 and the mount point the same message declared, not
-  // invented here. The two channel names are quoted from that message because a reason that names a channel
-  // is one a reader can check; "waiting on the UI" would not be.
-  'src/main/browser-import.ts':
-    'the scan and apply logic is finished and tested; nothing in production imports it yet. The wiring points are the first-run wizard in src/renderer/src/first-run.tsx, which is still a shell, and the two channels aster:import:scan and aster:import:apply, which are not registered in src/main/index.ts',
   // Recorded from its author's report in #aster:#18, with the wiring point this lane's own message named: the
   // presence module is a pure state machine and the main process is what has to hold the state, so the
   // missing piece is a channel in src/main/index.ts plus a push from browser-manager.ts on every transition.

@@ -113,6 +113,13 @@ export interface AsterApi {
     counts: () => Promise<{ history: number; activity: number; cookies: number; cache: number }>
     clear: (kinds: string[]) => Promise<{ cleared: string[]; unknown: string[] }>
   }
+  import: {
+    scan: (browser: 'chrome' | 'edge') => Promise<{
+      profiles: Array<{ path: string; bookmarkCount: number; readable: boolean }>
+      problems: string[]
+    }>
+    apply: (choice: { files: string[] }) => Promise<{ added: number; skipped: number; problems: string[] }>
+  },
   firstRun: {
     done: () => Promise<boolean>
   },

@@ -27,8 +27,34 @@
 export interface HistoryRow {
   readonly url: string
   readonly title: string
-  /** Chrome stores microseconds since 1601-01-01; the caller converts, not this module. */
-  readonly visitTime: number
+  /**
+   * When the page was last visited, as Unix milliseconds.
+   *
+   * Chrome stores microseconds since 1601-01-01, which is around 1.33e16 today - past `Number.MAX_SAFE_INTEGER`,
+   * so the raw column cannot even be read as a JavaScript number: `node:sqlite` throws rather than round, and
+   * the throw would turn every real profile into "read-failed". The conversion therefore happens at the
+   * database boundary, where the exact BigInt still exists (see `CHROME_EPOCH_OFFSET_MS`).
+   */
+  readonly visitedAt: number
+}
+
+/** 1601-01-01 to 1970-01-01, in milliseconds: the offset between Chrome's epoch and Unix time. */
+export const CHROME_EPOCH_OFFSET_MS = 11_644_473_600_000
+
+/**
+ * A Chrome timestamp - microseconds since 1601 - as Unix milliseconds.
+ *
+ * Accepts the three shapes a driver may hand back: BigInt (exact, preferred), a decimal string (what a
+ * `CAST(... AS TEXT)` fallback produces) and a number (already lossy, but still worth converting). Anything
+ * else is 0, which the caller can treat as "unknown" rather than as 1601.
+ */
+export const toUnixMs = (value: unknown): number => {
+  if (typeof value === 'bigint') return Number(value / 1000n) - CHROME_EPOCH_OFFSET_MS
+  if (typeof value === 'string' && /^\d+$/.test(value)) return toUnixMs(BigInt(value))
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.round(value / 1000) - CHROME_EPOCH_OFFSET_MS
+  }
+  return 0
 }
 
 export type HistoryImportResult =
@@ -117,8 +143,19 @@ export const describeHistoryResult = (result: HistoryImportResult): string => {
 
 /** The calls this module needs from a database handle: prepare one statement, run it, close it. */
 export interface SqliteHandle {
-  readonly prepare: (sql: string) => { readonly all: () => unknown[] }
+  readonly prepare: (sql: string) => SqliteStatement
   readonly close: () => void
+}
+
+export interface SqliteStatement {
+  readonly all: () => unknown[]
+  /**
+   * The switch that makes large integers arrive as BigInt instead of throwing.
+   *
+   * Optional because a driver may not have it; when it is missing the query casts the column to TEXT and the
+   * value comes back as digits, which `toUnixMs` also understands.
+   */
+  readonly setReadBigInts?: (enabled: boolean) => void
 }
 
 /** A constructor for a connection. Injected so the production driver and the test can both be real. */
@@ -133,35 +170,31 @@ export interface SqliteDriver {
  * objects whose keys are the aliases below, and anything that is not an object with an http(s) url is
  * skipped rather than guessed at - a malformed row must cost itself, not the import.
  *
- * `last_visit_time` is microseconds since 1601-01-01, which is Chrome's epoch. Those values are around
- * 1.3e16 - past 2^53 - so the column is cast to TEXT in the query: `node:sqlite` refuses to hand back an
- * integer it cannot represent exactly, and the refusal is an exception, which would turn every real profile
- * into "read-failed". Reading the digits as text and converting here makes the precision loss explicit
- * (microsecond precision, which is far below what any surface displays) instead of fatal.
+ * `last_visit_time` is microseconds since 1601-01-01, around 1.3e16 today - past 2^53. Reading that column
+ * as a JavaScript number is not merely imprecise: `node:sqlite` throws, and the throw would turn every real
+ * profile into "read-failed". Two defences, in order of preference:
+ *
+ *   `setReadBigInts(true)` when the driver has it, so the exact value arrives as BigInt;
+ *   `CAST(... AS TEXT)` when it does not, so the digits arrive as a string.
+ *
+ * Either way the conversion to Unix milliseconds happens in `toUnixMs`, at the boundary.
  */
 export const readHistoryRows = (db: SqliteHandle): HistoryRow[] => {
-  const rows = db
-    .prepare(
-      'SELECT url AS url, title AS title, CAST(last_visit_time AS TEXT) AS visitTime FROM urls WHERE url IS NOT NULL'
-    )
-    .all()
+  const statement = db.prepare(
+    'SELECT url AS url, title AS title, CAST(last_visit_time AS TEXT) AS visitTime FROM urls WHERE url IS NOT NULL'
+  )
+  // Harmless when the column is already TEXT; it is what makes the *other* integer columns exact.
+  statement.setReadBigInts?.(true)
+  const rows = statement.all()
   const result: HistoryRow[] = []
   for (const row of rows) {
     if (typeof row !== 'object' || row === null) continue
     const entry = row as { url?: unknown; title?: unknown; visitTime?: unknown }
     if (typeof entry.url !== 'string' || !/^https?:\/\//i.test(entry.url)) continue
-    const visitTime =
-      typeof entry.visitTime === 'number'
-        ? entry.visitTime
-        : typeof entry.visitTime === 'bigint'
-          ? Number(entry.visitTime)
-          : typeof entry.visitTime === 'string'
-            ? Number.parseInt(entry.visitTime, 10)
-            : 0
     result.push({
       url: entry.url,
       title: typeof entry.title === 'string' ? entry.title : '',
-      visitTime: Number.isFinite(visitTime) ? visitTime : 0
+      visitedAt: toUnixMs(entry.visitTime)
     })
   }
   return result
@@ -172,7 +205,8 @@ export const readHistoryRows = (db: SqliteHandle): HistoryRow[] => {
  *
  * The connection is opened, read and closed inside the call. A handle that outlived the copy would keep the
  * file locked on Windows and defeat the point of deleting it.
- */export const sqliteHistoryReader =
+ */
+export const sqliteHistoryReader =
   (driver: SqliteDriver) =>
   (path: string): HistoryRow[] => {
     const db = driver.open(path)
@@ -203,8 +237,34 @@ export const nodeSqliteDriver = (module: unknown): SqliteDriver => {
   return {
     open: (path) => {
       const db = new Constructor(path, { readOnly: true })
-      return { prepare: db.prepare.bind(db), close: db.close.bind(db) }
+      return {
+        prepare: (sql) => {
+          const statement = db.prepare(sql)
+          // Bound together with the statement so a caller cannot get one without the other: the BigInt switch
+          // is what keeps a Chrome-sized timestamp from throwing, and forgetting it is invisible until real data.
+          const all = statement.all.bind(statement)
+          const setReadBigInts = statement.setReadBigInts?.bind(statement)
+          return setReadBigInts === undefined ? { all } : { all, setReadBigInts }
+        },
+        close: db.close.bind(db)
+      }
     }
   }
+}
+
+/**
+ * The production driver: the `node:sqlite` module belonging to the running Electron process.
+ *
+ * `process.getBuiltinModule` rather than `import`: as measured on this machine's Electron, a static or dynamic
+ * import of `node:sqlite` is rewritten by the bundler into a stub, so the module that exists at runtime is not
+ * the module the source named. This returns `undefined` when the process does not offer it, and the caller
+ * reports "history import unavailable" instead of crashing at start-up.
+ */
+export const builtinSqliteDriver = (): SqliteDriver | undefined => {
+  const get = (process as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule
+  if (typeof get !== 'function') return undefined
+  const module = get.call(process, 'node:sqlite')
+  if (module === undefined || module === null) return undefined
+  return nodeSqliteDriver(module)
 }
 

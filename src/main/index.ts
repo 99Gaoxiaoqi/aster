@@ -27,6 +27,7 @@ import { PermissionStore } from './permission-store'
 import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
+import { planImport, scanProfiles, type BrowserKind } from './browser-import'
 import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
 import { ActivityLog } from './activity-log'
@@ -1215,6 +1216,38 @@ function registerIpc(): void {
   // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
   // boolean would let a renderer un-answer a question that has been answered.
   ipcMain.handle('aster:firstrun:done', () => settings?.markFirstRunDone() ?? false)
+  // The two halves of the import, wired here rather than in the module: the module is a pure function of
+  // files and text, and this is the only place that owns a filesystem.
+  ipcMain.handle('aster:import:scan', (_event, browser: BrowserKind) => {
+    const localAppData = process.env.LOCALAPPDATA ?? ''
+    if (localAppData === '') return { profiles: [], problems: ['no LOCALAPPDATA in this environment'] }
+    return scanProfiles(browser, localAppData, (file) => {
+      try {
+        return readFileSync(file, 'utf8')
+      } catch {
+        // Not there is the normal answer on a machine without that browser, not a failure to report.
+        return null
+      }
+    })
+  })
+  ipcMain.handle('aster:import:apply', (_event, choice: { files: string[] }) => {
+    const files = (choice?.files ?? []).flatMap((file) => {
+      try {
+        return [{ path: file, text: readFileSync(file, 'utf8') }]
+      } catch {
+        return []
+      }
+    })
+    const existing = (bookmarks?.list() ?? []).map((entry) => entry.url)
+    const plan = planImport(files, existing)
+    let added = 0
+    for (const bookmark of plan.bookmarks) {
+      if (bookmarks?.add(bookmark.url, bookmark.title) !== null) added += 1
+    }
+    // `added` is counted from what the store accepted, not from the plan: a store that refused one of them
+    // has to be visible in the number the wizard shows.
+    return { added, skipped: plan.skipped + (plan.bookmarks.length - added), problems: plan.problems }
+  })
   /**
    * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
    * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".
