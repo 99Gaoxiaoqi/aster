@@ -203,7 +203,7 @@ const api = {
         ok: boolean
         reason?: string
         migration?: { state: string; done: number; total: number }
-      } | null>
+      } | null>,
     list: (limit?: number) => ipcRenderer.invoke('aster:activity:list', limit),
     clear: () => ipcRenderer.invoke('aster:activity:clear'),
     open: () => ipcRenderer.invoke('aster:activity:open')
