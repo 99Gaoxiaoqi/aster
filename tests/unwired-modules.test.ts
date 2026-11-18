@@ -103,10 +103,6 @@ const AWAITING_WIRING: Record<string, string> = {
   // exact wiring point, so the next person does not have to guess whether "tested" meant "in use".
   'src/agent/pi-probe.ts':
     "answers one question for the pi-coding-agent migration - whether the engine loads where the agent runs - and scripts/probe-pi-engine.mjs already answers it today; the module is the injectable form of that rule, and it gains its importer from src/agent/index.ts when the migration's second step moves a real tool onto the engine - that step has not started, and its order is recorded in docs/pi-agent-migration.md",
-  'src/main/cpu-monitor.ts':
-    "decides when a page has been eating CPU long enough to be worth interrupting somebody about, with tests for the three edges (persistent, once per episode, re-armed only after calm); the wiring point is aster:cpu:watch in src/main/index.ts, which needs the tab event stream and a toast surface, neither of which exists yet - the contract is the one the lane reported in #aster:#23",
-  'src/main/page-previews.ts':
-    "captures and keeps a page's first screen for the tab strip's hover card; the wiring point is aster:preview:get plus the hover card itself in the renderer, and the card is the piece that is missing - capturing without a place to show it would be a cache nobody reads",
   'src/main/site-trust.ts':
     "turns a certificate into a verdict a person can act on, and refuses to call an unreadable certificate safe; the wiring point is aster:site:trust plus the address bar's panel, and the panel is the piece that is missing - the verdict alone has nowhere to be shown",
   'src/main/page-hang.ts':
@@ -117,8 +113,6 @@ const AWAITING_WIRING: Record<string, string> = {
     "asks the search engine for what you might be typing and gives up when the answer is slow; the wiring point is aster:suggest:query in src/main/index.ts, which the address bar lane still has to consume",
   'src/main/skill-recorder.ts':
     "turning one driver event into one replayable step is finished and tested, including the two things that must never reach the saved file: the text of the page and the value of a password field. Nothing imports it yet because recording is started and stopped from a control in the renderer and the finished markdown is written through the main process into the skills folder: the wiring point is aster:skill:record to start, stop and hand back the steps, then the existing skills store to save them",
-  'src/main/tab-sleep.ts':
-    "decides which background tabs may give their memory back, naming a reason for every tab it leaves alone; the wiring point is aster:sleep:run on the existing wake-tab-view path, which is mine to connect",
 };
 
 const MIN_REASON_WORDS = 12;
