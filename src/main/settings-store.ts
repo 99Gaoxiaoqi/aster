@@ -261,6 +261,19 @@ export class SettingsStore {
     return Boolean(this.data.provider.baseUrl && this.data.provider.model && this.data.provider.apiKey)
   }
 
+  /**
+   * Records that the first run has been answered, whatever the answer was.
+   *
+   * Its own method rather than a settings patch: `setAppearance` takes appearance keys, and "we have asked you
+   * once" is not one of those. A wizard that wrote itself into the appearance block would be the first place
+   * somebody looks for a theme bug.
+   */
+  markFirstRunDone(): boolean {
+    this.data = { ...this.data, firstRunDone: true }
+    this.write()
+    return this.data.firstRunDone
+  }
+
   publicPath() {
     const { apiKey, ...rest } = this.data.provider
     return {

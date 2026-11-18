@@ -36,23 +36,13 @@ interface ImportApi {
   }>
 }
 
-const importApi = (): ImportApi | undefined =>
-  (window.aster as unknown as { import?: ImportApi }).import
-
-/**
- * Reading and writing the one flag this wizard owns.
- *
- * Kept as its own narrow surface because `settings.read`/`write` deal in appearance keys only, and
- * `settings.get` answers about provider and proxy. Guarded like the import API: until the channel exists the
- * wizard renders nothing rather than fighting a type it does not own.
- */
-interface FirstRunApi {
-  get: () => Promise<{ done: boolean } | null>
-  markDone: () => Promise<{ done: boolean } | null>
+const importApi = (): ImportApi | undefined => {
+  // Shape-checked at runtime, not cast blind. A bridge that later exposes `import` with different member
+  // names must land on "not ready yet" rather than a TypeError inside a try/catch that hides it.
+  const candidate = (window.aster as { import?: Partial<ImportApi> }).import
+  if (!candidate || typeof candidate.scan !== 'function' || typeof candidate.apply !== 'function') return undefined
+  return candidate as ImportApi
 }
-
-const firstRunApi = (): FirstRunApi | undefined =>
-  (window.aster as unknown as { firstRun?: FirstRunApi }).firstRun
 
 type Step = 'ask' | 'choose' | 'done'
 
@@ -97,18 +87,15 @@ export const FirstRunWizard = (): ReactElement | null => {
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const api = firstRunApi()
-      if (!api) {
-        // No channel yet: behave like the shell before this file filled it in. Showing a wizard that cannot
-        // record the answer would ask the same question every launch.
-        if (!cancelled) setReady(true)
-        return
-      }
       try {
-        const stored = await api.get()
+        // The real bridge, through its real type: `settings.get()` answers with `firstRunDone`, and using the
+        // declared shape is what makes a rename here a compile error instead of a silent `undefined`.
+        const settings = await window.aster.settings.get()
         if (cancelled) return
-        setNeeded(stored !== null && stored.done === false)
+        setNeeded(settings.firstRunDone === false)
       } catch {
+        // Not being able to read the flag is not permission to show a wizard: it would ask again every
+        // launch, because the answer could not be recorded either.
         if (!cancelled) setNeeded(false)
       } finally {
         if (!cancelled) setReady(true)
@@ -122,9 +109,15 @@ export const FirstRunWizard = (): ReactElement | null => {
   /** Answers the question whether the person finishes or skips: "asked and declined" is still an answer. */
   const finish = useCallback(async () => {
     try {
-      await firstRunApi()?.markDone()
+      const stored = await window.aster.firstRun.done()
+      if (!stored) {
+        setError('没能记录这次的选择，下次启动会再问一次。')
+        return
+      }
     } catch {
       // A failed write means the wizard returns next launch. Better than hiding it and losing the answer.
+      setError('没能记录这次的选择，下次启动会再问一次。')
+      return
     }
     setNeeded(false)
   }, [])

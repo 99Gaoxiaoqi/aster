@@ -107,6 +107,10 @@ const api = {
     counts: () => ipcRenderer.invoke('aster:data:counts'),
     clear: (kinds: string[]) => ipcRenderer.invoke('aster:data:clear', kinds)
   },
+  firstRun: {
+    /** Called once, by the wizard, when it has been answered or declined. */
+    done: () => ipcRenderer.invoke('aster:firstrun:done') as Promise<boolean>
+  },
   settings: {
     get: () => ipcRenderer.invoke('aster:settings:get') as Promise<PublicSettings>,
     saveProvider: (provider: ProviderConfig) =>

@@ -99,7 +99,7 @@ export const importHistory = (source: string, copyPath: string, io: ImportIo): H
   }
 }
 
-/** The sentence the wizard shows for each outcome. Kept here so the three never collapse into one. */
+/** The sentence the wizard shows for each outcome. Kept here so the four never collapse into one. */
 export const describeHistoryResult = (result: HistoryImportResult): string => {
   switch (result.status) {
     case 'ok':
@@ -114,3 +114,97 @@ export const describeHistoryResult = (result: HistoryImportResult): string => {
       return '复制成功但读不出来，历史记录的格式可能已经改变。'
   }
 }
+
+/** The calls this module needs from a database handle: prepare one statement, run it, close it. */
+export interface SqliteHandle {
+  readonly prepare: (sql: string) => { readonly all: () => unknown[] }
+  readonly close: () => void
+}
+
+/** A constructor for a connection. Injected so the production driver and the test can both be real. */
+export interface SqliteDriver {
+  readonly open: (path: string) => SqliteHandle
+}
+
+/**
+ * Chrome's `urls` table, read from the copy.
+ *
+ * Both Chrome and Edge have kept this table for long enough that the query is stable. Rows arrive as
+ * objects whose keys are the aliases below, and anything that is not an object with an http(s) url is
+ * skipped rather than guessed at - a malformed row must cost itself, not the import.
+ *
+ * `last_visit_time` is microseconds since 1601-01-01, which is Chrome's epoch. Those values are around
+ * 1.3e16 - past 2^53 - so the column is cast to TEXT in the query: `node:sqlite` refuses to hand back an
+ * integer it cannot represent exactly, and the refusal is an exception, which would turn every real profile
+ * into "read-failed". Reading the digits as text and converting here makes the precision loss explicit
+ * (microsecond precision, which is far below what any surface displays) instead of fatal.
+ */
+export const readHistoryRows = (db: SqliteHandle): HistoryRow[] => {
+  const rows = db
+    .prepare(
+      'SELECT url AS url, title AS title, CAST(last_visit_time AS TEXT) AS visitTime FROM urls WHERE url IS NOT NULL'
+    )
+    .all()
+  const result: HistoryRow[] = []
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue
+    const entry = row as { url?: unknown; title?: unknown; visitTime?: unknown }
+    if (typeof entry.url !== 'string' || !/^https?:\/\//i.test(entry.url)) continue
+    const visitTime =
+      typeof entry.visitTime === 'number'
+        ? entry.visitTime
+        : typeof entry.visitTime === 'bigint'
+          ? Number(entry.visitTime)
+          : typeof entry.visitTime === 'string'
+            ? Number.parseInt(entry.visitTime, 10)
+            : 0
+    result.push({
+      url: entry.url,
+      title: typeof entry.title === 'string' ? entry.title : '',
+      visitTime: Number.isFinite(visitTime) ? visitTime : 0
+    })
+  }
+  return result
+}
+
+/**
+ * The `readRows` step for `importHistory`, backed by the driver the caller supplies.
+ *
+ * The connection is opened, read and closed inside the call. A handle that outlived the copy would keep the
+ * file locked on Windows and defeat the point of deleting it.
+ */export const sqliteHistoryReader =
+  (driver: SqliteDriver) =>
+  (path: string): HistoryRow[] => {
+    const db = driver.open(path)
+    try {
+      return readHistoryRows(db)
+    } finally {
+      db.close()
+    }
+  }
+
+/**
+ * The driver for the `node:sqlite` module the main process already has.
+ *
+ * `node:sqlite` is experimental and its typings are not in every `@types/node`, so the module arrives as an
+ * unknown shape and is narrowed here once, in one place. Read-only is requested explicitly at open time:
+ * this process has no reason to write to a file it is about to delete, and the flag makes that a property
+ * of the connection instead of a promise about the code.
+ */
+export const nodeSqliteDriver = (module: unknown): SqliteDriver => {
+  const Constructor = (
+    module as {
+      DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => {
+        prepare: SqliteHandle['prepare']
+        close: () => void
+      }
+    }
+  ).DatabaseSync
+  return {
+    open: (path) => {
+      const db = new Constructor(path, { readOnly: true })
+      return { prepare: db.prepare.bind(db), close: db.close.bind(db) }
+    }
+  }
+}
+

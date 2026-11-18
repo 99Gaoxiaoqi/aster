@@ -113,6 +113,9 @@ export interface AsterApi {
     counts: () => Promise<{ history: number; activity: number; cookies: number; cache: number }>
     clear: (kinds: string[]) => Promise<{ cleared: string[]; unknown: string[] }>
   }
+  firstRun: {
+    done: () => Promise<boolean>
+  },
   settings: {
     get: () => Promise<PublicSettings>
     saveProvider: (provider: ProviderConfig) => Promise<PublicSettings>

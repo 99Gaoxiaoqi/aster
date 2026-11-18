@@ -29,7 +29,9 @@ import { en, zhCN } from '../src/renderer/src/messages.js'
 const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/sidebar-toolbar.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/relative-time.ts', owner: '@Walter' },
-  { file: 'src/renderer/src/permissions-view.tsx', owner: '@Walter' }
+  { file: 'src/renderer/src/permissions-view.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/skills-view.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/adblock-settings.tsx', owner: '@Walter' }
 ]
 
 /** Keys that are deliberately identical in both languages: proper nouns, unit symbols, empty labels. */
@@ -87,17 +89,44 @@ test('a translation is not just the key repeated, unless it is deliberately iden
   }
 })
 
+/**
+ * Lines that hold Chinese a person reads, ignoring comments.
+ *
+ * Comments in this codebase are written in Chinese on purpose, so a gate that counted them would be red for
+ * ever and would be switched off within a day. The rule is deliberately line-based: a comment-only line
+ * starts with a line-comment marker, a leading asterisk, or an opened block comment, and a block comment on a
+ * single line is stripped before the test. A comment trailing real code on the same line is still counted,
+ * because getting that right needs a scanner rather than a regex and a false red beats a false green.
+ */
+const chineseCodeLines = (source: string): Array<{ text: string; index: number }> => {
+  const out: Array<{ text: string; index: number }> = []
+  const lines = source.split(/\r?\n/)
+  lines.forEach((line, position) => {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return
+    const withoutBlock = line.replace(/\/\*[\s\S]*?\*\//g, '')
+    if (/[\u4e00-\u9fff]/.test(withoutBlock)) out.push({ text: line.trim(), index: position + 1 })
+  })
+  return out
+}
+
 test('no converted file still contains bare Chinese', () => {
   assert.ok(CONVERTED.length > 0)
   for (const { file } of CONVERTED) {
-    const source = readFileSync(file, 'utf8')
-    const lines = source.split(/\r?\n/)
-    const offenders = lines
-      .map((line, index) => ({ line, index: index + 1 }))
-      .filter((entry) => /[\u4e00-\u9fff]/.test(entry.line))
-      .map((entry) => `${file}:${entry.index}: ${entry.line.trim()}`)
+    const offenders = chineseCodeLines(readFileSync(file, 'utf8')).map(
+      (entry) => `${file}:${entry.index}: ${entry.text}`
+    )
     assert.deepEqual(offenders, [], 'these lines still hold literal Chinese instead of a catalog key')
   }
+})
+
+// The gate above must not pass a file merely because it could not see anything: a fixture whose Chinese sits
+// on an ordinary line has to be caught, or "clean" means "the scanner found nothing".
+test('the scanner itself finds Chinese on a normal line and ignores a comment line', () => {
+  const sample = ['// 这是注释，不算', ' * 这也是注释', 'const label = \'这是文案\'', '<p>这也是文案</p>'].join('\n')
+  const found = chineseCodeLines(sample)
+  assert.equal(found.length, 2, 'exactly the two code lines must be reported')
+  assert.match(found[0]?.text ?? '', /const label/)
 })
 
 test('the converted file list does not name a file that no longer exists', () => {

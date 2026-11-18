@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
+import { useTranslate } from './use-i18n'
+
 import {
   ALLOWLIST_LIMIT,
   blockCountLabel,
@@ -25,6 +27,7 @@ import type { AdblockReport as AdblockState } from '../../shared/types'
 const EMPTY: AdblockState = { enabled: false, rules: [], allowlist: [], blocked: 0 }
 
 export function AdblockSettings(): ReactElement {
+  const t = useTranslate()
   const [state, setState] = useState<AdblockState>(EMPTY)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
@@ -52,55 +55,55 @@ export function AdblockSettings(): ReactElement {
 
   const toggle = (enabled: boolean): void => {
     setNotice('')
-    void window.aster.adblock.setEnabled(enabled).then(apply).catch(() => setNotice('保存失败'))
+    void window.aster.adblock.setEnabled(enabled).then(apply).catch(() => setNotice(t('adblock.saveFailed')))
   }
 
   const addSite = (): void => {
     const site = normalizeSite(draft)
     if (site === null) {
-      setNotice('这不像一个站点：需要域名，例如 example.com')
+      setNotice(t('adblock.badSite'))
       return
     }
     const result = setSiteAllowed(state.allowlist, site, true)
     if (!result.changed) {
-      setNotice(result.reason === 'full' ? '例外列表已满（' + ALLOWLIST_LIMIT + ' 个）' : '这个站点已经在列表里')
+      setNotice(result.reason === 'full' ? t('adblock.listFull', { limit: ALLOWLIST_LIMIT }) : t('adblock.alreadyListed'))
       return
     }
     void window.aster.adblock
       ?.setSiteAllowed?.(site, true)
       .then(apply)
-      .catch(() => setNotice('保存失败'))
+      .catch(() => setNotice(t('adblock.saveFailed')))
     setDraft('')
     setNotice('')
   }
 
   const removeSite = (site: string): void => {
-    void window.aster.adblock.setSiteAllowed(site, false).then(apply).catch(() => setNotice('保存失败'))
+    void window.aster.adblock.setSiteAllowed(site, false).then(apply).catch(() => setNotice(t('adblock.saveFailed')))
   }
 
   return (
-    <section className="adblock-settings" aria-label="广告拦截">
+    <section className="adblock-settings" aria-label={t('adblock.section')}>
       <label className="adblock-row">
         <input type="checkbox" checked={state.enabled} onChange={(event) => toggle(event.target.checked)} />
-        <span>启用广告拦截</span>
+        <span>{t('adblock.enable')}</span>
       </label>
 
       <p className="adblock-status">{blockCountLabel(state.enabled, 'wired', state.blocked)}</p>
 
-      {!read ? <p className="adblock-status">尚未读到当前设置（后台没有响应）</p> : null}
+      {!read ? <p className="adblock-status">{t('adblock.notRead')}</p> : null}
 
       <div className="adblock-row">
         <input
           className="adblock-input"
           value={draft}
-          placeholder="允许显示广告的站点，例如 example.com"
+          placeholder={t('adblock.sitePlaceholder')}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') addSite()
           }}
         />
         <button type="button" className="adblock-button" onClick={addSite}>
-          加入例外
+          {t('adblock.addException')}
         </button>
       </div>
 
@@ -109,11 +112,11 @@ export function AdblockSettings(): ReactElement {
           <li key={site} className="adblock-item">
             <span>{site}</span>
             <button type="button" className="adblock-remove" onClick={() => removeSite(site)}>
-              移除
+              {t('adblock.remove')}
             </button>
           </li>
         ))}
-        {state.allowlist.length === 0 ? <li className="adblock-empty">还没有站点例外</li> : null}
+        {state.allowlist.length === 0 ? <li className="adblock-empty">{t('adblock.noExceptions')}</li> : null}
       </ul>
 
       {notice !== '' ? <p className="adblock-status">{notice}</p> : null}

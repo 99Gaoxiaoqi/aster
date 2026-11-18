@@ -1212,6 +1212,9 @@ function registerIpc(): void {
     browser?.forgetPermission(origin, action)
   )
   ipcMain.handle('aster:settings:get', () => settings?.publicPath())
+  // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
+  // boolean would let a renderer un-answer a question that has been answered.
+  ipcMain.handle('aster:firstrun:done', () => settings?.markFirstRunDone() ?? false)
   /**
    * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
    * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".

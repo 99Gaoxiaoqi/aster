@@ -181,3 +181,25 @@ test('each of the five offered keys survives a restart on its own', () => {
     assert.notDeepEqual(afterRestart[key], APPEARANCE_DEFAULTS[key], key + ' was already at that value, so the case proves nothing');
   }
 });
+
+test('a fresh profile is unanswered and an upgraded one is not', () => {
+  // The two cases this key has to tell apart, and the reason it is not simply a default: a wizard over an
+  // established profile reads as a bug, and a profile that never sees the wizard never imports anything.
+  const fresh = freshStore()
+  const freshView = fresh.store.publicPath() as unknown as { firstRunDone: boolean; language: string }
+  assert.equal(freshView.firstRunDone, false, 'a profile with no settings file has not been asked')
+  assert.equal(freshView.language, 'system', 'the language travels on the same call')
+
+  // An existing file written before this key existed: that is an upgrade, and an upgrade is not a first run.
+  const upgrade = freshStore(JSON.stringify({ restoreSession: true, agentTabLimit: 20 }))
+  assert.equal(
+    (upgrade.store.publicPath() as unknown as { firstRunDone: boolean }).firstRunDone,
+    true,
+    'a settings file without the key predates the wizard'
+  )
+
+  assert.equal(fresh.store.markFirstRunDone(), true)
+  assert.equal((fresh.store.publicPath() as unknown as { firstRunDone: boolean }).firstRunDone, true)
+  // And there is no way back: a channel that took a boolean would let a renderer un-answer a question.
+  assert.equal((fresh.store as unknown as Record<string, unknown>)['unmarkFirstRunDone'], undefined)
+})

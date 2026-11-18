@@ -33,7 +33,7 @@ export function SkillsView(): ReactElement {
         setRead(true)
       })
       .catch(() => {
-        setNotice('读取失败：后台没有响应')
+        setNotice(t('skills.readFailed'))
         setRead(true)
       })
     return () => {
@@ -53,7 +53,7 @@ export function SkillsView(): ReactElement {
         setSaved(content)
       })
       .catch(() => {
-        if (mounted) setNotice('读取这个技能失败')
+        if (mounted) setNotice(t('skills.openFailed'))
       })
     return () => {
       mounted = false
@@ -75,25 +75,25 @@ export function SkillsView(): ReactElement {
         setRows((current) =>
           sortSkills(current.map((row) => (row.name === next.name ? { ...row, updatedAt: next.updatedAt, file: next.file } : row)))
         )
-        setNotice('已保存')
+        setNotice(t('skills.saved'))
       })
-      .catch(() => setNotice('保存失败，未写入'))
+      .catch(() => setNotice(t('skills.saveFailed')))
   }
 
   return (
-    <section className="skills-view" aria-label="技能">
+    <section className="skills-view" aria-label={t('skills.section')}>
       <div className="skills-row">
         <input
           className="skills-input"
           value={query}
-          placeholder="按名字或路径筛选"
+          placeholder={t('skills.filter')}
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
 
-      {!read ? <p className="skills-status">正在读取…</p> : null}
-      {read && rows.length === 0 ? <p className="skills-empty">还没有技能。</p> : null}
-      {read && rows.length > 0 && visible.length === 0 ? <p className="skills-empty">没有匹配的技能。</p> : null}
+      {!read ? <p className="skills-status">{t('skills.reading')}</p> : null}
+      {read && rows.length === 0 ? <p className="skills-empty">{t('skills.empty')}</p> : null}
+      {read && rows.length > 0 && visible.length === 0 ? <p className="skills-empty">{t('skills.noMatch')}</p> : null}
 
       <ul className="skills-list">
         {visible.map((row) => (
@@ -121,15 +121,15 @@ export function SkillsView(): ReactElement {
           />
           <div className="skills-row">
             <button type="button" className="skills-button" disabled={!state.canSave} onClick={save}>
-              保存
+              {t('skills.save')}
             </button>
             <span className="skills-status">
               {state.canSave
                 ? ''
                 : state.reason === 'unchanged'
-                  ? '没有改动'
+                  ? t('skills.unchanged')
                   : state.reason === 'empty'
-                    ? '内容为空，未保存'
+                    ? t('skills.emptyDraft')
                     : ''}
             </span>
           </div>

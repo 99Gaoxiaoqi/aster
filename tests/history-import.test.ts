@@ -12,9 +12,20 @@
  * storage decision lands - which is exactly why the orchestration was written and tested first.
  */
 import assert from 'node:assert/strict';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
-import { describeHistoryResult, importHistory, type HistoryRow, type ImportIo } from '../src/main/history-import';
+import {
+  describeHistoryResult,
+  importHistory,
+  nodeSqliteDriver,
+  readHistoryRows,
+  sqliteHistoryReader,
+  type HistoryRow,
+  type ImportIo
+} from '../src/main/history-import';
 
 const SOURCE = 'C:\\Users\\someone\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\History';
 const COPY = 'C:\\Temp\\aster-run-123\\History.copy';
@@ -134,4 +145,108 @@ test('every outcome has its own sentence', () => {
     describeHistoryResult({ status: 'read-failed', detail: 'x', copyDeleted: true })
   ];
   assert.equal(new Set(sentences).size, sentences.length);
+});
+
+/** A real SQLite file shaped like Chrome's `urls` table, written with the driver the main process has. */
+const writeHistoryDatabase = async (path: string): Promise<void> => {
+  const sqlite = (await import('node:sqlite')) as unknown as {
+    DatabaseSync: new (path: string) => {
+      exec: (sql: string) => void
+      prepare: (sql: string) => { run: (...values: unknown[]) => void }
+      close: () => void
+    }
+  };
+  const db = new sqlite.DatabaseSync(path);
+  try {
+    db.exec('CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, last_visit_time INTEGER)');
+    const insert = db.prepare('INSERT INTO urls (url, title, last_visit_time) VALUES (?, ?, ?)');
+    insert.run('https://example.com/a', 'Example', 13_300_000_000_000_000);
+    insert.run('https://example.com/b', '', 13_300_000_000_000_001);
+    // Rows the reader must drop rather than pass on: an internal page and a null url.
+    insert.run('chrome://settings', 'Settings', 1);
+  } finally {
+    db.close();
+  }
+};
+
+test('a real Chrome-shaped sqlite file is read through the copy, and the copy is then deleted', async (context) => {
+  let directory: string | null = null;
+  try {
+    directory = mkdtempSync(join(tmpdir(), 'aster-history-test-'));
+    const source = join(directory, 'History');
+    const copy = join(directory, 'History.copy');
+    await writeHistoryDatabase(source);
+
+    const driver = nodeSqliteDriver(await import('node:sqlite'));
+    const result = importHistory(source, copy, {
+      exists: existsSync,
+      copy: copyFileSync,
+      readRows: sqliteHistoryReader(driver),
+      remove: (path) => rmSync(path, { force: false })
+    });
+
+    assert.equal(
+      result.status,
+      'ok',
+      // Carrying the read error into the assertion message: "read-failed" alone does not say why.
+      result.status === 'read-failed' ? result.detail : ''
+    );
+    if (result.status !== 'ok') return;
+    assert.deepEqual(
+      result.rows.map((row) => row.url),
+      ['https://example.com/a', 'https://example.com/b']
+    );
+    // The title column survives empty, rather than becoming the string "undefined".
+    assert.equal(result.rows[1]?.title, '');
+    // Chrome's timestamps are past 2^53; they must arrive as numbers, not throw and not become 0.
+    assert.equal(typeof result.rows[0]?.visitTime, 'number');
+    assert.ok((result.rows[0]?.visitTime ?? 0) > 1e16);
+    assert.equal(result.copyDeleted, true);
+    // The copy is gone and the source is untouched.
+    assert.equal(existsSync(copy), false);
+    assert.equal(existsSync(source), true);
+  } finally {
+    if (directory !== null) rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a file that is not a database is a read failure, not a crash, and the copy still goes', async () => {
+  let directory: string | null = null;
+  try {
+    directory = mkdtempSync(join(tmpdir(), 'aster-history-test-'));
+    const source = join(directory, 'History');
+    const copy = join(directory, 'History.copy');
+    writeFileSync(source, 'this is not sqlite');
+
+    const driver = nodeSqliteDriver(await import('node:sqlite'));
+    const result = importHistory(source, copy, {
+      exists: existsSync,
+      copy: copyFileSync,
+      readRows: sqliteHistoryReader(driver),
+      remove: (path) => rmSync(path, { force: false })
+    });
+
+    assert.equal(result.status, 'read-failed');
+    assert.equal(existsSync(copy), false);
+  } finally {
+    if (directory !== null) rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('rows without an http url are dropped, including null and internal pages', () => {
+  const rows = readHistoryRows({
+    prepare: () => ({
+      all: () => [
+        { url: 'https://ok.example.com', title: 'ok', visitTime: 5 },
+        { url: 'chrome-extension://abc/page', title: 'extension', visitTime: 6 },
+        { url: null, title: 'gone', visitTime: 7 },
+        'not an object'
+      ]
+    }),
+    close: () => undefined
+  });
+  assert.deepEqual(
+    rows.map((row) => row.url),
+    ['https://ok.example.com']
+  );
 });
