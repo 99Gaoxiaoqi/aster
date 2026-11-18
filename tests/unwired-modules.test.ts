@@ -116,11 +116,9 @@ const AWAITING_WIRING: Record<string, string> = {
   'src/main/search-suggestions.ts':
     "asks the search engine for what you might be typing and gives up when the answer is slow; the wiring point is aster:suggest:query in src/main/index.ts, which the address bar lane still has to consume",
   'src/main/skill-recorder.ts':
-    "turns a run of page actions into replayable steps, and refuses to record page text; the wiring point is aster:skill:record in src/main/index.ts plus a start/stop control in the agent panel, and the panel control is the piece that does not exist yet",
+    "turning one driver event into one replayable step is finished and tested, including the two things that must never reach the saved file: the text of the page and the value of a password field. Nothing imports it yet because recording is started and stopped from a control in the renderer and the finished markdown is written through the main process into the skills folder: the wiring point is aster:skill:record to start, stop and hand back the steps, then the existing skills store to save them",
   'src/main/tab-sleep.ts':
     "decides which background tabs may give their memory back, naming a reason for every tab it leaves alone; the wiring point is aster:sleep:run on the existing wake-tab-view path, which is mine to connect",
-  'src/main/skill-recorder.ts':
-    "turning one driver event into one replayable step is finished and tested, including the two things that must never reach the saved file: the text of the page and the value of a password field. It was recorded here before the table was rewritten and the record was lost in that rewrite rather than removed for a reason. Nothing imports it yet because recording is started and stopped from a control in the renderer and the finished markdown is written through the main process into the skills folder: the wiring point is aster:skill:record to start, stop and hand back the steps, then the existing skills store to save them",
 };
 
 const MIN_REASON_WORDS = 12;
