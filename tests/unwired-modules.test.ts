@@ -104,6 +104,10 @@ const AWAITING_WIRING: Record<string, string> = {
     'the SQLite-backed store and its migration are finished and tested; nothing imports it yet, because src/main/index.ts still constructs the jsonl log and the activity page still reads that. The wiring point is the same read interface in src/main/index.ts plus an aster:activity:health channel for the migration progress, and the migration itself must run after the first frame rather than on the startup path',
   // Recorded while its author is still building it (L5, #aster:#20): the reason names the wiring point its own
   // lane declared, and the author can correct the wording when the module's shape settles.
+  // L4's second half, which started the moment L3 fixed its write shape (#aster:#19): the reading and
+  // deduplicating half exists and is tested, the channel that would call it does not yet.
+  'src/main/history-import.ts':
+    'the history reader and its de-duplication are finished and tested; nothing imports it, because the two import channels (aster:import:scan and aster:import:apply) are not registered in src/main/index.ts and the first-run wizard in src/renderer/src/first-run.tsx is still a shell. It reads a copy of the source database rather than the live file, so Chrome being open is not a failure mode',
   'src/main/login-state.ts':
     'the detection is being written and tested in its own lane, and nothing imports it yet: today the app answers "am I signed in" nowhere, and the only file that looks like an answer (signins.json) is written by code that nothing reads. The wiring points are src/main/index.ts and the page or panel that shows the answer, and the rule it must keep is that no cookie value is ever written down anywhere',
   'src/shared/agent-presence.ts':
