@@ -54,7 +54,12 @@ const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/mcp-settings.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/behaviour-settings.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/settings.tsx', owner: '@Walter' },
-  { file: 'src/renderer/src/route-lines.ts', owner: '@Walter' }
+  { file: 'src/renderer/src/route-lines.ts', owner: '@Walter' },
+  // Susan converted these two; registering them is what makes gates 3 and 4 cover them at all. Without an
+  // entry, a later edit can put a literal Chinese string back and nothing complains - the conversion would be
+  // unprotected while looking finished.
+  { file: 'src/renderer/src/first-run.tsx', owner: '@Susan' },
+  { file: 'src/renderer/src/import-settings.tsx', owner: '@Susan' }
 ]
 
 /** Keys that are deliberately identical in both languages: proper nouns, unit symbols, empty labels. */
