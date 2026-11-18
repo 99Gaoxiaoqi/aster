@@ -126,6 +126,23 @@ export const hintPlatform = (platformGroup: string): HintPlatform => {
   return 'Windows'
 }
 
+/**
+ * Chromium's grease brand, measured from this engine rather than invented: it is what `sec-ch-ua` and
+ * `navigator.userAgentData.brands` both carry, and the two disagreeing is a fingerprint of its own.
+ *
+ * One constant, used by the header and interpolated into the injected script, because the defect this
+ * replaces was precisely two places holding the same fact: the header said `Not:A-Brand;v="99"` while the
+ * page read `Not:A-Brand 8`.
+ */
+const GREASE_BRAND = 'Not:A-Brand'
+const GREASE_VERSION = '8'
+
+/** The brand list Chrome reports, in Chrome's order: grease, Chromium, then the product name. */
+export const brandEntries = (major: string): { brand: string; version: string }[] => [
+  { brand: GREASE_BRAND, version: GREASE_VERSION },
+  { brand: 'Chromium', version: major },
+  { brand: 'Google Chrome', version: major }
+]
 /** The major version the UA claims, or empty when it cannot be read. */
 const majorOf = (userAgent: string): string => CHROME_TOKEN.exec(userAgent)?.[1] ?? ''
 
@@ -145,7 +162,7 @@ export const clientHintHeaders = (userAgent: string): Record<string, string> => 
   if (major === '') return {}
   const platform = hintPlatform(PLATFORM_TOKEN.exec(userAgent)?.[1] ?? '')
   return {
-    'sec-ch-ua': `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not:A-Brand";v="99"`,
+    'sec-ch-ua': brandEntries(major).map((entry) => `"${entry.brand}";v="${entry.version}"`).join(', '),
     'sec-ch-ua-mobile': '?0',
     'sec-ch-ua-platform': `"${platform}"`
   }
@@ -161,8 +178,11 @@ export const clientHintHeaders = (userAgent: string): Record<string, string> => 
 export const brandList = (userAgent: string, engineBrands: readonly { brand: string; version: string }[]): { brand: string; version: string }[] => {
   const major = majorOf(userAgent)
   if (major === '') return [...engineBrands]
-  const rest = engineBrands.filter((entry) => !/chrom|google chrome/i.test(entry.brand))
-  return [{ brand: 'Chromium', version: major }, { brand: 'Google Chrome', version: major }, ...rest]
+  const grease = engineBrands.find((entry) => /not.?a.?brand/i.test(entry.brand))
+  const chrome = brandEntries(major)
+  // The engine's own grease entry, when it has one: its value is a fact, and a second hard-coded one is a
+  // second thing to keep in step. Order is Chrome's: grease first, then Chromium, then the product.
+  return grease === undefined ? chrome : [grease, ...chrome.slice(1)]
 }
 
 /**
@@ -224,18 +244,54 @@ export const IDENTITY_SCRIPT = `(() => {
     if (engineGetter.get.__asterPatched) return;
     const major = (String(navigator.userAgent).match(/Chrome\\/(\\d{1,4})/) || [])[1];
     if (!major) return;
-    const patched = function () {
-      const engine = engineGetter.get.call(this) || [];
+    // One list, built the way the header builds it: the engine's grease entry first (its value is a fact),
+    // then Chromium, then the product name. The header and this array disagreeing is its own fingerprint -
+    // it was measured: sec-ch-ua said Not:A-Brand;v="99" while this array said 8.
+    const greaseOf = (list) => {
+      const found = (list || []).find((entry) => /not.?a.?brand/i.test(String(entry && entry.brand)));
+      return found ? { brand: String(found.brand), version: String(found.version) } : { brand: '${GREASE_BRAND}', version: '${GREASE_VERSION}' };
+    };
+    const brandsFor = (list) => {
+      const engine = list || [];
       if (engine.some((entry) => /google chrome/i.test(String(entry && entry.brand)))) return engine;
-      const rest = engine.filter((entry) => !/chrom|google chrome/i.test(String(entry && entry.brand)));
-      return [
-        { brand: 'Chromium', version: major },
-        { brand: 'Google Chrome', version: major },
-        ...rest
-      ];
+      return [greaseOf(engine), { brand: 'Chromium', version: major }, { brand: 'Google Chrome', version: major }];
+    };
+    const patched = function () {
+      return brandsFor(engineGetter.get.call(this));
     };
     patched.__asterPatched = true;
     Object.defineProperty(proto, 'brands', { configurable: true, get: patched });
+    // getHighEntropyValues is the surface a sign-in page actually asks: it returns the brands again, a
+    // full-version list, and uaFullVersion. Left alone it answered with Chromium alone and a four-part
+    // version no released Chrome reports for that brand - the same claim as the header, contradicted.
+    const engineHev = proto.getHighEntropyValues;
+    if (typeof engineHev === 'function' && !engineHev.__asterPatched) {
+      const patchedHev = function (hints) {
+        return engineHev.call(this, hints).then((values) => {
+          if (!values || typeof values !== 'object') return values;
+          const engine = values.brands || (engineGetter.get.call(this) || []);
+          const brandList = brandsFor(engine);
+          const full = String(values.uaFullVersion || '');
+          const result = Object.assign({}, values, { brands: brandList });
+          if (full) {
+            const grease = greaseOf(Array.isArray(values.fullVersionList) ? values.fullVersionList : engine);
+            result.uaFullVersion = full;
+            result.fullVersionList = [
+              { brand: grease.brand, version: /\./.test(grease.version) ? grease.version : grease.version + '.0.0.0' },
+              { brand: 'Chromium', version: full },
+              { brand: 'Google Chrome', version: full }
+            ];
+          }
+          return result;
+        });
+      };
+      patchedHev.__asterPatched = true;
+      Object.defineProperty(proto, 'getHighEntropyValues', {
+        configurable: true,
+        writable: true,
+        value: patchedHev
+      });
+    }
   } catch (error) {
     void error;
   }

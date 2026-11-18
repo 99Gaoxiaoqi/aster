@@ -254,10 +254,13 @@ test("the brand list gains Google Chrome and keeps the engine's own grease brand
     { brand: 'Chromium', version: '156' }
   ]
   const brands = brandList(STOCK_UA, engine)
+  // Order is Chrome's - grease, Chromium, product - not ours. The old assertion had the grease brand last, and
+  // that assertion was part of the defect: a real Chrome never puts it there, so the array was readable as ours
+  // however right the values were.
   assert.deepEqual(brands, [
+    { brand: 'Not:A-Brand', version: '8' },
     { brand: 'Chromium', version: '142' },
-    { brand: 'Google Chrome', version: '142' },
-    { brand: 'Not:A-Brand', version: '8' }
+    { brand: 'Google Chrome', version: '142' }
   ])
   // Already correct input is not restated twice.
   assert.equal(brands.filter((entry) => entry.brand === 'Google Chrome').length, 1)
@@ -293,7 +296,8 @@ test('the injected script patches the class prototype, because the instance is a
   inject({}, navigator)
   const first = (makeInstance() as { brands: { brand: string }[] }).brands.map((entry) => entry.brand)
   const second = (makeInstance() as { brands: { brand: string }[] }).brands.map((entry) => entry.brand)
-  assert.deepEqual(first, ['Chromium', 'Google Chrome', 'Not:A-Brand'])
+  // Grease first: the same order the header sends (brandEntries), so the two surfaces cannot disagree.
+  assert.deepEqual(first, ['Not:A-Brand', 'Chromium', 'Google Chrome'])
   // A fresh instance gets the same answer: the patch is on the prototype, not on one object.
   assert.deepEqual(second, first)
   // Running the injection again must not stack a second wrapper.
