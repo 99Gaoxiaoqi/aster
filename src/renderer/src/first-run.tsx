@@ -26,6 +26,7 @@ import { useCallback, useEffect, useState, type ReactElement } from 'react'
 
 import type { AsterApi } from './bridge'
 import { shouldShowFirstRun } from './first-run-gate'
+import { useTranslate } from './use-i18n'
 
 type BrowserKind = 'chrome' | 'edge'
 
@@ -77,6 +78,7 @@ const muted = { color: 'var(--ink-muted)', fontSize: '13px', lineHeight: '1.5' }
 
 
 export const FirstRunWizard = (): ReactElement | null => {
+  const t = useTranslate()
   const [ready, setReady] = useState(false)
   const [needed, setNeeded] = useState(false)
   const [step, setStep] = useState<Step>('ask')
@@ -114,12 +116,12 @@ export const FirstRunWizard = (): ReactElement | null => {
     try {
       const stored = await window.aster.firstRun.done()
       if (!stored) {
-        setError('没能记录这次的选择，下次启动会再问一次。')
+        setError(t('import.recordFailed'))
         return
       }
     } catch {
       // A failed write means the wizard returns next launch. Better than hiding it and losing the answer.
-      setError('没能记录这次的选择，下次启动会再问一次。')
+      setError(t('import.recordFailed'))
       return
     }
     setNeeded(false)
@@ -128,7 +130,7 @@ export const FirstRunWizard = (): ReactElement | null => {
   const scan = useCallback(async () => {
     const api = importApi()
     if (!api) {
-      setError('导入功能尚未就绪：preload 还没有暴露 aster:import:*。')
+      setError(t('import.notReady'))
       return
     }
     setBusy(true)
@@ -141,12 +143,12 @@ export const FirstRunWizard = (): ReactElement | null => {
       if (readable.length === 0) {
         setError(
           result.profiles.length === 0
-            ? `没有找到 ${browser === 'chrome' ? 'Chrome' : 'Edge'} 的书签文件。`
-            : '找到了书签文件，但读不出来（格式可能已经改变）。'
+            ? t('import.notFound', { browser: browser === 'chrome' ? 'Chrome' : 'Edge' })
+            : t('import.unreadable')
         )
       }
     } catch {
-      setError('读取书签失败。')
+      setError(t('import.scanFailed'))
     } finally {
       setBusy(false)
     }
@@ -162,7 +164,7 @@ export const FirstRunWizard = (): ReactElement | null => {
       setOutcome({ added: result.added, skipped: result.skipped, problems: result.problems })
       setStep('done')
     } catch {
-      setError('导入失败。')
+      setError(t('import.applyFailed'))
     } finally {
       setBusy(false)
     }
@@ -171,20 +173,20 @@ export const FirstRunWizard = (): ReactElement | null => {
   if (!ready || !needed) return null
 
   return (
-    <div style={panel} role="dialog" aria-modal="true" aria-label="首次启动">
+    <div style={panel} role="dialog" aria-modal="true" aria-label={t('import.dialogLabel')}>
       <div style={card}>
         {step === 'ask' ? (
           <>
-            <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>要不要从别的浏览器导入书签？</h2>
+            <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>{t('import.askTitle')}</h2>
             <p style={muted}>
-              只读那个浏览器的书签文件，不会改动它。选“不再导入”之后想反悔，可以在设置里重来。
+              {t('import.askBody')}
             </p>
             <div style={{ display: 'flex', gap: '10px', marginTop: '18px' }}>
               <button type="button" onClick={() => setStep('choose')}>
-                导入
+                {t('import.start')}
               </button>
               <button type="button" onClick={() => void finish()}>
-                不再导入
+                {t('import.decline')}
               </button>
             </div>
           </>
@@ -192,7 +194,7 @@ export const FirstRunWizard = (): ReactElement | null => {
 
         {step === 'choose' ? (
           <>
-            <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>从哪个浏览器导入</h2>
+            <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>{t('import.chooseTitle')}</h2>
             <div style={{ display: 'flex', gap: '10px', margin: '10px 0' }}>
               {(['chrome', 'edge'] as const).map((kind) => (
                 <label key={kind} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
@@ -211,23 +213,23 @@ export const FirstRunWizard = (): ReactElement | null => {
                 </label>
               ))}
             </div>
-            <p style={muted}>找到的每一份书签文件都会列出来；已经存在的网址不会重复添加。</p>
+            <p style={muted}>{t('import.chooseBody')}</p>
             <div style={{ display: 'flex', gap: '10px', marginTop: '14px' }}>
               <button type="button" onClick={() => void scan()} disabled={busy}>
-                扫描
+                {t('import.scan')}
               </button>
               <button type="button" onClick={() => void apply()} disabled={busy || files.length === 0}>
-                导入 {files.length} 份文件
+                {t('import.applyCount', { count: files.length })}
               </button>
               <button type="button" onClick={() => void finish()}>
-                不再导入
+                {t('import.decline')}
               </button>
             </div>
             {found.length > 0 ? (
               <ul style={{ ...muted, marginTop: '12px', paddingLeft: '18px' }}>
                 {found.map((profile) => (
                   <li key={profile.path}>
-                    {profile.path.split('\\').slice(-3).join('\\')}：{profile.bookmarkCount} 条
+                    {t('import.profileRow', { path: profile.path.split('\\').slice(-3).join('\\'), count: profile.bookmarkCount })}
                   </li>
                 ))}
               </ul>
@@ -238,15 +240,15 @@ export const FirstRunWizard = (): ReactElement | null => {
 
         {step === 'done' ? (
           <>
-            <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>导入完成</h2>
+            <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>{t('import.doneTitle')}</h2>
             <p style={muted}>
-              新增 {outcome?.added ?? 0} 条，跳过 {outcome?.skipped ?? 0} 条（已经存在、重复，或无法保存为书签）。
+              {t('import.doneCounts', { added: outcome?.added ?? 0, skipped: outcome?.skipped ?? 0 })}
             </p>
             {outcome !== null && outcome.problems.length > 0 ? (
-              <p style={muted}>另外有 {outcome.problems.length} 处问题，部分条目没有导入。</p>
+              <p style={muted}>{t('import.problems', { count: outcome.problems.length })}</p>
             ) : null}
             <button type="button" style={{ marginTop: '16px' }} onClick={() => void finish()}>
-              开始使用
+              {t('import.finish')}
             </button>
           </>
         ) : null}

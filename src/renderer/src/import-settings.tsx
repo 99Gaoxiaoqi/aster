@@ -1,6 +1,8 @@
 import { useCallback, useState } from 'react'
 import type { ReactElement } from 'react'
 
+import { useTranslate } from './use-i18n'
+
 /**
  * Importing bookmarks from another browser, on the settings page.
  *
@@ -29,6 +31,7 @@ function importApi(): ImportApi | null {
 }
 
 export function ImportSettings(): ReactElement {
+  const t = useTranslate()
   const [browser, setBrowser] = useState<Browser>('chrome')
   const [found, setFound] = useState<Found[]>([])
   const [outcome, setOutcome] = useState<Outcome | null>(null)
@@ -39,7 +42,7 @@ export function ImportSettings(): ReactElement {
 
   const scan = useCallback(async () => {
     if (!api) {
-      setError('导入功能尚未就绪。')
+      setError(t('import.notReady'))
       return
     }
     setBusy(true)
@@ -52,12 +55,12 @@ export function ImportSettings(): ReactElement {
       if (readable.length === 0) {
         setError(
           result.profiles.length === 0
-            ? `没有找到 ${browser === 'chrome' ? 'Chrome' : 'Edge'} 的书签文件。`
-            : '找到了书签文件，但读不出来（格式可能已经改变）。'
+            ? t('import.notFound', { browser: browser === 'chrome' ? 'Chrome' : 'Edge' })
+            : t('import.unreadable')
         )
       }
     } catch {
-      setError('读取书签失败。')
+      setError(t('import.scanFailed'))
     } finally {
       setBusy(false)
     }
@@ -70,7 +73,7 @@ export function ImportSettings(): ReactElement {
     try {
       setOutcome(await api.apply({ files: found.map((entry) => entry.path) }))
     } catch {
-      setError('导入失败。')
+      setError(t('import.applyFailed'))
     } finally {
       setBusy(false)
     }
@@ -80,9 +83,9 @@ export function ImportSettings(): ReactElement {
 
   return (
     <section style={{ display: 'grid', gap: 10, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
-      <h3 style={{ margin: 0, fontSize: 14 }}>导入书签</h3>
+      <h3 style={{ margin: 0, fontSize: 14 }}>{t('import.section')}</h3>
       <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
-        从 Chrome 或 Edge 读一次书签。只读取，不改动来源；重复导入不会产生重复条目。
+        {t('import.sectionBody')}
       </p>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <select
@@ -95,10 +98,10 @@ export function ImportSettings(): ReactElement {
           <option value="edge">Edge</option>
         </select>
         <button type="button" onClick={() => void scan()} disabled={busy}>
-          扫描书签
+          {t('import.scanButton')}
         </button>
         <button type="button" onClick={() => void apply()} disabled={busy || found.length === 0}>
-          导入 {planned} 条
+          {t('import.applyPlanned', { count: planned })}
         </button>
       </div>
       {error ? <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)' }}>{error}</p> : null}
@@ -106,8 +109,8 @@ export function ImportSettings(): ReactElement {
         <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)' }}>
           {/* `outcome` cannot be null in this branch, so no `??` here - the `first-run` wizard needs one because its
               outcome starts as null, and the difference should not read as a missing guard. */}
-          新增 {outcome.added} 条，跳过 {outcome.skipped} 条（已经存在、重复，或无法保存为书签）
-          {outcome.problems.length > 0 ? `，${outcome.problems.length} 处有问题` : ''}
+          {t('import.doneCounts', { added: outcome.added, skipped: outcome.skipped })}
+          {outcome.problems.length > 0 ? t('import.resultProblems', { count: outcome.problems.length }) : ''}
         </p>
       ) : null}
     </section>
