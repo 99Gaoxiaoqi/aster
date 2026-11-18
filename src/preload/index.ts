@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { ActionId } from '../shared/actions'
 import type { AdblockReport } from '../main/adblock-store'
 import type { RankedVisit } from '../main/history-rank'
+import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, McpState, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
 
@@ -149,6 +150,10 @@ const api = {
       }>
   },
   /** Sleeping idle tabs, a page thumbnail, and the CPU alarm. All three answer in main. */
+  /** The connection verdict for a tab, for the address bar panel. */
+  site: {
+    trust: (tabId: number) => ipcRenderer.invoke('aster:site:trust', tabId) as Promise<SiteTrust>
+  },
   life: {
     sleep: (policy?: { idleMs?: number; maxPerPass?: number; sleepAgentTabs?: boolean }) =>
       ipcRenderer.invoke('aster:sleep:run', policy) as Promise<{

@@ -384,6 +384,18 @@ export class BrowserManager {
     }
   }
 
+  /**
+   * A tab's web contents, for the one caller that has to ask the session about its connection.
+   *
+   * Narrower than handing out the record: the certificate question needs `webContents.session`, and nothing
+   * else on this path should be able to reach a tab's internals through it.
+   */
+  webContentsOf(id: number): Electron.WebContents | null {
+    const record = this.tabs.get(id)
+    if (!record || record.view.webContents.isDestroyed()) return null
+    return record.view.webContents
+  }
+
   /** The OS process behind a tab, so CPU samples can be attributed to it. */
   processIdOf(id: number): number | null {
     const record = this.tabs.get(id)

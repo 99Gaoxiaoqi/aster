@@ -28,6 +28,7 @@ import {
   toImportedRecords
 } from './history-import'
 import { appendImportedHistory } from './imported-history-store'
+import { siteTrust, type CertificateFacts } from './site-trust'
 import { DEFAULT_SLEEP_POLICY, planSleep, stillSleepable, type SleepPolicy } from './tab-sleep'
 import {
   PREVIEW_WIDTH,
@@ -1427,6 +1428,39 @@ function registerIpc(): void {
   })
 
   /** One page's first screen for the hover card, captured on demand and kept in main's small cache. */
+  /**
+   * What can honestly be said about the connection a tab is on.
+   *
+   * The certificate and Chromium's verdict are read here and turned into a value in site-trust; the renderer
+   * draws it. `SiteTrust`'s `unknown` branch has no `secure` field, so "we could not tell" cannot be rendered
+   * as a padlock without narrowing the type first.
+   */
+  ipcMain.handle('aster:site:trust', async (_event, tabId: number) => {
+    const info = browser?.getTab(tabId)
+    if (!info) return siteTrust({ url: null, certificate: null, verification: null, checkedAt: Date.now() })
+    const webContents = browser?.webContentsOf(tabId) ?? null
+    let certificate: CertificateFacts | null = null
+    let verification: string | null = null
+    try {
+      // The fork's API, not in this SDK's typings: cast narrowly and check for the function rather than
+      // assuming it. Absent, every answer is 'unknown' - which site-trust is built to say out loud.
+      const prober = webContents?.session as unknown as {
+        getCertificateVerificationResult?: (url: string) => Promise<{
+          verificationResult?: string
+          certificate?: CertificateFacts
+        }>
+      }
+      const chain = typeof prober.getCertificateVerificationResult === 'function'
+        ? await prober.getCertificateVerificationResult(info.url)
+        : null
+      verification = chain?.verificationResult ?? null
+      certificate = chain?.certificate ?? null
+    } catch {
+      // A failure to ask is not a failure to verify: both leave `verification` null, and site-trust says
+      // "we do not know" rather than leaning either way.
+    }
+    return siteTrust({ url: info.url, certificate, verification, checkedAt: Date.now() })
+  })
   ipcMain.handle('aster:preview:get', async (_event, tabId: number) => {
     if (!browser) return null
     const info = browser.getTab(tabId)
