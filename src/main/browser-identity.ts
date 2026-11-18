@@ -220,7 +220,26 @@ export const brandList = (userAgent: string, engineBrands: readonly { brand: str
  * only by the second), and an engine `brands` that already names Google Chrome is left alone. Other
  * `chrome` members (`csi`, `loadTimes`, an extension's own) are never touched.
  */
-export const IDENTITY_SCRIPT = `(() => {
+/**
+ * The tags `navigator.languages` has to report, so it agrees with `Accept-Language`.
+ *
+ * Measured on this machine: the engine reports `["zh-CN","zh-Hans-CN"]` while the header goes out as
+ * `zh-CN,zh;q=0.9,en;q=0.8`. A real Chrome on a zh-CN Windows reports `["zh-CN","zh"]`, so both the extra
+ * tag and the disagreement are tells - the same shape as the brand list, one array further in.
+ *
+ * Module state rather than a parameter: the injection happens in `browser-manager` on every navigation, and
+ * the locale is decided once in `index.ts`. Passing it through two layers would make the caller responsible
+ * for remembering it on each call.
+ */
+let reportedLanguages: readonly string[] = []
+
+export const setReportedLanguages = (tags: readonly string[]): void => {
+  reportedLanguages = [...tags]
+}
+
+export const identitySource = (): string => identityScriptFor(reportedLanguages)
+
+const identityScriptFor = (languages: readonly string[]): string => `(() => {
   const root = window.chrome && typeof window.chrome === 'object' ? window.chrome : (window.chrome = {});
   if (!root.app) {
     const member = {
@@ -235,6 +254,7 @@ export const IDENTITY_SCRIPT = `(() => {
     };
     root.app = member;
   }
+  const patchBrands = () => {
   try {
     const probe = navigator.userAgentData;
     if (!probe) return;
@@ -295,7 +315,24 @@ export const IDENTITY_SCRIPT = `(() => {
   } catch (error) {
     void error;
   }
-})();`
+  };
+  patchBrands();
+  try {
+    const tags = ${JSON.stringify(languages)};
+    if (tags.length > 0) {
+      const same = navigator.languages.length === tags.length && tags.every((tag, index) => navigator.languages[index] === tag);
+      if (!same) {
+        Object.defineProperty(Navigator.prototype, 'languages', { configurable: true, get: () => tags.slice() });
+        Object.defineProperty(Navigator.prototype, 'language', { configurable: true, get: () => tags[0] });
+      }
+    }
+  } catch (error) {
+    void error;
+  }
+})()`;
+
+/** The script without a language list: the chrome and brands half, for callers that cannot know the locale. */
+export const IDENTITY_SCRIPT = identityScriptFor([])
 
 /** What the session says today. Read it from the session and from one probe of a page's `window.chrome`. */
 export interface CurrentIdentity {

@@ -13,7 +13,7 @@
 import { app, BrowserWindow, session } from 'electron'
 
 const identity = await import('../out/probe/identity.cjs')
-const { chromeUserAgent, clientHintHeaders, IDENTITY_SCRIPT } = identity
+const { chromeUserAgent, clientHintHeaders, identitySource, languageTags, setReportedLanguages } = identity
 
 const probe = `
   const out = {}
@@ -48,6 +48,8 @@ const run = async () => {
     })
   }
 
+  // The app sets this once from the app locale; the probe does the same so the page half is measured as shipped.
+  setReportedLanguages(languageTags('zh-CN'))
   const win = new BrowserWindow({ show: false, webPreferences: { session: target } })
   // A data: URL is a secure-ish context for `userAgentData`? It is not - so use a real https page that will
   // load without a network round trip to a sign-in server: about:blank has no userAgentData either.
@@ -55,7 +57,7 @@ const run = async () => {
   // Inject the way the app does (did-navigate + dom-ready), then read: registering a listener after loadURL
   // resolves is too late, because dom-ready has already fired - the first version of this probe made exactly
   // that mistake and measured an unpatched page.
-  await win.webContents.executeJavaScript(IDENTITY_SCRIPT).catch(() => undefined)
+  await win.webContents.executeJavaScript(identitySource()).catch(() => undefined)
   await new Promise((resolve) => setTimeout(resolve, 300))
   const result = await win.webContents.executeJavaScript(`(async () => { ${probe} })()`)
   console.log(JSON.stringify(result, null, 2))

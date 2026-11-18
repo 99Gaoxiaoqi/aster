@@ -42,7 +42,7 @@ import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { compileRules, shouldBlock } from './adblock'
 import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
-import { acceptLanguages, chromeUserAgent, clientHintHeaders, describeIdentity } from './browser-identity'
+import { acceptLanguages, chromeUserAgent, clientHintHeaders, describeIdentity, languageTags, setReportedLanguages } from './browser-identity'
 import { addRoute, type RouteRuleInput } from './route-rules'
 import { learnSearchTemplate, sanitizeProbe } from './site-search'
 import { partitionViolations, planPartitions } from './session-partition'
@@ -299,6 +299,10 @@ function applyBrowserIdentity(target: Electron.Session): void {
   const locale = app.getLocale() === '' ? 'zh-CN' : app.getLocale()
   const userAgent = chromeUserAgent(target.getUserAgent())
   const hints = clientHintHeaders(userAgent)
+  // Pages read `navigator.languages` too, and it has to say what the header says. Set here rather than
+  // threaded through the injection call: the locale is decided once, the injection happens on every
+  // navigation.
+  setReportedLanguages(languageTags(locale))
   target.setUserAgent(userAgent, acceptLanguages(locale))
   target.webRequest.onBeforeSendHeaders((details, callback) => {
     // Only headers, never the whole set: replacing the object would drop cookies, referrers and the origin.

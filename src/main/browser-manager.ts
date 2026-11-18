@@ -13,7 +13,7 @@ import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
-import { IDENTITY_SCRIPT } from './browser-identity'
+import { identitySource } from './browser-identity'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
@@ -1037,7 +1037,7 @@ export class BrowserManager {
     // `dom-ready` is the earliest point where the navigator is populated, and the script is written to run
     // twice without changing its own answer, so the second call is free.
     const injectIdentity = (): void => {
-      void wc.executeJavaScript(IDENTITY_SCRIPT, true).catch(() => undefined)
+      void wc.executeJavaScript(identitySource(), true).catch(() => undefined)
     }
     wc.on('did-navigate', injectIdentity)
     wc.on('dom-ready', injectIdentity)
