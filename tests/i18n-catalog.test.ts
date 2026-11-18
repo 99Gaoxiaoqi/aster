@@ -18,6 +18,9 @@ import test from 'node:test'
 
 import { auditCatalogs, placeholdersOf } from '../src/renderer/src/i18n.js'
 import { en, zhCN } from '../src/renderer/src/messages.js'
+// One implementation, two consumers: scripts/i18n-head-audit.mjs transpiles this same file. Keeping a copy
+// here is how the tool drifted and reported a phantom key from a comment - see the module's own comment.
+import { keysInSource } from '../scripts/lib/i18n-keys.mjs'
 
 /**
  * Lines a converted file may still keep in Chinese, each with the reason.
@@ -65,39 +68,6 @@ const walk = (dir: string): string[] => {
     else if (path.endsWith('.ts') || path.endsWith('.tsx')) out.push(path.replace(/\\/g, '/'))
   }
   return out
-}
-
-/**
- * The same comment rule as `chineseCodeLines`, applied to key extraction.
- *
- * A comment cannot ask for a key at runtime, so a `t('...')` written in prose is not usage. Treating it as
- * usage makes the gate red for whoever documents the anti-pattern - which is exactly what happened: a
- * comment spelling out the computed-key mistake produced the phantom key 'route.error.'
- */
-const stripComments = (source: string): string =>
-  source
-    .split(/\r?\n/)
-    .filter((line) => {
-      const trimmed = line.trim()
-      return !(trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*'))
-    })
-    .map((line) => line.replace(/\/\*[\s\S]*?\*\//g, ''))
-    .join('\n')
-
-/**
- * Every key a file asks for at runtime.
- *
- * The call must end right after the literal - `)` or `,` - so `t('some.' + variable)` is not counted. That
- * form was counted before, and it added the *prefix* to the set: a phantom key named 'some.' which no
- * catalog can ever define. A computed key is invisible here either way; the difference is that it no longer
- * manufactures a missing key that points at nothing.
- */
-const keysInSource = (source: string): string[] => {
-  const keys: string[] = []
-  const code = stripComments(source)
-  for (const match of code.matchAll(/\bt\(\s*'([^']+)'\s*[),]/g)) keys.push(match[1] ?? '')
-  for (const match of code.matchAll(/\bt\(\s*"([^"]+)"\s*[),]/g)) keys.push(match[1] ?? '')
-  return keys.filter((key) => key !== '')
 }
 
 /** Every `t('some.key')` / `t("some.key")` in the renderer. */
