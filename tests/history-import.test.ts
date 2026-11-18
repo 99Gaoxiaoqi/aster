@@ -20,10 +20,12 @@ import test from 'node:test';
 import {
   describeHistoryResult,
   importHistory,
+  importHistoryToTemp,
   nodeSqliteDriver,
   toUnixMs,
   readHistoryRows,
   sqliteHistoryReader,
+  toVisitInputs,
   type HistoryRow,
   type ImportIo
 } from '../src/main/history-import';
@@ -269,4 +271,75 @@ test('a Chrome timestamp is converted at the boundary, exactly, from BigInt', ()
   // Garbage is "unknown", not 1601 and not NaN.
   assert.equal(toUnixMs('not a number'), 0);
   assert.equal(toUnixMs(undefined), 0);
+});
+
+test('the private directory is removed on success, on a locked source, and on a read failure', () => {
+  // The invariant is the sequence, not the syscalls: whatever happens, no copy of somebody's history survives
+  // the call - including the -wal and -shm files a SQLite connection may leave beside it.
+  const removed: string[] = [];
+  const base = {
+    makeTempDir: () => 'C:\\Temp\\aster-run-1',
+    copyPath: (directory: string) => directory + '\\History.copy',
+    removeDir: (directory: string) => {
+      removed.push(directory);
+    }
+  };
+
+  const ok = importHistoryToTemp(SOURCE, {
+    ...base,
+    copy: () => undefined,
+    readRows: () => [{ url: 'https://example.com', title: '', visitedAt: 1 }]
+  });
+  assert.equal(ok.status, 'ok');
+
+  const locked = importHistoryToTemp(SOURCE, {
+    ...base,
+    copy: () => {
+      const error = new Error('EBUSY') as Error & { code: string };
+      error.code = 'EBUSY';
+      throw error;
+    },
+    readRows: () => []
+  });
+  assert.equal(locked.status, 'source-locked');
+
+  const failedRead = importHistoryToTemp(SOURCE, {
+    ...base,
+    copy: () => undefined,
+    readRows: () => {
+      throw new Error('file is not a database');
+    }
+  });
+  assert.equal(failedRead.status, 'read-failed');
+
+  assert.deepEqual(removed, ['C:\\Temp\\aster-run-1', 'C:\\Temp\\aster-run-1', 'C:\\Temp\\aster-run-1']);
+});
+
+test('a directory that cannot be created is a copy failure, not a crash', () => {
+  const removed: string[] = [];
+  const result = importHistoryToTemp(SOURCE, {
+    makeTempDir: () => {
+      const error = new Error('ENOSPC') as Error & { code: string };
+      error.code = 'ENOSPC';
+      throw error;
+    },
+    copyPath: (directory) => directory,
+    copy: () => undefined,
+    readRows: () => [],
+    removeDir: (directory) => {
+      removed.push(directory);
+    }
+  });
+  assert.equal(result.status, 'copy-failed');
+  // Nothing was created, so nothing is deleted - and crucially the fake was never asked to clean up a path it
+  // never handed out.
+  assert.deepEqual(removed, []);
+});
+
+test('the store input keeps only what append() accepts, so the lost timestamp is visible', () => {
+  // append() stamps visitedAt itself. Handing it an imported row would date every imported page "today", so the
+  // mapping deliberately drops the time instead of pretending to carry it.
+  const inputs = toVisitInputs([{ url: 'https://a.example/', title: 'A', visitedAt: 5 }]);
+  assert.deepEqual(inputs, [{ title: 'A', url: 'https://a.example/' }]);
+  assert.equal('visitedAt' in (inputs[0] as object), false);
 });

@@ -125,6 +125,78 @@ export const importHistory = (source: string, copyPath: string, io: ImportIo): H
   }
 }
 
+/**
+ * What `importHistoryToTemp` needs from the filesystem: create a private directory, work out the copy's path
+ * inside it, copy, read, and delete the directory.
+ *
+ * Injected because the sequence - not the syscalls - is what carries the privacy promise, and the sequence can be
+ * tested with a fake that fails on demand.
+ */
+export interface TempDeps {
+  readonly makeTempDir: () => string
+  readonly copyPath: (directory: string) => string
+  readonly copy: (from: string, to: string) => void
+  readonly readRows: (path: string) => HistoryRow[]
+  readonly removeDir: (directory: string) => void
+}
+
+/**
+ * `importHistory`, with the private directory created and removed around it.
+ *
+ * The reason this exists rather than letting each caller write the four steps: "delete the copy" is the one step
+ * that gets forgotten when it is a line in somebody else's handler, and a forgotten copy is somebody's browsing
+ * history sitting in `%TEMP%` after the import. Here the directory is removed on every path - success, locked
+ * source, and read failure - and a caller cannot get the reading without the removal.
+ *
+ * A directory that cannot be created is reported as `copy-failed`, which is the same advice as a full disk.
+ */
+export const importHistoryToTemp = (source: string, deps: TempDeps): HistoryImportResult => {
+  let directory: string
+  try {
+    directory = deps.makeTempDir()
+  } catch (error) {
+    return { status: 'copy-failed', code: codeOf(error) }
+  }
+
+  try {
+    return importHistory(source, deps.copyPath(directory), {
+      exists: () => true,
+      copy: deps.copy,
+      readRows: deps.readRows,
+      remove: () => undefined
+    })
+  } finally {
+    // Removing the whole directory covers the copy and any `-wal` / `-shm` neighbours SQLite may have made next
+    // to it while it was open, which deleting one file would leave behind.
+    try {
+      deps.removeDir(directory)
+    } catch {
+      // Nothing useful can be said to the user here without naming the directory, and a path is exactly what this
+      // module refuses to put in messages. The failure to clean up is the caller's to log without the path.
+    }
+  }
+}
+
+/**
+ * The shape the history store's `append()` accepts today: a title and a url, nothing more.
+ *
+ * There is deliberately no timestamp here, because `append()` does not accept one: it stamps `visitedAt`
+ * itself and hard-codes `kind: 'visit'`. Passing an imported row straight to `append()` therefore writes it
+ * with "now" as its visit time, which for an import is the one thing that must not happen - every imported
+ * page would appear to have been visited today, and the list would order itself around that lie.
+ *
+ * So this function exists to make the loss visible at the call site rather than silent: whoever wires it must
+ * choose between accepting "imported just now" (and saying so in the UI) and asking the store for a method
+ * that takes a timestamp. It is not called anywhere yet, on purpose.
+ */
+export interface VisitInputShape {
+  readonly title: string
+  readonly url: string
+}
+
+export const toVisitInputs = (rows: readonly HistoryRow[]): VisitInputShape[] =>
+  rows.map((row) => ({ title: row.title, url: row.url }))
+
 /** The sentence the wizard shows for each outcome. Kept here so the four never collapse into one. */
 export const describeHistoryResult = (result: HistoryImportResult): string => {
   switch (result.status) {
