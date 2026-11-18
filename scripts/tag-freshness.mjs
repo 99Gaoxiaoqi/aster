@@ -59,6 +59,20 @@ if (tag !== null) {
   // red for a reason that has nothing to do with the tree, which is how a check stops being read. A
   // modified tracked file is the dangerous one - the 0.27.1 and 0.27.2 tags both shipped a red test for
   // exactly this reason: the fix existed in the working tree and nobody committed it.
+  // The suite compiles what it needs; the app's two tsconfigs are a separate check. v0.37.2 shipped with a
+  // typecheck error under a green suite for exactly that reason, so both are read here.
+  const tsc = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.node.json', '--noEmit'], {
+    encoding: 'utf8'
+  });
+  const tscWeb = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.web.json', '--noEmit'], {
+    encoding: 'utf8'
+  });
+  report(
+    tsc.status === 0 && tscWeb.status === 0,
+    'tsc typechecks the WORKING TREE',
+    'node exit=' + tsc.status + ' web exit=' + tscWeb.status
+  );
+
   const status = run(['status', '--porcelain']).split(/\r?\n/).filter((line) => line.trim() !== '');
   const modified = status.filter((line) => !line.startsWith('??'));
   const untracked = status.filter((line) => line.startsWith('??'));
@@ -127,6 +141,19 @@ if (tag !== null) {
 if (green) {
   // The suite is run through its own entry point, not through `npm test`: npm adds a shell layer whose exit
   // code is the shell's, which is the same "which number did I actually read" problem one level down.
+  // The suite compiles what it needs; the app's two tsconfigs are a separate check. v0.37.2 shipped with a
+  // typecheck error under a green suite for exactly that reason, so both are run here: a reading that can be
+  // half-reported is worse than no reading.
+  const tsc = spawnSync(
+    process.platform === 'win32' ? 'npx.cmd' : 'npx',
+    ['tsc', '-p', 'tsconfig.node.json', '--noEmit'],
+    { encoding: 'utf8' }
+  );
+  const tscWeb = spawnSync(
+    process.platform === 'win32' ? 'npx.cmd' : 'npx',
+    ['tsc', '-p', 'tsconfig.web.json', '--noEmit'],
+    { encoding: 'utf8' }
+  );
   const suite = spawnSync(process.execPath, ['scripts/run-tests.mjs'], { encoding: 'utf8' });
   const exitCode = suite.status;
   const counts = (suite.stdout || '')
