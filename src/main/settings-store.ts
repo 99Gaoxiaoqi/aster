@@ -268,6 +268,20 @@ export class SettingsStore {
    * once" is not one of those. A wizard that wrote itself into the appearance block would be the first place
    * somebody looks for a theme bug.
    */
+  /**
+   * The UI language, or `system` when nobody has chosen.
+   *
+   * Top-level rather than under `behaviour` because it is not one switch among many: it is the language of
+   * the whole surface, and a value that cannot be read is not a preference - it is a broken install, so an
+   * unrecognised value falls back to `system` the same way a missing one does.
+   */
+  setLanguage(language: string): string {
+    const next = language === 'zh-CN' || language === 'en' ? language : 'system'
+    this.data = { ...this.data, language: next }
+    this.write()
+    return next
+  }
+
   markFirstRunDone(): boolean {
     this.data = { ...this.data, firstRunDone: true }
     this.write()

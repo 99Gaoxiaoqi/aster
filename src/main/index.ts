@@ -1255,6 +1255,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:settings:get', () => settings?.publicPath())
   // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
   // boolean would let a renderer un-answer a question that has been answered.
+  ipcMain.handle('aster:settings:language', (_event, language: string) => settings?.setLanguage(language) ?? 'system')
   ipcMain.handle('aster:firstrun:done', () => settings?.markFirstRunDone() ?? false)
   // The two halves of the import, wired here rather than in the module: the module is a pure function of
   // files and text, and this is the only place that owns a filesystem.

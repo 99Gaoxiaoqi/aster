@@ -161,6 +161,10 @@ const api = {
     watchCpu: (thresholds?: { percent?: number; sustainedMs?: number; clearMs?: number }) =>
       ipcRenderer.invoke('aster:cpu:watch', thresholds) as Promise<void>
   },
+  /** The one write the language picker needs; `markFirstRunDone` has the same shape for the same reason. */
+  language: {
+    set: (language: 'system' | 'zh-CN' | 'en') => ipcRenderer.invoke('aster:settings:language', language) as Promise<string>
+  },
   firstRun: {
     /** Called once, by the wizard, when it has been answered or declined. */
     done: () => ipcRenderer.invoke('aster:firstrun:done') as Promise<boolean>
