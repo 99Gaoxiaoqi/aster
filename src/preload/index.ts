@@ -196,6 +196,20 @@ const api = {
     remove: (id: string) => ipcRenderer.invoke('aster:pins:remove', id) as Promise<boolean>
   },
   /** What the browser did, in order. Read-only apart from clearing it. */
+  /** Whether a tab is signed in, with the evidence it was decided on. */
+  login: {
+    /**
+     * The verdict for one tab, or null when there is no such tab.
+     *
+     * Spelled as the module's own shape would be, if it were importable from here - the values are
+     * serialisable, and a hand-written shape is what stops a rename from being a compile error.
+     */
+    state: (tabId?: number) =>
+      ipcRenderer.invoke('aster:login:state', tabId) as Promise<{
+        state: string
+        evidence: Array<{ name: string; domain: string; expired: boolean }>
+      } | null>
+  },
   activity: {
     /** How the store is doing: whether activity is available, and how far a migration has got. */
     health: () =>

@@ -28,6 +28,7 @@ import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { ActivityStore } from './activity-store'
+import { inferLoginState, redactCookies } from './login-state'
 import { planImport, scanProfiles, type BrowserKind } from './browser-import'
 import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
@@ -1316,6 +1317,21 @@ function registerIpc(): void {
   )
   ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
   ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
+  // Whether a tab is signed in, answered from the cookies of the session that tab actually uses - and answered
+  // with the evidence, not just a badge: the only way a person can tell a wrong verdict from a right one is to
+  // see what it was decided on.
+  ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
+    const record = browser?.getTab(tabId) ?? null
+    if (record === null) return null
+    const url = record.url
+    const target = url === '' ? electronSession.defaultSession : webSession ?? electronSession.defaultSession
+    const raw = await target.cookies.get({ url }).catch(() => [])
+    // Redacted before anything else touches them: after this line the values do not exist in this process.
+    const meta = redactCookies(raw)
+    // Seconds, not milliseconds - Electron reports expiry that way, and mixing them makes every cookie look
+    // like it expires in fifty thousand years.
+    return inferLoginState(meta, Math.floor(Date.now() / 1000))
+  })
   ipcMain.handle('aster:activity:health', () => activity?.health() ?? null)
   ipcMain.handle('aster:activity:list', (_event, limit?: number) => activity?.list(limit ?? 200) ?? [])
   ipcMain.handle('aster:activity:clear', () => {

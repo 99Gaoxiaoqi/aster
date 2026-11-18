@@ -171,6 +171,12 @@ export interface AsterApi {
     add: (url: string, title: string) => Promise<unknown>
     remove: (id: string) => Promise<boolean>
   }
+  login: {
+    state: (tabId?: number) => Promise<{
+      state: string
+      evidence: Array<{ name: string; domain: string; expired: boolean }>
+    } | null>
+  },
   activity: {
     health: () => Promise<{
       ok: boolean

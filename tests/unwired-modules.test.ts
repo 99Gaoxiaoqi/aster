@@ -93,14 +93,11 @@ const AWAITING_WIRING: Record<string, string> = {
   // Recorded from its author's report in #aster:#18, with the wiring point this lane's own message named: the
   // presence module is a pure state machine and the main process is what has to hold the state, so the
   // missing piece is a channel in src/main/index.ts plus a push from browser-manager.ts on every transition.
-  // Recorded while its author is still building it (L5, #aster:#20): the reason names the wiring point its own
-  // lane declared, and the author can correct the wording when the module's shape settles.
   // L4's second half, which started the moment L3 fixed its write shape (#aster:#19): the reading and
-  // deduplicating half exists and is tested, the channel that would call it does not yet.
+  // de-duplicating half exists and is tested, the caller does not. It reads a copy of the source database
+  // rather than the live file, so Chrome being open is not a failure mode.
   'src/main/history-import.ts':
-    'the history reader and its de-duplication are finished and tested; nothing imports it, because the two import channels (aster:import:scan and aster:import:apply) are not registered in src/main/index.ts and the first-run wizard in src/renderer/src/first-run.tsx is still a shell. It reads a copy of the source database rather than the live file, so Chrome being open is not a failure mode',
-  'src/main/login-state.ts':
-    'the detection is being written and tested in its own lane, and nothing imports it yet: today the app answers "am I signed in" nowhere, and the only file that looks like an answer (signins.json) is written by code that nothing reads. The wiring points are src/main/index.ts and the page or panel that shows the answer, and the rule it must keep is that no cookie value is ever written down anywhere',
+    'the history reader and its de-duplication are finished and tested; nothing imports it, because nothing calls the history half of the import yet. The wiring point is one call from src/main/browser-import.ts or from the two import channels, and the rule it keeps is that the source database is copied before it is read and the copy is deleted afterwards',
   'src/shared/agent-presence.ts':
     'the five-state machine is finished and tested; nothing imports it, because the state it describes is not tracked in production yet. The wiring points are an aster:agent:presence channel in src/main/index.ts and a push from src/main/browser-manager.ts on every transition - the renderer reads it and never computes it, so that the two cannot drift',
   'src/agent/external-permissions.ts':
