@@ -262,6 +262,17 @@ export interface AsterApi {
     suggest: (options?: { query?: string; limit?: number }) =>
       Promise<Array<{ url: string; title: string; visitCount: number; visitedAt: number; firstVisitedAt: number }>>
   }
+  /**
+   * Engine suggestions for the address bar.
+   *
+   * Optional on purpose: the main-process channel `aster:search:suggest` is owned by the wiring lane and does
+   * not exist yet. Marking it required would make the renderer pretend a promise it cannot keep; marking it
+   * optional lets the dropdown work on history alone today, and pick the engine up the moment the channel is
+   * there - no second change on this side.
+   */
+  search?: {
+    suggest: (query: string) => Promise<string[]>
+  }
   skills: {
     list: () => Promise<Array<{ name: string; file: string; updatedAt: number }>>
     read: (name: string) => Promise<string>

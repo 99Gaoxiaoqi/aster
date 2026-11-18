@@ -48,7 +48,10 @@ const NEVER_CONSTRUCTED: Record<string, string> = {
   // normalizeEntry and MAX_ENTRIES (index.ts) are imported from it in production. Saying "this file is dead
   // weight" would read as permission to delete the file, and that deletion takes three live call sites with it.
   ActivityLog:
-    'this class, not this file: activity moved to SQLite (src/main/activity-store.ts) so nothing constructs the jsonl log any more, while the module still supplies scrubUrl, normalizeEntry and MAX_ENTRIES to three production call sites. Deleting the class is a separate reviewable change; deleting the file is not'};
+    'this class, not this file: activity moved to SQLite (src/main/activity-store.ts) so nothing constructs the jsonl log any more, while the module still supplies scrubUrl, normalizeEntry and MAX_ENTRIES to three production call sites. Deleting the class is a separate reviewable change; deleting the file is not',
+    Scheduler:
+      'the deciding is finished and tested - a missed run is skipped and counted instead of replayed, a witnessed occurrence runs, and a task added to a running scheduler does not inherit a backlog. Nothing constructs one yet because the interval that calls tick belongs to the main process. The wiring point is src/main/index.ts building one Scheduler from the stored tasks and calling tick on an interval; a ticker inside this module would need a fake clock to test, which is exactly what driving it from outside avoids'
+};
 
 const MIN_REASON_WORDS = 12;
 

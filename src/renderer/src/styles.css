@@ -1307,3 +1307,37 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .peek-url { margin-top: 2px; color: var(--ink-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .peek-image { display: block; width: 100%; margin-top: 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); }
 .peek-placeholder { margin-top: 8px; min-height: 90px; display: flex; align-items: center; justify-content: center; color: var(--ink-faint); font-size: 12px; border: 1px dashed var(--border); border-radius: var(--radius-sm); }
+/* The address row needs a positioning context so its dropdown can sit under it without moving the topbar. */
+.address-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
+/* Same hairline language as the palette: a border, no shadow, so it reads as part of the chrome. */
+.address-suggest {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 24;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.address-suggest .palette-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+}
+
+.address-suggest .palette-row[data-active='true'] {
+  background: var(--accent-wash);
+}

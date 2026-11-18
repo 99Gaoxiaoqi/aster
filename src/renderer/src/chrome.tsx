@@ -4,6 +4,8 @@ import { useAction } from './command-palette'
 import { ContextMenu, runTabItem, tabMenuContext, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
 import { Peek, type PeekTarget } from './peek'
+import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
+import { worthSuggesting } from '../../shared/search-suggest'
 import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
@@ -361,6 +363,10 @@ export function Topbar() {
   const setAgentOpen = useShell((state) => state.setAgentOpen)
   const activeTab = tabs.find((tab) => tab.id === activeId)
   const [address, setAddress] = useState('')
+  const [suggestRows, setSuggestRows] = useState<SuggestionRow[]>([])
+  const [suggestIndex, setSuggestIndex] = useState(-1)
+  /** Every request gets a number; an answer for an older number is dropped instead of applied late. */
+  const suggestSeq = useRef(0)
   const addressFocusSignal = useShell((state) => state.addressFocusSignal)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -383,6 +389,69 @@ export function Topbar() {
 
   const navigate = () => {
     if (address.trim()) void window.aster.tabs.navigate(activeId ?? undefined, address)
+    inputRef.current?.blur()
+  }
+
+  /**
+   * Suggestions: history now, engine later, and neither may overwrite the other's newer answer.
+   *
+   * The sequence number is what makes a slow answer harmless: two requests are in flight while someone types,
+   * and the older one usually comes back second. Applying it would reorder the list under the cursor.
+   */
+  useEffect(() => {
+    const query = address.trim()
+    const seq = (suggestSeq.current += 1)
+    if (!worthSuggesting(query)) {
+      setSuggestRows([])
+      setSuggestIndex(-1)
+      return
+    }
+    let historyRows: HistoryLike[] = []
+    let engineRows: string[] = []
+    let closed = false
+    const apply = () => {
+      if (closed || seq !== suggestSeq.current) return
+      setSuggestRows(buildRows(historyRows, engineRows))
+      setSuggestIndex(-1)
+    }
+    // A short delay: typing three characters must not fire three requests, and the local answer is fast
+    // enough that the dropdown appears while the user is still in the word.
+    const timer = setTimeout(() => {
+      void window.aster.history
+        .suggest({ query, limit: 8 })
+        .then((visits) => {
+          historyRows = visits.map((visit) => ({ url: visit.url, title: visit.title }))
+          apply()
+        })
+        .catch(() => {
+          // No history is a normal state on a fresh profile, not an error worth showing.
+          apply()
+        })
+      const engine = window.aster.search
+      if (engine !== undefined) {
+        void engine
+          .suggest(query)
+          .then((phrases) => {
+            engineRows = phrases
+            apply()
+          })
+          .catch(() => undefined)
+      }
+    }, 80)
+    return () => {
+      closed = true
+      clearTimeout(timer)
+    }
+  }, [address])
+
+  const closeSuggestions = () => {
+    setSuggestRows([])
+    setSuggestIndex(-1)
+  }
+
+  const chooseRow = (value: string) => {
+    closeSuggestions()
+    if (address.trim() && value) void window.aster.tabs.navigate(activeId ?? undefined, value)
     inputRef.current?.blur()
   }
 
@@ -428,20 +497,67 @@ export function Topbar() {
             )}
           </button>
 
-          <label className="address">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
-            <input
-              autoComplete="off"
-              onChange={(event) => setAddress(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') navigate()
-              }}
-              placeholder="Search the web or enter an address"
-              ref={inputRef}
-              spellCheck={false}
-              value={address}
-            />
-          </label>
+          <div className="address-wrap">
+            <label className="address">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+              <input
+                aria-autocomplete="list"
+                aria-expanded={shouldShowList(address, suggestRows)}
+                autoComplete="off"
+                onChange={(event) => setAddress(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault()
+                    setSuggestIndex(nextIndex(suggestIndex, suggestRows.length, 1))
+                    return
+                  }
+                  if (event.key === 'ArrowUp') {
+                    event.preventDefault()
+                    setSuggestIndex(nextIndex(suggestIndex, suggestRows.length, -1))
+                    return
+                  }
+                  if (event.key === 'Escape') {
+                    closeSuggestions()
+                    return
+                  }
+                  if (event.key === 'Enter') {
+                    // A highlighted row wins; with no highlight the address bar's own rule decides, which is
+                    // why enterTarget returns null instead of repeating the typed text.
+                    const target = enterTarget(suggestRows, suggestIndex)
+                    if (target !== null) chooseRow(target)
+                    else navigate()
+                  }
+                }}
+                placeholder="Search the web or enter an address"
+                ref={inputRef}
+                spellCheck={false}
+                value={address}
+              />
+            </label>
+            {shouldShowList(address, suggestRows) ? (
+              <ul className="address-suggest" role="listbox">
+                {suggestRows.map((row, index) => (
+                  <li key={row.key}>
+                    {/* onMouseDown, not onClick: the input loses focus first and the list unmounts before a
+                        click can land, which is the classic "the dropdown disappears when I click it". */}
+                    <button
+                      className="palette-row"
+                      data-active={index === suggestIndex}
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        chooseRow(row.value)
+                      }}
+                      role="option"
+                      type="button"
+                    >
+                      <span className="palette-label">{row.text}</span>
+                      {row.kind === 'search' ? <span className="palette-detail">search</span> : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
         </div>
       </div>
 
