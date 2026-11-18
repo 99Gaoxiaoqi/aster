@@ -43,7 +43,12 @@ const walk = (dir: string): string[] => {
  * waiting on something or was forgotten.
  */
 // Nothing in this record: `AdblockStore` was the last entry and index.ts constructs one now.
-const NEVER_CONSTRUCTED: Record<string, string> = {};
+const NEVER_CONSTRUCTED: Record<string, string> = {
+  // Its own lane's plan: written and tested, wired when the activity page reads through it instead of the
+  // jsonl file. Constructing it here would be a second truth about when the store exists.
+  ActivityStore:
+    'the store and its migration are finished and tested, and src/main/index.ts still constructs the jsonl log; it is the same wiring point recorded for src/main/activity-store.ts in the unwired table, and the migration has to run after the first frame rather than on the startup path'
+};
 
 const MIN_REASON_WORDS = 12;
 

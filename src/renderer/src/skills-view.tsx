@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { describeAge } from './relative-time'
+import { useTranslate } from './use-i18n'
 import { filterSkills, saveState, sortSkills } from './skills-list'
 import type { SkillRow } from './skills-list'
 
@@ -13,6 +14,7 @@ import type { SkillRow } from './skills-list'
  * with the folder it describes.
  */
 export function SkillsView(): ReactElement {
+  const t = useTranslate()
   const [rows, setRows] = useState<SkillRow[]>([])
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<SkillRow | null>(null)
@@ -102,7 +104,7 @@ export function SkillsView(): ReactElement {
               onClick={() => setSelected(row)}
             >
               <span className="skills-name">{row.name}</span>
-              <span className="skills-age">{describeAge(row.updatedAt, now)}</span>
+              <span className="skills-age">{describeAge(row.updatedAt, now, t)}</span>
             </button>
           </li>
         ))}

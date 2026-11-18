@@ -4,6 +4,7 @@ import type { ReactElement } from 'react'
 import { ACTIONS, actionById } from '../../shared/actions'
 import type { ActionId } from '../../shared/actions'
 import { useAction } from './command-palette'
+import { useTranslate } from './use-i18n'
 import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
 
 /**
@@ -61,11 +62,12 @@ export function SidebarToolbar(): ReactElement {
   }
 
   // Actions that could still be added, in the order `ACTIONS` lists them.
+  const t = useTranslate()
   const available = ACTIONS.filter((action) => !pinned.includes(action.id))
   const full = pinned.length >= TOOLBAR_LIMIT
 
   return (
-    <div className="sidebar-toolbar" role="toolbar" aria-label="侧栏工具栏">
+    <div className="sidebar-toolbar" role="toolbar" aria-label={t('toolbar.label')}>
       {pinned.map((id) => {
         const action = actionById(id as ActionId)
         if (action === undefined) return null
@@ -74,7 +76,7 @@ export function SidebarToolbar(): ReactElement {
             key={id}
             type="button"
             className="icon-button"
-            title={action.label + '（右键取消固定，拖动可重排）'}
+            title={t('toolbar.pinHint', { label: action.label })}
             aria-label={action.label}
             draggable
             onDragStart={() => setDragging(pinned.indexOf(id))}
@@ -101,8 +103,8 @@ export function SidebarToolbar(): ReactElement {
       <button
         type="button"
         className="icon-button"
-        title={full ? '工具栏已满（' + TOOLBAR_LIMIT + ' 个）' : '固定一个动作'}
-        aria-label="固定一个动作"
+        title={full ? t('toolbar.full', { limit: TOOLBAR_LIMIT }) : t('toolbar.add')}
+        aria-label={t('toolbar.add')}
         aria-expanded={choosing}
         disabled={full}
         onClick={() => setChoosing((open) => !open)}
@@ -123,7 +125,7 @@ export function SidebarToolbar(): ReactElement {
               {action.label}
             </button>
           ))}
-          {available.length === 0 ? <span className="toolbar-menu-empty">没有可固定的动作了</span> : null}
+          {available.length === 0 ? <span className="toolbar-menu-empty">{t('toolbar.empty')}</span> : null}
         </div>
       ) : null}
     </div>

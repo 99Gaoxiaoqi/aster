@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 
 import type { ConfirmAction } from '../../shared/types'
 import { describeAge } from './relative-time'
+import { useTranslate } from './use-i18n'
 import { groupByOrigin } from './permissions-list'
 import type { PermissionRow } from './permissions-list'
 
@@ -14,17 +15,19 @@ import type { PermissionRow } from './permissions-list'
  * disagree with the thing enforcing it.
  */
 
-const ACTION_LABEL: Record<ConfirmAction, string> = {
-  send: '发送',
-  post: '发布',
-  submit: '提交表单',
-  pay: '支付',
-  delete: '删除',
-  upload: '上传'
+/** Action id → catalog key. The words live in the catalogs, next to every other word a person reads. */
+const ACTION_KEY: Record<ConfirmAction, string> = {
+  send: 'permission.action.send',
+  post: 'permission.action.post',
+  submit: 'permission.action.submit',
+  pay: 'permission.action.pay',
+  delete: 'permission.action.delete',
+  upload: 'permission.action.upload'
 }
 
 
 export function PermissionsView(): ReactElement {
+  const t = useTranslate()
   const [rows, setRows] = useState<PermissionRow[]>([])
   const [read, setRead] = useState(false)
   const [notice, setNotice] = useState('')
@@ -37,7 +40,7 @@ export function PermissionsView(): ReactElement {
         setRead(true)
       })
       .catch(() => {
-        setNotice('读取失败：后台没有响应')
+        setNotice(t('permission.readFailed'))
         setRead(true)
       })
   }, [])
@@ -49,18 +52,18 @@ export function PermissionsView(): ReactElement {
     void window.aster.permission
       .forget(origin, action)
       .then(() => reload())
-      .catch(() => setNotice('撤销失败，列表未改变'))
+      .catch(() => setNotice(t('permission.revokeFailed')))
   }
 
   const groups = groupByOrigin(rows)
   const now = Date.now()
 
   return (
-    <section className="permissions-view" aria-label="站点权限">
-      {!read ? <p className="permissions-status">正在读取…</p> : null}
+    <section className="permissions-view" aria-label={t('permission.section')}>
+      {!read ? <p className="permissions-status">{t('permission.reading')}</p> : null}
 
       {read && groups.length === 0 ? (
-        <p className="permissions-empty">还没有记住任何站点权限。勾选「记住这个选择」后，授权才会出现在这里。</p>
+        <p className="permissions-empty">{t('permission.empty')}</p>
       ) : null}
 
       {groups.map((group) => (
@@ -69,10 +72,10 @@ export function PermissionsView(): ReactElement {
           <ul className="permissions-list">
             {group.rows.map((row) => (
               <li key={row.action} className="permissions-item">
-                <span>{ACTION_LABEL[row.action]}</span>
-                <span className="permissions-age">{describeAge(row.updatedAt, now)}</span>
+                <span>{t(ACTION_KEY[row.action])}</span>
+                <span className="permissions-age">{describeAge(row.updatedAt, now, t)}</span>
                 <button type="button" className="permissions-revoke" onClick={() => forget(row.origin, row.action)}>
-                  撤销
+                  {t('permission.revoke')}
                 </button>
               </li>
             ))}

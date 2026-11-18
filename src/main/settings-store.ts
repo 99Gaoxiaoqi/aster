@@ -95,7 +95,9 @@ const DEFAULTS: Settings = {
     model: 'gpt-4.1-mini',
     protocol: 'openai-chat'
   },
+  language: 'system',
   restoreSession: true,
+  firstRunDone: false,
   agentTabLimit: 20,
   appearance: APPEARANCE_DEFAULTS,
   behaviour: BEHAVIOUR_DEFAULTS,
@@ -165,6 +167,10 @@ export class SettingsStore {
       return {
         ...structuredClone(DEFAULTS),
         ...parsed,
+        // An existing file without this key was written before the wizard existed. Reading that as "not
+        // answered" would put a first-run dialog in front of every upgrade.
+        firstRunDone: typeof parsed.firstRunDone === 'boolean' ? parsed.firstRunDone : true,
+        language: parsed.language === 'zh-CN' || parsed.language === 'en' ? parsed.language : DEFAULTS.language,
         provider: { ...DEFAULTS.provider, ...(parsed.provider ?? {}), protocol: parsed.provider?.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat' },
         appearance: sanitizeAppearance(parsed.appearance)
       }

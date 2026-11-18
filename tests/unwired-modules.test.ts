@@ -90,6 +90,24 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
+  // Recorded from its author's report in #aster:#19 and the mount point the same message declared, not
+  // invented here. The two channel names are quoted from that message because a reason that names a channel
+  // is one a reader can check; "waiting on the UI" would not be.
+  'src/main/browser-import.ts':
+    'the scan and apply logic is finished and tested; nothing in production imports it yet. The wiring points are the first-run wizard in src/renderer/src/first-run.tsx, which is still a shell, and the two channels aster:import:scan and aster:import:apply, which are not registered in src/main/index.ts',
+  // Recorded from its author's report in #aster:#18, with the wiring point this lane's own message named: the
+  // presence module is a pure state machine and the main process is what has to hold the state, so the
+  // missing piece is a channel in src/main/index.ts plus a push from browser-manager.ts on every transition.
+  // Recorded from its author's plan in #aster:#18: the store is written and tested, and the wiring waits on the
+  // activity page reading through it rather than through the jsonl file it reads now.
+  'src/main/activity-store.ts':
+    'the SQLite-backed store and its migration are finished and tested; nothing imports it yet, because src/main/index.ts still constructs the jsonl log and the activity page still reads that. The wiring point is the same read interface in src/main/index.ts plus an aster:activity:health channel for the migration progress, and the migration itself must run after the first frame rather than on the startup path',
+  // Recorded while its author is still building it (L5, #aster:#20): the reason names the wiring point its own
+  // lane declared, and the author can correct the wording when the module's shape settles.
+  'src/main/login-state.ts':
+    'the detection is being written and tested in its own lane, and nothing imports it yet: today the app answers "am I signed in" nowhere, and the only file that looks like an answer (signins.json) is written by code that nothing reads. The wiring points are src/main/index.ts and the page or panel that shows the answer, and the rule it must keep is that no cookie value is ever written down anywhere',
+  'src/shared/agent-presence.ts':
+    'the five-state machine is finished and tested; nothing imports it, because the state it describes is not tracked in production yet. The wiring points are an aster:agent:presence channel in src/main/index.ts and a push from src/main/browser-manager.ts on every transition - the renderer reads it and never computes it, so that the two cannot drift',
   'src/agent/external-permissions.ts':
     'the rules are finished and tested, and the spike drives them over a real stdio session, but nothing imports them yet: there is no MCP server to gate. The wiring point is a new aster:mcp:start channel in src/main/index.ts, which must not exist until the grant policy is approved - a gate with no caller is the correct state here, not an oversight',
   // Recorded from the reason its owner gave in #aster, not invented here: the filter rules are done and

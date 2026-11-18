@@ -4,6 +4,7 @@ import { SettingsDialog, Sidebar, Topbar } from './chrome'
 import { CommandPalette, useActionRunner } from './command-palette'
 import { FindBar } from './find-bar'
 import { AppearanceSettingsView } from './settings'
+import { FirstRunWizard } from './first-run'
 import { applyAppearance } from './apply-appearance'
 import { MODAL_FLAGS, useShell } from './store'
 
@@ -132,6 +133,9 @@ export default function App() {
         </section>
         {agentOpen ? <AgentPanel /> : null}
       </main>
+      {/* Above the settings dialog: on a first run nothing else is open anyway, and the wizard is the one
+        thing that should be. */}
+      <FirstRunWizard />
       <SettingsDialog />
       <AppearanceSettingsView />
       <CommandPalette onRun={runAction} />

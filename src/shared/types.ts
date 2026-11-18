@@ -7,9 +7,25 @@ export interface ProviderConfig {
   protocol: ProviderProtocol
 }
 
+export type UiLanguage = 'system' | 'zh-CN' | 'en'
+
 export interface Settings {
   provider: ProviderConfig
+  /**
+   * The UI language: the system's, or one this app speaks.
+   *
+   * Top level rather than under `behaviour` on purpose - it is not a rule about how tabs are tidied, it is
+   * the language of every string on screen, and putting it beside those rules would suggest otherwise.
+   */
+  language: UiLanguage
   restoreSession: boolean
+  /**
+   * Whether the first run has been answered.
+   *
+   * `true` for anyone whose settings were written before this existed: an upgrade is not a first run, and a
+   * wizard appearing over somebody's existing profile is the kind of surprise that reads as a bug.
+   */
+  firstRunDone: boolean
   agentTabLimit: number
   /** The five keys the settings surface owns in P0. More arrive with their own batches. */
   appearance: AppearanceSettings
