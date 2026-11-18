@@ -485,7 +485,10 @@ export class BrowserManager {
   /** What the panel reads when it opens. The sequence number is what stops a stale answer overwriting a push. */
   presenceSnapshot(): { seq: number; tabs: Record<number, Presence> } {
     const tabs: Record<number, Presence> = {}
-    for (const [id, state] of this.presence) tabs[id] = presenceOf(state)
+    // Every open tab, not just the ones an event has touched: the return type says each tab has a state, and a
+    // map that omits the untouched ones makes the type a comfort rather than a contract. A tab nobody has
+    // touched is idle, which is a fact about it, not a missing value.
+    for (const id of this.tabs.keys()) tabs[id] = presenceOf(this.presence.get(id) ?? 'idle')
     return { seq: this.presenceSeq, tabs }
   }
 
