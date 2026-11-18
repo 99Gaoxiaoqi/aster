@@ -80,10 +80,7 @@ const KNOWN_DUPLICATE_PROPERTIES: Record<string, { count: number; why: string }>
     count: 2,
     why: 'L134 --backboard-top then L135 --scrim-top. Not a fallback: both are var() references, and a var() that fails to resolve invalidates its own declaration instead of falling back to the earlier one - so L134 is dead. Removal is Walter\'s call; recorded so it stays visible.',
   },
-  'src/renderer/src/styles.css::.page|background': {
-    count: 2,
-    why: 'L316 --backboard-top then L317 --surface-secondary. Same shape and the same reason as .topbar; L316 is dead.',
-  },
+
 };
 
 /** Three tiers x seven surfaces. Adding either kind of key must change this number on purpose. */

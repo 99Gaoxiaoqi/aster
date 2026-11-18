@@ -61,6 +61,8 @@ export interface RestorableTab {
   readonly group?: string
 }
 
+/** The panels' corner radius, the same number as the stylesheet's --panel-radius. */
+const PANEL_RADIUS = 10
 const USER_TAB_COLOR = '#7f95d1' // colour-literal:ok #7f95d1 a 6px tab dot, not a surface: it has to out-saturate the pale backboard to stay visible
 const AGENT_TAB_COLOR = '#4fd1a5' // colour-literal:ok #4fd1a5 same dot, its own hue so the owner is readable at a glance
 
@@ -1272,6 +1274,9 @@ export class BrowserManager {
   private applyBounds(view: WebContentsView): void {
     if (!this.contentBounds) return
     view.setVisible(!this.pageHidden)
+    // Kaze's PANEL_RADIUS. Kept in step with --panel-radius in src/renderer/src/styles.css by
+    // tests/window-surface.test.ts, which reads both and fails when they disagree.
+    view.setBorderRadius(PANEL_RADIUS)
 
     const layout = this.splitId === null ? null : splitRects(this.contentBounds)
     if (layout === null) {

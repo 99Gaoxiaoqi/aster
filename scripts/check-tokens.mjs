@@ -33,7 +33,7 @@ const DEFAULT_FILE = path.join(ROOT, 'src', 'renderer', 'src', 'styles.css')
 export const FONT_STEPS = ['12px', '13px', '14px', '15px', '22px', '32px']
 
 /** The five steps the corner scale is allowed to use. */
-export const RADIUS_STEPS = ['2px', '4px', '6px', '8px', '12px']
+export const RADIUS_STEPS = ['2px', '4px', '6px', '8px', '10px', '12px']
 
 /**
  * Selectors allowed to carry a pill radius. Registered on purpose: adding a selector is

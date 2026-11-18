@@ -76,7 +76,11 @@
   /* Two spacing rhythms that look alike but are not: the permissions panel
      spaces its controls at 7px, list rows space their cells at 9px. Named so
      a future edit cannot quietly merge them into one value. */
-  --panel-gap: 7px;
+  /* Kaze's GAP: between the panels and from the window's edges. */
+  --panel-gap: 6px;
+  /* Kaze's PANEL_RADIUS: the window's 16 minus the band's 6, so the corner rounds as widely along the
+     edge as across the band (concentricity). One radius in the window, on the cards. */
+  --panel-radius: 10px;
   --row-gap: 9px;
   /* 10px is not an outlier: 18 declarations across 16 selectors and five
      families. Naming it says "this is the row padding" without moving a pixel. */
@@ -289,6 +293,10 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+  gap: var(--panel-gap);
+  /* Nothing to the left of the sidebar: navigation sits on the window frame itself, as in Kaze. */
+  padding: var(--panel-gap) var(--panel-gap) var(--panel-gap) 0;
+  background: var(--backboard-side);
 }
 
 .sidebar {
@@ -296,8 +304,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--separator);
-  background: var(--backboard-side);
+  background: transparent;
 }
 .sidebar-scroll {
   flex: 1;
@@ -397,8 +404,13 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: var(--pad-row) 0;
-  background: transparent;
+  padding: 0;
+  border: 1px solid var(--separator);
+  border-radius: var(--panel-radius);
+  background: var(--surface-secondary);
+  /* The page is a native view and cannot be clipped by CSS; the card rounds itself, and main rounds the
+     view to the same radius, which is what Kaze does with its fork's setBorderRadius. */
+  overflow: hidden;
 }
 .page {
   /* flex: 1 rather than height: 100%: a full-height child leaves no room for a sibling above it,
@@ -407,9 +419,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   flex: 1;
   min-height: 0;
   width: 100%;
-  border-top: 1px solid var(--separator);
-  border-bottom: 1px solid var(--separator);
-  background: var(--backboard-top);
   background: var(--surface-secondary);
   overflow: hidden;
 }
@@ -418,8 +427,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--separator);
-  background: var(--backboard-side);
+  border: 1px solid var(--separator);
+  border-radius: var(--panel-radius);
+  background: var(--surface-secondary);
 }
 .agent-head {
   display: flex; align-items: center; gap: var(--row-gap);

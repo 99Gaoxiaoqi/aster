@@ -151,7 +151,10 @@ const offAxisPadding = (css: string): string[] =>
  * missed something. It did not: none of them is a gap, a padding or a margin.
  */
 const LADDER = [2, 4, 6, 8, 10, 12, 16, 24];const GAP_TOKENS = ['var(--panel-gap)', 'var(--row-gap)'];
-const PADDING_TOKENS = ['var(--pad-row)'];
+// --panel-gap is 6px, a step on this ladder: the card layout uses the same number as a gap and as the
+// band around the panels, and Kaze's GAP is exactly that. Allowing the token is not an exemption - the
+// assertion below reads its value from the token block, so a gap token that drifted off the ladder fails.
+const PADDING_TOKENS = ['var(--pad-row)', 'var(--panel-gap)'];
 
 const isAllowedLength = (token: string, extraTokens: string[]): boolean => {
   if (extraTokens.includes(token)) return true;
