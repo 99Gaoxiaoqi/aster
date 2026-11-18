@@ -113,6 +113,15 @@ test('a missing clock is red, not a zero that happens to fall before every expir
   assert.equal('secure' in trust, false);
 });
 
+test('a verified certificate for an unnamed page is unknown: we do not know what it describes', () => {
+  // The certificate can be genuine and still irrelevant - one cert per host, one answer per tab.
+  // Without a url this answer would put a padlock on the address bar of a tab nobody can name.
+  const trust = siteTrust(valid({ url: null }));
+  assert.equal(trust.kind, 'unknown');
+  assert.equal(trust.reason, 'no-page');
+  assert.equal('secure' in trust, false);
+});
+
 test('an internal page is unknown rather than insecure: there is no connection to judge', () => {
   const trust = siteTrust(valid({ url: 'aster://newtab', certificate: null, verification: null }));
   assert.equal(trust.kind, 'unknown');
@@ -169,6 +178,7 @@ test('every reason the union declares is in the list, and the list has no strays
   };
   push(siteTrust(valid()));
   push(siteTrust(valid({ checkedAt: null })));
+  push(siteTrust(valid({ url: null })));
   push(siteTrust(valid({ url: 'aster://settings', certificate: null, verification: null })));
   push(siteTrust(valid({ url: 'http://example.com/', certificate: null, verification: null })));
   push(siteTrust(valid({ certificate: null })));

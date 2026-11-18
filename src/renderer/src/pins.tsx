@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useShell } from './store'
+import { useTranslate } from './use-i18n'
 
 interface Pin {
   id: string
@@ -30,6 +31,7 @@ interface PinsBridge {
 const bridge = (): PinsBridge | undefined => (window.aster as unknown as { pins?: PinsBridge } | undefined)?.pins
 
 export function Pins(): ReactElement | null {
+  const t = useTranslate()
   const [pins, setPins] = useState<Pin[]>([])
   const [wired, setWired] = useState(true)
   const [refused, setRefused] = useState(false)
@@ -68,7 +70,7 @@ export function Pins(): ReactElement | null {
   }
 
   return (
-    <div className="pins" role="list" aria-label="固定页面">
+    <div className="pins" role="list" aria-label={t('pins.label')}>
       {pins.map((pin) => (
         <span key={pin.id} className="pin">
           <button type="button" className="pin-open" title={pin.url} onClick={() => open(pin.url)}>
@@ -77,7 +79,7 @@ export function Pins(): ReactElement | null {
           <button
             type="button"
             className="pin-remove"
-            aria-label={'取消固定 ' + pin.title}
+            aria-label={t('pins.unpinLabel', { title: pin.title })}
             onClick={() => {
               void bridge()?.remove(pin.id).then(() => refresh())
             }}
@@ -89,11 +91,11 @@ export function Pins(): ReactElement | null {
       <button
         type="button"
         className="pin-add"
-        aria-label="固定当前标签页"
+        aria-label={t('pins.pinCurrent')}
         disabled={activeTab === null}
         onClick={() => void pinCurrent()}
       >
-        {refused ? '无法固定此页' : '固定此页'}
+        {refused ? t('pins.refused') : t('pins.pin')}
       </button>
     </div>
   )

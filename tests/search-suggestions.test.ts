@@ -34,6 +34,22 @@ test('an answer is understood in the shape the engine sends', () => {
   assert.deepEqual(parseSuggestions(list('rust async', 'rust book'), 'rust'), ['rust async', 'rust book'])
 })
 
+test('the shape the live endpoint actually sends is understood too', () => {
+  // Captured 2026-11-18 from https://duckduckgo.com/ac/?q=rust%20async&type=list - note it is `[echo, [phrases]]`
+  // and the content type is application/javascript, not JSON. A parser written from the documentation returned
+  // one entry, then dropped it as the echo, so the feature produced nothing while every test stayed green.
+  const live =
+    '["rust async",["rust async","rust async trait","rust async await","rust async book","rust async drop","rust async-std","rust async_trait","rust async closure"]]'
+  assert.deepEqual(parseSuggestions(live, 'rust async'), [
+    'rust async trait',
+    'rust async await',
+    'rust async book',
+    'rust async drop',
+    'rust async-std',
+    'rust async_trait'
+  ])
+})
+
 test('a broken body is nothing to show, not an exception', () => {
   // Every one of these has been returned by a real endpoint at some point: an error page, a captcha shell,
   // an empty 200, and a body cut off mid-transfer.

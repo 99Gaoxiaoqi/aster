@@ -32,9 +32,18 @@ export const suggestEndpoint = (query: string): string => `${ENDPOINT}?q=${encod
 /**
  * Turns the engine's body into suggestion texts.
  *
- * DuckDuckGo answers with `[{"phrase":"…"}, …]`. Anything else - an HTML error page, a captcha, a truncated
- * body - is not an error condition to report, it is simply nothing to show: the address bar keeps working
- * with the history results it already has.
+ * The live endpoint does **not** answer in the shape its own documentation suggests. Measured on 2026-11-18:
+ *
+ *     GET https://duckduckgo.com/ac/?q=rust%20async&type=list
+ *     200, content-type: application/javascript   (not JSON, and it parses as JSON anyway)
+ *     ["rust async",["rust async","rust async trait","rust async await", …]]
+ *
+ * That is `[echo, [phrases]]`, not `[{phrase}, …]`. A parser written from the documentation would return one
+ * entry, then drop it as the echo of the query, and the feature would look broken with no error anywhere.
+ * Both shapes are accepted here, and the real body is a test fixture.
+ *
+ * Anything else - an HTML error page, a captcha, a truncated body - is not an error condition to report, it is
+ * simply nothing to show: the address bar keeps working with the history results it already has.
  *
  * The query itself is dropped from the list: the user can see what they typed, and repeating it steals a row
  * from a word they might have meant.
@@ -51,10 +60,14 @@ export const parseSuggestions = (body: string, query: string, limit: number = SU
   }
   if (!Array.isArray(parsed)) return []
 
+  // `[echo, [phrases]]` - what the endpoint actually sends. The echo is discarded; only the inner list counts.
+  const entries: unknown[] =
+    parsed.length === 2 && typeof parsed[0] === 'string' && Array.isArray(parsed[1]) ? (parsed[1] as unknown[]) : parsed
+
   const seen = new Set<string>()
   const echo = query.trim().toLowerCase()
   const out: string[] = []
-  for (const entry of parsed) {
+  for (const entry of entries) {
     const phrase =
       typeof entry === 'string'
         ? entry

@@ -8,6 +8,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+// A stub translator: it returns the key, with params appended, so an assertion can name the key rather than
+// depend on the wording. The real translations live in messages.ts and are checked by the catalog gate.
+const t = (key: string, params?: Record<string, string | number>): string =>
+  params === undefined ? key : key + ' ' + Object.values(params).join(' ')
+
 import { matchTabs, tabRowLabel } from '../src/renderer/src/palette-tabs.js'
 
 const tab = (id: number, title: string, address = '') => ({ id, title, displayUrl: address, url: address })
@@ -60,8 +65,8 @@ test('a tab with no title is still findable by address, and labelled rather than
   const untitled = TABS[3]!
   const hits = matchTabs('index', TABS)
   assert.deepEqual(hits.map((entry) => entry.id), [4], 'an untitled tab was not found by its address')
-  assert.equal(tabRowLabel(untitled).title, '未命名标签页')
-  assert.equal(tabRowLabel(untitled).detail, 'index.html')
+  assert.equal(tabRowLabel(untitled, t).title, 'palette.untitledTab', 'an untitled tab asks the catalog rather than naming itself in one language')
+  assert.equal(tabRowLabel(untitled, t).detail, 'index.html')
 })
 
 test('an untitled tab is found by its address, never by the placeholder label', () => {

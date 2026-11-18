@@ -22,6 +22,7 @@
 /** Why the connection is not simply "safe". Codes only: the words live in the renderer's catalog. */
 export type TrustReason =
   | 'no-clock'
+  | 'no-page'
   | 'internal-page'
   | 'no-tls'
   | 'no-certificate'
@@ -34,6 +35,7 @@ export type TrustReason =
 /** Every reason, so a test can prove the list and the union have not drifted apart. */
 export const TRUST_REASONS: readonly TrustReason[] = [
   'no-clock',
+  'no-page',
   'internal-page',
   'no-tls',
   'no-certificate',
@@ -142,6 +144,11 @@ export const siteTrust = (input: SiteTrustInput): SiteTrust => {
   if (input.checkedAt === null || !Number.isFinite(input.checkedAt)) return unknown('no-clock', summary);
 
   const pageScheme = input.url === null ? '' : scheme(input.url);
+
+  // No url at all means we do not know which page this answer describes. A verified certificate for
+  // *some* host would otherwise read as a padlock on the address bar of an unnamed tab.
+  if (input.url === null) return unknown('no-page', summary);
+
   if (pageScheme === 'aster' || pageScheme === 'about' || pageScheme === 'devtools') {
     return unknown('internal-page', summary);
   }

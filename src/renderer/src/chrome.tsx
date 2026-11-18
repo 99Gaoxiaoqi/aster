@@ -16,6 +16,7 @@ const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
 import { planTabGroups, type TabLayout } from '../../shared/tab-groups'
 import type { TabInfo, ConfirmAction } from '../../shared/types'
+import { useTranslate } from './use-i18n'
 
 const PlusIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
@@ -44,6 +45,7 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
   /** Reports where the row is, so the preview can sit next to it. Null when the mouse leaves. */
   onPeek: (target: { id: number; title: string; url: string; rect: { top: number; right: number; height: number } } | null) => void
 }) {
+  const t = useTranslate()
   return (
     <button
       className={`tab${active ? ' active' : ''}${tab.agent ? ' agent' : ''}`}
@@ -70,12 +72,12 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
       <span className="tab-dot" style={{ backgroundColor: tab.color }} />
       <span className="tab-title">{tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}</span>
       {tab.private === true ? (
-        <span aria-label="隐私标签页" className="tab-private" title="这一页用的是内存会话：不写历史、不写活动记录、不进会话恢复">
+        <span aria-label={t('chrome.privateTabLabel')} className="tab-private" title={t('chrome.privateTabHint')}>
           {'\u{1F576}'}
         </span>
       ) : null}
       {tab.muted === true ? (
-        <span aria-label="已静音" className="tab-muted" title="这个标签已静音">
+        <span aria-label={t('chrome.mutedLabel')} className="tab-muted" title={t('chrome.mutedHint')}>
           {'\u{1F507}'}
         </span>
       ) : null}
@@ -119,6 +121,8 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
 }
 
 export function Sidebar() {
+  const t = useTranslate()
+
   const tabs = useShell((state) => state.tabs)
   const activeId = useShell((state) => state.activeId)
   const settings = useShell((state) => state.settings)
@@ -244,7 +248,7 @@ export function Sidebar() {
             {/* `inconsistent` means the sections did not add up. Saying so is the point: a flat list that
                 silently replaced a broken grouping is the failure this branch exists for. */}
             {userLayout.reason === 'inconsistent' ? (
-              <div className="group-label">分组暂时不可用，已按平铺显示</div>
+              <div className="group-label">{t('chrome.groupsUnavailable')}</div>
             ) : null}
             <div className="tab-list">
               {userTabs.map((tab) => (

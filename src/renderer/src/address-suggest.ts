@@ -16,7 +16,7 @@
  * (tsconfig.web.json includes only `src/renderer/**` and `src/shared/**`), which is why the "worth asking"
  * predicate lives in `src/shared/search-suggest.ts` and the row shapes are declared here.
  */
-import { SUGGESTION_LIMIT, worthSuggesting } from '../../shared/search-suggest'
+import { SUGGESTION_LIMIT } from '../../shared/search-suggest'
 
 /** What the history channel returns, narrowed to the fields a row needs. */
 export interface HistoryLike {
@@ -105,8 +105,11 @@ export const enterTarget = (rows: readonly SuggestionRow[], index: number): stri
 /**
  * Whether to show the list at all.
  *
- * Hidden for a string the engine would not be asked about either: opening a dropdown over an address the
- * user is clearly typing out gets in the way of the one thing they are doing.
+ * Deliberately *not* gated on `worthSuggesting`: that rule is about the engine, and it says an address-like
+ * string is not worth asking a search engine about. It says nothing about local history, where the opposite
+ * is true - someone typing `github.co` is very likely going to `github.com`, which they have visited, and
+ * hiding that row because the string looks like an address removes the most useful answer at the exact moment
+ * it is most useful. The engine side is kept out of the request by the caller, not by hiding the list.
  */
 export const shouldShowList = (address: string, rows: readonly SuggestionRow[]): boolean =>
-  rows.length > 0 && worthSuggesting(address)
+  rows.length > 0 && address.trim() !== ''

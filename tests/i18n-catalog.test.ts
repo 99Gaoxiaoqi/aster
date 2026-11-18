@@ -59,7 +59,15 @@ const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   // entry, a later edit can put a literal Chinese string back and nothing complains - the conversion would be
   // unprotected while looking finished.
   { file: 'src/renderer/src/first-run.tsx', owner: '@Susan' },
-  { file: 'src/renderer/src/import-settings.tsx', owner: '@Susan' }
+  { file: 'src/renderer/src/import-settings.tsx', owner: '@Susan' },
+  { file: 'src/renderer/src/chrome.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/command-palette.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/pins.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/peek.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/context-menu.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/adblock-allowlist.ts', owner: '@Walter' },
+  { file: 'src/renderer/src/palette-history.ts', owner: '@Walter' },
+  { file: 'src/renderer/src/palette-tabs.ts', owner: '@Walter' }
 ]
 
 /** Keys that are deliberately identical in both languages: proper nouns, unit symbols, empty labels. */

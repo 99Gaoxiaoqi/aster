@@ -10,6 +10,7 @@
  * preview that appears far from its trigger reads as a different feature.
  */
 import { useEffect, useRef, useState } from 'react'
+import { useTranslate } from './use-i18n'
 
 export interface PeekTarget {
   readonly id: number
@@ -26,6 +27,7 @@ export interface PeekProps {
 }
 
 export function Peek({ target, capture }: PeekProps): React.ReactElement | null {
+  const t = useTranslate()
   const [image, setImage] = useState<string | null>(null)
   const askedFor = useRef<number | null>(null)
 
@@ -65,7 +67,7 @@ export function Peek({ target, capture }: PeekProps): React.ReactElement | null 
       <div className="peek-title">{target.title}</div>
       <div className="peek-url">{target.url}</div>
       {image === null ? (
-        <div className="peek-placeholder">预览中…</div>
+        <div className="peek-placeholder">{t('peek.placeholder')}</div>
       ) : (
         <img alt="" className="peek-image" src={image} />
       )}

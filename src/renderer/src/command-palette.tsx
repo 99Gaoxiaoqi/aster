@@ -4,6 +4,7 @@ import { HISTORY_ROWS, historyRows, worthAsking, type HistoryRow } from './palet
 import { matchTabs, tabRowLabel } from './palette-tabs'
 import { useShell } from './store'
 import { readableError } from './surface-error'
+import { useTranslate } from './use-i18n'
 
 /**
  * The command palette: one input, one list, four keys.
@@ -260,6 +261,7 @@ function readableAccelerator(accelerator: string | null): string {
 }
 
 export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
+  const t = useTranslate()
   const open = useShell((state) => state.paletteOpen)
   const setPaletteOpen = useShell((state) => state.setPaletteOpen)
   const [query, setQuery] = useState('')
@@ -291,7 +293,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
       void window.aster.history
         .suggest({ query, limit: HISTORY_ROWS })
         .then((visits) => {
-          if (!cancelled) setHistoryHits(historyRows(visits, HISTORY_ROWS))
+          if (!cancelled) setHistoryHits(historyRows(visits, t))
         })
         .catch(() => {
           // A history that cannot be read is not a reason to break the palette: the commands and tabs are
@@ -377,7 +379,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   return (
     <div className="palette-scrim" onMouseDown={() => setPaletteOpen(false)}>
       <div
-        aria-label="命令面板"
+        aria-label={t('palette.label')}
         aria-modal="true"
         className="palette"
         onMouseDown={(event) => event.stopPropagation()}
@@ -393,7 +395,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
             setCursor(0)
           }}
           onKeyDown={onKeyDown}
-          placeholder="输入命令或标签页标题，例如 新建、历史、接管"
+          placeholder={t('palette.placeholder')}
           ref={inputRef}
           role="combobox"
           spellCheck={false}
@@ -417,8 +419,8 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
             >
               {row.kind === 'tab' ? (
                 <>
-                  <span className="palette-label">{tabRowLabel(row.tab).title}</span>
-                  <span className="palette-detail">{tabRowLabel(row.tab).detail}</span>
+                  <span className="palette-label">{tabRowLabel(row.tab, t).title}</span>
+                  <span className="palette-detail">{tabRowLabel(row.tab, t).detail}</span>
                 </>
               ) : row.kind === 'history' ? (
                 <>
@@ -435,7 +437,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
               )}
             </li>
           ))}
-          {results.length === 0 ? <li className="palette-empty">没有匹配的命令或标签页</li> : null}
+          {results.length === 0 ? <li className="palette-empty">{t('palette.empty')}</li> : null}
         </ul>
       </div>
     </div>

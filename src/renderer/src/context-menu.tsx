@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ActionId } from '../../shared/actions'
+import { useTranslate } from './use-i18n'
 import {
   type MenuContext,
   type MenuItem,
@@ -65,7 +66,9 @@ export function ContextMenu({ items, point, onPick, onClose }: {
   point: Point
   onPick: (item: MenuItem) => void
   onClose: () => void
+
 }): React.JSX.Element | null {
+  const t = useTranslate()
   const menuRef = useRef<HTMLDivElement | null>(null)
   const firstEnabled = useMemo(() => items.findIndex((item) => (item.kind === 'role' ? item.enabled : true)), [items])
   const [active, setActive] = useState(firstEnabled)
@@ -156,7 +159,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
     <div
       ref={menuRef}
       role="menu"
-      aria-label="上下文菜单"
+      aria-label={t('menu.label')}
       style={{
         position: 'fixed',
         left: x,

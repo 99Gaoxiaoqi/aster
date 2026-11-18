@@ -77,12 +77,17 @@ test('a page is allowed by its own host or a parent domain, never by a lookalike
   assert.equal(isSiteAllowed(allowlist, 'https://example.org/x'), false)
 })
 
+// A stub translator: it returns the key, with params appended, so an assertion can name the key rather than
+// depend on the wording. The real translations live in messages.ts and are checked by the catalog gate.
+const t = (key: string, params?: Record<string, string | number>): string =>
+  params === undefined ? key : key + ' ' + Object.values(params).join(' ')
+
 test('the screen never prints a count the engine cannot back', () => {
   // With no network-layer hook, `0` next to an enabled switch reads as "on and blocking nothing",
   // which is a different claim from "not measured".
-  const unwired = blockCountLabel(true, 'unwired', 0)
-  assert.ok(!unwired.includes('0'), 'an unwired engine must not show a zero count: ' + unwired)
+  const unwired = blockCountLabel(true, 'unwired', 0, t)
+  assert.equal(unwired, 'adblock.unwired', 'the unwired state names itself instead of printing a count')
 
-  assert.equal(blockCountLabel(false, 'wired', 12), '广告拦截已关闭')
-  assert.ok(blockCountLabel(true, 'wired', 12).includes('12'))
+  assert.equal(blockCountLabel(false, 'wired', 12, t), 'adblock.off')
+  assert.equal(blockCountLabel(true, 'wired', 12, t), 'adblock.blocked 12', 'a measured count is passed through')
 })

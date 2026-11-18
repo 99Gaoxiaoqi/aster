@@ -78,12 +78,14 @@ test('Enter uses the highlighted row, and otherwise the address bar own rule', (
   assert.equal(enterTarget(rows, 9), null, 'an index past the end cannot select something')
 })
 
-test('the list stays closed for an address the engine would not be asked about', () => {
-  // The engine refuses these strings; a dropdown that appears anyway would show history for a URL the user is
-  // still typing, over the page they are looking at.
-  const rows = buildRows([site('https://example.com', 'Example')], [])
-  assert.equal(shouldShowList('example.com', rows), false)
-  assert.equal(shouldShowList('https://example.com', rows), false)
-  assert.equal(shouldShowList('exa', rows), true)
+test('a typed address still shows the history row it matches', () => {
+  // The engine is not asked about address-like strings - but history is the opposite case: typing `github.co`
+  // almost certainly means `github.com`, which the user has visited. Gating the list on the engine's rule
+  // removed the most useful row exactly when it was most useful. My first version did that, and this test
+  // recorded the mistake; it now records the correction.
+  const rows = buildRows([site('https://github.com', 'GitHub')], [])
+  assert.equal(shouldShowList('github.co', rows), true)
+  assert.equal(shouldShowList('https://github.com', rows), true, 'even a pasted address shows what it matches')
+  assert.equal(shouldShowList('', rows), false, 'an empty field has nothing to match')
   assert.equal(shouldShowList('exa', []), false, 'nothing to show is not a dropdown')
 })

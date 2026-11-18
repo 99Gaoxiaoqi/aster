@@ -85,8 +85,22 @@ export const isSiteAllowed = (allowlist: readonly string[], url: string): boolea
  * rendered next to a switch that is on reads as "enabled and blocking nothing", which is a different
  * statement from "not measured".
  */
-export const blockCountLabel = (enabled: boolean, wireStatus: 'unwired' | 'wired', blocked: number): string => {
-  if (!enabled) return '广告拦截已关闭'
-  if (wireStatus === 'unwired') return '已开启（拦截尚未接入网络层，暂无统计）'
-  return '已拦截 ' + blocked + ' 个请求'
+/**
+ * The status line under the switch.
+ *
+ * It takes `t` rather than returning a sentence: this module has no business deciding which language the
+ * reader uses, and a test that asserted the Chinese wording would pin the product to one locale. Same shape
+ * as `describeAge(updatedAt, now, t)` in relative-time.
+ */
+export const blockCountLabel = (
+  enabled: boolean,
+  wireStatus: 'unwired' | 'wired',
+  blocked: number,
+  t: (key: string, params?: Record<string, string | number>) => string
+): string => {
+  if (!enabled) return t('adblock.off')
+  // "On, but nothing measured yet" is a different statement from "on and blocking nothing" - saying zero
+  // here would be a claim, not a reading.
+  if (wireStatus === 'unwired') return t('adblock.unwired')
+  return t('adblock.blocked', { count: blocked })
 }

@@ -51,7 +51,10 @@ export const worthAsking = (query: string): boolean => query.trim().length >= MI
  * a rendering bug, and a bare url is wider than the row can show. The detail is the url with the scheme
  * removed, which is what distinguishes two pages of the same site.
  */
-export const historyRow = (visit: RankedVisitLike): HistoryRow => {
+export const historyRow = (
+  visit: RankedVisitLike,
+  t: (key: string, params?: Record<string, string | number>) => string
+): HistoryRow => {
   const withoutScheme = visit.url.replace(/^[a-z]+:\/\//i, '')
   const title = visit.title.trim()
   const host = withoutScheme.split('/')[0] ?? withoutScheme
@@ -62,13 +65,20 @@ export const historyRow = (visit: RankedVisitLike): HistoryRow => {
     label: title === '' ? host : title,
     // The visit count is shown only when it says something: "1 visit" on every row is noise that pushes the
     // url, which is the part people compare, out of view.
-    detail: visit.visitCount > 1 ? `${withoutScheme} · ${visit.visitCount} 次` : withoutScheme
+    detail:
+      visit.visitCount > 1
+        ? `${withoutScheme} · ${t('palette.visitCount', { count: visit.visitCount })}`
+        : withoutScheme
   }
 }
 
 /** The rows for a result list, capped. Order is the store's: it already ranked them. */
-export const historyRows = (visits: readonly RankedVisitLike[], limit: number = HISTORY_ROWS): HistoryRow[] =>
-  visits.slice(0, Math.max(0, limit)).map(historyRow)
+export const historyRows = (
+  visits: readonly RankedVisitLike[],
+  t: (key: string, params?: Record<string, string | number>) => string,
+  limit: number = HISTORY_ROWS
+): HistoryRow[] =>
+  visits.slice(0, Math.max(0, limit)).map((visit) => historyRow(visit, t))
 
 /**
  * The whole list, in the order the palette shows it: tabs, then history, then commands.

@@ -88,7 +88,7 @@ export function AdblockSettings(): ReactElement {
         <span>{t('adblock.enable')}</span>
       </label>
 
-      <p className="adblock-status">{blockCountLabel(state.enabled, 'wired', state.blocked)}</p>
+      <p className="adblock-status">{blockCountLabel(state.enabled, 'wired', state.blocked, t)}</p>
 
       {!read ? <p className="adblock-status">{t('adblock.notRead')}</p> : null}
 

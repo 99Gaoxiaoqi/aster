@@ -49,7 +49,10 @@ export const matchTabs = <T extends SearchableTab>(query: string, tabs: readonly
 }
 
 /** The label for a row: the title, with the address beside it when the title says nothing useful. */
-export const tabRowLabel = (tab: SearchableTab): { title: string; detail: string } => {
-  const title = tab.title.trim() === '' ? '未命名标签页' : tab.title.trim()
+export const tabRowLabel = (
+  tab: SearchableTab,
+  t: (key: string) => string
+): { title: string; detail: string } => {
+  const title = tab.title.trim() === '' ? t('palette.untitledTab') : tab.title.trim()
   return { title, detail: addressOf(tab) }
 }
