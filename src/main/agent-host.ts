@@ -1,6 +1,8 @@
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import type { BrowserManager } from './browser-manager'
+import type { AgentEvent } from '../shared/agent-presence'
+import { tabIdOf } from './tool-tab'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 
@@ -45,6 +47,9 @@ export class AgentHost {
     private readonly settings: SettingsStore,
     private readonly relay: (event: unknown) => void
   ) {}
+
+  /** Set by index.ts. The host announces what the agent is doing to a tab; the manager holds the state. */
+  presence: ((tabId: number, event: AgentEvent) => void) | null = null
 
   start(): void {
     this.stoppedIntentionally = false
@@ -187,14 +192,23 @@ export class AgentHost {
   }
 
   private async runBrowserMethod(id: number, method: string, params: unknown): Promise<void> {
+    // This is the only place the main process learns that the agent is touching a particular tab, so it is
+    // the only place a per-tab state can honestly start: the agent's own status is per message, and a message
+    // is not a tab. While this call runs, that tab is what the agent is doing.
+    const tabId = tabIdOf(params)
+    if (tabId !== null) this.presence?.(tabId, 'task:start')
     try {
       const result = await this.executeBrowserMethod(method, params)
+      if (tabId !== null) this.presence?.(tabId, 'task:finish')
       this.child?.postMessage({
         type: 'browserResult',
         id,
         outcome: { ok: true, result }
       } satisfies MainToAgent)
     } catch (error) {
+      // A failed call is `task:fail`, not silence: a tab stuck at running after an error is a page the user
+      // cannot tell from one that is still working.
+      if (tabId !== null) this.presence?.(tabId, 'task:fail')
       this.child?.postMessage({
         type: 'browserResult',
         id,

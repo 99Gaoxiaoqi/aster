@@ -1160,6 +1160,9 @@ async function bootstrap(): Promise<void> {
   // is the default, so an untouched install never pays for the feature.
   setInterval(() => browser?.suspendIdleTabs(), 60_000).unref()
   agent = new AgentHost(browser, settings, broadcast)
+  // The host announces what the agent is doing to a tab; the manager owns the state and the push. Neither
+  // knows the other's job, and no third place computes a state.
+  agent.presence = (tabId, event) => browser?.applyPresence(tabId, event)
   setSessionSaver((state) => writeSession(state))
 
   writeRuntimeRecord()
