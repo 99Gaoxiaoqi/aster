@@ -30,8 +30,10 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import fs from 'node:fs';
+import fs, { readdirSync } from 'node:fs';
+import path from 'node:path';
 
+const ROOT = path.resolve(import.meta.dirname, '..');
 const run = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
 let failed = false;
@@ -71,6 +73,20 @@ if (tag !== null) {
     tsc.status === 0 && tscWeb.status === 0,
     'tsc typechecks the WORKING TREE',
     'node exit=' + tsc.status + ' web exit=' + tscWeb.status
+  );
+
+  // The scripts themselves are the carrier of every other reading here, and no tsconfig covers them: somebody
+  // editing this file is not told it stopped parsing, they just see the next command fail for no stated reason.
+  // `node --check` is the cheapest way to say that out loud.
+  const scriptFiles = readdirSync(path.join(ROOT, 'scripts')).filter((name) => name.endsWith('.mjs'));
+  const brokenScripts = scriptFiles.filter((name) => {
+    const checked = spawnSync(process.execPath, ['--check', path.join('scripts', name)], { encoding: 'utf8' });
+    return checked.status !== 0;
+  });
+  report(
+    brokenScripts.length === 0,
+    'every script parses',
+    scriptFiles.length + ' file(s)' + (brokenScripts.length === 0 ? '' : ', broken: ' + brokenScripts.join(', '))
   );
 
   const status = run(['status', '--porcelain']).split(/\r?\n/).filter((line) => line.trim() !== '');

@@ -44,12 +44,11 @@ const walk = (dir: string): string[] => {
  */
 // Nothing in this record: `AdblockStore` was the last entry and index.ts constructs one now.
 const NEVER_CONSTRUCTED: Record<string, string> = {
-  // Its job moved to ActivityStore (src/main/activity-store.ts) when activity became SQLite; what still imports
-  // this module are the shapes and the url scrubber, not the class. Recorded rather than deleted in the same
-  // commit, so that deleting it is a decision somebody makes with the record in front of them.
+  // The CLASS is what has no constructor; the MODULE is very much in use - scrubUrl (browser-manager),
+  // normalizeEntry and MAX_ENTRIES (index.ts) are imported from it in production. Saying "this file is dead
+  // weight" would read as permission to delete the file, and that deletion takes three live call sites with it.
   ActivityLog:
-    'the jsonl log the app used before activity moved to SQLite; ActivityStore reads that file during migration instead, so nothing constructs this class. It stays because the file also holds the entry shapes, MAX_ENTRIES and scrubUrl, which are still imported - the class itself is dead weight and deleting it is a separate, reviewable change'
-};
+    'this class, not this file: activity moved to SQLite (src/main/activity-store.ts) so nothing constructs the jsonl log any more, while the module still supplies scrubUrl, normalizeEntry and MAX_ENTRIES to three production call sites. Deleting the class is a separate reviewable change; deleting the file is not'};
 
 const MIN_REASON_WORDS = 12;
 

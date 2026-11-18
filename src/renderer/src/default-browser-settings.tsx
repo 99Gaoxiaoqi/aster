@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
+import { useTranslate } from './use-i18n'
+
 /**
  * "Make this the default browser", and the truth about what the button can do.
  *
@@ -16,6 +18,7 @@ import type { ReactElement } from 'react'
 type Answer = 'yes' | 'no' | 'unknown'
 
 export function DefaultBrowserSettings(): ReactElement {
+  const t = useTranslate()
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [detail, setDetail] = useState('')
   const [busy, setBusy] = useState(false)
@@ -29,7 +32,7 @@ export function DefaultBrowserSettings(): ReactElement {
       })
       .catch(() => {
         setAnswer('unknown')
-        setDetail('读取失败')
+        setDetail(t('defaultBrowser.readFailed'))
       })
   }
 
@@ -48,9 +51,9 @@ export function DefaultBrowserSettings(): ReactElement {
       const result = await window.aster.defaultBrowser.open()
       // "The page was opened" is not "it is now the default": the sentence below says which of the two
       // happened, because reporting the first as the second is exactly the lie described above.
-      setDetail(result.opened ? '已打开系统的「默认应用」设置页，在那一页里选择 Aster。选完回到这里，状态会自己刷新。' : '这个平台打不开设置页。')
+      setDetail(result.opened ? t('defaultBrowser.opened') : t('defaultBrowser.cannotOpen'))
     } catch {
-      setDetail('打不开设置页。')
+      setDetail(t('defaultBrowser.cannotOpen'))
     } finally {
       setBusy(false)
     }
@@ -58,18 +61,18 @@ export function DefaultBrowserSettings(): ReactElement {
 
   return (
     <div>
-      <h3>默认浏览器</h3>
+      <h3>{t('defaultBrowser.title')}</h3>
       <p className="hint">
         {answer === null
-          ? '正在读取…'
+          ? t('defaultBrowser.reading')
           : answer === 'yes'
-            ? 'Aster 现在是默认浏览器。'
+            ? t('defaultBrowser.isDefault')
             : answer === 'no'
-              ? 'Aster 现在不是默认浏览器，点下面的按钮去系统设置里选它。'
-              : `无法判断${detail === '' ? '' : `：${detail}`}`}
+              ? t('defaultBrowser.notDefault')
+              : t('defaultBrowser.unknown', { detail: detail === '' ? '' : '：' + detail })}
       </p>
       <button disabled={busy} onClick={() => void open()} type="button">
-        {busy ? '打开中…' : '打开系统设置'}
+        {busy ? t('defaultBrowser.opening') : t('defaultBrowser.openSettings')}
       </button>
       {detail !== '' && answer !== 'unknown' ? <p className="hint">{detail}</p> : null}
     </div>

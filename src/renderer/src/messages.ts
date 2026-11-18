@@ -61,7 +61,17 @@ export const zhCN: Catalog = {
   'find.none': '无结果',
   'find.previous': '上一个',
   'find.next': '下一个',
-  'find.close': '关闭'
+  'find.close': '关闭',
+  'defaultBrowser.title': '默认浏览器',
+  'defaultBrowser.reading': '正在读取…',
+  'defaultBrowser.isDefault': 'Aster 现在是默认浏览器。',
+  'defaultBrowser.notDefault': 'Aster 现在不是默认浏览器，点下面的按钮去系统设置里选它。',
+  'defaultBrowser.unknown': '无法判断{detail}',
+  'defaultBrowser.openSettings': '打开系统设置',
+  'defaultBrowser.opening': '打开中…',
+  'defaultBrowser.opened': '已打开系统的「默认应用」设置页，在那一页里选择 Aster。选完回到这里，状态会自己刷新。',
+  'defaultBrowser.cannotOpen': '打不开设置页。',
+  'defaultBrowser.readFailed': '读取失败'
 }
 
 export const en: Catalog = {
@@ -115,7 +125,17 @@ export const en: Catalog = {
   'find.none': 'No results',
   'find.previous': 'Previous',
   'find.next': 'Next',
-  'find.close': 'Close'
+  'find.close': 'Close',
+  'defaultBrowser.title': 'Default browser',
+  'defaultBrowser.reading': 'Reading…',
+  'defaultBrowser.isDefault': 'Aster is the default browser.',
+  'defaultBrowser.notDefault': 'Aster is not the default browser. Use the button below to pick it in system settings.',
+  'defaultBrowser.unknown': 'Cannot tell{detail}',
+  'defaultBrowser.openSettings': 'Open system settings',
+  'defaultBrowser.opening': 'Opening…',
+  'defaultBrowser.opened': 'The system “Default apps” page is open. Choose Aster there, come back, and the state will refresh itself.',
+  'defaultBrowser.cannotOpen': 'This platform cannot open the settings page.',
+  'defaultBrowser.readFailed': 'Could not read'
 }
 
 export const catalogs = { 'zh-CN': zhCN, en } as const

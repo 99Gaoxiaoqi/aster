@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 
 import type { AsterApi } from './bridge'
+import { shouldShowFirstRun } from './first-run-gate'
 
 type BrowserKind = 'chrome' | 'edge'
 
@@ -72,6 +73,7 @@ const card = {
 
 const muted = { color: 'var(--ink-muted)', fontSize: '13px', lineHeight: '1.5' } as const
 
+
 export const FirstRunWizard = (): ReactElement | null => {
   const [ready, setReady] = useState(false)
   const [needed, setNeeded] = useState(false)
@@ -91,7 +93,7 @@ export const FirstRunWizard = (): ReactElement | null => {
         // declared shape is what makes a rename here a compile error instead of a silent `undefined`.
         const settings = await window.aster.settings.get()
         if (cancelled) return
-        setNeeded(settings.firstRunDone === false)
+        setNeeded(shouldShowFirstRun(settings.firstRunDone))
       } catch {
         // Not being able to read the flag is not permission to show a wizard: it would ask again every
         // launch, because the answer could not be recorded either.
