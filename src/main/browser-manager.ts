@@ -226,8 +226,11 @@ export class BrowserManager {
     this.tabs.set(id, record)
     this.bindTab(record)
 
-    void view.webContents.loadURL(url).catch((error: unknown) => {
-      if (!view.webContents.isDestroyed() && !String(error).includes('ERR_ABORTED')) {
+    // The contents are captured before loading: a tab or window closed mid-load leaves `view.webContents`
+    // gone by the time this catch runs, and asking it whether it is destroyed throws instead of answering.
+    const loading = view.webContents
+    void loading.loadURL(url).catch((error: unknown) => {
+      if (!loading.isDestroyed() && !String(error).includes('ERR_ABORTED')) {
         record.crashed = true
         record.loading = false
         this.publish()
