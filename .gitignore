@@ -9,3 +9,5 @@ dist/
 # entry any more. Kept as a guard only.
 .test-dist/
 .DS_Store
+# The downloaded Electron build: scripts/fetch-runtime.mjs pins its url and checksum, so this is a cache.
+vendor/
