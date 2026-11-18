@@ -30,18 +30,34 @@ test('a blank line and a comment are skipped rather than refused', () => {
 })
 
 test('every malformed line says what is wrong with it', () => {
-  const cases: Array<[string, RegExp]> = [
-    ['^https://x/', /缺少 "->"/],
-    [' -> external', /匹配规则/],
-    ['^https://x/ -> external-ish', /右边只能是/],
-    ['^https://x/ -> rewrite:', /rewrite 后面要跟目标地址/]
+  // Codes, not sentences. The old form matched /缺少 "->"/, which passes on any sentence containing
+  // those characters - including one whose meaning had been inverted. A code fails the moment the
+  // meaning changes, and it does not pin the language the user happens to read.
+  const cases: Array<[string, string]> = [
+    ['^https://x/', 'missingArrow'],
+    [' -> external', 'emptyPattern'],
+    ['^https://x/ -> external-ish', 'unknownTarget'],
+    ['^https://x/ -> rewrite:', 'emptyRewriteTarget']
   ]
   for (const [line, expected] of cases) {
     const parsed = parseRouteLine(line)
     assert.equal(parsed.rule, undefined, `accepted: ${line}`)
     assert.ok(parsed.error !== undefined, `no error for: ${line}`)
-    assert.match(parsed.error, expected, `wrong error for: ${line} -> ${parsed.error}`)
+    assert.equal(parsed.error.code, expected, `wrong code for: ${line}`)
   }
+})
+
+test('a refusal carries the text the message needs, so the sentence is not half-empty', () => {
+  const missingArrow = parseRouteLine('  ^https://x/  ')
+  assert.deepEqual(missingArrow.error, { code: 'missingArrow', line: '^https://x/' })
+
+  const unknown = parseRouteLine('^https://x/ -> external-ish')
+  assert.deepEqual(unknown.error, { code: 'unknownTarget', received: 'external-ish' })
+
+  // The two wordless refusals carry no payload at all - adding one later would be a shape change
+  // somebody has to notice, not something a field can quietly acquire.
+  assert.deepEqual(parseRouteLine(' -> external').error, { code: 'emptyPattern' })
+  assert.deepEqual(parseRouteLine('^https://x/ -> rewrite:').error, { code: 'emptyRewriteTarget' })
 })
 
 test('a rule round-trips through the text form unchanged', () => {

@@ -19,7 +19,7 @@ import type { ReactElement } from 'react'
 
 import { useTranslate } from './use-i18n'
 
-import { formatRouteLine, parseRouteLine, type RouteRule } from './route-lines'
+import { formatRouteLine, parseRouteLine, type RouteLineError, type RouteRule } from './route-lines'
 
 interface BehaviourState {
   tidyTabTitles: boolean
@@ -75,6 +75,23 @@ export function BehaviourSettings(): ReactElement {
 
   if (values === null) return <p className="hint">{error ?? t('behaviour.reading')}</p>
 
+  /**
+   * A switch, not `t('route.error.' + code)`: a computed key is invisible to the catalog gate, so a
+   * typo would ship as a marker nobody tested for. Every branch names its key literally.
+   */
+  const describeRouteError = (problem: RouteLineError): string => {
+    switch (problem.code) {
+      case 'missingArrow':
+        return t('route.missingArrow', { line: problem.line })
+      case 'emptyPattern':
+        return t('route.emptyPattern')
+      case 'emptyRewriteTarget':
+        return t('route.emptyRewriteTarget')
+      case 'unknownTarget':
+        return t('route.unknownTarget', { received: problem.received })
+    }
+  }
+
   const applyRoutes = () => {
     const rules: BehaviourState['routes'] = []
     for (const [index, line] of draft.split('\n').entries()) {
@@ -82,7 +99,7 @@ export function BehaviourSettings(): ReactElement {
       if (parsed.error !== undefined) {
         // Refused before it is sent: a rule that silently does not exist looks exactly like a rule
         // that never matched.
-        setError(t('behaviour.lineError', { line: index + 1, error: parsed.error }))
+        setError(t('behaviour.lineError', { line: index + 1, error: describeRouteError(parsed.error) }))
         return
       }
       if (parsed.rule !== undefined) rules.push(parsed.rule)

@@ -143,6 +143,10 @@ export const zhCN: Catalog = {
   'settings.agentClosed': '启动时收起',
   'theme.system': '跟随系统',
   'theme.light': '浅色',
+  'route.missingArrow': '缺少 "->"：{line}',
+  'route.emptyPattern': '左边（匹配规则）不能为空',
+  'route.emptyRewriteTarget': 'rewrite 后面要跟目标地址',
+  'route.unknownTarget': '右边只能是 external 或 rewrite:<目标>，收到 "{received}"',
   'theme.dark': '深色'
 }
 
@@ -279,6 +283,10 @@ export const en: Catalog = {
   'settings.agentClosed': 'Start closed',
   'theme.system': 'Follow the system',
   'theme.light': 'Light',
+  'route.missingArrow': 'Missing "->": {line}',
+  'route.emptyPattern': 'The left side (the match pattern) cannot be empty',
+  'route.emptyRewriteTarget': 'rewrite: needs a target address',
+  'route.unknownTarget': 'The right side must be external or rewrite:<target>; got "{received}"',
   'theme.dark': 'Dark'
 }
 

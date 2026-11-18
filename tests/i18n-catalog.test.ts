@@ -50,7 +50,8 @@ const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/update-settings.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/mcp-settings.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/behaviour-settings.tsx', owner: '@Walter' },
-  { file: 'src/renderer/src/settings.tsx', owner: '@Walter' }
+  { file: 'src/renderer/src/settings.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/route-lines.ts', owner: '@Walter' }
 ]
 
 /** Keys that are deliberately identical in both languages: proper nouns, unit symbols, empty labels. */
@@ -66,15 +67,45 @@ const walk = (dir: string): string[] => {
   return out
 }
 
+/**
+ * The same comment rule as `chineseCodeLines`, applied to key extraction.
+ *
+ * A comment cannot ask for a key at runtime, so a `t('...')` written in prose is not usage. Treating it as
+ * usage makes the gate red for whoever documents the anti-pattern - which is exactly what happened: a
+ * comment spelling out the computed-key mistake produced the phantom key 'route.error.'
+ */
+const stripComments = (source: string): string =>
+  source
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trim()
+      return !(trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*'))
+    })
+    .map((line) => line.replace(/\/\*[\s\S]*?\*\//g, ''))
+    .join('\n')
+
+/**
+ * Every key a file asks for at runtime.
+ *
+ * The call must end right after the literal - `)` or `,` - so `t('some.' + variable)` is not counted. That
+ * form was counted before, and it added the *prefix* to the set: a phantom key named 'some.' which no
+ * catalog can ever define. A computed key is invisible here either way; the difference is that it no longer
+ * manufactures a missing key that points at nothing.
+ */
+const keysInSource = (source: string): string[] => {
+  const keys: string[] = []
+  const code = stripComments(source)
+  for (const match of code.matchAll(/\bt\(\s*'([^']+)'\s*[),]/g)) keys.push(match[1] ?? '')
+  for (const match of code.matchAll(/\bt\(\s*"([^"]+)"\s*[),]/g)) keys.push(match[1] ?? '')
+  return keys.filter((key) => key !== '')
+}
+
 /** Every `t('some.key')` / `t("some.key")` in the renderer. */
 const usedKeys = (): Set<string> => {
   const keys = new Set<string>()
   for (const file of walk('src/renderer/src')) {
-    const source = readFileSync(file, 'utf8')
-    for (const match of source.matchAll(/\bt\(\s*'([^']+)'/g)) keys.add(match[1] ?? '')
-    for (const match of source.matchAll(/\bt\(\s*"([^"]+)"/g)) keys.add(match[1] ?? '')
+    for (const key of keysInSource(readFileSync(file, 'utf8'))) keys.add(key)
   }
-  keys.delete('')
   return keys
 }
 
@@ -82,6 +113,18 @@ test('both catalogs carry the same keys, and no blanks', () => {
   const audit = auditCatalogs(zhCN, en)
   assert.deepEqual(audit.missing, [], 'a key in one language and not the other renders a marker for half the users')
   assert.deepEqual(audit.blank, [], 'a blank string renders as nothing, which looks intentional')
+})
+
+test('the scanner counts code, not prose, and not the prefix of a computed key', () => {
+  const source = [
+    '// a comment cannot ask for a key: t(\'ghost.comment\')',
+    '/* block comment: t(\'ghost.block\') */',
+    "const a = t('real.one')",
+    "const b = t('real.two', { count: 1 })",
+    "const c = t('ghost.prefix.' + variable)",
+    "const d = t('real.three')"
+  ].join('\n')
+  assert.deepEqual(keysInSource(source).sort(), ['real.one', 'real.three', 'real.two'])
 })
 
 test('every key the code asks for exists in both languages', () => {
