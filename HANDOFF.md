@@ -455,6 +455,24 @@ tab-wake-budget.ts      Cindy 在给痞老板的消息里把它当成他的，�
      git rev-parse vX^{commit}   → 它指向的提交
    覆写后 tag 对象是**新对象、新 sha**（内嵌的时间与说明变了），手里有旧的那串就能证明被换过。
    轻量 tag 的 ref 值就是提交 sha，换到别的提交只有 ③ 能发现——所以 ③ 才是那条起作用的。
+
+记录格式固定两行、固定字段名，缺一个字段就是记录不完整：
+
+```
+vX  tag-obj <40 位>   commit <40 位>
+vX  tag-obj (none, lightweight)   commit <40 位>
+```
+
+轻量 tag 写 `(none, lightweight)` 而不是省略那一格：**"没有"要是一个明确的值**，否则缺失看不出来，
+而事后能证明"这个标签名被换过"的能力，恰恰取决于事前有人把换之前的那串完整记下来。
+
+实例（2026-11-18）：
+
+```
+v0.38.5  tag-obj (none, lightweight)   commit 2d79e05aca9d9181f515a658b2a0a4c1ad393c36
+v0.38.6  tag-obj 30658db9f59b615358df832f62d53c6b3cfd6a63   commit b36551832e0f59a2773c802e6cf305888d0c694c
+v0.38.7  tag-obj 4d2064e61107ae686c415c64627d0b0bdffcbfaf   commit 36e846f9d0ae551d1f6f572dfa20a05a2e92feb3
+```
 ```
 
 `v0.38.5` 是轻量 tag（当晚还没定这条），它指向 `2d79e05`；此后新增的一律附注。
