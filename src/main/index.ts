@@ -28,6 +28,23 @@ import {
   toImportedRecords
 } from './history-import'
 import { appendImportedHistory } from './imported-history-store'
+import { DEFAULT_SLEEP_POLICY, planSleep, stillSleepable, type SleepPolicy } from './tab-sleep'
+import {
+  PREVIEW_WIDTH,
+  canPreview,
+  previewFor,
+  toPreviewEntry,
+  upsertPreview,
+  type PreviewEntry
+} from './page-previews'
+import {
+  DEFAULT_CPU_THRESHOLDS,
+  emptyCpuState,
+  evaluateCpu,
+  type CpuSample,
+  type CpuState,
+  type CpuThresholds
+} from './cpu-monitor'
 import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES } from './activity-log'
 import { megabytes, sanitizeSelection } from '../shared/clear-data'
 import { SkillsStore } from './skills-store'
@@ -1373,6 +1390,82 @@ function registerIpc(): void {
   // The panel's initial read, and the push that keeps it current. Both carry a sequence number: a snapshot that
   // arrives after a newer push must not overwrite it, which is exactly what happens when a panel opens while
   // the agent is changing state.
+  /**
+   * Sleeping idle background tabs. The plan and every skip reason come from tab-sleep; this handler only
+   * gathers the facts, executes the plan, and reports what happened - `slept` and `skipped` are counted
+   * separately because "0 slept" alone cannot be told from "the planner is broken".
+   */
+  let previewCache: PreviewEntry[] = []
+  let cpuState: CpuState = emptyCpuState
+  let cpuWatch: NodeJS.Timeout | null = null
+
+  ipcMain.handle('aster:sleep:run', (_event, policy?: Partial<SleepPolicy>) => {
+    if (!browser) return { slept: [], skipped: [], review: [] }
+    const merged: SleepPolicy = { ...DEFAULT_SLEEP_POLICY, ...(policy ?? {}) }
+    const active = browser.activeTab()
+    const candidates = browser.sleepCandidates(active === null ? null : active.id)
+    const plan = planSleep(candidates, Date.now(), merged)
+    const slept: Array<{ id: string; url: string }> = []
+    const skipped = [...plan.skipped]
+    const review: Array<{ id: string; why: string }> = []
+    for (const entry of plan.sleep) {
+      const current = candidates.find((candidate) => candidate.id === entry.id)
+      // The second check at execution time: the plan is a moment old, and a tab that came back to the front
+      // in between must not be unloaded under the person's cursor.
+      if (!current || !stillSleepable(entry, current, merged)) {
+        // Not a planner reason: the planner said yes a moment ago. Named here so the outcome can say why the
+        // plan and the result differ, which is the difference this app keeps having to make visible.
+        skipped.push({ id: entry.id, reason: 'not-idle-long-enough' })
+        continue
+      }
+      if (browser.sleepTab(Number(entry.id), entry.url)) slept.push({ id: entry.id, url: entry.url })
+      else skipped.push({ id: entry.id, reason: 'already-asleep' })
+    }
+    if (slept.length > 0) broadcast({ type: 'tabs', tabs: browser.listTabs() })
+    return { slept, skipped, review }
+  })
+
+  /** One page's first screen for the hover card, captured on demand and kept in main's small cache. */
+  ipcMain.handle('aster:preview:get', async (_event, tabId: number) => {
+    if (!browser) return null
+    const info = browser.getTab(tabId)
+    if (!info || !canPreview(info.url)) return null
+    const cached = previewFor(previewCache, info.url)
+    if (cached) return cached
+    const dataUrl = await browser.capturePage(tabId, PREVIEW_WIDTH)
+    if (dataUrl === null) return null
+    const entry = toPreviewEntry(info.url, dataUrl, Date.now(), PREVIEW_WIDTH)
+    if (entry !== undefined) previewCache = upsertPreview(previewCache, entry)
+    return previewFor(previewCache, info.url)
+  })
+
+  /**
+   * Watching for a page that eats CPU. Only pages that stay above the threshold are reported, and a page that
+   * recovers is reported as recovered - an alarm nobody can cancel is a banner the person learns to ignore.
+   */
+  ipcMain.handle('aster:cpu:watch', (_event, thresholds?: Partial<CpuThresholds>) => {
+    const merged: CpuThresholds = { ...DEFAULT_CPU_THRESHOLDS, ...(thresholds ?? {}) }
+    cpuWatch?.close()
+    cpuWatch = setInterval(() => {
+      if (!browser) return
+      const now = Date.now()
+      const samples: CpuSample[] = []
+      for (const metric of app.getAppMetrics()) {
+        const tabId = browser.tabIdOfProcess(metric.pid)
+        if (tabId === null) continue
+        samples.push({ id: String(tabId), cpuPercent: metric.cpu.percentCPUUsage, at: now })
+      }
+      for (const sample of samples) {
+        const evaluation = evaluateCpu(cpuState, sample, merged)
+        cpuState = evaluation.state
+        if (evaluation.alarming.length > 0 || evaluation.recovered.length > 0) {
+          broadcast({ type: 'event', event: { app: 'cpu', alarming: evaluation.alarming, recovered: evaluation.recovered } })
+        }
+      }
+    }, 5_000)
+    return undefined
+  })
+
   ipcMain.handle('aster:agent:presence', () => browser?.presenceSnapshot() ?? { seq: 0, tabs: {} })
   ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
     const record = browser?.getTab(tabId) ?? null

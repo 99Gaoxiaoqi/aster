@@ -332,6 +332,77 @@ export class BrowserManager {
     return slept
   }
 
+  /**
+   * What the sleep planner needs, in its own words.
+   *
+   * Gathered here rather than in the handler because every field is a tab fact the manager already knows, and a
+   * handler that re-derives "is it pinned" from two places is how the plan and the record drift apart.
+   */
+  sleepCandidates(activeId: number | null): Array<{
+    id: string
+    url: string
+    suspended: boolean
+    pinned: boolean
+    active: boolean
+    agent: boolean
+    lastActiveAt: number
+  }> {
+    return [...this.tabs.values()].map((record) => ({
+      id: String(record.id),
+      url: record.suspendedUrl ?? record.view.webContents.getURL(),
+      suspended: record.suspendedUrl !== null,
+      pinned: (this.pinnedUrls?.() ?? []).includes(record.suspendedUrl ?? record.url),
+      active: record.id === activeId,
+      agent: record.agent,
+      lastActiveAt: record.lastActiveAt
+    }))
+  }
+
+  /**
+   * Puts one tab to sleep, storing the url it must come back to.
+   *
+   * The url is the caller's, from the plan: re-reading it here would let a tab that navigated between planning
+   * and executing wake up somewhere the person never saw.
+   */
+  sleepTab(id: number, url: string): boolean {
+    const record = this.tabs.get(id)
+    if (!record || record.suspendedUrl !== null) return false
+    record.suspendedUrl = url
+    void record.view.webContents.loadURL('about:blank').catch(() => undefined)
+    return true
+  }
+
+  /** A tab's page as a data url, for the hover card. Null when the page cannot be captured. */
+  async capturePage(id: number, width: number): Promise<string | null> {
+    const record = this.tabs.get(id)
+    if (!record || record.view.webContents.isDestroyed()) return null
+    try {
+      const image = await record.view.webContents.capturePage({ x: 0, y: 0, width, height: Math.round(width * 0.62) })
+      return image.isEmpty() ? null : image.toDataURL()
+    } catch {
+      return null
+    }
+  }
+
+  /** The OS process behind a tab, so CPU samples can be attributed to it. */
+  processIdOf(id: number): number | null {
+    const record = this.tabs.get(id)
+    if (!record || record.view.webContents.isDestroyed()) return null
+    try {
+      return record.view.webContents.getOSProcessId()
+    } catch {
+      return null
+    }
+  }
+
+  /** The tab id a process id belongs to, when it is one of ours. */
+  tabIdOfProcess(pid: number): number | null {
+    for (const record of this.tabs.values()) {
+      if (this.processIdOf(record.id) === pid) return record.id
+    }
+    return null
+  }
+
   activate(id: number): TabInfo | null {
     const record = this.tabs.get(id)
     if (!record) return null

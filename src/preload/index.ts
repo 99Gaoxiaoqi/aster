@@ -148,6 +148,19 @@ const api = {
         message: string
       }>
   },
+  /** Sleeping idle tabs, a page thumbnail, and the CPU alarm. All three answer in main. */
+  life: {
+    sleep: (policy?: { idleMs?: number; maxPerPass?: number; sleepAgentTabs?: boolean }) =>
+      ipcRenderer.invoke('aster:sleep:run', policy) as Promise<{
+        slept: Array<{ id: string; url: string }>
+        skipped: Array<{ id: string; reason: string }>
+        review: Array<{ id: string; why: string }>
+      }>,
+    preview: (tabId: number) =>
+      ipcRenderer.invoke('aster:preview:get', tabId) as Promise<{ url: string; dataUrl: string; capturedAt: number; width: number } | null>,
+    watchCpu: (thresholds?: { percent?: number; sustainedMs?: number; clearMs?: number }) =>
+      ipcRenderer.invoke('aster:cpu:watch', thresholds) as Promise<void>
+  },
   firstRun: {
     /** Called once, by the wizard, when it has been answered or declined. */
     done: () => ipcRenderer.invoke('aster:firstrun:done') as Promise<boolean>
