@@ -1144,6 +1144,7 @@ async function bootstrap(): Promise<void> {
   applyProxyToSessions()
 
   browser.setWebSession(pageSession)
+  browser.presenceSink = (snapshot) => broadcast({ type: 'presence', ...snapshot })
   browser.setBehaviourSource(
     () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
   )
@@ -1320,6 +1321,10 @@ function registerIpc(): void {
   // Whether a tab is signed in, answered from the cookies of the session that tab actually uses - and answered
   // with the evidence, not just a badge: the only way a person can tell a wrong verdict from a right one is to
   // see what it was decided on.
+  // The panel's initial read, and the push that keeps it current. Both carry a sequence number: a snapshot that
+  // arrives after a newer push must not overwrite it, which is exactly what happens when a panel opens while
+  // the agent is changing state.
+  ipcMain.handle('aster:agent:presence', () => browser?.presenceSnapshot() ?? { seq: 0, tabs: {} })
   ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
     const record = browser?.getTab(tabId) ?? null
     if (record === null) return null

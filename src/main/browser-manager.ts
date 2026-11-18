@@ -14,6 +14,7 @@ import { splitRects } from './split-layout'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { identitySource, presentsAsChrome } from './browser-identity'
+import { next, presenceOf, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
@@ -408,6 +409,8 @@ export class BrowserManager {
   closeTab(id: number): void {
     const record = this.tabs.get(id)
     if (!record) return
+    // A closed tab has no presence: keeping it would be a state about something that no longer exists.
+    if (this.presence.delete(id)) this.emitPresence()
     if (this.splitId === id) this.splitId = null
     this.withdrawTabPermissions(id)
     const remaining = [...this.tabs.values()].filter((tab) => tab.id !== id)
@@ -450,11 +453,55 @@ export class BrowserManager {
    * `close_tab` stop reaching it, and it comes to the front so the user can see it.
    * A tab the user already owns is returned unchanged — there is nothing to take over.
    */
+  /**
+   * One state per tab, held here and nowhere else.
+   *
+   * The rule the lane set is that the renderer never computes this: a holder derived in two places is two
+   * answers, and the one the user sees would be whichever wrote last.
+   */
+  private readonly presence = new Map<number, AgentState>()
+  private presenceSeq = 0
+
+  /**
+   * Applies one event to one tab and pushes the result.
+   *
+   * A refusal is returned rather than swallowed: `next()` says why in a code, and a caller that ignores the
+   * return value is choosing to lose the information, which is at least a visible choice.
+   */
+  applyPresence(tabId: number, event: AgentEvent): { ok: boolean; reason?: string } {
+    const current = this.presence.get(tabId) ?? 'idle'
+    const result = next(current, event)
+    if (!result.ok) return { ok: false, reason: result.code }
+    if (result.state !== current) {
+      this.presence.set(tabId, result.state)
+      this.emitPresence()
+    }
+    return { ok: true }
+  }
+
+  /** Set by index.ts: the manager decides the states, the shell decides where they go. */
+  presenceSink: ((snapshot: { seq: number; tabs: Record<number, Presence> }) => void) | null = null
+
+  /** What the panel reads when it opens. The sequence number is what stops a stale answer overwriting a push. */
+  presenceSnapshot(): { seq: number; tabs: Record<number, Presence> } {
+    const tabs: Record<number, Presence> = {}
+    for (const [id, state] of this.presence) tabs[id] = presenceOf(state)
+    return { seq: this.presenceSeq, tabs }
+  }
+
+  private emitPresence(): void {
+    this.presenceSeq += 1
+    this.presenceSink?.(this.presenceSnapshot())
+  }
+
   takeOverTab(id: number): TabInfo {
     const record = this.tabs.get(id)
     if (!record) throw new Error('The requested tab has closed.')
     if (!record.agent) return this.info(record)
     record.agent = false
+    // The state machine is told what happened rather than repaired afterwards: `user:takeover` is the event
+    // name the table uses, and a state written directly here would be a sixth state nothing else knows about.
+    void this.applyPresence(id, 'user:takeover')
     record.group = 'Workspace'
     record.color = USER_TAB_COLOR
     this.activate(record.id)

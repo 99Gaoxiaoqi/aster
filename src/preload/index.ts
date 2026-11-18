@@ -59,6 +59,18 @@ const api = {
     setPageHidden: (hidden: boolean) => ipcRenderer.invoke('aster:layout:setPageHidden', hidden)
   },
   agent: {
+    /**
+     * One state per tab: who is driving it, and what it is doing.
+     *
+     * Read once when a panel opens; the `presence` event keeps it current afterwards. The sequence number is
+     * what lets a reader drop a snapshot that arrived after a newer event - which is what a panel opening
+     * mid-run always produces.
+     */
+    presence: () =>
+      ipcRenderer.invoke('aster:agent:presence') as Promise<{
+        seq: number
+        tabs: Record<number, { state: string; holder: string; canStartRound: boolean; label: string }>
+      }>,
     prompt: (request: PromptRequest) => ipcRenderer.invoke('aster:agent:prompt', request),
     stop: () => ipcRenderer.invoke('aster:agent:stop'),
     state: () => ipcRenderer.invoke('aster:agent:state') as Promise<AgentState>,

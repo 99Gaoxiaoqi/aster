@@ -70,6 +70,10 @@ export interface AsterApi {
     setPageHidden: (hidden: boolean) => Promise<unknown>
   }
   agent: {
+    presence: () => Promise<{
+      seq: number
+      tabs: Record<number, { state: string; holder: string; canStartRound: boolean; label: string }>
+    }>
     prompt: (request: PromptRequest) => Promise<{ accepted?: boolean }>
     stop: () => Promise<unknown>
     state: () => Promise<AgentState>

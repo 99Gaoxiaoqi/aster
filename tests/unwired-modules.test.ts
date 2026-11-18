@@ -90,16 +90,6 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
-  // Recorded from its author's report in #aster:#18, with the wiring point this lane's own message named: the
-  // presence module is a pure state machine and the main process is what has to hold the state, so the
-  // missing piece is a channel in src/main/index.ts plus a push from browser-manager.ts on every transition.
-  // L4's second half, which started the moment L3 fixed its write shape (#aster:#19): the reading and
-  // de-duplicating half exists and is tested, the caller does not. It reads a copy of the source database
-  // rather than the live file, so Chrome being open is not a failure mode.
-  'src/main/history-import.ts':
-    'the history reader and its de-duplication are finished and tested; nothing imports it, because nothing calls the history half of the import yet. The wiring point is one call from src/main/browser-import.ts or from the two import channels, and the rule it keeps is that the source database is copied before it is read and the copy is deleted afterwards',
-  'src/shared/agent-presence.ts':
-    'the five-state machine is finished and tested; nothing imports it, because the state it describes is not tracked in production yet. The wiring points are an aster:agent:presence channel in src/main/index.ts and a push from src/main/browser-manager.ts on every transition - the renderer reads it and never computes it, so that the two cannot drift',
   'src/agent/external-permissions.ts':
     'the rules are finished and tested, and the spike drives them over a real stdio session, but nothing imports them yet: there is no MCP server to gate. The wiring point is a new aster:mcp:start channel in src/main/index.ts, which must not exist until the grant policy is approved - a gate with no caller is the correct state here, not an oversight',
   // Recorded from the reason its owner gave in #aster, not invented here: the filter rules are done and
@@ -109,6 +99,8 @@ const AWAITING_WIRING: Record<string, string> = {
   // only one of them blocks: tsconfig.web.json includes src/renderer/** and src/shared/** only, so a
   // renderer file cannot import a module under src/main at all. The tab strip is not the missing piece - the
   // file has to be reachable from the renderer first. One record, so the table has one truth.
+  'src/main/history-import.ts':
+    'the history reader and its de-duplication are finished and tested; nothing imports it, because nothing calls the history half of the import yet - the two import channels only do bookmarks. The wiring point is one call from src/main/browser-import.ts, and it has to land in the same commit as the history store it writes through, since a reader with no store to write to is a half-wired import',
 };
 
 const MIN_REASON_WORDS = 12;
