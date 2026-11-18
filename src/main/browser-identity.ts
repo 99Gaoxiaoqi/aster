@@ -334,6 +334,18 @@ const identityScriptFor = (languages: readonly string[]): string => `(() => {
 /** The script without a language list: the chrome and brands half, for callers that cannot know the locale. */
 export const IDENTITY_SCRIPT = identityScriptFor([])
 
+/**
+ * Whether the engine already presents itself as Chrome, in which case none of the laundering below applies.
+ *
+ * Measured, and the reason this exists: on a build that generates the identity in C++, calling
+ * `setUserAgent` takes the client hints away again - the very defect the script-level code spends its time
+ * putting back. So the app asks the engine what it says about itself and stays out of the way when the answer
+ * is already Chrome. Stock Electron names `Electron/` and the app in its UA, which is how this tells them
+ * apart without knowing which vendor built the binary.
+ */
+export const presentsAsChrome = (userAgent: string): boolean =>
+  userAgent !== '' && !/Electron\//i.test(userAgent) && !/\bAster\//i.test(userAgent)
+
 /** What the session says today. Read it from the session and from one probe of a page's `window.chrome`. */
 export interface CurrentIdentity {
   /** As the session reports it, not as a page sees it: this is what has to be replaced. */

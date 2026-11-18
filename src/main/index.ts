@@ -42,7 +42,15 @@ import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { compileRules, shouldBlock } from './adblock'
 import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
-import { acceptLanguages, chromeUserAgent, clientHintHeaders, describeIdentity, languageTags, setReportedLanguages } from './browser-identity'
+import {
+  acceptLanguages,
+  chromeUserAgent,
+  clientHintHeaders,
+  describeIdentity,
+  languageTags,
+  presentsAsChrome,
+  setReportedLanguages
+} from './browser-identity'
 import { addRoute, type RouteRuleInput } from './route-rules'
 import { learnSearchTemplate, sanitizeProbe } from './site-search'
 import { partitionViolations, planPartitions } from './session-partition'
@@ -297,6 +305,13 @@ function blockedTotal(): number {
  */
 function applyBrowserIdentity(target: Electron.Session): void {
   const locale = app.getLocale() === '' ? 'zh-CN' : app.getLocale()
+  // A build that already is Chrome is left alone: setting the UA on one of those takes its client hints away,
+  // which is the opposite of the point. `presentsAsChrome` asks the engine rather than reading a flag, so a
+  // future stock Electron that drops its own token is handled without an edit here.
+  if (presentsAsChrome(target.getUserAgent())) {
+    console.log(`[identity] the engine presents as Chrome already; nothing to set`)
+    return
+  }
   const userAgent = chromeUserAgent(target.getUserAgent())
   const hints = clientHintHeaders(userAgent)
   // Pages read `navigator.languages` too, and it has to say what the header says. Set here rather than

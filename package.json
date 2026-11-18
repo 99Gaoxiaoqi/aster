@@ -10,7 +10,9 @@
     "start": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "dist": "electron-vite build && electron-builder --dir",
-    "dist:win": "electron-vite build && electron-builder --win nsis && node scripts/record-build.mjs"
+    "dist:win": "node scripts/fetch-runtime.mjs && electron-vite build && electron-builder --win nsis && node scripts/record-build.mjs",
+    "runtime:fetch": "node scripts/fetch-runtime.mjs",
+    "runtime:check": "node scripts/fetch-runtime.mjs --check"
   },
   "keywords": [],
   "author": "Aster project",
@@ -29,7 +31,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "electron": "^45.3.2",
+    "electron": "45.3.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",

@@ -26,6 +26,7 @@ import {
   IDENTITY_SCRIPT,
   identitySource,
   languageTags,
+  presentsAsChrome,
   setReportedLanguages
 } from '../src/main/browser-identity'
 
@@ -188,4 +189,12 @@ test('without a language list the script leaves navigator.languages alone', () =
   Object.defineProperty(navigator, 'userAgentData', { get: () => undefined, configurable: true })
   new Function('window', 'navigator', 'Navigator', IDENTITY_SCRIPT)({}, navigator, FakeNavigator)
   assert.deepEqual(((new FakeNavigator()) as unknown as { languages: string[] }).languages, ['zh-CN', 'zh-Hans-CN'])
+})
+
+test('an engine that already is Chrome is left alone', () => {
+  // The switch that decides whether any of the laundering above runs. Both halves are asserted, because a
+  // predicate that answers "native" to everything would turn the app's own identity work off silently.
+  assert.equal(presentsAsChrome('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'), true)
+  assert.equal(presentsAsChrome('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Aster/0.34.5 Chrome/156.0.8078.100 Electron/45.3.0 Safari/537.36'), false)
+  assert.equal(presentsAsChrome(''), false, 'an unreadable UA is not a reason to skip the work')
 })

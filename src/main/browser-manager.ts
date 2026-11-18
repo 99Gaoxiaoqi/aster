@@ -13,7 +13,7 @@ import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
-import { identitySource } from './browser-identity'
+import { identitySource, presentsAsChrome } from './browser-identity'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
@@ -1036,7 +1036,10 @@ export class BrowserManager {
     // against a live window measured exactly that: `chrome.app` present, brands still saying "Chromium".
     // `dom-ready` is the earliest point where the navigator is populated, and the script is written to run
     // twice without changing its own answer, so the second call is free.
+    // Nothing to inject when the engine already is Chrome: `window.chrome` and the brand list come from the
+    // binary there, and a script that overwrote them would be a second, weaker source for the same fact.
     const injectIdentity = (): void => {
+      if (presentsAsChrome(wc.getUserAgent())) return
       void wc.executeJavaScript(identitySource(), true).catch(() => undefined)
     }
     wc.on('did-navigate', injectIdentity)
