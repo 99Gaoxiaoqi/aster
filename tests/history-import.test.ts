@@ -17,6 +17,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { rankForAddressBar } from '../src/main/history-rank';
+
 import {
   describeHistoryResult,
   importHistory,
@@ -25,7 +27,9 @@ import {
   toUnixMs,
   readHistoryRows,
   sqliteHistoryReader,
-  toVisitInputs,
+  toImportedRecords,
+  encodeImportedRecords,
+  mergeForHistoryList,
   type HistoryRow,
   type ImportIo
 } from '../src/main/history-import';
@@ -336,10 +340,80 @@ test('a directory that cannot be created is a copy failure, not a crash', () => 
   assert.deepEqual(removed, []);
 });
 
-test('the store input keeps only what append() accepts, so the lost timestamp is visible', () => {
-  // append() stamps visitedAt itself. Handing it an imported row would date every imported page "today", so the
-  // mapping deliberately drops the time instead of pretending to carry it.
-  const inputs = toVisitInputs([{ url: 'https://a.example/', title: 'A', visitedAt: 5 }]);
-  assert.deepEqual(inputs, [{ title: 'A', url: 'https://a.example/' }]);
-  assert.equal('visitedAt' in (inputs[0] as object), false);
+test('merging sorts by time, not by file order, and keeps the newer copy of a url', () => {
+  // The store's list() walks its file backwards, so position stands in for time. An import backfills older
+  // visits and breaks that, so this merge never uses position.
+  const own = [{ url: 'https://own.example/', title: 'own', visitedAt: 1_000 }];
+  const imported = [
+    { url: 'https://old.example/', title: 'old', visitedAt: 500 },
+    { url: 'https://own.example/', title: 'own older copy', visitedAt: 900 }
+  ];
+  const merged = mergeForHistoryList(own, imported).entries;
+
+  assert.deepEqual(
+    merged.map((record) => record.url),
+    ['https://own.example/', 'https://old.example/']
+  );
+  // The deduplicated row is the newer one, not the one that came first in the array.
+  assert.equal(merged[0]?.title, 'own');
+  assert.equal(merged[0]?.visitedAt, 1_000);
+});
+
+test('imported visits keep their original time, and are written as one JSONL string', () => {
+  // append() would replace visitedAt with "now": the address bar ranks by it, so yesterday's page would sort
+  // behind every imported one, and the store's head-trimming would evict the user's oldest real visits.
+  const records = toImportedRecords([
+    { url: 'https://a.example/', title: 'A', visitedAt: 1_658_000_000_000 },
+    { url: 'https://b.example/', title: 'B', visitedAt: 1_657_000_000_000 }
+  ]);
+  assert.deepEqual(records[0], { url: 'https://a.example/', title: 'A', visitedAt: 1_658_000_000_000 });
+
+  const text = encodeImportedRecords(records);
+  // One write, one line per record: 3000 rows cost one append instead of 3000 full-file rewrites (2.5s measured).
+  assert.equal(text.split('\n').filter((line) => line !== '').length, 2);
+  assert.equal(text.endsWith('\n'), true);
+  // The round trip has to preserve the timestamp to the millisecond, or the whole point of a separate file is lost.
+  const readBack = text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as { visitedAt: number });
+  assert.deepEqual(
+    readBack.map((record) => record.visitedAt),
+    [1_658_000_000_000, 1_657_000_000_000]
+  );
+});
+
+test('counter-example: handing the display merge to the address-bar rank collapses every count to 1', () => {
+  // This asserts the hazard, not a wish. The wrapper makes the mistake a compile error; this keeps it loud if
+  // someone unwraps `.entries` (or casts) and feeds it to the ranker anyway. If the ranker ever stops collapsing
+  // duplicates, this goes red and the decision gets looked at again - which is the point.
+  const now = 1_700_000_000_000;
+  const own = Array.from({ length: 5 }, () => ({ url: 'https://shop.example/docs', title: 'docs', visitedAt: now }));
+  const merged = mergeForHistoryList(own, [], 50);
+  assert.equal(merged.entries.length, 1, 'the display merge keeps one row per url');
+  const ranked = rankForAddressBar(merged.entries, 'docs');
+  assert.equal(ranked[0]?.visitCount, 1, 'frequency is gone: the ranker saw one visit per url');
+  // The raw array keeps the five visits, which is what the ranker needs.
+  assert.equal(rankForAddressBar(own, 'docs')[0]?.visitCount, 5);
+});
+
+test('the display wrapper is a compile error at the ranker, and this test fails if that ever stops being true', () => {
+  // A runtime assertion cannot see a type-level guarantee, so this one is enforced by tsc: if the wrapper ever
+  // becomes an array of VisitLike again, the `@ts-expect-error` below is unused and typecheck fails. The function
+  // is never called - calling it would throw at runtime, which is the wrong reason for a red.
+  const misuse = () => {
+    // @ts-expect-error the wrapper is an object, not a visit array: passing it to the ranker must not compile
+    return rankForAddressBar(mergeForHistoryList([], []), 'x');
+  };
+  assert.equal(typeof misuse, 'function');
+});
+
+test('the wrapper is not an array, which is the premise the compile-time guard rests on', () => {
+  // The guard is that the wrapper is not a `ReadonlyArray`, so the ranker cannot take it. What would defeat it is
+  // widening the ranker's parameter (to Iterable / unknown[] / any) - and that is what the @ts-expect-error above
+  // watches, since an `any` parameter would make that directive unused. Adding [Symbol.iterator] here would *not*
+  // defeat it: measured, a merely iterable wrapper still fails against ReadonlyArray.
+  const merged = mergeForHistoryList([], []);
+  assert.equal(Array.isArray(merged), false);
+  assert.equal(Array.isArray(merged.entries), true);
 });

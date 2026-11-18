@@ -178,24 +178,112 @@ export const importHistoryToTemp = (source: string, deps: TempDeps): HistoryImpo
 }
 
 /**
- * The shape the history store's `append()` accepts today: a title and a url, nothing more.
+ * One imported visit, ready to be written to a file of its own.
  *
- * There is deliberately no timestamp here, because `append()` does not accept one: it stamps `visitedAt`
- * itself and hard-codes `kind: 'visit'`. Passing an imported row straight to `append()` therefore writes it
- * with "now" as its visit time, which for an import is the one thing that must not happen - every imported
- * page would appear to have been visited today, and the list would order itself around that lie.
+ * Not a `VisitInput`: `HistoryStore.append()` would stamp `visitedAt` with "now" and re-run its prune on every row,
+ * which has two consequences that are worse than losing the timestamp -
  *
- * So this function exists to make the loss visible at the call site rather than silent: whoever wires it must
- * choose between accepting "imported just now" (and saying so in the UI) and asking the store for a method
- * that takes a timestamp. It is not called anywhere yet, on purpose.
+ *   the address bar ranks by `visitedAt`, so every imported page would sort as "visited just now" and push the
+ *   user's genuinely recent pages down;
+ *
+ *   the store keeps the newest `MAX_VISITS` (5,000) lines and trims from the head, so appending thousands of
+ *   imported rows deletes the user's oldest real history - data loss with no action by the user.
+ *
+ * So the import path writes these to its own file, where the original timestamp survives and nothing is trimmed
+ * against the user's own visits. Merging that file into the address bar is a separate, visible decision.
  */
-export interface VisitInputShape {
-  readonly title: string
+export interface ImportedVisitRecord {
   readonly url: string
+  readonly title: string
+  /** Unix milliseconds, from the source browser. Never replaced with the import time. */
+  readonly visitedAt: number
 }
 
-export const toVisitInputs = (rows: readonly HistoryRow[]): VisitInputShape[] =>
-  rows.map((row) => ({ title: row.title, url: row.url }))
+export const toImportedRecords = (rows: readonly HistoryRow[]): ImportedVisitRecord[] =>
+  rows.map((row) => ({ url: row.url, title: row.title, visitedAt: row.visitedAt }))
+
+/** JSONL: one record per line, trailing newline, ready to append as one write. */
+export const encodeImportedRecords = (records: readonly ImportedVisitRecord[]): string =>
+  records.map((record) => `${JSON.stringify(record)}\n`).join('')
+
+/**
+ * The other half of the JSONL file: read it back, dropping anything malformed.
+ *
+ * A file written by this app should only ever contain valid lines, but this file is also the one a person might
+ * hand-edit or truncate, and a reader that throws on line 12 of 3,000 would lose the other 2,999. So each line is
+ * decided on its own, the same rule the bookmarks parser follows.
+ *
+ * `visitedAt` must be a finite number: a record whose time cannot be trusted would sort to the top or the bottom
+ * by accident, which is exactly the kind of invisible ordering bug this path exists to avoid.
+ */
+export const decodeImportedRecords = (text: string): ImportedVisitRecord[] => {
+  const records: ImportedVisitRecord[] = []
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (typeof parsed !== 'object' || parsed === null) continue
+    const entry = parsed as { url?: unknown; title?: unknown; visitedAt?: unknown }
+    if (typeof entry.url !== 'string' || !/^https?:\/\//i.test(entry.url)) continue
+    if (typeof entry.visitedAt !== 'number' || !Number.isFinite(entry.visitedAt)) continue
+    records.push({
+      url: entry.url,
+      title: typeof entry.title === 'string' ? entry.title : '',
+      visitedAt: entry.visitedAt
+    })
+  }
+  return records
+}
+
+/**
+ * What `mergeForHistoryList` returns: sorted entries, plus a marker that says what it is for.
+ *
+ * Deliberately not an array - see the note inside the function for where the guard actually lives.
+ */
+export interface DisplayMerge {
+  readonly entries: readonly ImportedVisitRecord[]
+  readonly forDisplayOnly: true
+}
+
+/**
+ * Own visits and imported ones in one list for a person to look at, newest first - by time, never by line order.
+ *
+ * **Not an input for the address bar's ranking.** This collapses each url to its newest visit, so the "visited 8
+ * times" that the address bar ranks by would become "visited once" and the ranking would silently degrade to
+ * time-only. Frequency needs the raw, undeduplicated array; deduplication belongs only at the last step, where the
+ * output is what a person reads. The name says "history list" for that reason.
+ *
+ * The store's `list()` walks its file backwards, so its order is line order; that only equals time order while
+ * every write is newer than the last. An import backfills old visits and breaks that assumption, which is why
+ * `append()` cannot be on this path. This merge does not depend on the assumption at all.
+ */
+export const mergeForHistoryList = (
+  own: readonly ImportedVisitRecord[],
+  imported: readonly ImportedVisitRecord[],
+  limit = 50
+): DisplayMerge => {
+  const newest = new Map<string, ImportedVisitRecord>()
+  for (const record of [...own, ...imported]) {
+    const existing = newest.get(record.url)
+    if (existing === undefined || record.visitedAt > existing.visitedAt) newest.set(record.url, record)
+  }
+  const entries = [...newest.values()].sort((a, b) => b.visitedAt - a.visitedAt).slice(0, limit)
+  // A wrapper rather than a bare array on purpose: `ImportedVisitRecord` is structurally a `VisitLike`, so a bare
+  // array would typecheck as an argument to `rankForAddressBar` - where the already-deduplicated rows would make
+  // every url count once and silently delete the "visited most often" tier. A caller who wants a ranking has to
+  // write `.entries` (or, better, pass the raw arrays), which is the moment to notice.
+  //
+  // Do not turn this into an array (or an array-like with `length`/index access). The compile-time guard is that
+  // the value is not a `ReadonlyArray`, so `rankForAddressBar` cannot take it. Note where the guard actually
+  // lives: it is broken by widening *rank's parameter* (to `Iterable`, `unknown[]`, `any`), not by adding a
+  // `[Symbol.iterator]` here - measured: an iterable wrapper still fails to typecheck against `ReadonlyArray`.
+  // The `@ts-expect-error` in the test file is what would go red if the parameter were ever widened to `any`.
+  return { entries, forDisplayOnly: true }
+}
 
 /** The sentence the wizard shows for each outcome. Kept here so the four never collapse into one. */
 export const describeHistoryResult = (result: HistoryImportResult): string => {

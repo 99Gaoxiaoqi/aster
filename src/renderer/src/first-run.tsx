@@ -6,8 +6,10 @@
  *
  * Three decisions, each of which has an obvious wrong version:
  *
- *   Skip is a real answer, on every step. A wizard you must finish is a hostage situation, and importing
- *   somebody else's bookmarks is a convenience, not a requirement.
+ *   Skipping is a real answer, on every step, and the label says what pressing it does. The button reads
+ *   不再导入 ("no longer import") because answering records that the question has been answered and it will not
+ *   appear again. "跳过" would read as "not this time" while doing "never again" - the user asks for the first and
+ *   gets the second. The settings section in import-settings.tsx is what makes the permanent answer recoverable.
  *
  *   The import is described before it runs and summarised after, with counts. "导入完成" with no numbers
  *   is indistinguishable from "found nothing", and the whole point of the three empty reasons is that the
@@ -175,14 +177,14 @@ export const FirstRunWizard = (): ReactElement | null => {
           <>
             <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>要不要从别的浏览器导入书签？</h2>
             <p style={muted}>
-              只读那个浏览器的书签文件，不会改动它。可以跳过，之后在设置里也能再做。
+              只读那个浏览器的书签文件，不会改动它。选“不再导入”之后想反悔，可以在设置里重来。
             </p>
             <div style={{ display: 'flex', gap: '10px', marginTop: '18px' }}>
               <button type="button" onClick={() => setStep('choose')}>
                 导入
               </button>
               <button type="button" onClick={() => void finish()}>
-                跳过
+                不再导入
               </button>
             </div>
           </>
@@ -218,7 +220,7 @@ export const FirstRunWizard = (): ReactElement | null => {
                 导入 {files.length} 份文件
               </button>
               <button type="button" onClick={() => void finish()}>
-                跳过
+                不再导入
               </button>
             </div>
             {found.length > 0 ? (
@@ -238,10 +240,10 @@ export const FirstRunWizard = (): ReactElement | null => {
           <>
             <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>导入完成</h2>
             <p style={muted}>
-              新增 {outcome?.added ?? 0} 条，跳过 {outcome?.skipped ?? 0} 条（已经在书签里）。
+              新增 {outcome?.added ?? 0} 条，跳过 {outcome?.skipped ?? 0} 条（已经存在、重复，或无法保存为书签）。
             </p>
             {outcome !== null && outcome.problems.length > 0 ? (
-              <p style={muted}>另外跳过了 {outcome.problems.length} 条这个浏览器打不开的记录。</p>
+              <p style={muted}>另外有 {outcome.problems.length} 处问题，部分条目没有导入。</p>
             ) : null}
             <button type="button" style={{ marginTop: '16px' }} onClick={() => void finish()}>
               开始使用
