@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { registerShortcuts } from './shortcuts'
@@ -20,6 +20,14 @@ import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
+import {
+  builtinSqliteDriver,
+  describeHistoryResult,
+  importHistoryToTemp,
+  readHistoryRows,
+  toImportedRecords
+} from './history-import'
+import { appendImportedHistory } from './imported-history-store'
 import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES } from './activity-log'
 import { megabytes, sanitizeSelection } from '../shared/clear-data'
 import { SkillsStore } from './skills-store'
@@ -1245,6 +1253,44 @@ function registerIpc(): void {
       }
     })
   })
+  /**
+   * Importing the source browser's history into a file of its own.
+   *
+   * It does not go through `HistoryStore.append()`: that stamps `visitedAt` with now and prunes to the newest
+   * 5,000, so an import would both wreck the ordering and delete the person's oldest real visits. Its own file
+   * keeps the original timestamps and touches nothing that already exists.
+   *
+   * The copy of the browser's database lives in a private temp directory that is removed on every path -
+   * success, locked source, and read failure - because a forgotten copy is somebody's browsing history left in
+   * %TEMP%.
+   */
+  ipcMain.handle('aster:import:history', (_event, choice?: { browser?: BrowserKind }) => {
+    const browser = choice?.browser === 'edge' ? 'edge' : 'chrome'
+    const historyPath = join(app.getPath('userData'), 'history-imported.jsonl')
+    const driver = builtinSqliteDriver()
+    if (!driver) {
+      // Said out loud instead of returning zero rows: "cannot read" and "nothing there" must not look alike.
+      return { status: 'unavailable', added: 0, skipped: 0, problems: ['这个运行环境里没有可用的 SQLite 读取器'], message: '读不了，这个版本没带 SQLite 读库。' }
+    }
+    const result = importHistoryToTemp(sourceHistoryPath(browser), {
+      makeTempDir: () => mkdtempSync(join(app.getPath('temp'), 'aster-history-')),
+      copyPath: (directory) => join(directory, 'History'),
+      copy: (from, to) => copyFileSync(from, to),
+      readRows: (path) => readHistoryRows(driver.open(path)),
+      removeDir: (directory) => rmSync(directory, { recursive: true, force: true })
+    })
+    if (result.status !== 'ok') {
+      return { status: result.status, added: 0, skipped: 0, problems: [], message: describeHistoryResult(result) }
+    }
+    const appended = appendImportedHistory(historyPath, toImportedRecords(result.rows))
+    return {
+      status: 'ok',
+      added: appended.added,
+      skipped: appended.skipped,
+      problems: appended.problems,
+      message: `导入了 ${appended.added} 条历史记录（${appended.skipped} 条已经有了）。`
+    }
+  })
   ipcMain.handle('aster:import:apply', (_event, choice: { files: string[] }) => {
     const files = (choice?.files ?? []).flatMap((file) => {
       try {
@@ -1678,3 +1724,10 @@ app.on('window-all-closed', () => {
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) void bootstrap()
 })
+
+/** Where a Chromium browser keeps its history database on Windows. */
+function sourceHistoryPath(browser: BrowserKind): string {
+  const localAppData = process.env.LOCALAPPDATA ?? ''
+  const vendor = browser === 'edge' ? 'Microsoft\\Edge' : 'Google\\Chrome'
+  return join(localAppData, vendor, 'User Data', 'Default', 'History')
+}

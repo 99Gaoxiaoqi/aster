@@ -132,6 +132,20 @@ const api = {
         added: number
         skipped: number
         problems: string[]
+      }>,
+    /**
+     * The source browser's history, into this app's own file.
+     *
+     * Separate from the bookmark pair above because the answer has a different shape: bookmarks are merged into a
+     * store, history goes to a file of its own so the original visit times survive.
+     */
+    history: (choice?: { browser?: 'chrome' | 'edge' }) =>
+      ipcRenderer.invoke('aster:import:history', choice) as Promise<{
+        status: string
+        added: number
+        skipped: number
+        problems: string[]
+        message: string
       }>
   },
   firstRun: {

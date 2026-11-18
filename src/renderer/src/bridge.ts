@@ -123,6 +123,13 @@ export interface AsterApi {
       problems: string[]
     }>
     apply: (choice: { files: string[] }) => Promise<{ added: number; skipped: number; problems: string[] }>
+    history: (choice?: { browser?: 'chrome' | 'edge' }) => Promise<{
+      status: string
+      added: number
+      skipped: number
+      problems: string[]
+      message: string
+    }>
   },
   firstRun: {
     done: () => Promise<boolean>

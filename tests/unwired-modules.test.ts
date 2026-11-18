@@ -99,8 +99,6 @@ const AWAITING_WIRING: Record<string, string> = {
   // only one of them blocks: tsconfig.web.json includes src/renderer/** and src/shared/** only, so a
   // renderer file cannot import a module under src/main at all. The tab strip is not the missing piece - the
   // file has to be reachable from the renderer first. One record, so the table has one truth.
-  'src/main/history-import.ts':
-    'the history reader and its de-duplication are finished and tested; nothing imports it, because nothing calls the history half of the import yet - the two import channels only do bookmarks. The wiring point is one call from src/main/browser-import.ts, and it has to land in the same commit as the history store it writes through, since a reader with no store to write to is a half-wired import',
 };
 
 const MIN_REASON_WORDS = 12;

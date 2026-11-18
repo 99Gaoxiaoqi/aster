@@ -20,9 +20,12 @@ type Found = { path: string; bookmarkCount: number }
 
 type Outcome = { added: number; skipped: number; problems: string[] }
 
+type HistoryResult = { status: string; added: number; skipped: number; problems: string[]; message: string }
+
 type ImportApi = {
   scan: (browser: Browser) => Promise<{ profiles: Array<{ path: string; readable: boolean; bookmarkCount: number }> }>
   apply: (choice: { files: string[] }) => Promise<Outcome>
+  history: (choice?: { browser?: Browser }) => Promise<HistoryResult>
 }
 
 function importApi(): ImportApi | null {
@@ -37,6 +40,8 @@ export function ImportSettings(): ReactElement {
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [history, setHistory] = useState<HistoryResult | null>(null)
+  const [historyError, setHistoryError] = useState<string | null>(null)
 
   const api = importApi()
 
@@ -79,6 +84,23 @@ export function ImportSettings(): ReactElement {
     }
   }, [api, found])
 
+  const importHistory = useCallback(async () => {
+    // History goes to its own file, so this does not share the bookmark pair's state: a failed history import
+    // must not clear the bookmark list the person is looking at, or the two failures would look like one.
+    if (!api) return
+    setBusy(true)
+    setHistoryError(null)
+    setHistory(null)
+    try {
+      const result = await api.history({ browser })
+      setHistory(result)
+    } catch (error) {
+      setHistoryError(t('import.history.failed', { detail: (error as Error).message }))
+    } finally {
+      setBusy(false)
+    }
+  }, [api, browser])
+
   const planned = found.reduce((total, entry) => total + entry.bookmarkCount, 0)
 
   return (
@@ -105,6 +127,24 @@ export function ImportSettings(): ReactElement {
         </button>
       </div>
       {error ? <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)' }}>{error}</p> : null}
+      <div style={{ display: 'grid', gap: 8, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+        <h4 style={{ margin: 0, fontSize: 13 }}>{t('import.history.title')}</h4>
+        <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
+          {t('import.history.hint')}
+        </p>
+        <div>
+          <button type="button" onClick={() => void importHistory()} disabled={busy}>
+            {t('import.history.button', { browser: browser === 'chrome' ? 'Chrome' : 'Edge' })}
+          </button>
+        </div>
+        {history ? (
+          <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)' }}>
+            {history.message}
+            {history.problems.length > 0 ? ` · ${history.problems.join(' · ')}` : ''}
+          </p>
+        ) : null}
+        {historyError ? <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)' }}>{historyError}</p> : null}
+      </div>
       {outcome ? (
         <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)' }}>
           {/* `outcome` cannot be null in this branch, so no `??` here - the `first-run` wizard needs one because its
