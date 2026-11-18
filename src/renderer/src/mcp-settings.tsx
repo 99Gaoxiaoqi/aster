@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
+import { useTranslate } from './use-i18n'
+
 import type { McpState } from '../../shared/types'
 
 /**
@@ -14,6 +16,7 @@ import type { McpState } from '../../shared/types'
  * rather than hidden: this is a power feature, and the people who use it already edit files.
  */
 export function McpSettings(): ReactElement {
+  const t = useTranslate()
   const [state, setState] = useState<McpState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -32,7 +35,7 @@ export function McpSettings(): ReactElement {
         if (!cancelled) adopt(next)
       })
       .catch(() => {
-        if (!cancelled) setError('读取失败')
+        if (!cancelled) setError(t('mcp.readFailed'))
       })
     return () => {
       cancelled = true
@@ -45,7 +48,7 @@ export function McpSettings(): ReactElement {
       adopt(await window.aster.agent.mcp.reload())
       setError(null)
     } catch {
-      setError('重新加载失败')
+      setError(t('mcp.reloadFailed'))
     } finally {
       setBusy(false)
     }
@@ -53,23 +56,21 @@ export function McpSettings(): ReactElement {
 
   return (
     <div>
-      <h3>外部工具</h3>
+      <h3>{t('mcp.title')}</h3>
       <p className="hint">
-        在 <code>%APPDATA%\Aster\mcp.json</code> 里列出 MCP 服务，保存后点重新加载。一个服务要么是本地命令
-        （<code>command</code>），要么是一个 <code>http(s)</code> 地址（<code>url</code>），不能两个都写。
-        它的工具会出现在 Agent 的工具列表里，名字以 <code>mcp__</code> 开头。
+        {t('mcp.intro')}
       </p>
 
-      {state === null ? <p className="hint">{error ?? '读取中…'}</p> : null}
+      {state === null ? <p className="hint">{error ?? t('mcp.reading')}</p> : null}
 
       {state !== null && state.problem !== null ? (
         <p className="chat-error" role="alert">
-          配置有问题：{state.problem}
+          {t('mcp.problem', { problem: state.problem })}
         </p>
       ) : null}
 
       {state !== null && state.states.length === 0 && state.problem === null ? (
-        <p className="hint">没有配置外部工具。只用内置工具时不需要它。</p>
+        <p className="hint">{t('mcp.empty')}</p>
       ) : null}
 
       {state !== null && state.states.length > 0 ? (
@@ -78,7 +79,15 @@ export function McpSettings(): ReactElement {
             <li key={server.name}>
               <strong>{server.name}</strong>
               <span className={`mcp-status mcp-status-${server.status}`}>
-                {server.status === 'ready' ? '就绪' : server.status === 'starting' ? '启动中' : server.status === 'failed' ? '失败' : '已停止'}
+                {/* Literal keys, not `'mcp.status.' + status`: a built key cannot be checked - the catalog gate
+                    only sees keys written out, so a typo in the suffix would ship as a missing marker. */}
+                {server.status === 'ready'
+                  ? t('mcp.status.ready')
+                  : server.status === 'starting'
+                    ? t('mcp.status.starting')
+                    : server.status === 'failed'
+                      ? t('mcp.status.failed')
+                      : t('mcp.status.stopped')}
               </span>
               {server.reason === undefined ? null : <small>{server.reason}</small>}
               {server.tools.length > 0 ? (
@@ -90,7 +99,7 @@ export function McpSettings(): ReactElement {
       ) : null}
 
       <button onClick={() => void reload()} disabled={busy} type="button">
-        {busy ? '重新加载中…' : '重新加载'}
+        {busy ? t('mcp.reloading') : t('mcp.reload')}
       </button>
     </div>
   )

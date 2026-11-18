@@ -151,6 +151,55 @@ Chromium 的 client hints——所以 JS 越努力对齐，越像"一个在模�
 
 **构造不出来的**：迁移中途失败的提示（需要一次真实的 cookie 复制失败）。所以"有 N 个站点无法迁移"这句话目前只有单元测试证明它会长成这样，**没有人在真窗口里见过它**。
 
+## H. 首次启动向导（L4）
+
+```
+最后验证 无 —— 从没有人在真窗口按过 · 结论：未知
+d175480 / 9a62406 里已有：三步向导、书签扫描、导入去重、跳过后不再问（代码与 834 条测试）
+但代码存在不等于有人按过：这一组在有人按完之前，一律写「未知」。
+```
+
+**为什么这一组要单独写一串前置断言**：向导只在「从没答过」的 profile 上出现，而在本机默认 profile 上它**本来就不会出现**（`settings.json` 缺 `firstRunDone` 键 ⇒ 解析成 `true`）。不先证明跑在临时 profile 上，就会把「正确行为」记成「功能坏了」；反过来，参数拼错时会静默跑在默认 profile 上，也不报错。
+
+```powershell
+$profile = Join-Path $env:TEMP ("aster-firstrun-" + [guid]::NewGuid().ToString('N').Substring(0,8))
+$ownerHash = (Get-FileHash "$env:APPDATA\aster\settings.json" -Algorithm SHA256).Hash
+
+.\node_modules\electron\dist\electron.exe . "--user-data-dir=$profile"
+# 注意：两个 ASCII 连字符。写成 `-–`（连字符 + en-dash）会被静默忽略。
+
+# ① 这个 profile 真的被用了。**必须在应用退出之后查，且三选一**：
+#    `Preferences` 在**已有 profile** 上不是每次启动都写（实测 mtime 晚于启动约 3 分钟，可能在退出时 flush）；
+#    这条读数**不能回答“全新 profile 首启会不会立刻创建它”**，所以不依赖首启时序，一律退出后再查。
+#    `Local State` 可能几天才写一次；`lockfile` 启动即建、退出即删，退出后拿它一定会假红。
+$used = @('Local State', 'Preferences', 'Network') | Where-Object { Test-Path (Join-Path $profile $_) }
+if ($used.Count -eq 0) { '本轮无效：应用没用这个目录' }
+
+# ② 点完「跳过」之后，答案真的落盘了
+(Get-Content (Join-Path $profile 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json).firstRunDone
+
+# ③ 同一个 $profile 再启动一次：向导不再出现，且上面的三选一仍然成立（证明这次也真启动了）
+
+# ④ owner 的数据没被碰（哈希比 mtime 硬：mtime 精度与「读了但没写」都影响不到它）
+(Get-FileHash "$env:APPDATA\aster\settings.json" -Algorithm SHA256).Hash -eq $ownerHash
+```
+
+```
+① 为假 ⇒ 本轮无效（不是「未通过」）：命令没生效，后面的观察都不算数
+② 抛异常或不是 true ⇒ 未通过：向导问了但没记住
+③ 又出现向导 ⇒ 未通过；三选一都不存在 ⇒ 这次启动没发生，观察无效
+④ 为假 ⇒ 立刻停手并报告：碰了 owner 的数据
+```
+
+**两条写过就忘的判据，留在这里是为了下次不必再踩**：
+
+```
+断言要能区分「我怀疑的两种可能」。区分不了的不是证据，是装饰。
+  （曾写过「owner 的 settings.json mtime 未变」作为隔离证据：跑对了成立，「flag 没生效、跑在默认 profile」也成立。）
+断言不能依赖「被验证对象正常工作时才有的副作用」。
+  （曾写过「启动后临时目录里有 settings.json」：向导不写盘是正常状态，于是正确运行会被判成本轮无效。）
+```
+
 ## 记录规则
 
 ```

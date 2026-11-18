@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
+import { useTranslate } from './use-i18n'
+
 /**
  * Rebinding, on the settings page.
  *
@@ -62,6 +64,7 @@ export const acceleratorFromEvent = (event: {
 }
 
 export function KeybindingSettings(): ReactElement {
+  const t = useTranslate()
   const [state, setState] = useState<KeybindingState | null>(null)
   const [armed, setArmed] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -81,7 +84,7 @@ export function KeybindingSettings(): ReactElement {
         if (!cancelled) adopt(next)
       })
       .catch(() => {
-        if (!cancelled) setError('读不到快捷键设置')
+        if (!cancelled) setError(t('keys.readFailed'))
       })
     return () => {
       cancelled = true
@@ -99,7 +102,7 @@ export function KeybindingSettings(): ReactElement {
     try {
       const result = await window.aster.keybindings.save(overrides)
       if (!result.saved) {
-        setError(result.reason ?? '保存失败')
+        setError(result.reason ?? t('keys.saveFailed'))
         return
       }
       setError(null)
@@ -107,18 +110,17 @@ export function KeybindingSettings(): ReactElement {
       window.setTimeout(() => setSaved(false), 2500)
       adopt(await window.aster.keybindings.get())
     } catch {
-      setError('保存失败')
+      setError(t('keys.saveFailed'))
     }
   }
 
-  if (state === null) return <p className="hint">{error ?? '读取中…'}</p>
+  if (state === null) return <p className="hint">{error ?? t('keys.reading')}</p>
 
   return (
     <div>
-      <h3>快捷键</h3>
+      <h3>{t('keys.title')}</h3>
       <p className="hint">
-        点一行右边的键位，然后按下新的组合键。Esc 取消，Backspace 清掉这个快捷键（清掉是记住了「不要键」，
-        不是恢复默认）。
+        {t('keys.hint')}
       </p>
 
       <ul className="key-list">
@@ -149,7 +151,7 @@ export function KeybindingSettings(): ReactElement {
               onClick={() => setArmed(row.id)}
               type="button"
             >
-              {armed === row.id ? '按下新的组合键…' : (row.override ?? row.accelerator ?? '（没有）')}
+              {armed === row.id ? t('keys.armed') : (row.override ?? row.accelerator ?? t('keys.none'))}
             </button>
             {row.override !== null && row.override !== row.accelerator ? (
               <button
@@ -157,7 +159,7 @@ export function KeybindingSettings(): ReactElement {
                 onClick={() => void save(state.table.map((entry) => (entry.id === row.id ? { ...entry, override: null } : entry)))}
                 type="button"
               >
-                恢复默认
+                {t('keys.reset')}
               </button>
             ) : null}
           </li>
@@ -169,7 +171,7 @@ export function KeybindingSettings(): ReactElement {
           {error}
         </p>
       ) : null}
-      {saved ? <p className="hint">已保存，现在就生效。</p> : null}
+      {saved ? <p className="hint">{t('keys.saved')}</p> : null}
     </div>
   )
 }

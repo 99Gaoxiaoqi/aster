@@ -17,6 +17,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
+import { useTranslate } from './use-i18n'
+
 import { formatRouteLine, parseRouteLine, type RouteRule } from './route-lines'
 
 interface BehaviourState {
@@ -27,6 +29,7 @@ interface BehaviourState {
 }
 
 export function BehaviourSettings(): ReactElement {
+  const t = useTranslate()
   const [values, setValues] = useState<BehaviourState | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -52,7 +55,7 @@ export function BehaviourSettings(): ReactElement {
         if (!cancelled) adopt(next)
       })
       .catch(() => {
-        if (!cancelled) setError('读取设置失败')
+        if (!cancelled) setError(t('behaviour.readFailed'))
       })
     return () => {
       cancelled = true
@@ -66,11 +69,11 @@ export function BehaviourSettings(): ReactElement {
       setError(null)
       setSavedAt(Date.now())
     } catch {
-      setError('保存失败')
+      setError(t('behaviour.saveFailed'))
     }
   }
 
-  if (values === null) return <p className="hint">{error ?? '读取中…'}</p>
+  if (values === null) return <p className="hint">{error ?? t('behaviour.reading')}</p>
 
   const applyRoutes = () => {
     const rules: BehaviourState['routes'] = []
@@ -79,7 +82,7 @@ export function BehaviourSettings(): ReactElement {
       if (parsed.error !== undefined) {
         // Refused before it is sent: a rule that silently does not exist looks exactly like a rule
         // that never matched.
-        setError(`第 ${index + 1} 行：${parsed.error}`)
+        setError(t('behaviour.lineError', { line: index + 1, error: parsed.error }))
         return
       }
       if (parsed.rule !== undefined) rules.push(parsed.rule)
@@ -90,53 +93,53 @@ export function BehaviourSettings(): ReactElement {
 
   return (
     <div>
-      <h3>行为</h3>
+      <h3>{t('behaviour.title')}</h3>
 
       <label className="field">
-        <span>整理标签标题</span>
+        <span>{t('behaviour.tidyTitles')}</span>
         <select
-          aria-label="整理标签标题"
+          aria-label={t('behaviour.tidyTitles')}
           onChange={(event) => void write({ tidyTabTitles: event.target.value === 'on' })}
           value={values.tidyTabTitles ? 'on' : 'off'}
         >
-          <option value="off">关</option>
-          <option value="on">开</option>
+          <option value="off">{t('behaviour.off')}</option>
+          <option value="on">{t('behaviour.on')}</option>
         </select>
-        <small>去掉标题里的未读计数和站点后缀；对之后打开的页面生效。</small>
+        <small>{t('behaviour.tidyTitlesHint')}</small>
       </label>
 
       <label className="field">
-        <span>整理下载文件名</span>
+        <span>{t('behaviour.tidyDownloads')}</span>
         <select
-          aria-label="整理下载文件名"
+          aria-label={t('behaviour.tidyDownloads')}
           onChange={(event) => void write({ tidyDownloadNames: event.target.value === 'on' })}
           value={values.tidyDownloadNames ? 'on' : 'off'}
         >
-          <option value="off">关</option>
-          <option value="on">开</option>
+          <option value="off">{t('behaviour.off')}</option>
+          <option value="on">{t('behaviour.on')}</option>
         </select>
-        <small>去掉文件名里的站点前缀和重复扩展名。</small>
+        <small>{t('behaviour.tidyDownloadsHint')}</small>
       </label>
 
       <label className="field">
-        <span>空闲标签自动清理</span>
+        <span>{t('behaviour.idleCleanup')}</span>
         <select
-          aria-label="空闲标签自动清理"
+          aria-label={t('behaviour.idleCleanup')}
           onChange={(event) => void write({ cleanAfterMinutes: Number(event.target.value) })}
           value={String(values.cleanAfterMinutes)}
         >
-          <option value="0">不清理</option>
-          <option value="30">30 分钟</option>
-          <option value="60">1 小时</option>
-          <option value="180">3 小时</option>
+          <option value="0">{t('behaviour.never')}</option>
+          <option value="30">{t('behaviour.minutes', { count: 30 })}</option>
+          <option value="60">{t('behaviour.hours', { count: 1 })}</option>
+          <option value="180">{t('behaviour.hours', { count: 3 })}</option>
         </select>
-        <small>只清理未被固定的标签；固定的标签永远不动。</small>
+        <small>{t('behaviour.idleCleanupHint')}</small>
       </label>
 
       <label className="field">
-        <span>链接路由</span>
+        <span>{t('behaviour.routes')}</span>
         <textarea
-          aria-label="链接路由"
+          aria-label={t('behaviour.routes')}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={applyRoutes}
           rows={5}
@@ -151,7 +154,7 @@ export function BehaviourSettings(): ReactElement {
       </label>
 
       {error !== null ? <p className="chat-error" role="alert">{error}</p> : null}
-      {error === null && savedAt > 0 ? <p className="hint">已保存</p> : null}
+      {error === null && savedAt > 0 ? <p className="hint">{t('behaviour.saved')}</p> : null}
     </div>
   )
 }

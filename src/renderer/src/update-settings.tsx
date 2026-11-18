@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
+import { useTranslate } from './use-i18n'
+
 /**
  * The update check on the settings page.
  *
@@ -12,6 +14,7 @@ const DEFAULT_FEED = 'https://api.github.com/repos/99Gaoxiaoqi/aster/releases/la
 const FEED_STORAGE = 'aster.update.feed'
 
 export function UpdateSettings(): ReactElement {
+  const t = useTranslate()
   const [feed, setFeed] = useState(() => window.localStorage.getItem(FEED_STORAGE) ?? DEFAULT_FEED)
   const [version, setVersion] = useState('')
   const [text, setText] = useState<string | null>(null)
@@ -32,13 +35,13 @@ export function UpdateSettings(): ReactElement {
     try {
       window.localStorage.setItem(FEED_STORAGE, feed)
       const result = await window.aster.app.checkUpdate(feed, version)
-      setText(result.ok ? (result.text ?? '') : (result.reason ?? '没查成'))
+      setText(result.ok ? (result.text ?? '') : (result.reason ?? t('update.checkFailed')))
       const verdictFeed = result.ok ? result.verdict : undefined
       if (verdictFeed !== undefined && verdictFeed.kind === 'newer' && verdictFeed.feed.url !== '') {
         setLink(verdictFeed.feed.url)
       }
     } catch {
-      setText('没查成')
+      setText(t('update.checkFailed'))
     } finally {
       setBusy(false)
     }
@@ -46,20 +49,19 @@ export function UpdateSettings(): ReactElement {
 
   return (
     <div>
-      <h3>版本与更新</h3>
+      <h3>{t('update.title')}</h3>
       <p className="hint">
-        当前版本 {version === '' ? '读取中…' : version}。这里只**检查**，不会自己下载或安装：有新版就给你链接，
-        装的时候手动运行安装包。
+        {t('update.current', { version: version === '' ? t('update.reading') : version })}
       </p>
 
       <label className="field">
-        <span>更新源</span>
+        <span>{t('update.feed')}</span>
         <input onChange={(event) => setFeed(event.target.value)} spellCheck={false} type="url" value={feed} />
-        <small>任何返回 JSON 的地址都行，认得 `version`/`url`/`notes` 或 GitHub 的 `tag_name`/`html_url`/`body`。</small>
+        <small>{t('update.feedHint')}</small>
       </label>
 
       <button disabled={busy} onClick={() => void check()} type="button">
-        {busy ? '检查中…' : '检查更新'}
+        {busy ? t('update.checking') : t('update.check')}
       </button>
 
       {text !== null ? <p className="hint">{text}</p> : null}

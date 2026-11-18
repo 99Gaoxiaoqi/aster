@@ -20,12 +20,24 @@ import { auditCatalogs, placeholdersOf } from '../src/renderer/src/i18n.js'
 import { en, zhCN } from '../src/renderer/src/messages.js'
 
 /**
- * Files whose strings have been moved into the catalogs, with the lane that owns each one.
+ * Lines a converted file may still keep in Chinese, each with the reason.
  *
- * Add a file when you convert it; do not add it here to silence the gate for a file you have not touched.
- * The owner column exists because the next person to see a red needs to know who can move a file into this
+ * One case so far: a hint whose sentence wraps `<code>` spans. Splitting it into fragments would let this
+ * code decide the word order, which is exactly what a translation must not do - English puts those spans in
+ * a different order. It needs a translator that can carry markup, so it is listed here rather than hidden.
+ *
+ * Files whose strings have been moved into the catalogs, with the lane that owns each one, follow below.
+ * The owner column exists because the next person to see a red needs to know who can move a file into the
  * list - a bare path leaves them guessing, and guessing is what turns a gate into a conversation.
  */
+const ALLOWED: ReadonlyArray<{ file: string; contains: string; reason: string }> = [
+  {
+    file: 'src/renderer/src/behaviour-settings.tsx',
+    contains: '规则',
+    reason: 'the three-line <code> hint: a rich-text translator is needed before these sentences can move'
+  }
+]
+
 const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/sidebar-toolbar.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/relative-time.ts', owner: '@Walter' },
@@ -33,7 +45,11 @@ const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/skills-view.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/adblock-settings.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/find-bar.tsx', owner: '@Walter' },
-  { file: 'src/renderer/src/default-browser-settings.tsx', owner: '@Walter' }
+  { file: 'src/renderer/src/default-browser-settings.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/keybinding-settings.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/update-settings.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/mcp-settings.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/behaviour-settings.tsx', owner: '@Walter' }
 ]
 
 /** Keys that are deliberately identical in both languages: proper nouns, unit symbols, empty labels. */
@@ -115,10 +131,27 @@ const chineseCodeLines = (source: string): Array<{ text: string; index: number }
 test('no converted file still contains bare Chinese', () => {
   assert.ok(CONVERTED.length > 0)
   for (const { file } of CONVERTED) {
-    const offenders = chineseCodeLines(readFileSync(file, 'utf8')).map(
-      (entry) => `${file}:${entry.index}: ${entry.text}`
-    )
+    const allowed = ALLOWED.filter((entry) => entry.file === file)
+    const offenders = chineseCodeLines(readFileSync(file, 'utf8'))
+      .filter((entry) => !allowed.some((exception) => entry.text.includes(exception.contains)))
+      .map((entry) => `${file}:${entry.index}: ${entry.text}`)
     assert.deepEqual(offenders, [], 'these lines still hold literal Chinese instead of a catalog key')
+  }
+})
+
+// An exception without a reason is how a gate starts lying: the next person cannot tell a known limitation
+// from a line somebody simply did not want to convert.
+test('every exception explains itself and still matches something', () => {
+  for (const exception of ALLOWED) {
+    assert.ok(
+      exception.reason.trim().split(/\s+/).length >= 8,
+      `${exception.file}: the exception needs a real reason`
+    )
+    const lines = chineseCodeLines(readFileSync(exception.file, 'utf8'))
+    assert.ok(
+      lines.some((entry) => entry.text.includes(exception.contains)),
+      `${exception.file}: the exception matches nothing, so it hides a conversion that already happened`
+    )
   }
 })
 
