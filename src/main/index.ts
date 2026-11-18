@@ -67,8 +67,14 @@ let agent: AgentHost | null = null
 let settings: SettingsStore | null = null
 let history: HistoryStore | null = null
 let siteSearch: SiteSearchStore | null = null
-/** The session page content loads in. The default session unless the layout says otherwise. */
-let webSession: Electron.Session = electronSession.defaultSession
+/**
+ * The session page content loads in. Resolved lazily, and that is not tidiness: `session.defaultSession` throws
+ * unless the app is ready, and this module runs at import time. Assigning it here made every launch of the
+ * packaged app fail with "Session can only be received when app is ready" - a dialog before the window, and
+ * no test noticed because the suite runs in node, where there is no ready phase at all.
+ */
+let webSession: Electron.Session | null = null
+const pageSession = (): Electron.Session => webSession ?? electronSession.defaultSession
 let skills: SkillsStore | null = null
 let permissions: PermissionStore | null = null
 
@@ -1046,7 +1052,7 @@ async function bootstrap(): Promise<void> {
   console.log(`[session] layout=${layout.layout} web=${layout.web}`)
   // The plan's sessions, not two hardcoded ones. `handlerGaps` in session-partition names what a session
   // needs; installing into a hand-written list is how a new session ends up without its handlers.
-  const pageSessions = [webSession, privateSessionFor()]
+  const pageSessions = [pageSession(), privateSessionFor()]
   pageSessions.forEach((target, index) => {
     applyBrowserIdentity(target)
     installAdblock(index, target)
@@ -1083,7 +1089,7 @@ async function bootstrap(): Promise<void> {
   // not fatal: an unreachable proxy is a page that will not load, not an app that will not open.
   applyProxyToSessions()
 
-  browser.setWebSession(() => webSession)
+  browser.setWebSession(pageSession)
   browser.setBehaviourSource(
     () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
   )
