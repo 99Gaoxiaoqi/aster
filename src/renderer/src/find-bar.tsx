@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useShell } from './store'
+import { useTranslate } from './use-i18n'
 
 interface FindResult {
   current: number
@@ -47,6 +48,7 @@ const bridge = {
 import { findBarStatus } from './find-bar-status'
 
 export function FindBar(): ReactElement | null {
+  const t = useTranslate()
   const findOpen = useShell((state) => state.findOpen)
   const setFindOpen = useShell((state) => state.setFindOpen)
 
@@ -103,9 +105,9 @@ export function FindBar(): ReactElement | null {
         ref={input}
         className="find-bar-input"
         type="search"
-        aria-label="在页面中查找"
+        aria-label={t('find.label')}
         value={query}
-        placeholder="在页面中查找"
+        placeholder={t('find.placeholder')}
         autoFocus
         onChange={(event) => {
           setQuery(event.target.value)
@@ -127,19 +129,19 @@ export function FindBar(): ReactElement | null {
         {(() => {
           const status = findBarStatus(wired, result)
           if (status === 'probing') return ''
-          if (status === 'not-wired') return '查找尚未接线'
-          if (status === 'none') return '无结果'
+          if (status === 'not-wired') return t('find.notWired')
+          if (status === 'none') return t('find.none')
           return result.current + ' / ' + result.total
         })()}
       </span>
-      <button className="find-bar-button" type="button" aria-label="上一个" onClick={() => search(false, true)}>
-        上一个
+      <button className="find-bar-button" type="button" aria-label={t('find.previous')} onClick={() => search(false, true)}>
+        {t('find.previous')}
       </button>
-      <button className="find-bar-button" type="button" aria-label="下一个" onClick={() => search(true, true)}>
-        下一个
+      <button className="find-bar-button" type="button" aria-label={t('find.next')} onClick={() => search(true, true)}>
+        {t('find.next')}
       </button>
-      <button className="find-bar-button" type="button" aria-label="关闭查找" onClick={() => setFindOpen(false)}>
-        关闭
+      <button className="find-bar-button" type="button" aria-label={t('find.close')} onClick={() => setFindOpen(false)}>
+        {t('find.close')}
       </button>
     </div>
   )

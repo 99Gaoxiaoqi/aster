@@ -93,10 +93,6 @@ const AWAITING_WIRING: Record<string, string> = {
   // Recorded from its author's report in #aster:#18, with the wiring point this lane's own message named: the
   // presence module is a pure state machine and the main process is what has to hold the state, so the
   // missing piece is a channel in src/main/index.ts plus a push from browser-manager.ts on every transition.
-  // Recorded from its author's plan in #aster:#18: the store is written and tested, and the wiring waits on the
-  // activity page reading through it rather than through the jsonl file it reads now.
-  'src/main/activity-store.ts':
-    'the SQLite-backed store and its migration are finished and tested; nothing imports it yet, because src/main/index.ts still constructs the jsonl log and the activity page still reads that. The wiring point is the same read interface in src/main/index.ts plus an aster:activity:health channel for the migration progress, and the migration itself must run after the first frame rather than on the startup path',
   // Recorded while its author is still building it (L5, #aster:#20): the reason names the wiring point its own
   // lane declared, and the author can correct the wording when the module's shape settles.
   // L4's second half, which started the moment L3 fixed its write shape (#aster:#19): the reading and

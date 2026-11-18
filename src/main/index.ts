@@ -27,10 +27,10 @@ import { PermissionStore } from './permission-store'
 import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
+import { ActivityStore } from './activity-store'
 import { planImport, scanProfiles, type BrowserKind } from './browser-import'
 import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
-import { ActivityLog } from './activity-log'
 import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
@@ -99,7 +99,7 @@ let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
 let spaces: SpacesStore | null = null
-let activity: ActivityLog | null = null
+let activity: ActivityStore | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -120,7 +120,13 @@ function createWindow(): BrowserWindow {
     }
   })
 
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    win.show()
+    // After the first frame, not before: creating the database measures 138 ms, and on the startup path that is a
+    // slower launch rather than a background job. The store's constructor opens nothing, so this is the first
+    // moment any activity file is touched.
+    activity?.startMigration()
+  })
   win.on('maximize', () => broadcast({ type: 'window', maximized: true }))
   win.on('unmaximize', () => broadcast({ type: 'window', maximized: false }))
   win.on('closed', () => {
@@ -884,7 +890,11 @@ async function bootstrap(): Promise<void> {
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
   downloads = new DownloadStore()
   spaces = new SpacesStore(join(app.getPath('userData'), 'spaces.json'))
-  activity = new ActivityLog(join(app.getPath('userData'), 'activity.jsonl'))
+  // Constructing the store opens nothing: the 138 ms first-run migration is not on this path by design.
+  activity = new ActivityStore({
+    database: join(app.getPath('userData'), 'activity.db'),
+    legacy: join(app.getPath('userData'), 'activity.jsonl')
+  })
   // One listener for the whole session: a download belongs to the browser, not to the tab that
   // started it, and the tab is usually gone before the bytes are.
   electronSession.defaultSession.on('will-download', (_event, item) => {
@@ -1306,6 +1316,7 @@ function registerIpc(): void {
   )
   ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
   ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
+  ipcMain.handle('aster:activity:health', () => activity?.health() ?? null)
   ipcMain.handle('aster:activity:list', (_event, limit?: number) => activity?.list(limit ?? 200) ?? [])
   ipcMain.handle('aster:activity:clear', () => {
     activity?.clear()
@@ -1628,6 +1639,12 @@ app.on('second-instance', () => {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.focus()
   }
+})
+
+app.on('will-quit', () => {
+  // Without this the -wal and -shm files stay behind: no data is lost (the next open recovers them), but a user
+  // or a cleanup script sees two files that look like leftovers.
+  activity?.close()
 })
 
 app.on('window-all-closed', () => {

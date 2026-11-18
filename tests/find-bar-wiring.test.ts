@@ -23,6 +23,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { findBarStatus } from '../src/renderer/src/find-bar-status';
+import { en, zhCN } from '../src/renderer/src/messages';
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
@@ -144,9 +145,17 @@ test('the bar can tell "not wired" from "no results"', () => {
   assert.match(findBar, /useState<boolean \| null>\(null\)/, 'the probe state must be able to say "not looked yet"')
   assert.doesNotMatch(findBar, /useState\(true\)/, 'the bar must not claim the query is wired before probing')
   assert.match(findBar, /findBarStatus\(wired, result\)/, 'the markup must ask the helper instead of deciding for itself')
-  const notWired = /查找尚未接线/.test(findBar);
-  const noResults = /无结果/.test(findBar);
-  assert.ok(notWired && noResults, 'the bar uses the same text for "not wired" and "no results"')
+  // These two states must still read differently. Before the catalogs that was checked by looking for two
+  // Chinese strings in this file; those strings now live in the catalog, so the check moves with them:
+  // the component must ask for two distinct keys, and those keys must not translate to the same words.
+  assert.match(findBar, /t\('find\.notWired'\)/, 'the bar no longer asks the catalog for the not-wired wording')
+  assert.match(findBar, /t\('find\.none'\)/, 'the bar no longer asks the catalog for the no-results wording')
+  assert.notEqual(
+    zhCN['find.notWired'],
+    zhCN['find.none'],
+    'one string for two states is the defect this test exists for'
+  )
+  assert.notEqual(en['find.notWired'], en['find.none'], 'and the same must hold in the other language')
 })
 
 /**

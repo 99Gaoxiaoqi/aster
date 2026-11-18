@@ -162,7 +162,12 @@ const writeHistoryDatabase = async (path: string): Promise<void> => {
     db.exec('CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, last_visit_time INTEGER)');
     const insert = db.prepare('INSERT INTO urls (url, title, last_visit_time) VALUES (?, ?, ?)');
     insert.run('https://example.com/a', 'Example', 13_300_000_000_000_000);
-    insert.run('https://example.com/b', '', 13_300_000_000_000_001);
+    // A BigInt literal, so SQLite stores the exact odd number. The number literal 13_300_000_000_000_001 rounds
+    // to the even value above at parse time, which would make any "the two agree" assertion true for the wrong
+    // reason: they would be the same value before the driver ever saw them.
+    insert.run('https://example.com/b', '', 13_300_000_000_000_001n);
+    // Ten seconds after /a, so the conversion has a difference whose millisecond value is checkable.
+    insert.run('https://example.com/c', 'Later', 13_300_000_010_000_000n);
     // Rows the reader must drop rather than pass on: an internal page and a null url.
     insert.run('chrome://settings', 'Settings', 1);
   } finally {
@@ -195,13 +200,17 @@ test('a real Chrome-shaped sqlite file is read through the copy, and the copy is
     if (result.status !== 'ok') return;
     assert.deepEqual(
       result.rows.map((row) => row.url),
-      ['https://example.com/a', 'https://example.com/b']
+      ['https://example.com/a', 'https://example.com/b', 'https://example.com/c']
     );
     // The title column survives empty, rather than becoming the string "undefined".
     assert.equal(result.rows[1]?.title, '');
-    // Chrome's timestamps are past 2^53; they must arrive as numbers, not throw and not become 0.
     // Chrome's 13300000000000000 microseconds is 2022-06-18T04:26:40.000Z, and must arrive as Unix ms.
     assert.equal(new Date(result.rows[0]?.visitedAt ?? 0).toISOString(), '2022-06-18T04:26:40.000Z');
+    // A quantity check, not an equality of identical values: /c is ten seconds after /a, so the conversion has
+    // to show exactly 10000 ms. This is what proves the microsecond-to-millisecond division happens at all.
+    assert.equal((result.rows[2]?.visitedAt ?? 0) - (result.rows[0]?.visitedAt ?? 0), 10_000);
+    // /b is one microsecond after /a, below the millisecond the row carries: it must not shift the time.
+    assert.equal(result.rows[1]?.visitedAt, result.rows[0]?.visitedAt);
     assert.equal(result.copyDeleted, true);
     // The copy is gone and the source is untouched.
     assert.equal(existsSync(copy), false);

@@ -44,10 +44,11 @@ const walk = (dir: string): string[] => {
  */
 // Nothing in this record: `AdblockStore` was the last entry and index.ts constructs one now.
 const NEVER_CONSTRUCTED: Record<string, string> = {
-  // Its own lane's plan: written and tested, wired when the activity page reads through it instead of the
-  // jsonl file. Constructing it here would be a second truth about when the store exists.
-  ActivityStore:
-    'the store and its migration are finished and tested, and src/main/index.ts still constructs the jsonl log; it is the same wiring point recorded for src/main/activity-store.ts in the unwired table, and the migration has to run after the first frame rather than on the startup path'
+  // Its job moved to ActivityStore (src/main/activity-store.ts) when activity became SQLite; what still imports
+  // this module are the shapes and the url scrubber, not the class. Recorded rather than deleted in the same
+  // commit, so that deleting it is a decision somebody makes with the record in front of them.
+  ActivityLog:
+    'the jsonl log the app used before activity moved to SQLite; ActivityStore reads that file during migration instead, so nothing constructs this class. It stays because the file also holds the entry shapes, MAX_ENTRIES and scrubUrl, which are still imported - the class itself is dead weight and deleting it is a separate, reviewable change'
 };
 
 const MIN_REASON_WORDS = 12;

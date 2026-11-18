@@ -54,7 +54,14 @@ export const zhCN: Catalog = {
   'adblock.saveFailed': '保存失败',
   'adblock.badSite': '这不像一个站点：需要域名，例如 example.com',
   'adblock.listFull': '例外列表已满（{limit} 个）',
-  'adblock.alreadyListed': '这个站点已经在列表里'
+  'adblock.alreadyListed': '这个站点已经在列表里',
+  'find.label': '在页面中查找',
+  'find.placeholder': '在页面中查找',
+  'find.notWired': '查找尚未接线',
+  'find.none': '无结果',
+  'find.previous': '上一个',
+  'find.next': '下一个',
+  'find.close': '关闭'
 }
 
 export const en: Catalog = {
@@ -101,7 +108,14 @@ export const en: Catalog = {
   'adblock.saveFailed': 'Could not save',
   'adblock.badSite': 'That is not a site: a domain is needed, e.g. example.com',
   'adblock.listFull': 'The exception list is full ({limit})',
-  'adblock.alreadyListed': 'That site is already in the list'
+  'adblock.alreadyListed': 'That site is already in the list',
+  'find.label': 'Find in page',
+  'find.placeholder': 'Find in page',
+  'find.notWired': 'Find is not wired yet',
+  'find.none': 'No results',
+  'find.previous': 'Previous',
+  'find.next': 'Next',
+  'find.close': 'Close'
 }
 
 export const catalogs = { 'zh-CN': zhCN, en } as const

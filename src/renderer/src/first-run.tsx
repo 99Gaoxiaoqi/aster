@@ -22,24 +22,23 @@
  */
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 
+import type { AsterApi } from './bridge'
+
 type BrowserKind = 'chrome' | 'edge'
 
-interface ImportApi {
-  scan: (browser: BrowserKind) => Promise<{
-    profiles: Array<{ path: string; bookmarkCount: number; readable: boolean }>
-    problems: string[]
-  }>
-  apply: (choice: { files: string[]; kinds: Array<'bookmarks'> }) => Promise<{
-    added: number
-    skipped: number
-    problems: string[]
-  }>
-}
+/**
+ * The bridge's own type, not a copy.
+ *
+ * A local `interface ImportApi` was how this file once described a bridge that did not exist, and a cast then
+ * hid the difference from typecheck. Taking the shape from `AsterApi` means a rename in `bridge.ts` is a
+ * compile error here on the next run.
+ */
+type ImportApi = AsterApi['import']
 
 const importApi = (): ImportApi | undefined => {
-  // Shape-checked at runtime, not cast blind. A bridge that later exposes `import` with different member
-  // names must land on "not ready yet" rather than a TypeError inside a try/catch that hides it.
-  const candidate = (window.aster as { import?: Partial<ImportApi> }).import
+  // The type says the methods exist; an older preload in a packaged build may not have them yet, so the check
+  // stays. It is a runtime guard, not a substitute for the type.
+  const candidate = window.aster.import as Partial<ImportApi> | undefined
   if (!candidate || typeof candidate.scan !== 'function' || typeof candidate.apply !== 'function') return undefined
   return candidate as ImportApi
 }
@@ -155,7 +154,7 @@ export const FirstRunWizard = (): ReactElement | null => {
     setBusy(true)
     setError(null)
     try {
-      const result = await api.apply({ files, kinds: ['bookmarks'] })
+      const result = await api.apply({ files })
       setOutcome({ added: result.added, skipped: result.skipped, problems: result.problems })
       setStep('done')
     } catch {

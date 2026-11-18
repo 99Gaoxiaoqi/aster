@@ -172,6 +172,11 @@ export interface AsterApi {
     remove: (id: string) => Promise<boolean>
   }
   activity: {
+    health: () => Promise<{
+      ok: boolean
+      reason?: string
+      migration?: { state: string; done: number; total: number }
+    } | null>
     list: (limit?: number) => Promise<unknown>
     clear: () => Promise<unknown>
     open: () => Promise<unknown>

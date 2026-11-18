@@ -197,6 +197,13 @@ const api = {
   },
   /** What the browser did, in order. Read-only apart from clearing it. */
   activity: {
+    /** How the store is doing: whether activity is available, and how far a migration has got. */
+    health: () =>
+      ipcRenderer.invoke('aster:activity:health') as Promise<{
+        ok: boolean
+        reason?: string
+        migration?: { state: string; done: number; total: number }
+      } | null>
     list: (limit?: number) => ipcRenderer.invoke('aster:activity:list', limit),
     clear: () => ipcRenderer.invoke('aster:activity:clear'),
     open: () => ipcRenderer.invoke('aster:activity:open')

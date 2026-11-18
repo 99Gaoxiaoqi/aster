@@ -152,8 +152,9 @@ export interface SqliteStatement {
   /**
    * The switch that makes large integers arrive as BigInt instead of throwing.
    *
-   * Optional because a driver may not have it; when it is missing the query casts the column to TEXT and the
-   * value comes back as digits, which `toUnixMs` also understands.
+   * Optional because `node:sqlite` is experimental and this method may be renamed or removed in a later
+   * runtime - not because our runtimes lack it (Node 22.23.1 and the Electron 45 / Node 24 build both have
+   * it). When it is gone the query's `CAST(... AS TEXT)` still delivers the digits, which `toUnixMs` accepts.
    */
   readonly setReadBigInts?: (enabled: boolean) => void
 }
