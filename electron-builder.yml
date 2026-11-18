@@ -1,4 +1,7 @@
 appId: dev.aster.browser
+# The runtime this app ships is not the stock download: it generates the browser identity in C++ (see
+# scripts/fetch-runtime.mjs). electron-builder would otherwise fetch its own copy and package that.
+electronDist: node_modules/electron/dist
 productName: Aster
 directories:
   output: release

@@ -428,6 +428,29 @@ function writeSession(state: SessionFile): void {
   }
 }
 
+/**
+ * What engine this is, written once at startup.
+ *
+ * Added because "which runtime is this build running" was asked twice and answered both times by comparing
+ * binary sizes - which is a guess dressed as a measurement. A build that generates Chrome's identity in C++
+ * reports itself here (`kaze` in the vendor list); the stock one does not.
+ */
+function writeRuntimeRecord(): void {
+  try {
+    const file = join(app.getPath('userData'), 'runtime.json')
+    const record = {
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node,
+      vendor: process.versions.kaze === undefined ? null : 'kaze:' + process.versions.kaze,
+      at: new Date().toISOString()
+    }
+    writeFileSync(file, JSON.stringify(record, null, 2))
+  } catch {
+    // A diagnostic that fails must not stop the app from opening.
+  }
+}
+
 function sessionPath(): string {
   return join(app.getPath('userData'), 'session.json')
 }
@@ -1126,6 +1149,7 @@ async function bootstrap(): Promise<void> {
   agent = new AgentHost(browser, settings, broadcast)
   setSessionSaver((state) => writeSession(state))
 
+  writeRuntimeRecord()
   const session = settings.get().restoreSession ? readSession() : { tabs: [], activeIndex: 0 }
   browser.restore(
     session.tabs.map((tab) => tab.url),
