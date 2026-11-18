@@ -49,7 +49,8 @@ const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/keybinding-settings.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/update-settings.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/mcp-settings.tsx', owner: '@Walter' },
-  { file: 'src/renderer/src/behaviour-settings.tsx', owner: '@Walter' }
+  { file: 'src/renderer/src/behaviour-settings.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/settings.tsx', owner: '@Walter' }
 ]
 
 /** Keys that are deliberately identical in both languages: proper nouns, unit symbols, empty labels. */
