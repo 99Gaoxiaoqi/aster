@@ -67,7 +67,11 @@ const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/context-menu.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/adblock-allowlist.ts', owner: '@Walter' },
   { file: 'src/renderer/src/palette-history.ts', owner: '@Walter' },
-  { file: 'src/renderer/src/palette-tabs.ts', owner: '@Walter' }
+  { file: 'src/renderer/src/palette-tabs.ts', owner: '@Walter' },
+  // Converted after Cindy approved moving the words out of the shared table: the kinds stay there as data, the
+  // copy is looked up by kind through literal key tables in this component.
+  { file: 'src/renderer/src/clear-data-settings.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/spaces-bar.tsx', owner: '@痞老板' }
 ]
 
 /** Keys that are deliberately identical in both languages: proper nouns, unit symbols, empty labels. */

@@ -9,6 +9,8 @@ import { worthSuggesting } from '../../shared/search-suggest'
 import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
+import { SitePanel } from './site-panel'
+import type { PanelTrust } from './site-panel-model'
 
 // Chromium resolves 'aster://newtab' to 'aster://newtab/' on load, so any comparison against the
 // slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
@@ -46,6 +48,7 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
   onPeek: (target: { id: number; title: string; url: string; rect: { top: number; right: number; height: number } } | null) => void
 }) {
   const t = useTranslate()
+  const peekTimer = useRef<number | null>(null)
   return (
     <button
       className={`tab${active ? ' active' : ''}${tab.agent ? ' agent' : ''}`}
@@ -57,15 +60,26 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
       // Hover, not focus: a preview on keyboard focus would cover the list the keyboard is moving
       // through. `onPeek(null)` on leave, so a card cannot outlive the mouse.
       onMouseEnter={(event) => {
-        const rect = event.currentTarget.getBoundingClientRect()
-        onPeek({
-          id: tab.id,
-          title: tab.title,
-          url: tab.displayUrl,
-          rect: { top: rect.top, right: window.innerWidth - rect.left + 8, height: rect.height }
-        })
+        // 400ms, not on arrival: a pointer crossing the strip on its way somewhere else must not capture a page.
+        // The timer is cleared on leave, so only a rest produces a card.
+        const row = event.currentTarget
+        peekTimer.current = window.setTimeout(() => {
+          const rect = row.getBoundingClientRect()
+          onPeek({
+            id: tab.id,
+            title: tab.title,
+            url: tab.displayUrl,
+            rect: { top: rect.top, right: window.innerWidth - rect.left + 8, height: rect.height }
+          })
+        }, 400)
       }}
-      onMouseLeave={() => onPeek(null)}
+      onMouseLeave={() => {
+        if (peekTimer.current !== null) {
+          window.clearTimeout(peekTimer.current)
+          peekTimer.current = null
+        }
+        onPeek(null)
+      }}
       title={`${tab.title}\n${tab.displayUrl}`}
       type="button"
     >
@@ -345,7 +359,16 @@ export function Sidebar() {
         * The hover preview. It was imported and never placed, so hovering a tab captured a picture and
         * threw it away - the same shape as a module with no caller, and invisible from the outside.
         */}
-      {peek !== null ? <Peek capture={(id) => window.aster.tabs.peek(id)} target={peek} /> : null}
+      {peek !== null ? (
+        <Peek
+          capture={(id) =>
+            // The hover card wants the small cached capture (`aster:preview:get`): 640 wide, http(s) only, and an empty
+            // image comes back as null so no blank card is ever drawn.
+            window.aster.life.preview(id).then((result) => (result === null ? null : { tabId: id, dataUrl: result.dataUrl }))
+          }
+          target={peek}
+        />
+      ) : null}
 
       {tabMenu.menu ? (
         <ContextMenu
@@ -373,6 +396,11 @@ export function Topbar() {
   const suggestSeq = useRef(0)
   const addressFocusSignal = useShell((state) => state.addressFocusSignal)
   const inputRef = useRef<HTMLInputElement>(null)
+  const t = useTranslate()
+  const [siteTrust, setSiteTrust] = useState<PanelTrust | null>(null)
+  const [siteOpen, setSiteOpen] = useState(false)
+  /** Same rule as the suggestion list: an answer for an older tab is dropped, not drawn late. */
+  const siteSeq = useRef(0)
 
   // Ctrl+L and the palette both ask for the address bar by bumping a counter; a counter rather
   // than a boolean so a second request while it is already focused still selects the text again.
@@ -390,6 +418,21 @@ export function Topbar() {
   useEffect(() => {
     setAddress(addressValue)
   }, [activeId, addressValue])
+
+  // The verdict is asked for when the panel opens and again when the tab changes under it. A failed
+  // ask becomes `null`, which the panel draws as "no answer yet" - never as safe.
+  useEffect(() => {
+    if (!siteOpen || activeId === null || activeId === undefined) return
+    const seq = ++siteSeq.current
+    void window.aster.site
+      .trust(activeId)
+      .then((answer) => {
+        if (seq === siteSeq.current) setSiteTrust(answer)
+      })
+      .catch(() => {
+        if (seq === siteSeq.current) setSiteTrust(null)
+      })
+  }, [siteOpen, activeId])
 
   const navigate = () => {
     if (address.trim()) void window.aster.tabs.navigate(activeId ?? undefined, address)
@@ -502,6 +545,32 @@ export function Topbar() {
           </button>
 
           <div className="address-wrap">
+            {/* Opens the certificate panel. It carries no verdict of its own: the icon is a lock
+                whether or not the connection is one, and the panel says which. */}
+            <button
+              aria-expanded={siteOpen}
+              aria-label={t('site.panel.label')}
+              className="nav-button"
+              disabled={activeId === null || activeId === undefined}
+              onClick={() => {
+                setSiteTrust(null)
+                setSiteOpen((open) => !open)
+              }}
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                viewBox="0 0 24 24"
+              >
+                <rect height="9" rx="2" width="14" x="5" y="11" />
+                <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+              </svg>
+            </button>
             <label className="address">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
               <input
@@ -538,6 +607,7 @@ export function Topbar() {
                 value={address}
               />
             </label>
+            {siteOpen ? <SitePanel onClose={() => setSiteOpen(false)} trust={siteTrust} /> : null}
             {shouldShowList(address, suggestRows) ? (
               <ul className="address-suggest" role="listbox">
                 {suggestRows.map((row, index) => (

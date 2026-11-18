@@ -1,7 +1,29 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import { CLEAR_COPY, CLEAR_KINDS, type ClearCounts, type ClearKind } from '../../shared/clear-data'
+import { CLEAR_KINDS, type ClearCounts, type ClearKind } from '../../shared/clear-data'
+import { useTranslate } from './use-i18n'
+
+/**
+ * Which catalog key names each kind.
+ *
+ * Literal strings in a table, not `t('clear.' + kind + '.title')`: a computed key is invisible to the catalog
+ * gate, so a typo would ship as a `⟦missing:…⟧` marker that no test looked for. Three of these in a row is the
+ * same argument the theme picker already made.
+ */
+const TITLE_KEY: Record<ClearKind, string> = {
+  history: 'clear.history.title',
+  activity: 'clear.activity.title',
+  cookies: 'clear.cookies.title',
+  cache: 'clear.cache.title'
+}
+
+const COST_KEY: Record<ClearKind, string> = {
+  history: 'clear.history.cost',
+  activity: 'clear.activity.cost',
+  cookies: 'clear.cookies.cost',
+  cache: 'clear.cache.cost'
+}
 
 /**
  * The clearing block on the settings page.
@@ -17,6 +39,7 @@ import { CLEAR_COPY, CLEAR_KINDS, type ClearCounts, type ClearKind } from '../..
  *   by pressing the same button again.
  */
 export function ClearDataSettings(): ReactElement {
+  const t = useTranslate()
   const [counts, setCounts] = useState<ClearCounts | null>(null)
   const [selected, setSelected] = useState<ClearKind[]>([])
   const [confirming, setConfirming] = useState(false)
@@ -28,7 +51,7 @@ export function ClearDataSettings(): ReactElement {
       setCounts((await window.aster.data.counts()) as ClearCounts)
       setError(null)
     } catch {
-      setError('读不到当前的数据量')
+      setError(t('clear.readFailed'))
     }
   }, [])
 
@@ -58,20 +81,20 @@ export function ClearDataSettings(): ReactElement {
     setConfirming(false)
     try {
       const result = await window.aster.data.clear(selected)
-      const names = result.cleared.map((kind) => CLEAR_COPY[kind as ClearKind]?.title ?? kind).join('、')
-      setMessage(names === '' ? '什么都没清。' : `已清除：${names}`)
-      setError(result.unknown.length > 0 ? `有不认识的选择：${result.unknown.join('、')}（那几个没清）` : null)
+      const names = result.cleared.map((kind) => t(TITLE_KEY[kind as ClearKind])).join(', ')
+      setMessage(names === '' ? t('clear.nothingCleared') : t('clear.cleared', { names }))
+      setError(result.unknown.length > 0 ? t('clear.unknownKinds', { names: result.unknown.join(', ') }) : null)
       setSelected([])
       await refresh()
     } catch {
-      setError('清除失败')
+      setError(t('clear.failed'))
     }
   }
 
   return (
     <div>
-      <h3>清除浏览数据</h3>
-      <p className="hint">每一项单独选，因为它们的代价不一样：Cookie 会让你在每个网站退出登录。</p>
+      <h3>{t('clear.title')}</h3>
+      <p className="hint">{t('clear.intro')}</p>
 
       <ul className="clear-list">
         {CLEAR_KINDS.map((kind) => (
@@ -83,17 +106,24 @@ export function ClearDataSettings(): ReactElement {
                   onChange={() => toggle(kind)}
                   type="checkbox"
                 />{' '}
-                {CLEAR_COPY[kind].title}
-                {counts === null ? '' : `：${counts[kind] ?? 0} ${kind === 'cache' ? 'MB' : '条'}`}
+                {t(TITLE_KEY[kind])}
+                {counts === null
+                  ? ''
+                  : t('clear.rowCount', {
+                      count: counts[kind] ?? 0,
+                      unit: kind === 'cache' ? t('clear.unit.megabytes') : t('clear.unit.items')
+                    })}
               </span>
-              <small>{CLEAR_COPY[kind].cost}</small>
+              <small>{t(COST_KEY[kind])}</small>
             </label>
           </li>
         ))}
       </ul>
 
       <button disabled={selected.length === 0} onClick={() => void run()} type="button">
-        {confirming ? `确定清除：${selected.map((kind) => CLEAR_COPY[kind].title).join('、')}` : '清除选中的'}
+        {confirming
+          ? t('clear.confirmNamed', { names: selected.map((kind) => t(TITLE_KEY[kind])).join(', ') })
+          : t('clear.confirmButton')}
       </button>
 
       {error !== null ? (
@@ -102,7 +132,7 @@ export function ClearDataSettings(): ReactElement {
         </p>
       ) : null}
       {message !== null ? <p className="hint">{message}</p> : null}
-      {counts === null && error === null ? <p className="hint">读取中…</p> : null}
+      {counts === null && error === null ? <p className="hint">{t('clear.reading')}</p> : null}
     </div>
   )
 }

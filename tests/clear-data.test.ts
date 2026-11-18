@@ -9,25 +9,32 @@
  * meaning only.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-import {
-  CLEAR_COPY,
-  CLEAR_KINDS,
-  megabytes,
-  sanitizeSelection,
-  summarize,
-  type ClearCounts
-} from '../src/shared/clear-data.js'
+import { CLEAR_KINDS, megabytes, sanitizeSelection, summarize, type ClearCounts } from '../src/shared/clear-data.js'
 
-test('every kind has copy, and the copy says what it costs', () => {
-  for (const kind of CLEAR_KINDS) {
-    const labels = CLEAR_COPY[kind]
-    assert.ok(labels.title.length > 0, `${kind} has no title`)
-    assert.ok(labels.cost.length > 8, `${kind} does not say what is lost`)
-  }
-  // Cookies are the expensive one, and the sentence has to admit it.
-  assert.match(CLEAR_COPY.cookies.cost, /退出登录/)
+// The shared module holds kinds, not words: the labels arrive from the caller, which is what lets the same
+// table serve any language. These stubs stand in for the catalog, so the sentence shape stays under test.
+const label = (kind: string): string => `[${kind}] {count}`
+const EMPTY = 'nothing selected'
+
+test('the shared module carries kinds, not copy', () => {
+  // The conversion's whole point: no user-facing sentence lives here any more, so this file cannot decide the
+  // language the reader gets. If copy ever comes back, this test is where it shows up.
+  const source = readFileSync('src/shared/clear-data.ts', 'utf8')
+  const codeLines = source
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trim()
+      return !(trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*'))
+    })
+  assert.deepEqual(
+    codeLines.filter((line) => /[\u4e00-\u9fff]/.test(line)),
+    [],
+    'a Chinese sentence on a code line means the copy moved back into the shared table'
+  )
+  assert.equal(CLEAR_KINDS.length, 4, 'the kinds themselves are data and stay')
 })
 
 test('a selection is deduplicated and put in the canonical order', () => {
@@ -51,12 +58,13 @@ test('a selection that is not an array clears nothing', () => {
 
 test('the summary is built from the counts it was given, including zero', () => {
   const counts: ClearCounts = { history: 12, activity: 0, cookies: 3, cache: 148 }
-  assert.equal(summarize([], counts), '什么都没选。')
-  const line = summarize(['history', 'activity'], counts)
-  assert.match(line, /浏览历史：12 条/)
-  assert.match(line, /活动记录：0 条/, 'a zero count must still be shown, not omitted')
-  const cache = summarize(['cache'], counts)
-  assert.match(cache, /148 MB/)
+  assert.equal(summarize([], counts, label, EMPTY), EMPTY, 'the empty sentence is supplied too')
+  const line = summarize(['history', 'activity'], counts, label, EMPTY)
+  assert.match(line, /\[history\] 12/, line)
+  assert.match(line, /\[activity\] 0/, 'a zero count must still be shown, not omitted: ' + line)
+  assert.ok(line.includes('; '), 'kinds are separated, so two counts cannot read as one number')
+  const cache = summarize(['cache'], counts, label, EMPTY)
+  assert.match(cache, /\[cache\] 148/)
 })
 
 test('megabytes is a whole number, and a byte of cache is not "0 MB"', () => {

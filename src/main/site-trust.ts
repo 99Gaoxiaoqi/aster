@@ -19,32 +19,13 @@
 // as milliseconds makes every real certificate look like it expired in 1970, which is why the
 // conversion lives in one place (`toMillis`) and is covered by a test that would fail without it.
 
-/** Why the connection is not simply "safe". Codes only: the words live in the renderer's catalog. */
-export type TrustReason =
-  | 'no-clock'
-  | 'no-page'
-  | 'internal-page'
-  | 'no-tls'
-  | 'no-certificate'
-  | 'no-verification'
-  | 'verification-failed'
-  | 'not-yet-valid'
-  | 'expired'
-  | 'unparsable-dates';
+// The verdict's shape lives in `src/shared/site-info.ts` because the renderer draws it and cannot import
+// this file (tsconfig.web lists only the renderer and `src/shared`). Re-exported here so the tests and the
+// callers keep one import path, without a second definition to drift.
+import type { CertificateSummary, SiteTrust, TrustReason } from '../shared/site-info.js';
 
-/** Every reason, so a test can prove the list and the union have not drifted apart. */
-export const TRUST_REASONS: readonly TrustReason[] = [
-  'no-clock',
-  'no-page',
-  'internal-page',
-  'no-tls',
-  'no-certificate',
-  'no-verification',
-  'verification-failed',
-  'not-yet-valid',
-  'expired',
-  'unparsable-dates',
-];
+export { TRUST_REASONS } from '../shared/site-info.js';
+export type { CertificateSummary, SiteTrust, TrustReason } from '../shared/site-info.js';
 
 /**
  * The parts of Electron's `Certificate` that a panel shows. Every field may be missing: a partial
@@ -61,13 +42,6 @@ export interface CertificateFacts {
 }
 
 /** Descriptive fields in milliseconds, with `null` where the certificate did not carry the field. */
-export interface CertificateSummary {
-  readonly subject: string | null;
-  readonly issuer: string | null;
-  readonly validFrom: number | null;
-  readonly validTo: number | null;
-  readonly fingerprint: string | null;
-}
 
 export interface SiteTrustInput {
   /** The page's url, or `null` when the tab has not settled on one yet. */
@@ -78,16 +52,6 @@ export interface SiteTrustInput {
   /** Milliseconds since the epoch, from the caller's clock. `null` means "we do not know when". */
   readonly checkedAt: number | null;
 }
-
-export type SiteTrust =
-  | { readonly kind: 'unknown'; readonly reason: TrustReason; readonly summary: CertificateSummary | null }
-  | { readonly kind: 'known'; readonly secure: true; readonly reason: null; readonly summary: CertificateSummary }
-  | {
-      readonly kind: 'known';
-      readonly secure: false;
-      readonly reason: TrustReason;
-      readonly summary: CertificateSummary | null;
-    };
 
 /** Chromium's spelling of "the certificate verified". Anything else is not a success. */
 const VERIFIED = 'net::OK';

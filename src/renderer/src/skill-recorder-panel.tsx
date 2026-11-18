@@ -1,0 +1,116 @@
+/**
+ * The record control on the agent panel: start, stop, review, save.
+ *
+ * It lives beside the agent because that is where "do this again later" is decided - the person is
+ * watching the agent work, and the moment they want the run repeated is the moment it finished.
+ *
+ * Everything it draws is a catalogue key; the state machine is in `skill-recording.ts` so it can be
+ * tested without a window. The bridge is declared locally and cast once, because
+ * `aster:skill:record` is a channel another lane owns and does not exist in the preload types yet -
+ * the same choice `spaces-bar.tsx` makes, for the same reason: keeping the missing dependency in one
+ * place instead of pretending this file type-checks against a shape that is not there.
+ */
+import { useEffect, useState } from 'react'
+import type { ReactElement } from 'react'
+
+import { applySkillEvent, canSave, controlsFor, IDLE, renderSteps, type RecordingState } from './skill-recording'
+import { useTranslate } from './use-i18n'
+
+interface SkillBridge {
+  record: (request: { op: 'start' | 'stop' | 'cancel' }) => Promise<{ recording: boolean; steps: unknown[] }>
+}
+
+const bridge = (): SkillBridge | undefined =>
+  (window.aster as unknown as { skill?: SkillBridge } | undefined)?.skill
+
+export function SkillRecorderPanel(): ReactElement {
+  const t = useTranslate()
+  const [state, setState] = useState<RecordingState>(IDLE)
+  const [steps, setSteps] = useState<unknown[]>([])
+  const [notice, setNotice] = useState('')
+  const [name, setName] = useState('')
+
+  useEffect(() => {
+    const unsubscribe = window.aster.onEvent((event) => {
+      setState((current) => applySkillEvent(current, event as unknown))
+    })
+    return unsubscribe
+  }, [])
+
+  const controls = controlsFor(state)
+
+  const send = async (op: 'start' | 'stop' | 'cancel'): Promise<void> => {
+    const channel = bridge()
+    if (!channel) {
+      setNotice(t('skill.failed'))
+      return
+    }
+    try {
+      const answer = await channel.record({ op })
+      setSteps(answer.steps)
+      setState((current) =>
+        op === 'cancel'
+          ? IDLE
+          : answer.recording
+            ? { status: 'recording', count: answer.steps.length }
+            : { status: 'review', count: answer.steps.length }
+      )
+      if (op === 'start') setNotice('')
+    } catch {
+      setNotice(t('skill.failed'))
+    }
+  }
+
+  const save = async (): Promise<void> => {
+    if (!canSave(state)) return
+    setState({ status: 'saving', count: state.count })
+    try {
+      const rendered = renderSteps(name, steps)
+      await window.aster.skills.save(name.trim() || t('skill.namePrompt'), rendered)
+      setNotice(t('skill.saved'))
+      setState(IDLE)
+      setSteps([])
+    } catch {
+      setNotice(t('skill.failed'))
+      setState({ status: 'review', count: state.count })
+    }
+  }
+
+  return (
+    <section className="skills-view" aria-label={t('skill.section')}>
+      <div className="skills-row">
+        <span className="skills-status">{t(controls.status.key, controls.status.params)}</span>
+        {controls.primary.op === 'start' && state.status === 'review' ? (
+          <button type="button" className="skills-input" onClick={() => void save()}>
+            {t('skill.save')}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="skills-input"
+            disabled={state.status === 'saving'}
+            onClick={() => void send(controls.primary.op)}
+          >
+            {t(controls.primary.key)}
+          </button>
+        )}
+        {controls.secondary ? (
+          <button type="button" className="skills-input" onClick={() => void send('cancel')}>
+            {t(controls.secondary.key)}
+          </button>
+        ) : null}
+      </div>
+
+      {state.status === 'review' ? (
+        <input
+          className="skills-input"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder={t('skill.namePrompt')}
+        />
+      ) : null}
+
+      {notice ? <p className="skills-status">{notice}</p> : null}
+    </section>
+  )
+}

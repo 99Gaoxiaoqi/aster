@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useShell } from './store'
-import { useTranslate } from './use-i18n'
+import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { AdblockSettings } from './adblock-settings'
 import { BehaviourSettings } from './behaviour-settings'
@@ -46,6 +46,28 @@ const THEME_OPTIONS: Array<{ value: AppearanceSettings['theme']; label: string }
   { value: 'dark', label: 'theme.dark' }
 ]
 
+/**
+ * The interface language, placed under the theme because the two are the same kind of setting: what the surface
+ * looks like to this person. The store keeps `language` top-level (it is not one behaviour switch among many),
+ * but a control's position is about where a person looks for it, not about where the value is stored.
+ *
+ * The two language names are identical in both catalogs on purpose: someone looking for English should not
+ * have to recognise the word for it in a language they cannot read.
+ */
+const LANGUAGE_OPTIONS: ReadonlyArray<{ value: 'system' | 'zh-CN' | 'en'; label: string }> = [
+  { value: 'system', label: 'language.system' },
+  { value: 'zh-CN', label: 'language.zh' },
+  { value: 'en', label: 'language.en' }
+]
+
+/**
+ * A stored value that matches no option would leave the select showing its first entry while the app runs on
+ * something else - the control and the state disagreeing with no sign. Resolving here means the visible entry
+ * is always what is in effect.
+ */
+const resolveLanguageOption = (stored: string): 'system' | 'zh-CN' | 'en' =>
+  stored === 'zh-CN' || stored === 'en' ? stored : 'system'
+
 export function AppearanceSettingsView() {
   const t = useTranslate()
   const open = useShell((state) => state.settingsOpen)
@@ -60,6 +82,7 @@ export function AppearanceSettingsView() {
    * on its way there.
    */
   const [draft, setDraft] = useState<{ newTabUrl: string; homepageUrl: string } | null>(null)
+  const [language, setLanguageValue] = useState<'system' | 'zh-CN' | 'en'>('system')
 
   useEffect(() => {
     if (!open) return
@@ -79,6 +102,10 @@ export function AppearanceSettingsView() {
           setValues(read)
           setDraft({ newTabUrl: read.newTabUrl, homepageUrl: read.homepageUrl })
           setError(null)
+          // The language lives top-level, so it is not in `read`. One extra read keeps the picker showing
+          // what is in effect instead of guessing a default.
+          const publicSettings = await window.aster.settings.get()
+          if (!cancelled) setLanguageValue(resolveLanguageOption(publicSettings.language))
         }
       } catch (failure) {
         // Not fatal: the defaults are already in `values`, so the surface stays usable. Saying so is
@@ -142,6 +169,24 @@ export function AppearanceSettingsView() {
 
   const close = () => setSettingsOpen(false)
 
+  /**
+   * Writing the language is not an optimistic update: the store answers with the value it actually wrote, and
+   * that answer is what both the select and the running interface adopt. Falling back silently (an
+   * unrecognised code becomes `system`) would otherwise look like a switch that does nothing.
+   */
+  const chooseLanguage = async (next: 'system' | 'zh-CN' | 'en') => {
+    try {
+      const written = await window.aster.language.set(next)
+      const applied = resolveLanguageOption(written)
+      setLanguageValue(applied)
+      setLanguageSetting(applied)
+      setError(null)
+      setSavedAt(Date.now())
+    } catch (failure) {
+      setError(t('settings.saveFailed', { detail: readableError(failure) }))
+    }
+  }
+
   return (
     <div className="overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
       <div aria-label={t('settings.title')} aria-modal="true" className="dialog" role="dialog">
@@ -165,6 +210,22 @@ export function AppearanceSettingsView() {
             <small>{t('settings.themeHint')}</small>
           </label>
           ) : null}
+
+          <label className="field">
+            <span>{t('settings.language')}</span>
+            <select
+              aria-label={t('settings.language')}
+              onChange={(event) => void chooseLanguage(resolveLanguageOption(event.target.value))}
+              value={language}
+            >
+              {LANGUAGE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {t(option.label)}
+                </option>
+              ))}
+            </select>
+            <small>{t('settings.languageHint')}</small>
+          </label>
 
           <label className="field">
             <span>{t('settings.fontScale')}</span>

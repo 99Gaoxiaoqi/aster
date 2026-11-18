@@ -15,6 +15,7 @@ import type {
   Settings
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
+import type { SiteTrust } from '../../shared/site-info'
 
 /**
  * What the renderer is allowed to see: the stored settings minus the API key, which is replaced by a boolean.
@@ -273,10 +274,41 @@ export interface AsterApi {
   search?: {
     suggest: (query: string) => Promise<string[]>
   }
+  /**
+   * The UI language. Returns the value the store actually wrote, which is not always the value it was given:
+   * an unrecognised code falls back to `system`, and the picker must show what is in effect rather than what
+   * was asked for.
+   */
+  language: {
+    set: (language: 'system' | 'zh-CN' | 'en') => Promise<string>
+  }
+  /**
+   * Sleeping idle tabs, a page thumbnail, and the CPU alarm - the three the L8 modules decide and main carries out.
+   *
+   * Mirrored by hand from `src/preload/index.ts`: the renderer cannot import the preload, and a shape that drifts here
+   * compiles and then answers `undefined` at runtime.
+   */
+  life: {
+    sleep: (policy?: { idleMs?: number; maxPerPass?: number; sleepAgentTabs?: boolean }) => Promise<{
+      slept: Array<{ id: string; url: string }>
+      skipped: Array<{ id: string; reason: string }>
+      review: Array<{ id: string; why: string }>
+    }>
+    preview: (tabId: number) => Promise<{ url: string; dataUrl: string; capturedAt: number; width: number } | null>
+    watchCpu: (thresholds?: { percent?: number; sustainedMs?: number; clearMs?: number }) => Promise<void>
+  }
   skills: {
     list: () => Promise<Array<{ name: string; file: string; updatedAt: number }>>
     read: (name: string) => Promise<string>
     save: (name: string, content: string) => Promise<{ name: string; file: string; updatedAt: number }>
+  }
+  /**
+   * The certificate panel's one question. `null` means the tab has not answered yet - a loading page,
+   * or a certificate API this build cannot reach - and it is drawn as "no answer yet", never as safe.
+   * The verdict itself is decided in the main process; this only carries it.
+   */
+  site: {
+    trust: (tabId: number) => Promise<SiteTrust>
   }
   onEvent: (listener: (event: ShellEvent) => void) => () => void
   /**

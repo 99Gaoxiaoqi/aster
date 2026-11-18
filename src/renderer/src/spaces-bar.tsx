@@ -18,6 +18,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useShell } from './store'
+import { useTranslate } from './use-i18n'
 
 interface Space {
   id: string
@@ -56,6 +57,7 @@ export function SpacesBar(): ReactElement | null {
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null)
   const [wired, setWired] = useState(true)
   const [busy, setBusy] = useState(false)
+  const t = useTranslate()
 
   const tabs = useShell((state) => state.tabs)
   const activeTabId = useShell((state) => state.activeId)
@@ -167,7 +169,7 @@ export function SpacesBar(): ReactElement | null {
     // `noUncheckedIndexedAccess`-safe: the modulo can only land inside the tuple, but the type does
     // not know that, and a cast here is cheaper than a fallback that never runs.
     const colour = COLOURS[spaces.length % COLOURS.length] as string
-    await api.create('空间 ' + (spaces.length + 1), colour)
+    await api.create(t('spaces.defaultName', { number: spaces.length + 1 }), colour)
     await refresh()
   }
 
@@ -182,7 +184,7 @@ export function SpacesBar(): ReactElement | null {
         onClick={() => setOpen(!open)}
       >
         <span className="space-dot" data-colour={active?.colour ?? 'sky'} aria-hidden="true" />
-        {active?.name ?? '空间'}
+        {active?.name ?? t('spaces.fallbackName')}
       </button>
 
       {open ? (
@@ -199,7 +201,7 @@ export function SpacesBar(): ReactElement | null {
                 >
                   <input
                     className="space-rename-input"
-                    aria-label={'重命名 ' + space.name}
+                    aria-label={t('spaces.renameNamed', { name: space.name })}
                     autoFocus
                     value={editing.value}
                     onChange={(event) => setEditing({ id: space.id, value: event.target.value })}
@@ -208,7 +210,7 @@ export function SpacesBar(): ReactElement | null {
                     }}
                   />
                   <button type="submit" className="space-rename-save">
-                    保存
+                    {t('spaces.save')}
                   </button>
                 </form>
               ) : (
@@ -233,26 +235,26 @@ export function SpacesBar(): ReactElement | null {
               <button
                 type="button"
                 className="space-rename"
-                aria-label={'重命名 ' + space.name}
+                aria-label={t('spaces.renameNamed', { name: space.name })}
                 disabled={busy}
                 onClick={() => setEditing({ id: space.id, value: space.name })}
               >
-                改名
+                {t('spaces.rename')}
               </button>
               <button
                 type="button"
                 className="space-remove"
-                aria-label={'删除 ' + space.name}
+                aria-label={t('spaces.deleteNamed', { name: space.name })}
                 disabled={busy || spaces.length <= 1}
-                title={spaces.length <= 1 ? '至少保留一个空间' : undefined}
+                title={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
                 onClick={() => void remove(space.id)}
               >
-                删除
+                {t('spaces.delete')}
               </button>
             </div>
           ))}
           <button type="button" className="space-new" onClick={() => void create()}>
-            新建空间
+            {t('spaces.create')}
           </button>
         </div>
       ) : null}

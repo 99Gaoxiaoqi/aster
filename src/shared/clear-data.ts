@@ -19,19 +19,6 @@ export type ClearKind = 'history' | 'activity' | 'cookies' | 'cache'
 
 export const CLEAR_KINDS: readonly ClearKind[] = ['history', 'activity', 'cookies', 'cache']
 
-export interface ClearLabels {
-  readonly title: string
-  /** What is lost, in the person's terms rather than the API's. */
-  readonly cost: string
-}
-
-export const CLEAR_COPY: Record<ClearKind, ClearLabels> = {
-  history: { title: '浏览历史', cost: '地址栏就不会再提示你以前去过哪儿' },
-  activity: { title: '活动记录', cost: 'agent 做过什么、下载过什么的那份记录会没' },
-  cookies: { title: 'Cookie 与站点数据', cost: '所有网站都会退出登录' },
-  cache: { title: '缓存文件', cost: '网页会稍微慢一次，别的没有影响' }
-}
-
 /** A count per kind, as the settings page shows it. */
 export type ClearCounts = Record<ClearKind, number>
 
@@ -64,15 +51,26 @@ export const sanitizeSelection = (input: unknown): { kinds: ClearKind[]; unknown
   return { kinds: CLEAR_KINDS.filter((kind) => kinds.includes(kind)), unknown: [...new Set(unknown)] }
 }
 
-/** The sentence shown before anything is deleted, including "nothing is selected". */
-export const summarize = (kinds: readonly ClearKind[], counts: ClearCounts): string => {
-  if (kinds.length === 0) return '什么都没选。'
+/**
+ * The sentence shown before anything is deleted, including "nothing is selected".
+ *
+ * It takes `label` and `empty` rather than holding the words itself: this file is shared with the main process,
+ * which has no business knowing which language the person in front of the window reads. The caller supplies the
+ * copy; the shape of the sentence stays here, where it is tested.
+ */
+export const summarize = (
+  kinds: readonly ClearKind[],
+  counts: ClearCounts,
+  label: (kind: ClearKind) => string,
+  empty: string
+): string => {
+  if (kinds.length === 0) return empty
   const lines = kinds.map((kind) => {
     const count = counts[kind] ?? 0
-    const unit = kind === 'cache' ? 'MB' : '条'
-    return `${CLEAR_COPY[kind].title}：${count} ${unit}`
+    // Megabytes for the cache, rows for everything else: the unit is part of the sentence, so it is supplied.
+    return label(kind).replace('{count}', String(count))
   })
-  return lines.join('；')
+  return lines.join('; ')
 }
 
 /** Bytes to a whole number of megabytes, so a cache reading is one number and not `12345678`. */

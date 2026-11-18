@@ -103,8 +103,6 @@ const AWAITING_WIRING: Record<string, string> = {
   // exact wiring point, so the next person does not have to guess whether "tested" meant "in use".
   'src/agent/pi-probe.ts':
     "answers one question for the pi-coding-agent migration - whether the engine loads where the agent runs - and scripts/probe-pi-engine.mjs already answers it today; the module is the injectable form of that rule, and it gains its importer from src/agent/index.ts when the migration's second step moves a real tool onto the engine - that step has not started, and its order is recorded in docs/pi-agent-migration.md",
-  'src/main/site-trust.ts':
-    "turns a certificate into a verdict a person can act on, and refuses to call an unreadable certificate safe; the wiring point is aster:site:trust plus the address bar's panel, and the panel is the piece that is missing - the verdict alone has nowhere to be shown",
   'src/main/page-hang.ts':
     "owns the question a hung renderer asks - wait or end it - and nothing imports it because the shell does not listen for unresponsive yet; the wiring point is the webContents event pair in src/main/browser-manager.ts, which is mine to add",
   'src/main/scheduler.ts':
@@ -113,6 +111,8 @@ const AWAITING_WIRING: Record<string, string> = {
     "asks the search engine for what you might be typing and gives up when the answer is slow; the wiring point is aster:suggest:query in src/main/index.ts, which the address bar lane still has to consume",
   'src/main/skill-recorder.ts':
     "turning one driver event into one replayable step is finished and tested, including the two things that must never reach the saved file: the text of the page and the value of a password field. Nothing imports it yet because recording is started and stopped from a control in the renderer and the finished markdown is written through the main process into the skills folder: the wiring point is aster:skill:record to start, stop and hand back the steps, then the existing skills store to save them",
+  'src/renderer/src/schedule-view.tsx':
+    "lists scheduled tasks with when they next run and whether they are on; the wiring point is one line in src/renderer/src/settings.tsx, which currently carries another lane's uncommitted work, so the mount waits for that to land rather than being mixed into it"
 };
 
 const MIN_REASON_WORDS = 12;

@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { useShell } from './store'
 import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
+import { SkillRecorderPanel } from './skill-recorder-panel'
 import type { AgentMessage, AgentState } from '../../shared/types'
 
 const SparkIcon = () => (
@@ -300,6 +301,12 @@ export function AgentPanel() {
       </div>
 
       <PermissionCardView />
+      {/*
+        The record control sits under the transcript, not in the header: recording starts when the
+        person decides the run they just watched is worth repeating, so it belongs next to the result
+        rather than beside the title.
+      */}
+      <SkillRecorderPanel />
       {agent.error ? <div className="agent-error">{agent.error}</div> : null}
       <div className="composer-wrap">
         <div className="composer">
