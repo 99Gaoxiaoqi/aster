@@ -10,16 +10,32 @@ owner 说：**先不验，等项目差不多完成了再一个一个来**。所�
 
 ## A. 身份与登录（最贵的一条）
 
-> 最后验证 **v0.26.2**（Cindy，仅到 0.26.1 为止：0.26.2 的修正未在真窗口按过）· 结论：**未通过（0.26.1 上被 Google 拒绝）**
+> 最后验证 **v0.35.2**（owner，2026-11-18）· 结论：**通过**
 
 ```
 按  https://accounts.google.com 正常登录一次（或者任意"用 Google 登录"的网站）
 看  进到账号页 / 或要求两步验证
 没  仍提示 "此浏览器或应用可能不安全"
-    ⇒ 上一版的三件套（UA / Accept-Language / chrome.app）已验过是齐的，
-      那次失败的原因是 userAgentData.brands 报 Chromium、sec-ch-ua 头缺失，已修并实测；
-      若仍失败，下一个可疑点是 navigator.languages 与 Accept-Language 不一致
 ```
+
+**✅ 已验证 2026-11-18，v0.35.2（owner 按的，原话「可以了」）**
+
+这条花了最久，因为它被误判了三次，每次的教训都留在这儿：
+
+```
+第一次  v0.26.1  失败：缺 userAgentData.brands、sec-ch-ua 头缺失
+        修完在 v0.26.2 上仍未真窗口验证           ⇒ 证据缺口，不是修复
+第二次  v0.34.2~4 失败：头说 Google Chrome、页面说 Chromium、grease 99 vs 8、
+        getHighEntropyValues 从未接管、languages 是 zh-Hans-CN
+        三个面改到逐字一致，**仍然被拒**      ⇒ 说明"值一样"不是判据
+第三次  v0.35.2  通过：换成 jackwener/electron 的构建，身份由 C++ 生成
+```
+
+**真正的结论**：这些值不是"设对了就好"，而是**必须由引擎自己产生**。应用层 setUserAgent 会丢掉
+Chromium 的 client hints——所以 JS 越努力对齐，越像"一个在模仿自己的浏览器"。
+
+**以后看到这条的前提变了要重验**：换回标准 Electron、或那个 fork 停更、或改了任何身份代码。
+`%APPDATA%\aster\runtime.json` 里的 `vendor` 是判据：`kaze:1` 才代表这条仍然成立。
 
 ## B. 标签与配额
 
