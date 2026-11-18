@@ -104,7 +104,7 @@ export function ImportSettings(): ReactElement {
       {error ? <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)' }}>{error}</p> : null}
       {outcome ? (
         <p style={{ margin: 0, fontSize: 12, color: 'var(--text-dim)' }}>
-          新增 {outcome.added} 条，已存在 {outcome.skipped} 条
+          新增 {outcome.added} 条，跳过 {outcome.skipped} 条（已经存在，或无法作为书签保存）
           {outcome.problems.length > 0 ? `，${outcome.problems.length} 处有问题` : ''}
         </p>
       ) : null}
