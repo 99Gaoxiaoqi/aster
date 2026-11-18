@@ -6,6 +6,7 @@ import { FindBar } from './find-bar'
 import { AppearanceSettingsView } from './settings'
 import { FirstRunWizard } from './first-run'
 import { applyAppearance } from './apply-appearance'
+import { setLanguageSetting } from './use-i18n'
 import { MODAL_FLAGS, useShell } from './store'
 
 /** Whether the operating system is in dark mode right now. */
@@ -72,7 +73,13 @@ export default function App() {
       if (activeAgentTab) void window.aster.tabs.activate(activeAgentTab.id)
     })
     void window.aster.agent.state().then(setAgent).catch(() => undefined)
-    void window.aster.settings.get().then(setSettings).catch(() => undefined)
+    void window.aster.settings.get().then((publicSettings) => {
+      setSettings(publicSettings)
+      // The language lives on the public settings, not on the appearance patch: it is not a behaviour switch,
+      // it is the language of every string on screen. Applied here so it is in force before the first dialog,
+      // for the same reason the theme is.
+      setLanguageSetting(publicSettings.language ?? 'system')
+    }).catch(() => undefined)
     void window.aster.agent.chats().then(setChats).catch(() => undefined)
     void window.aster.permission.list().catch(() => undefined)
     void window.aster.window.isMaximized().then(setMaximized).catch(() => undefined)

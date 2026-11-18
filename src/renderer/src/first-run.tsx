@@ -39,6 +39,21 @@ interface ImportApi {
 const importApi = (): ImportApi | undefined =>
   (window.aster as unknown as { import?: ImportApi }).import
 
+/**
+ * Reading and writing the one flag this wizard owns.
+ *
+ * Kept as its own narrow surface because `settings.read`/`write` deal in appearance keys only, and
+ * `settings.get` answers about provider and proxy. Guarded like the import API: until the channel exists the
+ * wizard renders nothing rather than fighting a type it does not own.
+ */
+interface FirstRunApi {
+  get: () => Promise<{ done: boolean } | null>
+  markDone: () => Promise<{ done: boolean } | null>
+}
+
+const firstRunApi = (): FirstRunApi | undefined =>
+  (window.aster as unknown as { firstRun?: FirstRunApi }).firstRun
+
 type Step = 'ask' | 'choose' | 'done'
 
 interface Outcome {
@@ -63,7 +78,7 @@ const card = {
   border: '1px solid var(--border)',
   borderRadius: '10px',
   padding: '22px 24px',
-  boxShadow: '0 12px 40px rgb(0 0 0 / 18%)'
+  boxShadow: '0 12px 40px var(--shadow-deep)'
 } as const
 
 const muted = { color: 'var(--ink-muted)', fontSize: '13px', lineHeight: '1.5' } as const
@@ -82,12 +97,17 @@ export const FirstRunWizard = (): ReactElement | null => {
   useEffect(() => {
     let cancelled = false
     void (async () => {
+      const api = firstRunApi()
+      if (!api) {
+        // No channel yet: behave like the shell before this file filled it in. Showing a wizard that cannot
+        // record the answer would ask the same question every launch.
+        if (!cancelled) setReady(true)
+        return
+      }
       try {
-        const stored = await window.aster.settings.read()
+        const stored = await api.get()
         if (cancelled) return
-        // `null` means the main process has not built its store yet; showing a wizard then would ask the
-        // question twice on the next launch, so it waits rather than guessing.
-        setNeeded(stored !== null && stored.firstRunDone === false)
+        setNeeded(stored !== null && stored.done === false)
       } catch {
         if (!cancelled) setNeeded(false)
       } finally {
@@ -102,7 +122,7 @@ export const FirstRunWizard = (): ReactElement | null => {
   /** Answers the question whether the person finishes or skips: "asked and declined" is still an answer. */
   const finish = useCallback(async () => {
     try {
-      await window.aster.settings.write({ firstRunDone: true })
+      await firstRunApi()?.markDone()
     } catch {
       // A failed write means the wizard returns next launch. Better than hiding it and losing the answer.
     }

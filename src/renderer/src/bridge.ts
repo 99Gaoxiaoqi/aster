@@ -11,13 +11,19 @@ import type {
   ProviderConfig,
   Rect,
   TabInfo,
-  AppearanceSettings
+  AppearanceSettings,
+  Settings
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
 
-export interface PublicSettings {
-  restoreSession: boolean
-  agentTabLimit: number
+/**
+ * What the renderer is allowed to see: the stored settings minus the API key, which is replaced by a boolean.
+ *
+ * Derived from `Settings` rather than restated key by key. A hand-written copy is a second answer to "what does
+ * the main process send", and the two drift: this shape was missing `language` while the main process was
+ * already returning it, which is invisible until someone reads the field and gets `undefined` at runtime.
+ */
+export type PublicSettings = Omit<Settings, 'provider'> & {
   provider: {
     baseUrl: string
     model: string
