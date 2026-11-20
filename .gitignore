@@ -11,3 +11,6 @@ dist/
 .DS_Store
 # The downloaded Electron build: scripts/fetch-runtime.mjs pins its url and checksum, so this is a cache.
 vendor/
+
+# An editor/agent scratch directory that appeared in the tree; nothing in the build reads it.
+.zcode/
