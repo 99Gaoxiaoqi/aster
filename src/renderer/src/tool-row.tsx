@@ -1,0 +1,79 @@
+import { useState } from 'react';
+
+import type { AgentMessage } from '../../shared/types';
+import { rowOf } from './tool-row-model';
+import { browserStorage, expandedFor, setExpandedFor, type StorageLike } from './tool-row-state';
+
+/**
+ * One tool call, as a line.
+ *
+ * Layout only: `rowOf` decides the words, `tool-row-state` remembers whether the line is open, and this
+ * file draws. The `<details>` element is **controlled** (`open` comes from a prop), which is what makes
+ * the folded state survive a reload instead of resetting whenever the message list is replaced.
+ *
+ * The classes are the ones the panel already styles (`.tool-details`, `.tool-head`, `.tool-name`,
+ * `.tool-status`, `.tool-time`, `.tool-body`, `.tool-screenshot`), so no new CSS comes with this file.
+ */
+export const ToolRow = ({
+  message,
+  expanded,
+  onToggle,
+}: {
+  readonly message: AgentMessage;
+  readonly expanded: boolean;
+  readonly onToggle: (open: boolean) => void;
+}): React.ReactElement => {
+  const row = rowOf(message);
+  return (
+    <article className={`message tool ${message.status ?? 'done'}`}>
+      <details
+        className="tool-details"
+        onToggle={(event) => onToggle(event.currentTarget.open)}
+        open={expanded}
+      >
+        <summary aria-label={`${row.heading} (${row.name}, ${row.statusLine})`} className="tool-head">
+          <span aria-hidden="true" className="tool-caret" />
+          <span className="tool-name">{row.heading}</span>
+          {/* The status is words, not colour: a failed row says "failed - <reason>" even in a
+              screenshot, and the reason is on the collapsed line rather than hidden behind the caret. */}
+          <span className="tool-status">{row.statusLine}</span>
+          {row.durationMs === null ? null : <span className="tool-time">{row.durationMs} ms</span>}
+        </summary>
+        {row.detail.args === null ? null : <div className="tool-body">{row.detail.args}</div>}
+        {row.detail.text === null ? null : <div className="tool-body">{row.detail.text}</div>}
+        {row.detail.result === null ? null : <div className="tool-body">{row.detail.result}</div>}
+        {row.detail.screenshot === null ? null : (
+          <img alt="Tab screenshot" className="tool-screenshot" src={row.detail.screenshot} />
+        )}
+      </details>
+    </article>
+  );
+};
+
+/**
+ * The same row, wired to a storage.
+ *
+ * The storage is a prop rather than a module-level `localStorage` read so that a test can hand in a fake
+ * one, and so that a page without storage degrades to "collapsed" instead of throwing during render.
+ */
+export const PersistedToolRow = ({
+  message,
+  storage,
+}: {
+  readonly message: AgentMessage;
+  /** Defaults to the browser's storage. Tests pass a map-backed stand-in. */
+  readonly storage?: StorageLike | null;
+}): React.ReactElement => {
+  const resolved = storage === undefined ? browserStorage() : storage;
+  const [expanded, setExpanded] = useState(() => expandedFor(resolved, message.id));
+  return (
+    <ToolRow
+      expanded={expanded}
+      message={message}
+      onToggle={(open) => {
+        setExpanded(open);
+        setExpandedFor(resolved, message.id, open);
+      }}
+    />
+  );
+};

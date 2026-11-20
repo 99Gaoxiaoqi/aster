@@ -8,7 +8,11 @@ import test from 'node:test';
  *
  *   1. `TOOL_FUNCTIONS` in `src/agent/index.ts`  - the model can call it
  *   2. `SYSTEM_PROMPT`  in `src/agent/index.ts`  - the model knows it exists  (agent-prompt.test.ts)
- *   3. `toolLabel()`    in `agent-panel.tsx`     - the user sees human words instead of snake_case
+ *   3. `toolLabel()`    in `tool-row-model.ts` - the user sees human words instead of snake_case
+ *
+ * Place 3 moved on 2026-11-19: it used to live in `agent-panel.tsx`, and now the row's words are decided in
+ * `tool-row-model.ts` so that the failure line can be tested without React. The guard moved with it - the
+ * function is still defined once, and this file still reads it as text rather than importing it.
  *
  * Place 3 had no guard, and on 2026-11-15 three tools (`fetch_page`, `list_skills`,
  * `read_skill`) sat in the table with no label, so the UI showed `fetch_page` where every
@@ -23,7 +27,7 @@ import test from 'node:test';
  */
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const AGENT_SOURCE = path.join(REPO_ROOT, 'src', 'agent', 'index.ts');
-const PANEL_SOURCE = path.join(REPO_ROOT, 'src', 'renderer', 'src', 'agent-panel.tsx');
+const PANEL_SOURCE = path.join(REPO_ROOT, 'src', 'renderer', 'src', 'tool-row-model.ts');
 
 const readSource = (file: string): string => {
   assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
@@ -44,7 +48,9 @@ const toolBlock = (source: string): string => {
 
 /** The `toolLabel` function body, from its `{` to the `\n}` that closes it. */
 const labelBlock = (source: string): string => {
-  const at = source.indexOf('function toolLabel(');
+  // Arrow form (`export const toolLabel = (name: string): string => {`) after the move; the `{` search
+  // below is the same for both spellings, so only the declaration search had to learn the new shape.
+  const at = source.indexOf('toolLabel = (');
   assert.notEqual(at, -1, 'toolLabel not found - renamed?');
   const open = source.indexOf('{', at);
   assert.notEqual(open, -1, 'toolLabel is not a block any more');

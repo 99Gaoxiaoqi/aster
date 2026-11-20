@@ -5,75 +5,13 @@ import { useShell } from './store'
 import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
-import type { AgentMessage, AgentState } from '../../shared/types'
+import type { AgentState } from '../../shared/types'
+import { PersistedToolRow } from './tool-row'
 
 const SparkIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M7.5 7.5l3 3M13.5 13.5l3 3M16.5 7.5l-3 3M10.5 13.5l-3 3" /></svg>
 )
 
-function toolLabel(name: string): string {
-  if (name === 'list_tabs') return 'Looking at tabs'
-  if (name === 'read_tab') return 'Reading page'
-  if (name === 'screenshot_tab') return 'Looking at layout'
-  if (name === 'open_tab') return 'Opening a tab'
-  if (name === 'navigate_tab') return 'Navigating'
-  if (name === 'close_tab') return 'Closing a tab'
-  if (name === 'confirm_action') return 'Asking permission'
-  if (name === 'fetch_page') return 'Fetching page text'
-  if (name === 'list_skills') return 'Checking saved procedures'
-  if (name === 'read_skill') return 'Reading a saved procedure'
-  return name
-}
-
-function screenshotUrl(result: unknown): string | null {
-  if (typeof result !== 'object' || result === null || Array.isArray(result)) return null
-  const value = (result as Record<string, unknown>).dataUrl
-  return typeof value === 'string' && value.startsWith('data:image/') ? value : null
-}
-
-function compactJson(value: unknown): string {
-  try {
-    const text = JSON.stringify(value, null, 2)
-    return text.length > 700 ? `${text.slice(0, 700)}…` : text
-  } catch {
-    return String(value)
-  }
-}
-
-function ToolMessage({ message }: { message: AgentMessage }) {
-  const screenshot = screenshotUrl(message.result)
-  const tool = message.toolName ?? 'tool'
-  const heading = toolLabel(tool)
-  const statusWord = message.status === 'running' ? 'running' : message.status === 'error' ? 'failed' : 'done'
-  const duration = message.endedAt && message.startedAt ? message.endedAt - message.startedAt : null
-  const detail = (
-    <>
-      {message.args && Object.keys(message.args as Record<string, unknown>).length > 0 ? (
-        <div className="tool-body">{compactJson(message.args)}</div>
-      ) : null}
-      {message.text ? <div className="tool-body">{message.text}</div> : null}
-      {message.result && !screenshot ? <div className="tool-body">{compactJson(message.result)}</div> : null}
-      {screenshot ? <img alt="Tab screenshot" className="tool-screenshot" src={screenshot} /> : null}
-    </>
-  )
-  return (
-    <article className={`message tool ${message.status ?? 'done'}`}>
-      {/* One line per call, the way a browser reports activity; the detail is behind the
-       *  caret rather than laid out as a card. The accessible name on the summary keeps
-       *  the exact tool name and status readable to an observer, because the visible
-       *  heading is human prose ("Reading page") and cannot identify the tool itself. */}
-      <details className="tool-details">
-        <summary className="tool-head" aria-label={`${heading} (${tool}, ${statusWord})`}>
-          <span className="tool-caret" aria-hidden="true" />
-          <span className="tool-name">{heading}</span>
-          <span className="tool-status">{statusWord}</span>
-          {duration !== null ? <span className="tool-time">{duration} ms</span> : null}
-        </summary>
-        {detail}
-      </details>
-    </article>
-  )
-}
 
 function ChatListDialog() {
   const open = useShell((state) => state.chatListOpen)
@@ -288,7 +226,7 @@ export function AgentPanel() {
           </div>
         ) : (
           agent.messages.map((message) => {
-            if (message.role === 'tool') return <ToolMessage key={message.id} message={message} />
+            if (message.role === 'tool') return <PersistedToolRow key={message.id} message={message} />
             return (
               <article className={`message ${message.role}`} key={message.id}>
                 <div className="message-body">
