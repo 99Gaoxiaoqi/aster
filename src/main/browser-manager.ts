@@ -14,6 +14,7 @@ import { splitRects } from './split-layout'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { identitySource, presentsAsChrome } from './browser-identity'
+import { selectionBarInstallScript } from './selection-bar-script'
 import { next, presenceOf, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
@@ -60,6 +61,9 @@ export interface RestorableTab {
   readonly agent?: boolean
   readonly group?: string
 }
+
+/** Our own world for the selection bar, so the page cannot see or rewrite it. */
+const SELECTION_WORLD = 1901
 
 /** The panels' corner radius, the same number as the stylesheet's --panel-radius. */
 const PANEL_RADIUS = 10
@@ -373,6 +377,36 @@ export class BrowserManager {
     record.suspendedUrl = url
     void record.view.webContents.loadURL('about:blank').catch(() => undefined)
     return true
+  }
+
+  /**
+   * Puts the selection bar into every document a tab loads.
+   *
+   * Its own world, because the bar is our UI drawn over somebody else's page: in the main world the page's own
+   * scripts could read it and rewrite it, and "the page changed our button" is not a bug we could diagnose from
+   * a screenshot.
+   *
+   * A page whose CSP refuses the injection simply has no bar. That is the designed outcome, not a failure to
+   * report: a half-drawn bar over someone else's content reads as "the page is broken".
+   */
+  installSelectionBar(id: number): void {
+    const record = this.tabs.get(id)
+    if (!record || record.view.webContents.isDestroyed()) return
+    const contents = record.view.webContents
+    void contents
+      .executeJavaScriptInIsolatedWorld(SELECTION_WORLD, [{ code: selectionBarInstallScript() }])
+      .catch(() => undefined)
+  }
+
+  /** Runs the bar's action for the tab whose page reported it. */
+  selectionAction(tabId: number, action: string, text: string): { ok: boolean; message?: string } {
+    const record = this.tabs.get(tabId)
+    if (!record) return { ok: false, message: '标签已经关闭了' }
+    if (action === 'copy') {
+      clipboard.writeText(text)
+      return { ok: true }
+    }
+    return { ok: true }
   }
 
   /** A tab's page as a data url, for the hover card. Null when the page cannot be captured. */
