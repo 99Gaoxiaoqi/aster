@@ -112,9 +112,9 @@ const AWAITING_WIRING: Record<string, string> = {
 'src/main/skill-recorder.ts':
     "turning one driver event into one replayable step is finished and tested, including the two things that must never reach the saved file: the text of the page and the value of a password field. Nothing imports it yet because recording is started and stopped from a control in the renderer and the finished markdown is written through the main process into the skills folder: the wiring point is aster:skill:record to start, stop and hand back the steps, then the existing skills store to save them",
   'src/shared/ipc.ts':
-    "names the wire: one table of channel names and shapes that preload, main and the renderer all read, so a shape stops living in three hand-copied places. Nothing imports it yet because migration starts with the next batch; the pins channels are already registered against it by tests/ipc-contract.test.ts, which reads this file as text. The wiring point is src/preload/index.ts plus the renderer's bridge importing from here - the contract gate tightens onto the real imports then, and this record comes out"
-};
+    "names the wire: one table of channel names and shapes that preload, main and the renderer all read, so a shape stops living in three hand-copied places. Nothing imports it yet because migration starts with the next batch; the pins channels are already registered against it by tests/ipc-contract.test.ts, which reads this file as text. The wiring point is src/preload/index.ts plus the renderer's bridge importing from here - the contract gate tightens onto the real imports then, and this record comes out",
 
+};
 const MIN_REASON_WORDS = 12;
 
 /**

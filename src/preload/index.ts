@@ -4,18 +4,21 @@ import type { AdblockReport } from '../main/adblock-store'
 import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
-import type { AgentState, AgentMessage, AsterEvent, ChatSummary, CreateTabOptions, McpState, PromptRequest, ProviderConfig, TabInfo, Rect, ConfirmAction } from '../shared/types'
-
-export interface PublicSettings {
-  restoreSession: boolean
-  agentTabLimit: number
-  provider: {
-    baseUrl: string
-    model: string
-    protocol: 'openai-chat' | 'anthropic-messages'
-    hasKey: boolean
-  }
-}
+import type { PublicSettings } from '../shared/ipc'
+import type {
+  AgentState,
+  AgentMessage,
+  AppearanceSettings,
+  AsterEvent,
+  ChatSummary,
+  CreateTabOptions,
+  McpState,
+  PromptRequest,
+  ProviderConfig,
+  TabInfo,
+  Rect,
+  ConfirmAction
+} from '../shared/types'
 
 type EventMessage = AsterEvent
 
@@ -183,8 +186,8 @@ const api = {
     saveProvider: (provider: ProviderConfig) =>
       ipcRenderer.invoke('aster:settings:saveProvider', provider) as Promise<PublicSettings>,
     /** The five keys the settings surface owns in P0; the rest arrive with their own batches. */
-    read: () => ipcRenderer.invoke('aster:settings:read') as Promise<AppSettings>,
-    write: (patch: Partial<AppSettings>) => ipcRenderer.invoke('aster:settings:write', patch) as Promise<AppSettings>
+    read: () => ipcRenderer.invoke('aster:settings:read') as Promise<AppearanceSettings>,
+    write: (patch: Partial<AppearanceSettings>) => ipcRenderer.invoke('aster:settings:write', patch) as Promise<AppearanceSettings>
   },
   /**
    * The action table, and the one event the keyboard layer fires.
@@ -344,14 +347,6 @@ const api = {
     ipcRenderer.on('aster:event', wrapped)
     return () => ipcRenderer.removeListener('aster:event', wrapped)
   }
-}
-
-export interface AppSettings {
-  theme: 'light' | 'dark' | 'system'
-  fontScale: number
-  newTabUrl: string
-  homepageUrl: string
-  agentPanelOpen: boolean
 }
 
 export type AsterApi = typeof api

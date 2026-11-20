@@ -97,34 +97,53 @@ const asId = (value: unknown): string | null => {
  * entries. Each is repaired locally rather than by throwing the file away - losing a user's spaces
  * because one name is missing is a worse answer than fixing the name.
  */
-export const sanitizeSpaces = (raw: unknown): SpacesState => {
-  const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+export const sanitizeSpacesReport = (raw: unknown): { state: SpacesState; repaired: string[]; unknown: string[] } => {
+  const source = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>
+  const repaired: string[] = []
+  const unknown = Object.keys(source).filter((key) => key !== "spaces" && key !== "activeSpaceId" && key !== "pins")
   const seen = new Set<string>()
   const spaces: Space[] = []
 
   if (Array.isArray(source.spaces)) {
     for (const entry of source.spaces) {
       if (spaces.length >= MAX_SPACES) break
-      if (typeof entry !== 'object' || entry === null) continue
+      if (typeof entry !== "object" || entry === null) { repaired.push(`spaces[${spaces.length}]: not an object`); continue }
       const record = entry as Record<string, unknown>
       const id = asId(record.id)
-      if (id === null || seen.has(id)) continue
+      if (id === null || seen.has(id)) { repaired.push(`spaces[${spaces.length}]: ${id === null ? "no usable id" : "duplicate id " + id}`); continue }
       seen.add(id)
 
       const tabs: string[] = []
+      let droppedTabs = 0
       if (Array.isArray(record.tabs)) {
         for (const url of record.tabs) {
           if (tabs.length >= MAX_TABS_PER_SPACE) break
           const clean = asUrl(url)
           if (clean !== null) tabs.push(clean)
+          else droppedTabs += 1
         }
+        if (record.tabs.length > tabs.length + droppedTabs) {
+          // The limit was reached: the rest were not read at all, and that is a different fact from
+          // "these entries were unusable".
+          repaired.push(`${id}: ${record.tabs.length - tabs.length - droppedTabs} tabs beyond the limit of ${MAX_TABS_PER_SPACE}`)
+        }
+        if (droppedTabs > 0) repaired.push(`${id}: ${droppedTabs} tabs were not urls`)
       }
+      const rawIndex = record.activeIndex
       const activeIndex =
-        typeof record.activeIndex === 'number' && Number.isInteger(record.activeIndex) && record.activeIndex >= 0
-          ? Math.min(record.activeIndex, Math.max(0, tabs.length - 1))
+        typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 0
+          ? Math.min(rawIndex, Math.max(0, tabs.length - 1))
           : 0
+      if (typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex !== activeIndex) {
+        // Clamped rather than rejected: the index is a position in a list, and the list is what changed.
+        repaired.push(`${id}: activeIndex ${rawIndex} clamped to ${activeIndex}`)
+      }
+      const name = asName(record.name, 'Space ' + (spaces.length + 1))
+      const colour = asColour(record.colour)
+      if (typeof record.name === 'string' && name !== record.name) repaired.push(`${id}: name not usable`)
+      if (typeof record.colour === 'string' && colour !== record.colour) repaired.push(`${id}: colour not in the palette`)
 
-      spaces.push({ id, name: asName(record.name, 'Space ' + (spaces.length + 1)), colour: asColour(record.colour), tabs, activeIndex })
+      spaces.push({ id, name, colour, tabs, activeIndex })
     }
   }
 
@@ -141,18 +160,30 @@ export const sanitizeSpaces = (raw: unknown): SpacesState => {
   if (Array.isArray(source.pins)) {
     for (const entry of source.pins) {
       if (pins.length >= MAX_PINS) break
-      if (typeof entry !== 'object' || entry === null) continue
+      if (typeof entry !== 'object' || entry === null) { repaired.push(`pins[${pins.length}]: not an object`); continue }
       const record = entry as Record<string, unknown>
       const id = asId(record.id)
       const url = asUrl(record.url)
-      if (id === null || url === null || pinUrls.has(url)) continue
+      if (id === null || url === null || pinUrls.has(url)) {
+        repaired.push(`pins[${pins.length}]: ${id === null ? 'no usable id' : url === null ? 'url is not a page' : 'duplicate url ' + url}`)
+        continue
+      }
       pinUrls.add(url)
       pins.push({ id, url, title: asName(record.title, url).slice(0, MAX_NAME) })
     }
   }
 
-  return { spaces, activeSpaceId, pins }
+  return { state: { spaces, activeSpaceId, pins }, repaired, unknown }
 }
+
+/**
+ * The state only, for callers that do not report.
+ *
+ * Kept as a thin wrapper so the signature every existing caller and test uses does not change; the
+ * reporting version is what the store itself calls, because a repair nobody sees is the failure this
+ * whole change exists to stop.
+ */
+export const sanitizeSpaces = (raw: unknown): SpacesState => sanitizeSpacesReport(raw).state
 
 const clone = (state: SpacesState): SpacesState => ({
   spaces: state.spaces.map((space) => ({ ...space, tabs: [...space.tabs] })),
@@ -182,8 +213,20 @@ export class SpacesStore {
    * that copy the next save would overwrite the only version of the tab lists somebody may want back.
    */
   private load(): SpacesState {
-    const read = readJsonFile<SpacesState>(this.file, (raw) => sanitizeSpaces(raw), sanitizeSpaces({}))
+    // The repair list is captured here and printed at the end of the read, not inside the callback: a
+    // callback that logs is a callback that can log several times for one file, and the line is about
+    // the file, not about the field.
+    let repaired: string[] = []
+    let unknown: string[] = []
+    const read = readJsonFile<SpacesState>(this.file, (raw) => {
+      const parsed = sanitizeSpacesReport(raw)
+      repaired = parsed.repaired
+      unknown = parsed.unknown
+      return parsed.state
+    }, sanitizeSpaces({}))
     if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file
+    if (repaired.length > 0) console.warn(`[spaces] ${this.file}: repaired ${repaired.length} - ${repaired.join('; ')}`)
+    if (unknown.length > 0) console.warn(`[spaces] ${this.file}: dropped unknown keys - ${unknown.join(', ')}`)
     return read.value
   }
 

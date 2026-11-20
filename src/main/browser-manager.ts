@@ -202,9 +202,9 @@ export class BrowserManager {
         // the layout plan. Passing it explicitly is what makes `split` reachable at all - a view without a
         // session silently uses the default one, which is the thing the split exists to stop.
         ...(privateSession === undefined ? { session: this.webSession() } : { session: privateSession }),
-        // The page-side entry: one frozen name on internal pages, nothing at all on a real site. The
+        // The page-side entry: one frozen name on internal pages and a selection relay, nothing at all on a real site. The
         // whitelist is in the preload itself, so this line cannot widen the surface by being wrong.
-        preload: join(__dirname, '../preload/page-identity.js')
+        preload: join(__dirname, '../preload/page.js')
       }
     })
 

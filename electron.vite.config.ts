@@ -23,7 +23,7 @@ export default defineConfig({
         // file you can read rather than a branch inside a 111-channel object.
         input: {
           index: resolve('src/preload/index.ts'),
-          'page-identity': resolve('src/preload/page-identity.ts')
+          page: resolve('src/preload/page.ts')
         }
       }
     }

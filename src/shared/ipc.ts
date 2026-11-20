@@ -1,125 +1,184 @@
-// The IPC contract: one table of channel names and their wire shapes, read by all three sides.
-//
-// The breaks this exists to prevent were counted on 2026-11-20 (see HANDOFF "Disconnected
-// channels"): a wire shape used to live in three hand-copied places — `preload/index.ts`,
-// `renderer/src/bridge.ts`, and a component's `as unknown as` cast — with no mechanism forcing
-// them to agree, so a component could call a channel nothing answers (`pins.list`), and a
-// renderer could read a bridge key nothing exposes (`aster.scheduled`). One contract ends that:
-// the preload exposure, the handler registration, and the renderer's type all derive from, or
-// are checked against, this file.
-//
-// Scope discipline:
-//
-//   - Channels enter this table when they are migrated (or born) onto the contract. Existing
-//     channels that still live outside are NOT listed here; the gate only checks what is listed,
-//     and the list tightens batch by batch. Listing a channel before its handler exists would
-//     make the gate lie about the world.
-//   - Event payloads are typed here too, because `broadcast(event: unknown)` is the same disease
-//     one layer over.
-//
-// This file compiles under both tsconfig.node and tsconfig.web: no Electron or Node types may
-// appear here, only plain data shapes (same constraint as `site-info.ts`).
-
-/** One request/response channel. The response type is what `Promise<T>` resolves to. */
-export interface InvokeContract<TRequest, TResponse> {
-  readonly channel: string
-  /** Static request shape, for documentation and for tests that probe the wire. */
-  readonly request: TRequest
-  /** Static response shape, ditto. `void` channels still name their nothing. */
-  readonly response: TResponse
-}
-
-/** One main-to-renderer broadcast, as it arrives on `aster:event`. */
-export interface EventContract<TPayload> {
-  /** The `app` field the event carries; the discriminator the renderer switches on. */
-  readonly app: string
-  readonly payload: TPayload
-}
-
-// --- pins -----------------------------------------------------------------------------------------
-
-export interface PinRecord {
-  readonly id: string
-  readonly url: string
-  readonly title: string
-}
-
-export const PIN_LIST = {
-  channel: 'aster:pins:list',
-  request: undefined as void,
-  response: [] as PinRecord[]
-} satisfies InvokeContract<void, PinRecord[]>
-
-export const PIN_ADD = {
-  channel: 'aster:pins:add',
-  request: { url: '', title: '' } as { url: string; title: string },
-  response: null as PinRecord | null
-} satisfies InvokeContract<{ url: string; title: string }, PinRecord | null>
-
-export const PIN_REMOVE = {
-  channel: 'aster:pins:remove',
-  request: '' as string,
-  response: false as boolean
-} satisfies InvokeContract<string, boolean>
-
-// --- zoom -----------------------------------------------------------------------------------------
-
-export const ZOOM_STEP = {
-  channel: 'aster:zoom:step',
-  request: 1 as 1 | -1,
-  response: undefined as void
-} satisfies InvokeContract<1 | -1, void>
-
-export const ZOOM_RESET = {
-  channel: 'aster:zoom:reset',
-  request: undefined as void,
-  response: undefined as void
-} satisfies InvokeContract<void, void>
-
-// --- suggest --------------------------------------------------------------------------------------
-
-export const SUGGEST_QUERY = {
-  channel: 'aster:suggest:query',
-  request: '' as string,
-  response: [] as string[]
-} satisfies InvokeContract<string, string[]>
-
-// --- cpu ------------------------------------------------------------------------------------------
-
-export const CPU_WATCH = {
-  channel: 'aster:cpu:watch',
-  request: undefined as void,
-  response: undefined as void
-} satisfies InvokeContract<void, void>
-
-// --- cpu events -----------------------------------------------------------------------------------
+/**
+ * The IPC contract: one description of every channel, and the only place a wire shape is written.
+ *
+ * Why this file exists, in one sentence: the same channel used to be described in three places - the string in
+ * `preload/index.ts`, a hand-written type in `renderer/bridge.ts`, and the handler in `main/index.ts` - and
+ * three descriptions of one fact drift. They already had:
+ *
+ *   `search.suggest` vs `suggest.query`   the bridge guessed a name the preload never exposed, so the engine
+ *                                         suggestions silently returned nothing
+ *   `PublicSettings`                      preload hand-wrote a shape missing `language` and `firstRunDone`,
+ *                                         both of which the main process returns
+ *   `AppSettings`                         preload hand-wrote a second copy of `AppearanceSettings`
+ *
+ * None of those produced a type error, because each copy was internally consistent. That is the whole
+ * argument for a contract: a copy cannot disagree with itself, only with the thing it copied.
+ *
+ * Scope, deliberately: this starts with the channels added in the last two rounds (suggest / site / sleep /
+ * preview / cpu) plus the settings ones, which is where the two recorded failures were. It is not a rewrite of
+ * all 111 channels - a contract half-filled with guesses would be worse than none.
+ */
+import type { SiteTrust } from './site-info'
+import type {
+  AgentState,
+  AppearanceSettings,
+  ChatSummary,
+  CreateTabOptions,
+  McpState,
+  ProviderConfig,
+  Settings,
+  TabInfo
+} from './types'
 
 /**
- * The payload main actually broadcasts for `app: 'cpu'`, read off the `broadcast(` call in
- * `aster:cpu:watch` before this contract was written: `{ alarming: string[], recovered: string[] }` -
- * **tab ids as strings**, not objects. The first draft of this contract wrote `{ id, cpuPercent, at }`
- * because that is what `CpuSample` looks like upstream, and the contract then described a payload
- * nothing sends - a lie with a type signature. The consumer (`cpu-alert.ts`) narrows the ids back out
- * of the strings and resolves labels against the tab list itself, which is why the shape is ids.
+ * What `aster:settings:get` returns: the settings minus the API key, plus whether a key is stored.
+ *
+ * Derived, never written out: the key's absence is the one field that must not be guessed, and `hasKey` is a
+ * fact only the store knows. Written as `Omit<…>` so a field added to `Settings` appears here automatically
+ * instead of being forgotten until someone reads `undefined` in a component.
  */
-export const CPU_EVENT = {
-  app: 'cpu',
-  payload: {
-    alarming: [] as string[],
-    recovered: [] as string[]
-  } as { alarming: string[]; recovered: string[] }
-} satisfies EventContract<{ alarming: string[]; recovered: string[] }>
+export type PublicSettings = Omit<Settings, 'provider'> & {
+  provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean }
+}
 
-/** Every invoke channel, so a test can enumerate the contract without reflection. */
-export const INVOKE_CONTRACT = [
-  PIN_LIST,
-  PIN_ADD,
-  PIN_REMOVE,
-  ZOOM_STEP,
-  ZOOM_RESET,
-  SUGGEST_QUERY,
-  CPU_WATCH
-] as const
+/** Which idle tabs may give their memory back. All optional: the main process owns the defaults. */
+export interface SleepPolicy {
+  idleMs?: number
+  maxPerPass?: number
+  sleepAgentTabs?: boolean
+}
 
-/** Every event contract, same reason. */
-export const EVENT_CONTRACT = [CPU_EVENT] as const
+/** What a sleep pass did, and what it deliberately did not do. */
+export interface SleepReport {
+  slept: Array<{ id: string; url: string }>
+  skipped: Array<{ id: string; reason: string }>
+  /** Tabs left alone on purpose, each with its reason - silence here would read as "nothing to sleep". */
+  review: Array<{ id: string; why: string }>
+}
+
+/** A page's first screen, as a data URL. `null` means nothing has been captured yet, not that capture failed. */
+export interface PagePreview {
+  url: string
+  dataUrl: string
+  capturedAt: number
+  width: number
+}
+
+/** When the CPU alarm should speak. Omitted fields use the main process's defaults. */
+export interface CpuThresholds {
+  percent?: number
+  sustainedMs?: number
+  clearMs?: number
+}
+
+/**
+ * Every channel in scope, as name → call signature.
+ *
+ * The signature is the wire: parameters as the main process receives them, the return as it resolves on the
+ * other side. `preload` and `bridge` derive their member types from this, so a rename is one edit and shows up
+ * as a type error rather than as a feature that quietly does nothing.
+ *
+ * Not listed, on purpose: `aster:selection:act` (the text-selection bar). Its handler does not exist yet, and a
+ * contract entry for a channel nobody serves is a promise the code does not keep. It goes in when it is wired.
+ */
+/** One tab's agent state, as the presence snapshot reports it. */
+export interface PresenceTab {
+  state: string
+  holder: string
+  canStartRound: boolean
+  label: string
+}
+
+/** The snapshot the panel reads: a sequence number so a stale push cannot overwrite a newer one. */
+export interface PresenceSnapshot {
+  seq: number
+  tabs: Record<number, PresenceTab>
+}
+
+/** What `aster:agent:stop` reports: whether it stopped, and what the run looked like afterwards. */
+export interface StopReport {
+  stopped: boolean
+  status: 'stopped' | 'nothing-to-stop' | 'gave-up'
+  text: string
+}
+
+/**
+ * A value that may be absent because the browser manager itself is not up.
+ *
+ * Most tab handlers are `browser?.something()`, and when `browser` is undefined that expression is `undefined` -
+ * the handler passes it straight back over IPC. Writing `TabInfo` there would be a cast wearing a declaration's
+ * clothes, and the difference shows up at shutdown: a caller that renders `tab.url` on a value it believed could
+ * not be absent fails exactly once, in the path nobody tests.
+ */
+export type Maybe<T> = T | null | undefined
+
+/** What `aster:tabs:peek` returns: a small picture, or nothing when it cannot be captured. */
+export interface TabPeek {
+  tabId: number
+  dataUrl: string
+}
+
+/** What `aster:tabs:closeOthers` reports: how many closed, and what can be brought back. */
+export interface CloseOthersReport {
+  closed: number
+  restorable: Array<{ url: string; title: string }>
+}
+
+export interface IpcContract {
+  'aster:suggest:query': (text: string) => Promise<string[]>
+  'aster:site:trust': (tabId: number) => Promise<SiteTrust>
+  'aster:sleep:run': (policy?: SleepPolicy) => Promise<SleepReport>
+  'aster:preview:get': (tabId: number) => Promise<PagePreview | null>
+  'aster:cpu:watch': (thresholds?: CpuThresholds) => Promise<void>
+  'aster:settings:get': () => Promise<PublicSettings>
+  'aster:settings:saveProvider': (provider: ProviderConfig) => Promise<PublicSettings>
+  'aster:settings:read': () => Promise<AppearanceSettings>
+  'aster:settings:write': (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>
+  'aster:settings:language': (language: string) => Promise<string>
+  'aster:firstrun:done': () => Promise<boolean>
+  // Batch two: the agent and app channels. Only the ones whose return shape is written down somewhere real -
+  // `aster:agent:prompt` and `aster:update:check` are deliberately absent: their returns are not pinned down
+  // yet (prompt has no declared type on either side, update:check returns a union I have not read to the end),
+  // and a contract entry that guesses is the failure this file exists to stop.
+  'aster:agent:presence': () => Promise<PresenceSnapshot>
+  'aster:agent:state': () => Promise<AgentState>
+  'aster:agent:stop': () => Promise<StopReport | null>
+  'aster:agent:chats': () => Promise<ChatSummary[]>
+  'aster:agent:chatNew': () => Promise<AgentState>
+  'aster:agent:chatOpen': (id: string) => Promise<AgentState>
+  'aster:agent:chatRename': (id: string, name: string) => Promise<AgentState>
+  'aster:agent:chatDelete': (id: string) => Promise<AgentState>
+  'aster:mcp:states': () => Promise<McpState>
+  'aster:mcp:reload': () => Promise<McpState>
+  'aster:app:version': () => Promise<string>
+  // Batch three: the tab channels, all eighteen. Two are worth reading twice. `activate` answers with the tab it
+  // switched to (`TabInfo | null`), not with `void`, so a caller can repaint from the answer instead of guessing.
+  // And `closeOthers` reports what it closed *and what could be reopened* - the pinned tabs it deliberately keeps
+  // are the reason a bare count would be a lie.
+  'aster:tabs:list': () => Promise<TabInfo[]>
+  'aster:tabs:create': (options: CreateTabOptions) => Promise<Maybe<TabInfo>>
+  'aster:tabs:activate': (id: number) => Promise<Maybe<TabInfo>>
+  'aster:tabs:close': (id: number) => Promise<void>
+  'aster:tabs:closeOthers': () => Promise<CloseOthersReport>
+  'aster:tabs:navigate': (id: number | undefined, input: string) => Promise<Maybe<TabInfo>>
+  'aster:tabs:back': (id?: number) => Promise<void>
+  'aster:tabs:forward': (id?: number) => Promise<void>
+  'aster:tabs:reload': (id?: number) => Promise<void>
+  'aster:tabs:stop': (id?: number) => Promise<void>
+  'aster:tabs:newPrivate': () => Promise<Maybe<TabInfo>>
+  'aster:tabs:setMuted': (id: number, muted: boolean) => Promise<TabInfo | null>
+  'aster:tabs:peek': (id: number) => Promise<TabPeek | null>
+  'aster:tabs:setSplit': (id: number | null) => Promise<number | null>
+  'aster:tabs:splitId': () => Promise<number | null>
+  'aster:tabs:takeOver': (id: number) => Promise<TabInfo | null>
+  'aster:tabs:handBack': (id: number) => Promise<TabInfo | null>
+  'aster:tabs:debugTakeOver': (id: number) => Promise<TabInfo | null>
+}
+
+export type ChannelName = keyof IpcContract
+
+/** The arguments a channel takes, as the caller must supply them. */
+export type ChannelArgs<C extends ChannelName> = Parameters<IpcContract[C]>
+
+/** What a channel resolves to on the calling side. */
+export type ChannelResult<C extends ChannelName> = Awaited<ReturnType<IpcContract[C]>>

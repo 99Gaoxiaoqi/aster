@@ -1,101 +1,87 @@
-import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-import test from 'node:test';
+/**
+ * @kind detection
+ *
+ * The IPC contract is only worth having if it cannot drift again. These tests read the two real files and insist
+ * that every channel in the contract is (a) invoked by the preload and (b) handled by the main process.
+ *
+ * This is the gate that would have caught tonight's two failures:
+ *
+ *   `search.suggest`   the bridge named a channel the preload never exposed. The contract did not exist, so
+ *                      nothing compared the name in the bridge with the name in the preload.
+ *   the settings batch  preload hand-wrote its own shapes, so the fact that main returned `language` was
+ *                      invisible on the side that consumed it.
+ *
+ * The reverse direction (every invoked channel is in the contract) is deliberately NOT a blanket rule: 100-odd
+ * channels are not in scope yet, and a gate that reds on all of them would be switched off within a day.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const PRELOAD = 'src/preload/index.ts'
+const MAIN = 'src/main/index.ts'
+const CONTRACT = 'src/shared/ipc.ts'
+
+/** The channel names the contract declares, read from the source rather than a hand-kept list. */
+const contractChannels = (): string[] => {
+  const source = readFileSync(CONTRACT, 'utf8')
+  const body = source.slice(source.indexOf('export interface IpcContract'))
+  return [...body.matchAll(/^\s*'(aster:[^']+)':/gm)].map((match) => match[1] ?? '').filter((name) => name !== '')
+}
+
+test('the contract declares channels, and the reader found them', () => {
+  const channels = contractChannels()
+  // A scanner that matched nothing would make every assertion below vacuously true.
+  assert.ok(channels.length >= 11, `expected the settings and batch channels, found ${channels.length}`)
+  assert.ok(channels.every((name) => name.startsWith('aster:')), 'every channel starts with the app prefix')
+})
+
+test('every contract channel is invoked by the preload', () => {
+  const source = readFileSync(PRELOAD, 'utf8')
+  const missing = contractChannels().filter((name) => !source.includes(`invoke('${name}'`))
+  assert.deepEqual(missing, [], 'these channels are in the contract but the preload never invokes them')
+})
+
+test('every contract channel has a handler in the main process', () => {
+  const source = readFileSync(MAIN, 'utf8')
+  const missing = contractChannels().filter((name) => !source.includes(`handle('${name}'`))
+  assert.deepEqual(missing, [], 'these channels are in the contract but nothing serves them')
+})
 
 /**
- * The contract-side gate: the channels named in `src/shared/ipc.ts` must exist on both sides of
- * the wire, and the contract must not drift from what main actually registers.
- *
- * Division of labour with `tests/ipc-wiring.test.ts`, which already checks the two ends of the
- * whole surface against each other (preload calls ↔ main handlers, bidirectionally, across all of
- * src/main). Two gates checking the same set is how one of them goes stale; this file therefore
- * keeps only the three directions only a contract can answer:
- *
- *   contract → main     every registered channel has a handler            (a name nobody answers)
- *   contract → preload  every registered channel is exposed               (a call the renderer cannot make)
- *   main → contract     a channel migrated onto the contract is IN it     (the quiet bypass, where
- *                                                                         a new channel skips the
- *                                                                         contract and nothing goes red)
- *
- * The gate starts half-open on purpose: `MIGRATED_CHANNELS` lists the channels moved onto the
- * contract so far (pins and zoom - pins is the one whose absence killed the Pins component on
- * every mount). Tightening happens batch by batch; a gate that demanded all 106 channels on day
- * one would be red for a month and believed by nobody.
- *
- * The source is read as text, like every gate in this suite. The channel names are extracted from
- * the whole contract file, not from the `as const` arrays: those arrays hold references
- * (`[PIN_LIST, ...]`), so the first draft's block-extractor found nothing and the positivity guard
- * caught it - the gate went red on itself before it could pass for nothing.
+ * The channels this contract is responsible for. If a new one appears in the preload under these prefixes and is
+ * not in the contract, the next reader has no idea whether it is covered or forgotten.
  */
-const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
-const CONTRACT_SOURCE = path.join(REPO_ROOT, 'src', 'shared', 'ipc.ts');
-const MAIN_INDEX = path.join(REPO_ROOT, 'src', 'main', 'index.ts');
-const PRELOAD_SOURCE = path.join(REPO_ROOT, 'src', 'preload', 'index.ts');
+const SCOPE = /^aster:(suggest|site|sleep|preview|cpu|agent|mcp|app|tabs):/
 
-/** Channels migrated onto the contract. Append as batches move them; the gate grows with the list. */
-const MIGRATED_CHANNELS = [
-  'aster:pins:list',
-  'aster:pins:add',
-  'aster:pins:remove',
-  'aster:zoom:step',
-  'aster:zoom:reset',
-  'aster:suggest:query',
-  'aster:cpu:watch'
-];
+/**
+ * Channels inside those prefixes that are deliberately not in the contract, each with the reason.
+ *
+ * Both have a handler and a caller, so they would pass the forward checks trivially - what they lack is a
+ * return shape anybody has written down. `agent:prompt` is untyped on both sides; `update:check` returns a
+ * union whose success branch I have not read to the end. A guessed entry would be worse than a gap, because the
+ * gap is visible here and a guess is not.
+ */
+const NOT_IN_CONTRACT: ReadonlyArray<{ channel: string; why: string }> = [
+  { channel: 'aster:agent:prompt', why: 'no declared return type on either side; the caller ignores the value' },
+  { channel: 'aster:update:check', why: 'returns a union whose success branch is not written down yet' }
+]
 
-const readSource = (file: string): string => {
-  assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
-  assert.ok(existsSync(file), `source not found at ${file}`);
-  return readFileSync(file, 'utf8');
-};
+test('no channel in scope is left outside the contract', () => {
+  const declared = new Set(contractChannels())
+  const excused = new Set(NOT_IN_CONTRACT.map((entry) => entry.channel))
+  const source = readFileSync(PRELOAD, 'utf8')
+  const invoked = [...source.matchAll(/invoke\('(aster:[^']+)'/g)].map((match) => match[1] ?? '')
+  const strays = [...new Set(invoked.filter((name) => SCOPE.test(name) && !declared.has(name) && !excused.has(name)))]
+  assert.deepEqual(strays, [], 'these channels exist in the preload but not in the contract')
+})
 
-/** Every `channel: '...'` value in the contract file. The file IS the contract, so the whole text is the source. */
-const contractChannels = (source: string): string[] => [...source.matchAll(/channel: '([^']+)'/g)].map((m) => m[1]);
-
-/** Every `ipcMain.handle('...')` registration in a main-process source file. */
-const registeredHandlers = (source: string): string[] =>
-  [...source.matchAll(/ipcMain\.handle\(\s*'([^']+)'/g)].map((m) => m[1]);
-
-/** Every `ipcRenderer.invoke('...')` exposure in the preload. */
-const exposedInvokes = (source: string): string[] =>
-  [...source.matchAll(/ipcRenderer\.invoke\(\s*'([^']+)'/g)].map((m) => m[1]);
-
-test('every invoke channel in the contract has a handler in main', () => {
-  const contract = contractChannels(readSource(CONTRACT_SOURCE));
-  assert.ok(contract.length > 0, 'no channel names found in the contract; if the extraction broke, the gate would pass for nothing');
-  const handlers = registeredHandlers(readSource(MAIN_INDEX));
-  const missing = contract.filter((name) => !handlers.includes(name));
-  assert.deepEqual(
-    missing,
-    [],
-    'contract channels with no ipcMain.handle - the renderer would await forever:\n  ' + missing.join('\n  ')
-  );
-});
-
-test('every invoke channel in the contract is exposed by the preload', () => {
-  const contract = contractChannels(readSource(CONTRACT_SOURCE));
-  const exposed = exposedInvokes(readSource(PRELOAD_SOURCE));
-  const missing = contract.filter((name) => !exposed.includes(name));
-  assert.deepEqual(
-    missing,
-    [],
-    'contract channels the preload never exposes - the renderer cannot call them:\n  ' + missing.join('\n  ')
-  );
-});
-
-test('every migrated handler name is in the contract', () => {
-  const contract = contractChannels(readSource(CONTRACT_SOURCE));
-  const handlers = registeredHandlers(readSource(MAIN_INDEX));
-  // Only channels that actually exist in main are checked: a migrated name whose handler has not
-  // landed yet is the first gate's finding, not a bypass, and duplicating it here would report the
-  // same wrongness twice under two names.
-  const onDisk = MIGRATED_CHANNELS.filter((name) => handlers.includes(name));
-  assert.ok(onDisk.length > 0, 'none of the migrated channels exists in main yet; if the migration was reverted, prune MIGRATED_CHANNELS');
-  const offContract = onDisk.filter((name) => !contract.includes(name));
-  assert.deepEqual(
-    offContract,
-    [],
-    'handlers migrated onto the contract but missing from it - the gate is being bypassed:\n  ' + offContract.join('\n  ')
-  );
-});
+// An excuse for a channel that no longer exists is a stale exception, and stale exceptions are how a gate
+// starts reporting on things that are not there.
+test('every exception names a channel the preload actually invokes', () => {
+  const source = readFileSync(PRELOAD, 'utf8')
+  for (const entry of NOT_IN_CONTRACT) {
+    assert.ok(source.includes(`invoke('${entry.channel}'`), `${entry.channel} is excused but no longer invoked`)
+    assert.ok(entry.why.trim().split(/\s+/).length >= 6, `${entry.channel}: the exception needs a real reason`)
+  }
+})

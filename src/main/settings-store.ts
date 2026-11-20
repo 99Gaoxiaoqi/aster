@@ -1,93 +1,17 @@
 
 import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import { readSettings } from './settings-schema'
+import { describeReport } from './store-schema'
 import { parseLayout } from './session-partition'
 import type { StoreFileOps } from './store-file'
 import { join } from 'node:path'
 import type { AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 
-/**
- * The values the settings surface owns. The *shape* is Cindy's (`shared/types.ts`), because the
- * renderer reads it too; the *defaults* and the validation are here, because this is the file that
- * decides what a stored value means. Nothing else in `src/` should carry a second copy of either.
- */
-export const APPEARANCE_DEFAULTS: AppearanceSettings = {
-  // Light, not `system`, and that is a decision rather than an oversight: a first launch should look like the
-  // screenshots and like the thing that was reviewed. The owner asked for it explicitly; `system` stays
-  // available as a choice in the settings surface.
-  theme: 'light',
-  fontScale: 1,
-  newTabUrl: 'aster://newtab',
-  homepageUrl: '',
-  agentPanelOpen: true
-}
-
-/** The range the settings surface is allowed to offer, in one place so the UI and the store agree. */
-export const FONT_SCALE_MIN = 0.8
-export const FONT_SCALE_MAX = 1.4
-
-const THEMES: readonly AppearanceSettings['theme'][] = ['light', 'dark', 'system']
-
-/** A stored value is kept only when it is one this app understands; anything else is the default. */
-const pickTheme = (value: unknown): AppearanceSettings['theme'] =>
-  typeof value === 'string' && (THEMES as readonly string[]).includes(value)
-    ? (value as AppearanceSettings['theme'])
-    : APPEARANCE_DEFAULTS.theme
-
-const pickScale = (value: unknown): number => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return APPEARANCE_DEFAULTS.fontScale
-  // Clamped, not rejected: a file that says 2 is a typo with an obvious intent, and refusing it
-  // would snap the whole surface back to default. The floor wins when both ends are crossed.
-  return Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, value))
-}
-
-const asAddress = (value: unknown, fallback: string): string => {
-  if (typeof value !== 'string') return fallback
-  const trimmed = value.trim()
-  // A stored address is used as a URL: refuse anything with a control character, and keep it short
-  // enough that it cannot become a novel. This is validation, not sanitising - the browser still
-  // decides what a string means when it navigates.
-  if (/[\u0000-\u001f]/.test(trimmed)) return fallback
-  return trimmed.length > 2048 ? fallback : trimmed
-}
-
-/**
- * Every field is validated on the way in, so a hand-edited or half-written settings file degrades to
- * a default per key instead of replacing the whole object - one bad value on disk must not silently
- * reset theme, scale and both addresses.
- */
-export const sanitizeAppearance = (raw: unknown): AppearanceSettings => {
-  const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
-  return {
-    theme: pickTheme(source.theme),
-    fontScale: pickScale(source.fontScale),
-    newTabUrl: asAddress(source.newTabUrl, APPEARANCE_DEFAULTS.newTabUrl),
-    homepageUrl: asAddress(source.homepageUrl, APPEARANCE_DEFAULTS.homepageUrl),
-    agentPanelOpen:
-      typeof source.agentPanelOpen === 'boolean' ? source.agentPanelOpen : APPEARANCE_DEFAULTS.agentPanelOpen
-  }
-}
-
-/**
- * What the browser does, as opposed to how it looks.
- *
- * The tidying rules default to off: they rewrite something the user did not type (a title from a
- * site, a filename from a server), and changing that without being asked is the kind of help
- * people resent. The route table starts empty, which is also what makes "no rules, no change"
- * true rather than promised.
- */
-export const BEHAVIOUR_DEFAULTS: BehaviourSettings = {
-  // `shared` is today's behaviour: pages live in the default session. `split` puts them in their own
-  // persisted partition, which the scheme in `docs/session-partition-plan.md` describes - and which nobody
-  // should get without choosing it, because migrating a shared session logs sites out (localStorage and
-  // IndexedDB do not move with the cookies).
-  sessionLayout: 'shared',
-  tidyTabTitles: false,
-  tidyDownloadNames: false,
-  cleanAfterMinutes: 0,
-  routes: []
-}
-
+// Re-exported so every existing importer keeps its path; the definitions moved to break a cycle with
+// settings-schema.ts, which reads the same defaults.
+export { APPEARANCE_DEFAULTS, BEHAVIOUR_DEFAULTS, FONT_SCALE_MAX, FONT_SCALE_MIN, sanitizeAppearance } from './settings-rules'
+import { APPEARANCE_DEFAULTS, BEHAVIOUR_DEFAULTS, sanitizeAppearance } from './settings-rules'
 const DEFAULTS: Settings = {
   provider: {
     baseUrl: 'https://api.openai.com/v1',
@@ -159,21 +83,18 @@ export class SettingsStore {
    * copy that must not be overwritten is the only copy of a secret the user may have to retype.
    */
   private load(): Settings {
-    // A rejected shape is treated as a corrupt file, not as a partial read: a settings file that merges
-    // half of what it found would hide the loss inside a plausible-looking result.
+    // A file that is not an object at all is still treated as corrupt rather than patched into something
+    // plausible; a file that is an object goes through the schema, which repairs per field and says what it
+    // repaired. "Missing" and "damaged" are different answers, and only one of them is a bug in us.
     const read = readJsonFile<Settings>(this.file, (raw) => {
-      const parsed = (raw ?? {}) as Partial<Settings>
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('settings root is not an object')
-      return {
-        ...structuredClone(DEFAULTS),
-        ...parsed,
-        // An existing file without this key was written before the wizard existed. Reading that as "not
-        // answered" would put a first-run dialog in front of every upgrade.
-        firstRunDone: typeof parsed.firstRunDone === 'boolean' ? parsed.firstRunDone : true,
-        language: parsed.language === 'zh-CN' || parsed.language === 'en' ? parsed.language : DEFAULTS.language,
-        provider: { ...DEFAULTS.provider, ...(parsed.provider ?? {}), protocol: parsed.provider?.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat' },
-        appearance: sanitizeAppearance(parsed.appearance)
-      }
+      // The schema decides what a settings file may contain. Spreading what we found would keep every key
+      // this version does not know, which is how a value from an older build survives a rewrite and then
+      // looks like a setting nobody can find in the UI.
+      const parsed = readSettings(raw ?? {})
+      // A repair that happens quietly is a repair nobody can audit: say what was dropped, once per load.
+      const line = describeReport(this.file, parsed.report)
+      if (line !== '') console.warn('[settings] ' + line)
+      return parsed.value
     }, structuredClone(DEFAULTS), { ops: this.fileOps() })
     if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file
     return read.value

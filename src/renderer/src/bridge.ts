@@ -11,27 +11,20 @@ import type {
   ProviderConfig,
   Rect,
   TabInfo,
-  AppearanceSettings,
-  Settings
+  AppearanceSettings
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
+import type { PublicSettings } from '../../shared/ipc'
 import type { SiteTrust } from '../../shared/site-info'
 
 /**
- * What the renderer is allowed to see: the stored settings minus the API key, which is replaced by a boolean.
+ * The renderer's settings shape now comes from the IPC contract, which is also what preload is meant to use.
  *
- * Derived from `Settings` rather than restated key by key. A hand-written copy is a second answer to "what does
- * the main process send", and the two drift: this shape was missing `language` while the main process was
- * already returning it, which is invisible until someone reads the field and gets `undefined` at runtime.
+ * It is re-exported here rather than imported at each call site: this bridge used to own one of three copies of
+ * the same fact (`preload`'s hand-written interface, this derived type, and the store's real return), and the
+ * hand-written one was missing `language` and `firstRunDone`. One definition, one place to be wrong.
  */
-export type PublicSettings = Omit<Settings, 'provider'> & {
-  provider: {
-    baseUrl: string
-    model: string
-    protocol: 'openai-chat' | 'anthropic-messages'
-    hasKey: boolean
-  }
-}
+export type { PublicSettings } from '../../shared/ipc'
 
 export type ShellEvent = AsterEvent
 
