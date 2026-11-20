@@ -33,7 +33,12 @@ export default defineConfig({
     plugins: [react()],
     build: {
       rollupOptions: {
-        input: resolve('src/renderer/index.html')
+        // Two documents, not two apps. The new-tab page is a tab and cannot reach the shell, so it gets its
+        // own html entry - served by the aster:// handler with its data baked in, never through a preload.
+        input: {
+          index: resolve('src/renderer/index.html'),
+          newtab: resolve('src/renderer/newtab.html')
+        }
       }
     }
   }

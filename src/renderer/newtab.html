@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'none'" />
+    <title>Aster</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- The data, not a request for it. This document is a sandboxed tab with no preload, so it cannot ask
+         the main process anything; the protocol handler fills this element when it serves the page. A JSON
+         script is not executed, which is why it needs no `unsafe-inline` in the policy above. -->
+    <script id="newtab-data" type="application/json">{}</script>
+    <script type="module" src="/src/newtab.tsx"></script>
+  </body>
+</html>

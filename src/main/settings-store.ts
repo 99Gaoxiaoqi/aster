@@ -275,6 +275,10 @@ export class SettingsStore {
    * the whole surface, and a value that cannot be read is not a preference - it is a broken install, so an
    * unrecognised value falls back to `system` the same way a missing one does.
    */
+  getLanguage(): string {
+    return this.data.language
+  }
+
   setLanguage(language: string): string {
     const next = language === 'zh-CN' || language === 'en' ? language : 'system'
     this.data = { ...this.data, language: next }

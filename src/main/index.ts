@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join, resolve, sep } from 'node:path'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { registerShortcuts } from './shortcuts'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
@@ -955,6 +955,56 @@ async function bootstrap(): Promise<void> {
       })
     })
   })
+/**
+ * One file out of the built renderer, for a document the aster:// handler serves.
+ *
+ * The guard is the whole point: the path comes from a url, and `join` would happily walk up out of the
+ * directory, so the resolved path has to still be inside it. A missing file is a 404 and not a fallback -
+ * a page that quietly gets the wrong script looks like a rendering bug for an hour.
+ */
+function serveBuiltFile(root: string, pathname: string): Response {
+  const resolvedRoot = resolve(root)
+  const resolved = resolve(resolvedRoot, `.${pathname}`)
+  if (!resolved.startsWith(resolvedRoot + sep) || !existsSync(resolved)) {
+    return new Response('not found', { status: 404 })
+  }
+  const types: Record<string, string> = {
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.woff2': 'font/woff2',
+    '.png': 'image/png'
+  }
+  const ext = extname(resolved).toLowerCase()
+  return new Response(readFileSync(resolved), {
+    headers: {
+      'content-type': types[ext] ?? 'application/octet-stream',
+      // Hashed filenames: safe to cache, and caching is what keeps a new tab from re-downloading the bundle.
+      'cache-control': 'public, max-age=31536000, immutable'
+    }
+  })
+}
+
+/**
+ * What the new-tab page is allowed to know.
+ *
+ * `frequent` is counted here rather than in the page: the page gets one array and draws it. `closed` is
+ * empty because the tab stack does not exist yet - and an empty list makes the model drop that block, which
+ * is the rule that a block with nothing in it is not drawn. Inventing a recent-closed list from history
+ * would be worse: it would look like the feature and behave unlike it.
+ */
+function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title: string; visitCount: number }>; language: string } {
+  const counts = new Map<string, { url: string; title: string; visitCount: number }>()
+  for (const visit of history?.list({ limit: 500 }) ?? []) {
+    const seen = counts.get(visit.url)
+    if (seen === undefined) counts.set(visit.url, { url: visit.url, title: visit.title || visit.url, visitCount: 1 })
+    else seen.visitCount += 1
+  }
+  const frequent = [...counts.values()].sort((a, b) => b.visitCount - a.visitCount).slice(0, 8)
+  return { closed: [], frequent, language: settings?.getLanguage() ?? 'system' }
+}
+
   protocol.handle('aster', async (request: Request) => {
     const url = new URL(request.url)
     if (url.hostname === 'history' || url.pathname === '/history') {
@@ -1110,6 +1160,29 @@ async function bootstrap(): Promise<void> {
         style: PAGE_TOKENS + DOWNLOADS_CSS
       })
       return new Response(html, {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
+      })
+    }
+    // The new-tab page (newtab-route). A built React document, not a generated string: it shares the shell's
+    // tokens and components, which a page assembled in the main process cannot do. It gets its data from the
+    // element the protocol fills in below, because a sandboxed tab has no preload and therefore no way to ask.
+    if (url.hostname === 'newtab' || url.pathname === '/newtab') {
+      const rendererRoot = join(__dirname, '../renderer')
+      if (url.pathname.startsWith('/assets/')) return serveBuiltFile(rendererRoot, url.pathname)
+      const shell = join(rendererRoot, 'newtab.html')
+      if (!existsSync(shell)) {
+        // Only reachable from a build that did not include the entry. Say so; do not serve the old page and
+        // let the next person believe the new one shipped.
+        return new Response('new-tab page is missing from this build', { status: 500 })
+      }
+      const html = readFileSync(shell, 'utf8')
+      // `<` escaped so a title containing `</script>` cannot end the element early.
+      const data = JSON.stringify(newtabBlob()).replace(/</g, '\\u003c')
+      const filled = html.replace(
+        /(<script id="newtab-data"[^>]*>)[\s\S]*?(<\/script>)/,
+        (_match, open: string, close: string) => open + data + close
+      )
+      return new Response(filled, {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
       })
     }

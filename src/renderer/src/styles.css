@@ -1341,3 +1341,75 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .address-suggest .palette-row[data-active='true'] {
   background: var(--accent-wash);
 }
+
+/* ------------------------------------------------------------------
+   The new-tab page.
+
+   It is a tab, not the shell: same tokens, no shell chrome. The column
+   is centred and capped so the rows keep a readable measure on a wide
+   window, and every block is a section with a heading - a page with no
+   data has no block at all rather than an empty list with a title.
+   ------------------------------------------------------------------ */
+.newtab {
+  min-height: 100vh;
+  padding: 24px 16px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: var(--backboard);
+  color: var(--ink);
+  font: 13px/1.5 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+
+.newtab-inner {
+  width: 100%;
+  max-width: 620px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.newtab-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.newtab-heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.newtab-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.newtab-row {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--panel-radius);
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.newtab-row:hover {
+  background: var(--surface);
+}
+
+.newtab-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
