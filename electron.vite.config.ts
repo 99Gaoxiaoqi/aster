@@ -18,7 +18,13 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {
-        input: resolve('src/preload/index.ts')
+        // One preload per trust boundary, named for the surface it is injected into. The shell's is the big one;
+        // a page preload exposes a single named entry and nothing else, so "what a web page can reach" is a
+        // file you can read rather than a branch inside a 111-channel object.
+        input: {
+          index: resolve('src/preload/index.ts'),
+          'page-identity': resolve('src/preload/page-identity.ts')
+        }
       }
     }
   },

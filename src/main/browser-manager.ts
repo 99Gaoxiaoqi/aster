@@ -13,6 +13,7 @@ import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
+import { join } from 'node:path'
 import { identitySource, presentsAsChrome } from './browser-identity'
 import { selectionBarInstallScript } from './selection-bar-script'
 import { next, presenceOf, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
@@ -200,7 +201,10 @@ export class BrowserManager {
         // Private tabs get their own in-memory session; everything else gets the one index.ts chose from
         // the layout plan. Passing it explicitly is what makes `split` reachable at all - a view without a
         // session silently uses the default one, which is the thing the split exists to stop.
-        ...(privateSession === undefined ? { session: this.webSession() } : { session: privateSession })
+        ...(privateSession === undefined ? { session: this.webSession() } : { session: privateSession }),
+        // The page-side entry: one frozen name on internal pages, nothing at all on a real site. The
+        // whitelist is in the preload itself, so this line cannot widen the surface by being wrong.
+        preload: join(__dirname, '../preload/page-identity.js')
       }
     })
 
