@@ -6,10 +6,30 @@ This document is the continuation brief for a new development session.
 
 - **Path:** `D:\work\aster`
 - **Repo branch:** `main`
-- **Latest commit:** `63d3760 test: pin the shape fetch_page returns, and prove the pins bite`
-- **Working tree:** clean at handoff
+- **Latest commit:** `4b6b1a2 fix(tabs): a load that fails after the window closed no longer throws inside its own catch`
+- **Tag:** `v0.42.1  tag-obj 65b8cd6ed0e722980e5e44313db034548107b390   commit 4b6b1a2ab45191dae0a0f790f4f8b6fdb19d82b3`
+- **Working tree:** three lanes in flight (2026-11-20, updated 18:20): (1) the selection-bar wiring + newtab renderer-entry lane holds the uncommitted work in browser-manager.ts / preload / main index / chrome.tsx / bridge.ts and the newtab-* files; (2) a contract/alignment lane (the .zcode plan) has landed `src/shared/ipc.ts` + `tests/ipc-contract.test.ts`; (3) this session closed four disconnected channels on top of both — see the table below for which rows are now fixed and what still waits on lane 1's files. Baseline at session start: typecheck green, 1031 tests / 1030 pass / 1 fail (unwired-modules on selection-bar-model.ts, lane 1's next import) / 1 skip. Baseline after this session: typecheck green, build green, 1035 tests / 1033 pass / same 1 fail / 1 skip.
 - **Product:** local-first Electron browser with an embedded browser tool-calling agent
 - **Clean-room rule:** Aster is inspired by Kaze’s behavior, but must not contain Kaze code, assets, text, names, branding, or copied documentation.
+
+## Disconnected channels (2026-11-20 source audit, verified line by line; statuses updated 2026-11-20 ~18:20)
+
+Modules that exist, tested, but whose last hop is missing. Each was verified by grep against the
+actual wiring point, not by reading a gap list. Fix order and the contract-layer plan live in the
+alignment plan; this table is the fact record.
+
+| Break | Evidence | Status |
+|---|---|---|
+| Pins list never reaches the renderer | `pins.tsx:50` calls `api.list()`, preload exposes only add/remove (`preload/index.ts:242-245`), no `aster:pins:list` handler exists — the component throws on every mount | **Fixed by lane 1** (handler at index.ts:1389, preload list, contract PIN_LIST/ADD/REMOVE) — layer 3 unverified (needs a real window: pin a page, reopen the app, click the pin) |
+| CPU banner never receives events | `CpuBanner` mounted (`App.tsx:139`) and `aster:cpu:watch` handler exists (`index.ts:1481`), but no production code calls `life.watchCpu` | **Fixed this session**: `CpuBanner`'s effect now calls `life.watchCpu()` (the one consumer starts the one producer); `tests/cpu-wiring.test.ts` pins all three hops — layer 3 unverified (needs a real hot page: ~15 s to alarm, ~5 s to clear, second alarm on re-spike) |
+| Search suggestions unreachable | `chrome.tsx:479` reads `window.aster.search` (optional), preload has no `search` key, no `aster:search:suggest` handler; the address bar silently shows history only | **Fixed by lane 1**: channel born as `aster:suggest:query` (`suggest.query`, not `search.suggest` — the bridge rename comment in bridge.ts explains why), handler in index.ts:1441 with timeout + []-on-failure; migrated onto the contract this session — layer 3 unverified (needs network: type in the address bar, see engine rows under history rows) |
+| Zoom not in the action table | `zoom:in/out/reset` in the `ActionId` union (`actions.ts:49-51`) but absent from `ACTIONS` (79-134) — unbindable and unlisted in the palette, though palette cases exist (`command-palette.tsx:223-230`) | **Fixed this session**: three rows in ACTIONS (Ctrl+= / Ctrl+- / Ctrl+0), in/out in RENDERER_ONLY citing `zoom:step`, reset maps to the real channel; `tests/action-table.test.ts` pins required ids, keywords (放大/缩小/缩放) and the exact keys — layer 3 unverified (needs a real window: press Ctrl+= on a page, watch the page grow) |
+| Imported history invisible | appended to `history-imported.jsonl` (`index.ts:1288`) but `HistoryStore` never reads it — import "succeeds", nothing appears | **Still open.** `mergeForHistoryList` exists and is tested (`history-import.ts:264`) but nothing calls it; `aster:history:list` (`index.ts:1818`) reads only the live store. The display merge is display-only by design — the address bar must NOT eat it, see the `forDisplayOnly` guard |
+| Agent presence with no consumer | `aster:agent:presence` channel + preload exposure exist, zero renderer consumers — no agent mark on tab rows | Still open |
+| Scheduler unwired | `scheduler.ts` (208 lines, tested) has no importer; `schedule-view.tsx:40` reads `window.aster.scheduled`, which preload does not expose — the settings page shows "read failed" forever | Still open; the view is now mounted (settings.tsx imports ScheduleView, lane 1's uncommitted edit), so the "read failed" is now *visible* — worse than invisible, better than silent |
+| Skill recorder unwired | `skill-recorder.ts` (244 lines) has no importer; `skill-recorder-panel.tsx:24` reads `window.aster.skill` — record always reports failure | Still open |
+| Page hang unwired | `page-hang.ts` state machine has no importer; no `unresponsive`/`responsive` listener anywhere in main | Still open; the AWAITING_WIRING record names browser-manager.ts as the wiring point, which lane 1 holds |
+| No application menu | zero `setApplicationMenu` in the repo; `menuRuntime` (browser-manager.ts:73) serves only the tab context menu | Still open |
 
 ## Run/build
 
@@ -242,6 +262,23 @@ operating system decided to deliver the key to.
   不走 shell，带空格的命令会去找一个名字里带空格的文件。
 - 协议只解析换行分隔的 JSON（MCP 也定义了 Content-Length 帧，但只支持一种、写下来，比支持两种都偷偷错好）。
 - 每次请求都有超时；`stderr` 会被收集进理由里，因为服务把"你的 key 没配"写在 stderr。
+
+## 契约层（本会话，2026-11-20 ~18:20）
+
+`src/shared/ipc.ts` + `tests/ipc-contract.test.ts` 是 .zcode 那条 lane 落地的骨架，本会话在它上面做了三件事：
+
+1. **修了一处契约说谎。** 首稿把 `app: 'cpu'` 事件的 payload 写成 `{id, cpuPercent, at}` 对象数组——那是
+   上游 `CpuSample` 的样子，不是 `broadcast()` 实际发的东西（实际是 `string[]` tab id，`index.ts:1522`）。
+   消费方 `cpu-alert.ts` 从字符串 id 自己解析、再对标签列表解 label，这就是为什么线上是 id 不是对象。
+   **教训：契约里写"上游模块长什么样"和写"线上跑的是什么"是两句话，写错的那句带着类型签名，更像真的。**
+2. **两个新通道迁入契约**：`aster:suggest:query`、`aster:cpu:watch`，`MIGRATED_CHANNELS` 同步收紧到 7 条。
+3. **四条断线在本会话关闭**（见上表 Status 列），每条都写了第 3 层还欠什么。
+
+留给落地的人：提交切分建议——契约修正 + zoom 进表（actions.ts / action-table.test.ts / ipc.ts）可以一个主题；
+cpu 触发点（cpu-banner.tsx / cpu-wiring.test.ts）是另一个；HANDOFF 单独。注意 actions.ts、cpu-banner.tsx、
+ipc.ts 本会话都改过，但都**不在** lane 1 的在飞文件清单里（lane 1 持有 browser-manager.ts / preload /
+main index / chrome.tsx / bridge.ts），只有 main index 和 preload 是两家都动过的重叠区，提交前先看
+`git diff --cached --stat`。
 
 ---
 
