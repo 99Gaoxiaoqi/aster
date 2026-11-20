@@ -20,6 +20,11 @@ export const CpuBanner = (): ReactElement | null => {
   const [alerts, setAlerts] = useState<CpuAlert[]>([])
 
   useEffect(() => {
+    // Starting the watch is the banner's job, not the app's: this component is the only consumer of the
+    // alarm stream, and a watch started anywhere else would spend the interval for a surface that may
+    // never be shown. main's handler replaces any previous interval, so a remount cannot stack watches.
+    // Fired and let go - the watch runs in main for the window's lifetime; there is nothing to await.
+    void window.aster.life.watchCpu().catch(() => undefined)
     // `label` is resolved at the moment the alarm arrives, from the tab list as it is then: resolving it later would
     // name the page the tab navigated to, which is not the page that was hot.
     const unsubscribe = window.aster.onEvent((event) => {
