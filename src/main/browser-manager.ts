@@ -535,6 +535,7 @@ export class BrowserManager {
   closeTab(id: number): void {
     const record = this.tabs.get(id)
     if (!record) return
+    this.rememberClosed(record)
     // A closed tab has no presence: keeping it would be a state about something that no longer exists.
     if (this.presence.delete(id)) this.emitPresence()
     if (this.splitId === id) this.splitId = null
@@ -552,6 +553,28 @@ export class BrowserManager {
     }
     this.publish()
     this.scheduleSave()
+  }
+
+  /**
+   * One entry in the closed stack, read off the record before it is torn down.
+   *
+   * Two kinds of tab are deliberately not remembered: our own `aster://` pages, which are one keystroke away
+   * and would crowd out the pages someone actually lost, and a tab that never got a url, which has nothing
+   * to reopen.
+   */
+  private rememberClosed(record: { url: string; title: string; suspendedUrl: string | null }): void {
+    const url = record.suspendedUrl ?? record.url
+    if (url === '' || url.startsWith('aster://') || url === 'about:blank') return
+    const entry = { url, title: record.title || url, closedAt: Date.now() }
+    const withoutDuplicate = this.closedStack.filter((item) => item.url !== url)
+    withoutDuplicate.unshift(entry)
+    this.closedStack.length = 0
+    this.closedStack.push(...withoutDuplicate.slice(0, BrowserManager.CLOSED_STACK_LIMIT))
+  }
+
+  /** Most recently closed first. A copy: a caller that sorts the live array would reorder the stack. */
+  closedStackSnapshot(): Array<{ url: string; title: string; closedAt: number }> {
+    return this.closedStack.map((entry) => ({ ...entry }))
   }
 
   listTabs(): TabInfo[] {
@@ -585,6 +608,18 @@ export class BrowserManager {
    * The rule the lane set is that the renderer never computes this: a holder derived in two places is two
    * answers, and the one the user sees would be whichever wrote last.
    */
+  /**
+   * The last tabs that were closed, newest first.
+   *
+   * Kept because `closeTab` is the only moment the url and title are still known - afterwards the view is
+   * gone and the new-tab page has nothing to offer someone who closed the wrong tab. Capped, de-duplicated by
+   * url, and not persisted: this is a convenience inside one run, and writing it to disk would make a
+   * "recently closed" list that survives a restart and slowly fills with pages nobody remembers.
+   */
+  private readonly closedStack: Array<{ url: string; title: string; closedAt: number }> = []
+
+  private static readonly CLOSED_STACK_LIMIT = 12
+
   private readonly presence = new Map<number, AgentState>()
   private presenceSeq = 0
 

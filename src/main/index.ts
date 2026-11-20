@@ -989,10 +989,11 @@ function serveBuiltFile(root: string, pathname: string): Response {
 /**
  * What the new-tab page is allowed to know.
  *
- * `frequent` is counted here rather than in the page: the page gets one array and draws it. `closed` is
- * empty because the tab stack does not exist yet - and an empty list makes the model drop that block, which
- * is the rule that a block with nothing in it is not drawn. Inventing a recent-closed list from history
- * would be worse: it would look like the feature and behave unlike it.
+ * `frequent` is counted here rather than in the page: the page gets one array and draws it. `closed` comes
+ * from the manager's stack, which is filled at the only moment the url is still known - the close itself -
+ * and lives in memory for one run on purpose: a persisted list would keep offering pages from last week.
+ * Either list can be empty, and an empty list makes the model drop that block, which is the rule that a
+ * block with nothing in it is not drawn.
  */
 function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title: string; visitCount: number }>; language: string } {
   const counts = new Map<string, { url: string; title: string; visitCount: number }>()
@@ -1002,7 +1003,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     else seen.visitCount += 1
   }
   const frequent = [...counts.values()].sort((a, b) => b.visitCount - a.visitCount).slice(0, 8)
-  return { closed: [], frequent, language: settings?.getLanguage() ?? 'system' }
+  return { closed: browser?.closedStackSnapshot() ?? [], frequent, language: settings?.getLanguage() ?? 'system' }
 }
 
   protocol.handle('aster', async (request: Request) => {
