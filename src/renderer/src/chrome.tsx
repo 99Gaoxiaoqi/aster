@@ -474,10 +474,10 @@ export function Topbar() {
           // No history is a normal state on a fresh profile, not an error worth showing.
           apply()
         })
-      const engine = window.aster.search
+      const engine = window.aster.suggest
       if (engine !== undefined) {
         void engine
-          .suggest(query)
+          .query(query)
           .then((phrases) => {
             engineRows = phrases
             apply()

@@ -151,6 +151,10 @@ const api = {
   },
   /** Sleeping idle tabs, a page thumbnail, and the CPU alarm. All three answer in main. */
   /** The connection verdict for a tab, for the address bar panel. */
+  /** The engine's suggestions; [] when it is slow, down, or the query is too short to be worth asking. */
+  suggest: {
+    query: (text: string) => ipcRenderer.invoke('aster:suggest:query', text) as Promise<string[]>
+  },
   site: {
     trust: (tabId: number) => ipcRenderer.invoke('aster:site:trust', tabId) as Promise<SiteTrust>
   },
@@ -240,6 +244,7 @@ const api = {
       ipcRenderer.invoke('aster:spaces:remember', id, urls, activeIndex)
   },
   pins: {
+    list: () => ipcRenderer.invoke('aster:pins:list') as Promise<Array<{ id: string; url: string; title: string }>>,
     add: (url: string, title: string) => ipcRenderer.invoke('aster:pins:add', url, title),
     remove: (id: string) => ipcRenderer.invoke('aster:pins:remove', id) as Promise<boolean>
   },

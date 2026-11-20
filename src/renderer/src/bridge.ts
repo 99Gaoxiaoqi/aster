@@ -266,13 +266,13 @@ export interface AsterApi {
   /**
    * Engine suggestions for the address bar.
    *
-   * Optional on purpose: the main-process channel `aster:search:suggest` is owned by the wiring lane and does
-   * not exist yet. Marking it required would make the renderer pretend a promise it cannot keep; marking it
-   * optional lets the dropdown work on history alone today, and pick the engine up the moment the channel is
-   * there - no second change on this side.
+   * The name follows what the preload actually exposes (`suggest.query`), not what I first guessed
+   * (`search.suggest`). A hand-written shape that does not match the wire is the failure this bridge has
+   * already been bitten by once: the type said one thing, the object had another, and every consumer silently
+   * read `undefined`. Optional, because a renderer must not pretend a promise the main process cannot keep.
    */
-  search?: {
-    suggest: (query: string) => Promise<string[]>
+  suggest?: {
+    query: (text: string) => Promise<string[]>
   }
   /**
    * The UI language. Returns the value the store actually wrote, which is not always the value it was given:

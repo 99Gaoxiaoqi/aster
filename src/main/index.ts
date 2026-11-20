@@ -29,6 +29,8 @@ import {
 } from './history-import'
 import { appendImportedHistory } from './imported-history-store'
 import { siteTrust, type CertificateFacts } from './site-trust'
+import { SUGGESTION_TIMEOUT_MS, fetchSuggestions } from './search-suggestions'
+import { worthSuggesting } from '../shared/search-suggest'
 import { DEFAULT_SLEEP_POLICY, planSleep, stillSleepable, type SleepPolicy } from './tab-sleep'
 import {
   PREVIEW_WIDTH,
@@ -1384,6 +1386,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:spaces:remember', (_event, id: string, urls: string[], activeIndex: number) =>
     spaces?.remember(id, urls, activeIndex) ?? null
   )
+  ipcMain.handle('aster:pins:list', () => spaces?.state().pins ?? [])
   ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
   ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
   // Whether a tab is signed in, answered from the cookies of the session that tab actually uses - and answered
@@ -1435,6 +1438,28 @@ function registerIpc(): void {
    * draws it. `SiteTrust`'s `unknown` branch has no `secure` field, so "we could not tell" cannot be rendered
    * as a padlock without narrowing the type first.
    */
+  /**
+   * The search engine's suggestions for what the address bar has typed.
+   *
+   * Bounded by the module's own timeout, and it answers [] rather than throwing: the address bar shows local
+   * results first, and a suggestion service that is slow or down must not turn into an error on that line.
+   */
+  ipcMain.handle('aster:suggest:query', async (_event, query: string) => {
+    if (typeof query !== 'string' || !worthSuggesting(query)) return []
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), SUGGESTION_TIMEOUT_MS)
+    try {
+      const asFetchLike = fetch as unknown as Parameters<typeof fetchSuggestions>[0]
+      return await fetchSuggestions(asFetchLike, query, { signal: controller.signal })
+    } catch {
+      // A failed suggestion is indistinguishable from no suggestion on this surface, and that is the point:
+      // the address bar has its own results to show.
+      return []
+    } finally {
+      clearTimeout(timer)
+    }
+  })
+  
   ipcMain.handle('aster:site:trust', async (_event, tabId: number) => {
     const info = browser?.getTab(tabId)
     if (!info) return siteTrust({ url: null, certificate: null, verification: null, checkedAt: Date.now() })

@@ -15,6 +15,15 @@
 //                                      carries `certificate` plus `verificationResult` ('net::OK')
 //   app.on('certificate-error')        fires only on failure; `certificate` is still populated
 //
+// Neither is guaranteed. On this build the session API above is absent at runtime (measured on a real
+// certificate: the panel still said "no certificate"), so every tab arrives with `certificate: null` and
+// the honest answer is `unknown`. That is the normal state here, not an error to work around: the copy for
+// `no-certificate` names the limitation instead of hinting that something went wrong.
+//
+// If `certificate-error` is ever wired, it produces "this host was not reported as failing" - negative
+// information. It must never become `secure: true`; it needs its own kind, because "no error was reported"
+// and "the certificate verified" are two different facts and users read the first as the second.
+//
 // Electron's `Certificate.validStart` / `validExpiry` are **seconds**, not milliseconds. Reading them
 // as milliseconds makes every real certificate look like it expired in 1970, which is why the
 // conversion lives in one place (`toMillis`) and is covered by a test that would fail without it.

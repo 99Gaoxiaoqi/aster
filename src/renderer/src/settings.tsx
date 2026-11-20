@@ -12,6 +12,7 @@ import { UpdateSettings } from './update-settings'
 import { McpSettings } from './mcp-settings'
 import { PermissionsView } from './permissions-view'
 import { SkillsView } from './skills-view'
+import { ScheduleView } from './schedule-view'
 import { readableError } from './surface-error'
 import type { AppearanceSettings } from '../../shared/types'
 
@@ -317,6 +318,14 @@ export function AppearanceSettingsView() {
           one mount.
         */}
         <SkillsView />
+
+        {/*
+          Scheduled tasks sit next to skills because they are the same idea one step further: a skill
+          is something the agent does when asked, and a scheduled task is that thing happening on its
+          own. Keeping them apart would put "what can be replayed" and "what replays itself" in two
+          different places.
+        */}
+        <ScheduleView />
 
         <McpSettings />
 
