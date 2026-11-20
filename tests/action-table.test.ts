@@ -72,8 +72,7 @@ test('no two actions claim the same accelerator', () => {
   assert.deepEqual(duplicates, [], `two actions on one key means one of them silently never fires:\n  ${duplicates.join('\n  ')}`)
 })
 
-test('the table covers the actions the keyboard layer promises', () => {
-  // Named rather than counted: a count passes when someone swaps one action for another.
+test('the table covers the actions the keyboard layer promises', () => {  // Named rather than counted: a count passes when someone swaps one action for another.
   const required = [
     'tabs:create',
     'tabs:close',
@@ -87,7 +86,13 @@ test('the table covers the actions the keyboard layer promises', () => {
     'tabs:handBack',
     'agent:toggle',
     'palette:open',
-    'settings:open'
+    'settings:open',
+    // 2026-11-20: the zoom ids spent a week in the union but out of the table - bindable in the
+    // type system, absent from the palette, claimed by no key. Named here so removing them from
+    // ACTIONS fails a test rather than passing one.
+    'zoom:in',
+    'zoom:out',
+    'zoom:reset'
   ]
   const ids = new Set(ACTIONS.map((action) => action.id))
   const absent = required.filter((id) => !ids.has(id as never))
@@ -100,6 +105,27 @@ test('palette matching finds an action by label and by keyword, and an empty que
   assert.deepEqual(matchActions('palette').map((a) => a.id), ['palette:open'])
   assert.deepEqual(matchActions('  设置  ').map((a) => a.id), ['settings:open'])
   assert.deepEqual(matchActions('zzz-nothing'), [])
+  // Zoom went into the union on day one but into the table a week later: the palette cases in
+  // command-palette.tsx were live and the rows did not exist. A keyword-level pin, so the next
+  // arrival order mistake is caught by the matcher and not only by a missing menu row.
+  assert.deepEqual(matchActions('缩放').map((a) => a.id), ['zoom:reset'], '恢复页面缩放 must be findable by keyword; if another action also claims 缩放, decide the order and pin it here')
+  assert.deepEqual(matchActions('放大').map((a) => a.id), ['zoom:in'])
+  assert.deepEqual(matchActions('缩小').map((a) => a.id), ['zoom:out'])
+})
+
+/**
+ * The keys zoom claims are the ones Kaze's users already have in their fingers, and they are also
+ * the two pairs most likely to collide inside this very table (Ctrl+= is Ctrl+plus on layouts where
+ * the plus needs Shift). Pinned by name rather than by "some accelerator exists": a re-keyed zoom
+ * should be a decision someone reads, not a diff nobody notices.
+ */
+test('zoom is on the keys the action table promises, and they collide with nothing', () => {
+  const zoom = Object.fromEntries(ACTIONS.filter((action) => action.id.startsWith('zoom:')).map((action) => [action.id, action.accelerator]))
+  assert.deepEqual(zoom, {
+    'zoom:in': 'CmdOrCtrl+=',
+    'zoom:out': 'CmdOrCtrl+-',
+    'zoom:reset': 'CmdOrCtrl+0'
+  })
 })
 
 test('scope filtering keeps app actions reachable from a tab and hides app-only ones from a page', () => {

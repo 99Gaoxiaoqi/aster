@@ -113,6 +113,27 @@ export const ACTIONS: readonly AppAction[] = [
   // --- places -------------------------------------------------------------------------------
   { id: 'history:open', label: '历史记录', accelerator: 'CmdOrCtrl+H', scope: 'app', keywords: ['history'] },
   { id: 'find:open', label: '在页面中查找', accelerator: 'CmdOrCtrl+F', scope: 'page', keywords: ['find', 'search'] },
+  {
+    id: 'zoom:in',
+    label: '放大页面',
+    accelerator: 'CmdOrCtrl+=',
+    scope: 'page',
+    keywords: ['zoom', 'bigger', '放大']
+  },
+  {
+    id: 'zoom:out',
+    label: '缩小页面',
+    accelerator: 'CmdOrCtrl+-',
+    scope: 'page',
+    keywords: ['zoom', 'smaller', '缩小']
+  },
+  {
+    id: 'zoom:reset',
+    label: '恢复页面缩放',
+    accelerator: 'CmdOrCtrl+0',
+    scope: 'page',
+    keywords: ['zoom', 'reset', '缩放']
+  },
   { id: 'page:print', label: '打印页面', accelerator: 'CmdOrCtrl+P', scope: 'page', keywords: ['print'] },
   { id: 'page:viewSource', label: '查看页面源码', accelerator: 'CmdOrCtrl+U', scope: 'page', keywords: ['source'] },
   { id: 'page:translatePage', label: '翻译整页', accelerator: null, scope: 'page', keywords: ['translate', 'page', '整页'] },
@@ -175,6 +196,13 @@ export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
   { id: 'agent:toggle', reason: 'shows or hides a renderer panel; the panel owns its own visibility' },
   { id: 'palette:open', reason: 'the palette is a renderer surface, not an IPC endpoint' },
   { id: 'find:open', reason: 'the find bar is a renderer surface; the search itself runs in the page, not across the bridge' },
+  // `aster:zoom:step` already exists and carries the direction as its argument; the three ids differ
+  // only in what they pass it (and reset has its own channel). The id `zoom:reset` maps to a real
+  // channel of the same name, so it is NOT listed here - see `channelFor`. The reasons cite the
+  // channel as `zoom:step` without the `aster:` prefix, because the citation gate prepends it;
+  // writing the prefixed form made it scan as `aster:aster:zoom`, which is how the gate tells you.
+  { id: 'zoom:in', reason: 'one channel carries the direction; zoom:step(1) is the same call the palette already makes' },
+  { id: 'zoom:out', reason: 'one channel carries the direction; zoom:step(-1) is the same call the palette already makes' },
   { id: 'settings:open', reason: 'the settings surface is renderer-side; the values it edits go through settings:*' },
   { id: 'page:print', reason: 'all three page commands share one channel; the command name is the argument, not the address' },
   { id: 'page:viewSource', reason: 'same single channel as the print command, one argument further along' },
