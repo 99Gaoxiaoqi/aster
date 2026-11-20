@@ -107,12 +107,12 @@ const AWAITING_WIRING: Record<string, string> = {
     "owns the question a hung renderer asks - wait or end it - and nothing imports it because the shell does not listen for unresponsive yet; the wiring point is the webContents event pair in src/main/browser-manager.ts, which is mine to add",
   'src/main/scheduler.ts':
     "computes when a scheduled task is next due, with tests for the missed-tick and shared-schedule edges; the wiring point is aster:scheduled:list and a timer in src/main/index.ts, and the timer must not run in a window that is closing",
-  'src/main/search-suggestions.ts':
-    "asks the search engine for what you might be typing and gives up when the answer is slow; the wiring point is aster:suggest:query in src/main/index.ts, which the address bar lane still has to consume",
+  'src/renderer/src/newtab-page.tsx':
+    "draws the new-tab page from the injected blob, and nothing imports it because the document has no entry point yet: tabs are WebContentsViews with sandbox on and no preload, so this page cannot call IPC and its data has to be served with the HTML. The wiring point is the second renderer input plus the aster protocol handler in src/main/index.ts, which Cindy is building; this record comes out when newtab.html exists",
   'src/main/skill-recorder.ts':
     "turning one driver event into one replayable step is finished and tested, including the two things that must never reach the saved file: the text of the page and the value of a password field. Nothing imports it yet because recording is started and stopped from a control in the renderer and the finished markdown is written through the main process into the skills folder: the wiring point is aster:skill:record to start, stop and hand back the steps, then the existing skills store to save them",
-  'src/renderer/src/schedule-view.tsx':
-    "lists scheduled tasks with when they next run and whether they are on; the wiring point is one line in src/renderer/src/settings.tsx, which currently carries another lane's uncommitted work, so the mount waits for that to land rather than being mixed into it"
+  'src/shared/ipc.ts':
+    "names the wire: one table of channel names and shapes that preload, main and the renderer all read, so a shape stops living in three hand-copied places. Nothing imports it yet because migration starts with the next batch; the pins channels are already registered against it by tests/ipc-contract.test.ts, which reads this file as text. The wiring point is src/preload/index.ts plus the renderer's bridge importing from here - the contract gate tightens onto the real imports then, and this record comes out"
 };
 
 const MIN_REASON_WORDS = 12;

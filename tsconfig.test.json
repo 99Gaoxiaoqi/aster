@@ -3,15 +3,28 @@
     "target": "ES2024",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": ["ES2024"],
-    "types": ["node"],
+    "lib": [
+      "ES2024",
+      "DOM"
+    ],
+    "types": [
+      "node"
+    ],
     "strict": true,
-    "noEmit": false,"incremental": false,
+    "noEmit": false,
+    "incremental": false,
     "outDir": ".test-dist",
     "rootDir": ".",
     "skipLibCheck": true,
     "declaration": false,
-    "sourceMap": false
+    "sourceMap": false,
+    "jsx": "react-jsx"
   },
-  "include": ["tests/**/*.ts", "src/main/permission-store.ts", "src/main/history-store.ts", "src/shared/types.ts", "src/agent/fetch-page.ts"]
+  "include": [
+    "tests/**/*.ts",
+    "src/main/permission-store.ts",
+    "src/main/history-store.ts",
+    "src/shared/types.ts",
+    "src/agent/fetch-page.ts"
+  ]
 }
