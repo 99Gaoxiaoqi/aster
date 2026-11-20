@@ -1408,6 +1408,12 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: var(--surface);
 }
 
+/* The keyboard highlight. A separate rule from :hover on purpose - the pointer and the caret can be in two
+   different places at once, and collapsing them would make moving the mouse silent about where Enter will go. */
+.newtab-row[data-active='true'] {
+  background: var(--accent-wash);
+}
+
 .newtab-title {
   display: block;
   overflow: hidden;

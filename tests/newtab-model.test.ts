@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { NEWTAB_FREQUENT_LIMIT, NEWTAB_RECENT_LIMIT, STARTERS, buildNewtab } from '../src/renderer/src/newtab-model.js'
+import { en, zhCN } from '../src/renderer/src/messages.js'
 
 const site = (url: string, title = '') => ({ url, title })
 const freq = (url: string, visitCount: number, title = '') => ({ url, title, visitCount })
@@ -83,4 +84,30 @@ test('the order the store gave is kept, because this module does not re-rank', (
 test('every block names a catalog key, so nothing is written in one language here', () => {
   const model = buildNewtab({ closed: [site('https://a.example', 'A')], frequent: [] })
   for (const block of model.blocks) assert.match(block.titleKey, /^newtab\./)
+})
+
+test('a profile with nothing in it still gets content, not an empty page', () => {
+  // "no data" and "no content" are different states. The page owns three destinations that work on a fresh
+  // install, so the block must exist rather than being replaced by a sentence about the absence of history.
+  const model = buildNewtab({ closed: [], frequent: [] })
+  assert.ok(model.blocks.length >= 1, 'a fresh profile produced no blocks at all')
+  assert.equal(model.blocks[0]?.kind, 'starters')
+  assert.equal(model.firstRun, true)
+  // An exact number, not a floor: a floor stays green the day one of them goes missing, which is the day this
+  // assertion was supposed to be worth something.
+  assert.equal(model.blocks[0]?.items.length, 4, 'the starters block must offer its four real destinations')
+})
+
+test('the starter rows carry keys, and every key exists in both catalogs', () => {
+  // The starters used to be English titles in this module: a language decision made where no language belongs,
+  // and invisible because English is what the source happens to be written in. A key that is missing from a
+  // catalog renders as the marker, which is the point - but only if something checks the key exists at all.
+  const model = buildNewtab({ closed: [], frequent: [] })
+  const starters = model.blocks[0]?.items ?? []
+  assert.equal(starters.length, STARTERS.length)
+  for (const item of starters) {
+    assert.ok(item.titleKey !== undefined, `${item.url} has no key, so its label cannot be translated`)
+    assert.ok(zhCN[item.titleKey] !== undefined, `${item.titleKey} is missing from the Chinese catalog`)
+    assert.ok(en[item.titleKey] !== undefined, `${item.titleKey} is missing from the English catalog`)
+  }
 })

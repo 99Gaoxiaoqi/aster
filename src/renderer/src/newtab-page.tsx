@@ -17,6 +17,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
+import { nextIndex } from './list-nav'
 import { readInjectedData, readInjectedLanguage } from './newtab-data'
 import { buildNewtab, type NewtabInput } from './newtab-model'
 import { setLanguageSetting, useTranslate } from './use-i18n'
@@ -30,6 +31,7 @@ declare global {
 export function NewtabPage(): ReactElement {
   const t = useTranslate()
   const [data, setData] = useState<NewtabInput | null>(null)
+  const [active, setActive] = useState(-1)
 
   useEffect(() => {
     const injected = typeof window === 'undefined' ? undefined : window.__NEWTAB__
@@ -39,9 +41,42 @@ export function NewtabPage(): ReactElement {
 
   // Nothing rather than an empty frame: before the blob is read there is no decision to draw, and a flash of
   // "no recent tabs yet" that is replaced a frame later reads as a glitch.
-  if (data === null) return <div className="newtab" />
+  const model = data === null ? null : buildNewtab(data)
+  const rows = model === null ? [] : model.blocks.flatMap((block) => block.items)
 
-  const model = buildNewtab(data)
+  /**
+   * Arrow keys move a highlight through every row on the page, in reading order; Enter follows it.
+   *
+   * One list rather than one per block: the page is read top to bottom, and a highlight that stops at a block
+   * boundary is the behaviour of a widget, not of a page. The rule itself lives in `list-nav` because the
+   * address bar uses the same one.
+   */
+  useEffect(() => {
+    if (rows.length === 0) return undefined
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setActive((current) => nextIndex(current, rows.length, 1))
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setActive((current) => nextIndex(current, rows.length, -1))
+        return
+      }
+      if (event.key === 'Enter' && active >= 0) {
+        const target = rows[active]
+        if (target !== undefined) {
+          event.preventDefault()
+          window.location.href = target.url
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [rows, active])
+
+  if (model === null) return <div className="newtab" />
 
   return (
     <div className="newtab">
@@ -50,15 +85,18 @@ export function NewtabPage(): ReactElement {
           <section className="newtab-block" key={block.kind}>
             <h2 className="newtab-heading">{t(block.titleKey)}</h2>
             <ul className="newtab-list">
-              {block.items.map((item) => (
-                <li key={item.url}>
-                  {/* A plain anchor, not a router: this document is a tab, and a link is what makes the
-                      browser handle it (history, back, middle-click) the same way as any other page. */}
-                  <a className="newtab-row" href={item.url}>
-                    <span className="newtab-title">{item.title}</span>
-                  </a>
-                </li>
-              ))}
+              {block.items.map((item) => {
+                const index = rows.indexOf(item)
+                return (
+                  <li key={item.url}>
+                    {/* A plain anchor, not a router: this document is a tab, and a link is what makes the
+                        browser handle it (history, back, middle-click) the same way as any other page. */}
+                    <a className="newtab-row" data-active={index === active} href={item.url}>
+                      <span className="newtab-title">{item.titleKey === undefined ? item.title : t(item.titleKey)}</span>
+                    </a>
+                  </li>
+                )
+              })}
             </ul>
           </section>
         ))}

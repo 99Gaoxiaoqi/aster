@@ -18,6 +18,10 @@
  */
 import { SUGGESTION_LIMIT } from '../../shared/search-suggest'
 
+// The list-navigation rule lives in its own module: the new-tab page needs the same wrap behaviour, and a
+// second copy of a four-line rule is exactly the kind that drifts on the one case nobody re-tests.
+export { nextIndex } from './list-nav'
+
 /** What the history channel returns, narrowed to the fields a row needs. */
 export interface HistoryLike {
   url: string
@@ -76,19 +80,6 @@ export const buildRows = (
   }
 
   return rows.slice(0, limit)
-}
-
-/**
- * Moves the highlight, wrapping at both ends.
- *
- * Wrapping matters: with the caret at the top of the list, ArrowUp is a request to get to the bottom, and a
- * list that ignores it reads as broken. `-1` means "no row highlighted", which is a real state - it is where
- * the user is before the first ArrowDown, and it is what Enter falls back to.
- */
-export const nextIndex = (current: number, length: number, delta: 1 | -1): number => {
-  if (length <= 0) return -1
-  if (current < 0 || current >= length) return delta === 1 ? 0 : length - 1
-  return (current + delta + length) % length
 }
 
 /**

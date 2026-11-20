@@ -22,6 +22,13 @@
 export interface NewtabEntry {
   url: string
   title: string
+  /**
+   * A catalog key, when the row's label is ours rather than the page's.
+   *
+   * The starters were written with English titles, which is a language decision made in a module that has no
+   * business making one - the same mistake the clear-data table made. A key travels; a title does not.
+   */
+  titleKey?: string
 }
 
 export interface FrequentEntry extends NewtabEntry {
@@ -53,20 +60,28 @@ export const NEWTAB_RECENT_LIMIT = 6
 export const NEWTAB_FREQUENT_LIMIT = 6
 
 /**
- * Fixed entries for a profile with no history.
+ * Fixed entries for a profile with no data.
  *
- * They are internal pages on purpose - every one of them works offline and none of them is a suggestion about
- * what the person should read, which a browser has no business making.
+ * Every one of them is a route the protocol handler actually serves (`src/main/index.ts`, the `aster` handler):
+ * history, bookmarks, downloads. A starter that points nowhere would be a worse first screen than no starter at
+ * all, because it looks like an offer and turns out to be a broken link.
+ *
+ * `aster://settings` is deliberately absent: settings is a dialog in the shell today, not a document, so the URL
+ * has no route. It goes in when there is something to land on - either a route, or the shell opening the dialog
+ * for that URL.
  */
 export const STARTERS: readonly NewtabEntry[] = [
-  { url: 'aster://history', title: 'History' },
-  { url: 'aster://bookmarks', title: 'Bookmarks' },
-  { url: 'aster://newtab', title: 'New tab' }
+  { url: 'aster://history', title: '', titleKey: 'newtab.starter.history' },
+  { url: 'aster://bookmarks', title: '', titleKey: 'newtab.starter.bookmarks' },
+  { url: 'aster://downloads', title: '', titleKey: 'newtab.starter.downloads' },
+  { url: 'aster://activity', title: '', titleKey: 'newtab.starter.activity' }
 ]
 
 const clean = (entry: NewtabEntry): NewtabEntry | null => {
   const url = entry.url.trim()
   if (url === '') return null
+  // A keyed row keeps its key and no title: the caller translates, so there is nothing to fall back from.
+  if (entry.titleKey !== undefined) return { url, title: '', titleKey: entry.titleKey }
   const title = entry.title.trim()
   // A row with no title reads as its address: an empty label looks like a broken row, not like a page that
   // never set a title.
