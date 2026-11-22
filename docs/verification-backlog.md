@@ -323,7 +323,8 @@ env = "  C:\tmp\x  "
            记录每个文件的 大小 + 最后写入时间（不必 hash，只需要"跑完是否变过"）
    验证后：对比；变了就说明这次动过真实数据，把变化列出来再判断是否是预期
 ② 换一个 Windows 账户 / 虚拟机跑（隔离最彻底，成本最高）
-③ ASTER_USER_DATA 环境变量（机制已写，未提交；见本节开头）
+③ ASTER_USER_DATA 环境变量（**已实现并提交**：`src/main/user-data-override.ts` 决策，`src/main/index.ts` 在任何
+   store 构造之前应用；未打包才生效，且目标目录不存在时先创建——不建目录它会静悄悄回到真实 profile）
    ASTER_USER_DATA=%TEMP%\aster-iso 启动 ⇒ 所有存储落在那里面
 ```
 
