@@ -294,8 +294,9 @@ ton通道   三条都还没有：aster:sleep:run / aster:preview:get / aster:cpu
 最后验证 无 · 结论：未知（这一节不是功能，是方法）
 ```
 
-**先说结论**：截至 2026-11-22 21:12，**这个仓在跑起来的时候仍然没有可靠的隔离**——
-机制写好了但未提交，而且同一个判断有两份实现，两份对同一个输入给出不同答案。
+**先说结论**：**在这次停工之前，这个仓跑起来时没有可靠的隔离**——机制写好了但没接上，同一判断还有两份实现。
+截至 `v0.43.2`（`d117aca`）机制已实现、已应用、已提交（见下面 ③），所以这一节的其余部分应当读作**经过，而不是现状**。
+保留下来的原因是它记录了代价：一次"以为隔离了"的验证改写了 owner 的真实数据。
 
 ```
 历史上：rg "setPath('userData'" src  → 0 命中
@@ -312,7 +313,7 @@ activity.db / keybindings / zoom / skills / chats / mcp.json / site-permissions 
 `app.getPath('userData')`。用它隔离配置行不通，而且行不通的样子很像行不通：
 目录真被建出来、里面真有文件，只是不含设置。**单独用它不算隔离。**
 
-**正在落地的机制**（未提交，见 `src/main/user-data-override.ts` 与 `src/main/index.ts` 的 WIP）：
+**机制**（已实现并提交：`src/main/user-data-override.ts` 决策，`src/main/index.ts` 在任何 store 构造之前应用）：
 
 ```
 ASTER_USER_DATA=<dir>   → app.setPath('userData', <dir>)，必须在任何 store 构造之前执行
@@ -320,12 +321,13 @@ ASTER_USER_DATA=<dir>   → app.setPath('userData', <dir>)，必须在任何 sto
 等于谁启动它就能把历史/cookie/密钥指到别处
 ```
 
-**两份实现的差别（已知、未修）**：
+**曾经有两份实现，而且它们对同一个输入给出不同答案（已合并，保留作为判据）**：
 ```
-env = "  C:\tmp\x  "
-模块版   path = trimmed        ⇒ C:\tmp\x
+env = "  C:\\tmp\\x  "
+模块版   path = trimmed        ⇒ C:\\tmp\\x
 内联版   检查 trim、赋值不 trim ⇒ 建出名字带空白的目录
-⇒ 在"正常值"上两份完全一致，所以两边的测试都会绿
+⇒ 在"正常值"上两份完全一致，所以两边的测试都会绿 —— 这就是"重复能活下来"的原因
+⇒ 合并发生在接线那一刻：内联块被删，规则只剩一份，模块的测试从此才真正保护线上行为
 ```
 
 **为什么这条值得单独一节**：一个"验证"动作如果会改被验证对象的真实数据，
