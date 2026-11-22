@@ -156,8 +156,14 @@ Chromium 的 client hints——所以 JS 越努力对齐，越像"一个在模�
 
 **`tests/mcp-client.test.ts:147` — `a remote http server is discovered and called through a real socket`**
 
-它在同一个 tag 内容、同一台机器、前后相隔一分钟的两次运行里给出过两个结果：1103 pass / 1 fail，然后
-1104 pass / 0 fail。失败信息是 `not ready: fetch failed`。所以它是**偶发**，不是某个提交的缺陷。
+它在同一个 tag 内容（`v0.43.1` / `1d36c8c`）、同一台机器、前后相隔一分钟的两次运行里给出过两个结果：
+
+```
+21:25:25   1105 tests / 1103 pass / 1 fail / 1 skipped   <- 红：tests/mcp-client.test.ts:147
+21:26:27   1105 tests / 1104 pass / 0 fail / 1 skipped   <- 同一棵树，绿
+```
+
+失败信息 `not ready: fetch failed`。失败信息是 `not ready: fetch failed`。所以它是**偶发**，不是某个提交的缺陷。
 
 为什么记在这里而不是直接修：停工令下不写代码。但这件事的性质比"一条测试不稳"重——**它跑在发布闸里**，
 `--green` 会跑套件，因此一条偶发就能把一个干净的 tag 判红。判红之后，人的第一个反应是"这版坏了"，
