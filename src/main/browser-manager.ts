@@ -1278,6 +1278,10 @@ export class BrowserManager {
     }
     wc.on('did-navigate', injectIdentity)
     wc.on('dom-ready', injectIdentity)
+    // The bar goes in once the document is there, on every load: a tab that navigates loses the injected
+    // script with the document it belonged to. `dom-ready` rather than `did-finish-load` because a page
+    // whose images never finish loading is still a page people select text on.
+    wc.on('dom-ready', () => this.installSelectionBar(record.id))
     wc.on('did-navigate', () => {
       refresh()
       // A zoom level belongs to the site, so it has to be re-applied when the site changes - the

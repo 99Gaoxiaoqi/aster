@@ -13,79 +13,20 @@
 //   * it does not poll or measure on a timer. One `message` listener, which returns immediately for every
 //     message that is not ours.
 
-/** The tag the page world puts on its own messages. Anything else on `message` is not for us. */
-export const SELECTION_MESSAGE_SOURCE = 'aster-selection'
+import { SELECTION_EVENT_CHANNEL, SELECTION_MESSAGE_SOURCE, SELECTION_PLACE_CHANNEL, placeOf, selectionMessageOf } from '../shared/selection-protocol'
 
-/** The channel main listens on. One name, used by both sides. */
-export const SELECTION_EVENT_CHANNEL = 'aster:selection:event'
-
-/** The channel main uses to hand back a computed position. */
-export const SELECTION_PLACE_CHANNEL = 'aster:selection:place'
-
-export interface SelectionRect {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-
-export type SelectionEvent =
-  | { readonly kind: 'clear' }
-  | {
-      readonly kind: 'select'
-      readonly text: string
-      readonly rect: SelectionRect
-    }
-  | { readonly kind: 'action'; readonly action: string; readonly text: string }
-
-const isRect = (value: unknown): value is SelectionRect => {
-  if (typeof value !== 'object' || value === null) return false
-  const rect = value as Record<string, unknown>
-  return ['x', 'y', 'width', 'height'].every((key) => typeof rect[key] === 'number' && Number.isFinite(rect[key]))
-}
-
-/**
- * Whether a `message` event came from our page script rather than from the page itself.
- *
- * The page can post anything with any shape, so this is the whole trust boundary of this slice: only messages
- * carrying our source tag, from *this* window, with a shape we can act on, are forwarded.
- */
-export const selectionMessageOf = (data: unknown): SelectionEvent | null => {
-  if (typeof data !== 'object' || data === null) return null
-  const message = data as Record<string, unknown>
-  if (message.source !== SELECTION_MESSAGE_SOURCE) return null
-
-  if (message.kind === 'clear') return { kind: 'clear' }
-
-  if (message.kind === 'select') {
-    const text = typeof message.text === 'string' ? message.text : ''
-    // The page script already refuses short selections; this repeats the rule at the boundary, because a page
-    // can post a message itself and the bar must not appear for a one-character or empty selection.
-    if (text.trim().length <= 1) return null
-    if (!isRect(message.rect)) return null
-    return { kind: 'select', text, rect: message.rect }
-  }
-
-  if (message.kind === 'action') {
-    const action = typeof message.action === 'string' ? message.action : ''
-    const text = typeof message.text === 'string' ? message.text : ''
-    if (action === '' || text.trim().length <= 1) return null
-    return { kind: 'action', action, text }
-  }
-
-  return null
-}
-
-/** What main hands back: a position it computed, for a bar already in the page. */
-export const placeOf = (data: unknown): { readonly x: number; readonly y: number } | null => {
-  if (typeof data !== 'object' || data === null) return null
-  const value = data as Record<string, unknown>
-  if (value.kind !== 'place') return null
-  const { x, y } = value
-  if (typeof x !== 'number' || typeof y !== 'number') return null
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
-  return { x, y }
-}
+// The protocol moved to src/shared/selection-protocol.ts because main reads it too. Re-exported so this
+// file stays the one place the page side is described.
+export {
+  SELECTION_EVENT_CHANNEL,
+  SELECTION_MESSAGE_SOURCE,
+  SELECTION_PLACE_CHANNEL,
+  placeOf,
+  selectionEventOf,
+  selectionMessageOf,
+  type SelectionEvent,
+  type SelectionRect
+} from '../shared/selection-protocol'
 
 /** The two things this slice needs from Electron, named so a test can supply fakes. */
 export interface SelectionIpc {

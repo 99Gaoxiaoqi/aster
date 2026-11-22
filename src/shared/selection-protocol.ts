@@ -1,0 +1,103 @@
+/**
+ * The selection bar's wire format: two channel names, the event union, and the parsers for both directions.
+ *
+ * Shared rather than owned by the page preload because both ends read it: the preload produces these events,
+ * main consumes them, and the page script posts the raw message the preload turns into one. A file that lives
+ * in `src/preload` cannot be imported by main without making main depend on code that runs inside a page -
+ * which is the direction the preload split exists to prevent.
+ */
+
+export const SELECTION_MESSAGE_SOURCE = 'aster-selection'
+
+export const SELECTION_EVENT_CHANNEL = 'aster:selection:event'
+
+/** The channel main uses to hand back a computed position. */
+export const SELECTION_PLACE_CHANNEL = 'aster:selection:place'
+
+export interface SelectionRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export type SelectionEvent =
+  | { readonly kind: 'clear' }
+  | {
+      readonly kind: 'select'
+      readonly text: string
+      readonly rect: SelectionRect
+    }
+  | { readonly kind: 'action'; readonly action: string; readonly text: string }
+
+const isRect = (value: unknown): value is SelectionRect => {
+  if (typeof value !== 'object' || value === null) return false
+  const rect = value as Record<string, unknown>
+  return ['x', 'y', 'width', 'height'].every((key) => typeof rect[key] === 'number' && Number.isFinite(rect[key]))
+}
+
+/**
+ * Whether a `message` event came from our page script rather than from the page itself.
+ *
+ * The page can post anything with any shape, so this is the whole trust boundary of this slice: only messages
+ * carrying our source tag, from *this* window, with a shape we can act on, are forwarded.
+ */
+/**
+ * The event itself, without the tag the page world puts on its messages.
+ *
+ * Two parsers rather than one, because there are two different messages on the wire and they are not the same
+ * shape: the page world posts a *tagged* message, and the relay forwards the *normalised* event with the tag
+ * stripped. Main validated the forwarded event with the tagged-message parser, which rejected every one of
+ * them - seen in a real window as `bar request ignored: payload-rejected` with the bar never appearing.
+ * One parser for both shapes would have the same bug again, one refactor later.
+ */
+export const selectionEventOf = (data: unknown): SelectionEvent | null => {
+  if (typeof data !== 'object' || data === null) return null
+  const message = data as Record<string, unknown>
+
+  if (message.kind === 'clear') return { kind: 'clear' }
+
+  if (message.kind === 'select') {
+    const text = typeof message.text === 'string' ? message.text : ''
+    // The page script already refuses short selections; this repeats the rule at the boundary, because a page
+    // can post a message itself and the bar must not appear for a one-character or empty selection.
+    if (text.trim().length <= 1) return null
+    if (!isRect(message.rect)) return null
+    return { kind: 'select', text, rect: message.rect }
+  }
+
+  if (message.kind === 'action') {
+    const action = typeof message.action === 'string' ? message.action : ''
+    const text = typeof message.text === 'string' ? message.text : ''
+    if (action === '' || text.trim().length <= 1) return null
+    return { kind: 'action', action, text }
+  }
+
+  return null
+}
+
+/**
+ * A message from the page world: ours by tag, and then an event.
+ *
+ * The tag is the whole trust boundary of this slice - the page can post anything, with any shape, and only
+ * messages carrying our source are considered. Everything after that check is the same validation main does.
+ */
+export const selectionMessageOf = (data: unknown): SelectionEvent | null => {
+  if (typeof data !== 'object' || data === null) return null
+  const message = data as Record<string, unknown>
+  if (message.source !== SELECTION_MESSAGE_SOURCE) return null
+  return selectionEventOf(message)
+}
+
+/** What main hands back: a position it computed, for a bar already in the page. */
+export const placeOf = (data: unknown): { readonly x: number; readonly y: number } | null => {
+  if (typeof data !== 'object' || data === null) return null
+  const value = data as Record<string, unknown>
+  if (value.kind !== 'place') return null
+  const { x, y } = value
+  if (typeof x !== 'number' || typeof y !== 'number') return null
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  return { x, y }
+}
+
+

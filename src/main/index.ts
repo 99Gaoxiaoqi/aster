@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { placeSelectionBar } from '../shared/selection-bar-model'
-import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionMessageOf } from '../preload/page-selection'
+import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { registerShortcuts } from './shortcuts'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
@@ -1048,7 +1048,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     }
     const tabId = browser?.tabIdOfWebContents(event.sender.id) ?? null
     if (tabId === null) return refuse(browser === null ? 'browser-not-ready' : 'tab-not-found')
-    const message = selectionMessageOf(payload)
+    const message = selectionEventOf(payload)
     if (message === null) return refuse('payload-rejected')
     if (message.kind === "action") {
       browser?.selectionAction(tabId, message.action, message.text)
