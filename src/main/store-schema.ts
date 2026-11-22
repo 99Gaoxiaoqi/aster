@@ -83,6 +83,9 @@ const describe = (value: unknown): string => {
   return typeof value
 }
 
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+
 /** Structural equality, used only to decide whether a rule changed a value. */
 const sameValue = (left: unknown, right: unknown): boolean => {
   if (left === right) return true
@@ -103,7 +106,7 @@ const sameValue = (left: unknown, right: unknown): boolean => {
 const readField = (
   spec: FieldSpec,
   raw: unknown
-): { ok: true; value: unknown; note?: string } | { ok: false; reason: string } => {
+): { ok: true; value: unknown; note?: string; droppedKeys?: string[]; filledKeys?: string[] } | { ok: false; reason: string } => {
   switch (spec.kind) {
     case 'boolean':
       return typeof raw === 'boolean' ? { ok: true, value: raw } : { ok: false, reason: `wrong type (${describe(raw)})` }
@@ -150,11 +153,50 @@ const readField = (
     case 'custom': {
       if (spec.parse === undefined) return { ok: false, reason: 'custom field with no rule' }
       const repaired = spec.parse(raw)
-      // Order-insensitive comparison: a rule that rebuilds an object returns its keys in whatever order
-      // it likes, and "same value, different key order" is not a repair.
-      return sameValue(raw, repaired)
-        ? { ok: true, value: repaired }
-        : { ok: true, value: repaired, note: `repaired by the field's own rules (${describe(raw)})` }
+      const before = asRecord(raw)
+      const after = asRecord(repaired)
+      if (before === null || after === null) {
+        // Not a shape with keys to compare - say what arrived instead of pretending to diff it.
+        return sameValue(raw, repaired)
+          ? { ok: true, value: repaired }
+          : { ok: true, value: repaired, note: `repaired by the field's own rules (${describe(raw)})` }
+      }
+      // Keys, not strings: a rule that rebuilds an object returns its keys in whatever order it likes, so
+      // "same value, different key order" is not a repair. Two things can differ here and they are not the
+      // same fact:
+      //   - a key the file had and the rule threw away: an unknown key of *this* build;
+      //   - a key whose value changed: a repair.
+      // Reporting only "appearance was repaired" was the gap: it holds for any of five fields and leaves the
+      // reader to open the file and compare them by hand.
+      const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+      const changed: string[] = []
+      const dropped: string[] = []
+      const filled: string[] = []
+      for (const key of keys) {
+        const had = Object.prototype.hasOwnProperty.call(before, key)
+        const has = Object.prototype.hasOwnProperty.call(after, key)
+        if (had && !has) dropped.push(key)
+        // Three facts, not two. A key the file never mentioned and the rule supplied is a **completion**:
+        // it is what every older file looks like after a field is added, and calling it a repair makes the
+        // log say "appearance was repaired" on every upgrade - noise that teaches people to skip the line
+        // that matters. A key the file did mention with a different value is a repair.
+        else if (!had && has) filled.push(key)
+        else if (!sameValue(before[key], after[key])) changed.push(key)
+      }
+      const parts: string[] = []
+      if (changed.length > 0) parts.push(`fields ${changed.join(', ')}`)
+      // Dropped keys are deliberately **not** mentioned here: they are reported as unknown keys by the
+      // caller, and saying the same fact twice would make one dropped field look like two findings.
+      // `exactOptionalPropertyTypes` is on in the strict config: an optional property may be absent, not
+      // present-and-undefined, so the note is added only when there is something to say.
+      const note = parts.length > 0 ? `repaired by the field's own rules: ${parts.join('; ')}` : null
+      return {
+        ok: true,
+        value: repaired,
+        ...(note === null ? {} : { note }),
+        droppedKeys: dropped,
+        filledKeys: filled
+      }
     }
 
     default:
@@ -196,6 +238,12 @@ export const parseWithSchema = <T extends Record<string, unknown>>(schema: Schem
       continue
     }
     if (read.note !== undefined) report.repaired.push({ key, reason: read.note })
+    // A custom field's own rule drops the keys it does not recognise; naming them here keeps the promise
+    // that "unknown keys do not survive" and "you are told which ones" are the same event.
+    for (const droppedKey of read.droppedKeys ?? []) report.unknown.push(`${key}.${droppedKey}`)
+    // A completion goes into `missing`, next to the top-level fields that were absent: same fact, same list,
+    // and `describeReport` stays quiet about it because an older file missing a newer field is normal.
+    for (const filledKey of read.filledKeys ?? []) report.missing.push(`${key}.${filledKey}`)
     if (spec.kind === 'object' && spec.nested) {
       const nested = parseWithSchema<Record<string, unknown>>(spec.nested, read.value)
       for (const unknown of nested.report.unknown) report.unknown.push(`${key}.${unknown}`)

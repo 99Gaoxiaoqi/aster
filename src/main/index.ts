@@ -2,9 +2,11 @@ import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, sessio
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
+
 import { placeSelectionBar } from '../shared/selection-bar-model'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
+import { userDataDecision } from './user-data-override'
 import { registerShortcuts } from './shortcuts'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
@@ -88,6 +90,18 @@ import { learnSearchTemplate, sanitizeProbe } from './site-search'
 import { partitionViolations, planPartitions } from './session-partition'
 import { SiteSearchStore } from './site-search-store'
 import { isDefaultBrowser, parseUserChoice, userChoiceKeys } from './default-browser'
+
+// Where the app keeps its own files, decided by the rule in user-data-override.ts and applied here, before
+// any store is constructed. A verification run that reads the real profile is not a verification run.
+const userData = userDataDecision({ env: process.env, isPackaged: app.isPackaged })
+if (userData.path !== null) {
+  mkdirSync(userData.path, { recursive: true })
+  app.setPath('userData', userData.path)
+}
+// The two refusals are said out loud: whoever set the variable believes it worked, and a silent refusal is
+// the same shape as a silent success.
+if (userData.reason === 'packaged') console.warn('[userdata] ASTER_USER_DATA ignored: this build is packaged')
+if (userData.reason === 'blank') console.warn('[userdata] ASTER_USER_DATA is blank; using the default profile')
 
 protocol.registerSchemesAsPrivileged([
   {

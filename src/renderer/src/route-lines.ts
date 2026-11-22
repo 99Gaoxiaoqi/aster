@@ -6,7 +6,11 @@
  * looks exactly like a rule that never matched, and the person who typed it deserves to be told which.
  */
 
-export type RouteRule = { pattern: string; kind: 'external' | 'rewrite'; target?: string }
+export type RouteRule = {
+  readonly pattern: string
+  readonly kind: 'external' | 'rewrite'
+  readonly target?: string
+}
 
 /**
  * Why a line was refused, as a code plus the pieces that make the sentence.
@@ -30,7 +34,10 @@ export interface ParsedRouteLine {
 /** `^https?://ads\.example\.com/ -> external` or `^https://old/ -> rewrite:https://new/$1` */
 export const parseRouteLine = (
   line: string
-): { rule?: { pattern: string; kind: 'external' | 'rewrite'; target?: string }; error?: RouteLineError } => {
+): {
+  rule?: { readonly pattern: string; readonly kind: 'external' | 'rewrite'; readonly target?: string }
+  error?: RouteLineError
+} => {
   const trimmed = line.trim()
   if (trimmed === '' || trimmed.startsWith('#')) return {}
 

@@ -207,7 +207,22 @@ export const encodeImportedRecords = (records: readonly ImportedVisitRecord[]): 
   records.map((record) => `${JSON.stringify(record)}\n`).join('')
 
 /**
- * The other half of the JSONL file: read it back, dropping anything malformed.
+ * Why a line did not become a record. One line is counted once: the first failing check wins, so the three numbers
+ * add up to the number of dropped lines and none is counted twice.
+ */
+export interface ImportedRecordLosses {
+  readonly malformedJson: number
+  readonly badUrl: number
+  readonly badTime: number
+}
+
+export interface DecodedImportedRecords {
+  readonly records: readonly ImportedVisitRecord[]
+  readonly skipped: ImportedRecordLosses
+}
+
+/**
+ * The other half of the JSONL file: read it back, dropping anything malformed - and saying how much was dropped.
  *
  * A file written by this app should only ever contain valid lines, but this file is also the one a person might
  * hand-edit or truncate, and a reader that throws on line 12 of 3,000 would lose the other 2,999. So each line is
@@ -215,29 +230,51 @@ export const encodeImportedRecords = (records: readonly ImportedVisitRecord[]): 
  *
  * `visitedAt` must be a finite number: a record whose time cannot be trusted would sort to the top or the bottom
  * by accident, which is exactly the kind of invisible ordering bug this path exists to avoid.
+ *
+ * The losses are returned rather than only counted by the caller. "File has 3,000 lines, reader returned 2,998" is a
+ * subtraction; a subtraction can tell you that something went missing but never what, and the three causes here need
+ * different answers from the person holding the file (fix the JSON / the URL was never a bookmark / the time is junk).
  */
-export const decodeImportedRecords = (text: string): ImportedVisitRecord[] => {
+export const decodeImportedRecordsDetailed = (text: string): DecodedImportedRecords => {
   const records: ImportedVisitRecord[] = []
+  let malformedJson = 0
+  let badUrl = 0
+  let badTime = 0
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue
     let parsed: unknown
     try {
       parsed = JSON.parse(line)
     } catch {
+      malformedJson += 1
       continue
     }
-    if (typeof parsed !== 'object' || parsed === null) continue
+    if (typeof parsed !== 'object' || parsed === null) {
+      malformedJson += 1
+      continue
+    }
     const entry = parsed as { url?: unknown; title?: unknown; visitedAt?: unknown }
-    if (typeof entry.url !== 'string' || !/^https?:\/\//i.test(entry.url)) continue
-    if (typeof entry.visitedAt !== 'number' || !Number.isFinite(entry.visitedAt)) continue
+    if (typeof entry.url !== 'string' || !/^https?:\/\//i.test(entry.url)) {
+      badUrl += 1
+      continue
+    }
+    if (typeof entry.visitedAt !== 'number' || !Number.isFinite(entry.visitedAt)) {
+      badTime += 1
+      continue
+    }
     records.push({
       url: entry.url,
       title: typeof entry.title === 'string' ? entry.title : '',
       visitedAt: entry.visitedAt
     })
   }
-  return records
+  return { records, skipped: { malformedJson, badUrl, badTime } }
 }
+
+/** The records alone, for callers that have nowhere to show the losses. */
+export const decodeImportedRecords = (text: string): ImportedVisitRecord[] => [
+  ...decodeImportedRecordsDetailed(text).records
+]
 
 /**
  * What `mergeForHistoryList` returns: sorted entries, plus a marker that says what it is for.

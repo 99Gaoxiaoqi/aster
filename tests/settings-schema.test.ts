@@ -20,7 +20,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { SETTINGS_SCHEMA, readSettings } from '../src/main/settings-schema'
-import { defaultsOf, reportIsQuiet } from '../src/main/store-schema'
+import { defaultsOf, describeReport, reportIsQuiet } from '../src/main/store-schema'
 import { APPEARANCE_DEFAULTS, BEHAVIOUR_DEFAULTS, sanitizeAppearance } from '../src/main/settings-store'
 import { PROXY_DEFAULTS, sanitizeProxy } from '../src/main/proxy'
 import type { Settings } from '../src/shared/types'
@@ -155,4 +155,59 @@ test('a root that is not an object is one complaint and a full set of defaults',
     assert.match(report.repaired[0]?.reason ?? '', /root is not an object/)
     assert.deepEqual(value, defaultsOf(SETTINGS_SCHEMA))
   }
+})
+
+test('a repair inside a custom block names the fields, not just the block', () => {
+  // The line this replaces read `appearance (repaired by the field's own rules (object))`, which is true
+  // for any of five fields and leaves the reader to open the file and compare them by hand. A repair log
+  // that costs a second inspection is worth about as much as no log at all.
+  const raw = structuredClone(COMPLETE) as unknown as { appearance: Record<string, unknown> }
+  raw.appearance.agentPanelOpen = 'yes'
+  raw.appearance.newTabUrl = 42
+  const { report } = readSettings(raw)
+
+  const reason = report.repaired.find((entry) => entry.key === 'appearance')?.reason ?? ''
+  assert.match(reason, /fields /)
+  assert.ok(reason.includes('agentPanelOpen'), `the note must name agentPanelOpen: ${reason}`)
+  assert.ok(reason.includes('newTabUrl'), `the note must name newTabUrl: ${reason}`)
+  // A field that was already correct must not be dragged into the list.
+  assert.equal(reason.includes('fontScale'), false, reason)
+})
+
+test('a key a custom block threw away is reported as an unknown key, not as a repair', () => {
+  // Two different facts: "another build wrote this field" and "this field disagreed with itself". Inside a
+  // custom block the rule drops the first silently, so the schema has to name it.
+  const raw = structuredClone(COMPLETE) as unknown as { appearance: Record<string, unknown> }
+  raw.appearance.accentColour = 'mauve'
+  const { value, report } = readSettings(raw)
+
+  assert.equal('accentColour' in value.appearance, false, 'the unknown key does not survive')
+  assert.deepEqual(report.unknown, ['appearance.accentColour'])
+  assert.deepEqual(report.repaired, [], 'dropping an unknown key is not a repair')
+})
+test('a field the file never had is a completion, not a repair', () => {
+  // This is what every older settings file looks like after a field is added. Calling it a repair puts
+  // "appearance was repaired" in the log on every upgrade, which teaches people to skip the line that
+  // actually matters. It is a completion: the rule supplied what was absent.
+  const raw = structuredClone(COMPLETE) as unknown as { appearance: Record<string, unknown> }
+  delete raw.appearance.agentPanelOpen
+  const { value, report } = readSettings(raw)
+
+  assert.equal(value.appearance.agentPanelOpen, APPEARANCE_DEFAULTS.agentPanelOpen)
+  assert.deepEqual(report.repaired, [], 'nothing was wrong, so nothing was repaired')
+  assert.ok(report.missing.includes('appearance.agentPanelOpen'), 'the completion is named in missing')
+  // And the log line stays empty: a quiet file must not print.
+  assert.equal(describeReport('settings.json', report), '')
+})
+
+test('a wrong value and a missing field in the same block are reported as different things', () => {
+  const raw = structuredClone(COMPLETE) as unknown as { appearance: Record<string, unknown> }
+  raw.appearance.newTabUrl = 42
+  delete raw.appearance.homepageUrl
+  const { report } = readSettings(raw)
+
+  const reason = report.repaired.find((entry) => entry.key === 'appearance')?.reason ?? ''
+  assert.ok(reason.includes('newTabUrl'), reason)
+  assert.equal(reason.includes('homepageUrl'), false, 'a completion is not a repair')
+  assert.ok(report.missing.includes('appearance.homepageUrl'))
 })

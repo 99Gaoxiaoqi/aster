@@ -269,6 +269,82 @@ ton通道   三条都还没有：aster:sleep:run / aster:preview:get / aster:cpu
 · 出现横向滚动条或文字被裁 ⇒ 布局没跟随长度变化，这是「换语言不许溢出」的具体形态
 ```
 
+## K. 真窗口验证碰的是**谁的**数据（所有小节的前提）
+
+```
+最后验证 无 · 结论：未知（这一节不是功能，是方法）
+```
+
+**先说结论**：截至 2026-11-22 21:12，**这个仓在跑起来的时候仍然没有可靠的隔离**——
+机制写好了但未提交，而且同一个判断有两份实现，两份对同一个输入给出不同答案。
+
+```
+历史上：rg "setPath('userData'" src  → 0 命中
+所有存储都从 app.getPath('userData') 派生（18 处：settings / spaces / bookmarks / history /
+activity.db / keybindings / zoom / skills / chats / mcp.json / site-permissions …）
+⇒ 默认 = %APPDATA%\aster = 这台机器上 owner 真实在用的那份
+```
+
+**所以任何一次"真窗口验证"，读写的都是真实配置**。这不是推测，Noel 量到了写入：
+`Preferences`、`session.json`、`activity.db-wal`、`history.jsonl`、`runtime.json` 在 21:00:33–43 被改过，
+而 `settings.json` 停在 11-17（那次没被动）。
+
+`--user-data-dir=<dir>` 是 Chromium 的开关（缓存、cookie、会话存储），它**不改变**
+`app.getPath('userData')`。用它隔离配置行不通，而且行不通的样子很像行不通：
+目录真被建出来、里面真有文件，只是不含设置。**单独用它不算隔离。**
+
+**正在落地的机制**（未提交，见 `src/main/user-data-override.ts` 与 `src/main/index.ts` 的 WIP）：
+
+```
+ASTER_USER_DATA=<dir>   → app.setPath('userData', <dir>)，必须在任何 store 构造之前执行
+只在 !app.isPackaged 时生效：一个能被环境变量搬走数据目录的发布版，
+等于谁启动它就能把历史/cookie/密钥指到别处
+```
+
+**两份实现的差别（已知、未修）**：
+```
+env = "  C:\tmp\x  "
+模块版   path = trimmed        ⇒ C:\tmp\x
+内联版   检查 trim、赋值不 trim ⇒ 建出名字带空白的目录
+⇒ 在"正常值"上两份完全一致，所以两边的测试都会绿
+```
+
+**为什么这条值得单独一节**：一个"验证"动作如果会改被验证对象的真实数据，
+那么"验证通过"这件事本身就不可信——你无法区分
+「功能是对的」和「功能读的是上一次验证留下的状态」。
+更进一步：某些验证（换语言、改键位、清数据）**首次运行和第二运行结果不同**，
+而用真实 profile 跑的第一次已经在 owner 的机器上发生过一次了。
+
+### 安全的按法（任选，都要先记指纹）
+
+```
+① 备份—还原（最稳，不需要改代码）
+   验证前：复制 %APPDATA%\aster 到 %TEMP%\aster-profile-<日期>\
+           记录每个文件的 大小 + 最后写入时间（不必 hash，只需要"跑完是否变过"）
+   验证后：对比；变了就说明这次动过真实数据，把变化列出来再判断是否是预期
+② 换一个 Windows 账户 / 虚拟机跑（隔离最彻底，成本最高）
+③ ASTER_USER_DATA 环境变量（机制已写，未提交；见本节开头）
+   ASTER_USER_DATA=%TEMP%\aster-iso 启动 ⇒ 所有存储落在那里面
+```
+
+**隔离是否真的生效：三条都要成立，缺一条就不算**
+```
+① 启动前记录 %APPDATA%\aster 每个文件的 (名字, 大小, mtime)
+② 跑一次真窗口操作，退出后再记录一次 ⇒ **零变化**
+③ 同时 %TEMP%\aster-iso 里出现 settings.json / session.json / history.jsonl
+⇒ 只有 ② 没有 ③：说明根本没启动成功，不是"隔离住了"
+⇒ 只有 ③ 没有 ②：说明两份都被写，override 只生效了一部分（比不隔离更难发现）
+```
+
+**判据（写到能用的程度）**：验证报告里除了"看到了什么"，还要有一行
+`真实配置是否被改动：是/否（依据：___ 个文件的大小与时间戳对比）`。
+没有这一行，"通过"只说明这一次跑的时候看起来对，不说明下次还对。
+
+**已发生过的实例**：A3 的回落日志是 Cindy 用**真实 settings.json** 撞出来的
+（`[settings] …: repaired 1: appearance`）——这条日志本身是有价值的发现，
+但它同时说明那次运行**改写了 owner 的真实配置**（被修的那一份）。
+这不是错误操作，是当时没人知道 `--user-data-dir` 管不到这里。
+
 ## 记录规则
 
 ```

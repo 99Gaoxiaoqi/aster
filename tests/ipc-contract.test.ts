@@ -52,7 +52,7 @@ test('every contract channel has a handler in the main process', () => {
  * The channels this contract is responsible for. If a new one appears in the preload under these prefixes and is
  * not in the contract, the next reader has no idea whether it is covered or forgotten.
  */
-const SCOPE = /^aster:(suggest|site|sleep|preview|cpu|agent|mcp|app|tabs):/
+const SCOPE = /^aster:(suggest|site|sleep|preview|cpu|agent|mcp|app|tabs|layout):/
 
 /**
  * Channels inside those prefixes that are deliberately not in the contract, each with the reason.

@@ -26,6 +26,7 @@ import type {
   CreateTabOptions,
   McpState,
   ProviderConfig,
+  Rect,
   Settings,
   TabInfo
 } from './types'
@@ -173,6 +174,11 @@ export interface IpcContract {
   'aster:tabs:takeOver': (id: number) => Promise<TabInfo | null>
   'aster:tabs:handBack': (id: number) => Promise<TabInfo | null>
   'aster:tabs:debugTakeOver': (id: number) => Promise<TabInfo | null>
+  // Batch four: layout. Both handlers delegate to void methods, so there is nothing to read back - and that is
+  // worth writing down, because "returns nothing" and "returns undefined because the manager is missing" look the
+  // same to a caller who only awaits. `Promise<void>` says the answer carries no information, which is true.
+  'aster:layout:setContentBounds': (bounds: Rect) => Promise<void>
+  'aster:layout:setPageHidden': (hidden: boolean) => Promise<void>
 }
 
 export type ChannelName = keyof IpcContract

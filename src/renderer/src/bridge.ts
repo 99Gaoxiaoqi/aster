@@ -160,7 +160,7 @@ export interface AsterApi {
   }
   routes: {
     list: () => Promise<unknown>
-    add: (rule: { pattern: string; kind: 'external' | 'rewrite'; target?: string }) => Promise<unknown>
+    add: (rule: { readonly pattern: string; readonly kind: 'external' | 'rewrite'; readonly target?: string }) => Promise<unknown>
     remove: (pattern: string) => Promise<unknown>
     resolve: (url: string) => Promise<unknown>
   }
