@@ -974,6 +974,24 @@ async function bootstrap(): Promise<void> {
  */
 const SELECTION_BAR_SIZE = { width: 168, height: 32 }
 
+/**
+ * Says each selection-bar refusal exactly once per process.
+ *
+ * A bar that never appears looks the same whether the message was dropped or nothing was selected, so a
+ * refusal has to be visible. It is not a per-event log: the same reason repeating every mousemove would be
+ * noise, and noise is what makes a real line invisible.
+ */
+const selectionRefusals = (() => {
+  const seen = new Set<string>()
+  return {
+    note: (reason: string): void => {
+      if (seen.has(reason)) return
+      seen.add(reason)
+      console.warn(`[selection] bar request ignored: ${reason}`)
+    }
+  }
+})()
+
 function serveBuiltFile(root: string, pathname: string): Response {
   const resolvedRoot = resolve(root)
   const resolved = resolve(resolvedRoot, `.${pathname}`)
@@ -1024,10 +1042,14 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // the viewport main knows, and the tab is found from the sender rather than from the payload. A page can
   // put any tab id it likes in a message; it cannot choose which webContents sent it.
   ipcMain.on(SELECTION_EVENT_CHANNEL, (event, payload: unknown) => {
+    const refuse = (reason: string): void => {
+      selectionRefusals.note(reason)
+      if (!event.sender.isDestroyed()) event.sender.send(SELECTION_PLACE_CHANNEL, { kind: 'ignored', reason })
+    }
     const tabId = browser?.tabIdOfWebContents(event.sender.id) ?? null
-    if (tabId === null) return
+    if (tabId === null) return refuse(browser === null ? 'browser-not-ready' : 'tab-not-found')
     const message = selectionMessageOf(payload)
-    if (message === null) return
+    if (message === null) return refuse('payload-rejected')
     if (message.kind === "action") {
       browser?.selectionAction(tabId, message.action, message.text)
       return
@@ -1037,7 +1059,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       return
     }
     const viewport = browser?.viewportOf(tabId) ?? null
-    if (viewport === null) return
+    if (viewport === null) return refuse('tab-went-away')
     const placement = placeSelectionBar(message.rect, viewport, SELECTION_BAR_SIZE)
     event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "place", x: placement.left, y: placement.top })
   })
