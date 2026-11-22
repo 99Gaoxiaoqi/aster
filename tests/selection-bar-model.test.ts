@@ -19,7 +19,7 @@ import {
   placeSelectionBar,
   shouldShowSelectionBar,
   type SelectionRect
-} from '../src/renderer/src/selection-bar-model';
+} from '../src/shared/selection-bar-model';
 
 const bar = { width: 240, height: 32 };
 const viewport = { width: 1000, height: 800 };

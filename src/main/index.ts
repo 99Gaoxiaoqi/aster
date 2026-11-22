@@ -2,6 +2,8 @@ import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, sessio
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
+import { placeSelectionBar } from '../shared/selection-bar-model'
+import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionMessageOf } from '../preload/page-selection'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { registerShortcuts } from './shortcuts'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
@@ -962,6 +964,16 @@ async function bootstrap(): Promise<void> {
  * directory, so the resolved path has to still be inside it. A missing file is a 404 and not a fallback -
  * a page that quietly gets the wrong script looks like a rendering bug for an hour.
  */
+/**
+ * The selection bar's size in CSS pixels, as the page script draws it.
+ *
+ * Placement is arithmetic on two rectangles, and the arithmetic is only right when both sides mean the same
+ * rectangle. The page draws a bar of this size; main must place a bar of this size. Writing the number in
+ * both places is how "it is two pixels off" becomes a mystery, so this is the only copy and the script takes
+ * it in the message it already listens for.
+ */
+const SELECTION_BAR_SIZE = { width: 168, height: 32 }
+
 function serveBuiltFile(root: string, pathname: string): Response {
   const resolvedRoot = resolve(root)
   const resolved = resolve(resolvedRoot, `.${pathname}`)
@@ -1005,6 +1017,30 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   const frequent = [...counts.values()].sort((a, b) => b.visitCount - a.visitCount).slice(0, 8)
   return { closed: browser?.closedStackSnapshot() ?? [], frequent, language: settings?.getLanguage() ?? 'system' }
 }
+
+  // The selection bar, page half arrives here (see src/preload/page-selection.ts for the page end).
+  //
+  // Two rules are enforced here rather than in the page: the placement is computed by the shared model from
+  // the viewport main knows, and the tab is found from the sender rather than from the payload. A page can
+  // put any tab id it likes in a message; it cannot choose which webContents sent it.
+  ipcMain.on(SELECTION_EVENT_CHANNEL, (event, payload: unknown) => {
+    const tabId = browser?.tabIdOfWebContents(event.sender.id) ?? null
+    if (tabId === null) return
+    const message = selectionMessageOf(payload)
+    if (message === null) return
+    if (message.kind === "action") {
+      browser?.selectionAction(tabId, message.action, message.text)
+      return
+    }
+    if (message.kind === "clear") {
+      event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
+      return
+    }
+    const viewport = browser?.viewportOf(tabId) ?? null
+    if (viewport === null) return
+    const placement = placeSelectionBar(message.rect, viewport, SELECTION_BAR_SIZE)
+    event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "place", x: placement.left, y: placement.top })
+  })
 
   protocol.handle('aster', async (request: Request) => {
     const url = new URL(request.url)
