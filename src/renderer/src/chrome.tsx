@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { resolveOwnership, useShell, type TabAccess } from './store'
 import { useAction } from './command-palette'
-import { ContextMenu, runTabItem, tabMenuContext, useTabContextMenu } from './context-menu'
+import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
 import { Peek, type PeekTarget } from './peek'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
@@ -11,13 +11,19 @@ import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
 import { SitePanel } from './site-panel'
 import type { PanelTrust } from './site-panel-model'
+import {
+  DEFAULT_GROUP_COLOR,
+  GROUP_COLORS,
+  groupColorCss,
+  type GroupColorId
+} from '../../shared/user-groups'
+import type { DropTarget } from '../../shared/tab-drag'
+import type { TabInfo, ConfirmAction, TabGroupInfo } from '../../shared/types'
 
 // Chromium resolves 'aster://newtab' to 'aster://newtab/' on load, so any comparison against the
 // slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
 const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
-import { planTabGroups, type TabLayout } from '../../shared/tab-groups'
-import type { TabInfo, ConfirmAction } from '../../shared/types'
 import { useTranslate } from './use-i18n'
 
 const PlusIcon = () => (
@@ -33,7 +39,7 @@ const DEBUG_TAB_ID = -1
 
 
 
-function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, onMenu, onPeek }: {
+function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, onMenu, onPeek, onDragStart, onDragOver, onDrop, onDragEnd, dragging, dropTarget }: {
   tab: TabInfo
   active: boolean
   /** null for a tab the agent never opened: those get no badge and no button, so
@@ -46,13 +52,30 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
   onMenu: (event: React.MouseEvent, tab: TabInfo) => void
   /** Reports where the row is, so the preview can sit next to it. Null when the mouse leaves. */
   onPeek: (target: { id: number; title: string; url: string; rect: { top: number; right: number; height: number } } | null) => void
+  /** Drag wiring. Absent on agent rows, which are not draggable. */
+  onDragStart?: () => void
+  onDragOver?: (event: React.DragEvent) => void
+  onDrop?: (event: React.DragEvent) => void
+  onDragEnd?: () => void
+  dragging?: boolean
+  dropTarget?: boolean
 }) {
   const t = useTranslate()
   const peekTimer = useRef<number | null>(null)
   return (
     <button
-      className={`tab${active ? ' active' : ''}${tab.agent ? ' agent' : ''}`}
+      className={`tab${active ? ' active' : ''}${tab.agent ? ' agent' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
       onClick={onActivate}
+      draggable={!tab.agent && onDragStart !== undefined}
+      onDragStart={(event) => {
+        if (tab.agent || onDragStart === undefined) return
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('text/plain', String(tab.id))
+        onDragStart()
+      }}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
       onAuxClick={(event) => {
         if (event.button === 1) onClose()
       }}
@@ -134,10 +157,237 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
   )
 }
 
+/**
+ * One pinned tab, drawn as a small block instead of a row.
+ *
+ * A tile is a live tab, not a saved url (that is `Pins`, under the address bar). Clicking activates the
+ * tab; the initial is the only identity small enough to fit, and the tooltip carries the full title so a
+ * guess is never the last word. The colour dot is the tab's own owner colour.
+ */
+function PinnedTile({ tab, active, onActivate, onClose, onMenu, onDragStart, onDragOver, onDrop, onDragEnd, dragging, dropTarget }: {
+  tab: TabInfo
+  active: boolean
+  onActivate: () => void
+  onClose: () => void
+  onMenu: (event: React.MouseEvent, tab: TabInfo) => void
+  onDragStart: () => void
+  onDragOver: (event: React.DragEvent) => void
+  onDrop: (event: React.DragEvent) => void
+  onDragEnd: () => void
+  dragging: boolean
+  dropTarget: boolean
+}) {
+  const label = tab.title || tab.displayUrl || 'Tab'
+  const initial = Array.from(label.trim())[0] ?? '?'
+  return (
+    <button
+      type="button"
+      className={`pinned-tile${active ? ' active' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
+      title={`${label}\n${tab.displayUrl}`}
+      aria-label={label}
+      draggable
+      onClick={onActivate}
+      onAuxClick={(event) => {
+        if (event.button === 1) onClose()
+      }}
+      onContextMenu={(event) => onMenu(event, tab)}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('text/plain', String(tab.id))
+        onDragStart()
+      }}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+    >
+      <span className="pinned-initial">{initial}</span>
+      <span className="pinned-dot" style={{ backgroundColor: tab.color }} />
+    </button>
+  )
+}
+
+function GroupHeader({ group, count, onToggle, onMenu, onDragOver, onDrop, dropTarget }: {
+  group: TabGroupInfo
+  count: number
+  onToggle: () => void
+  onMenu: (event: React.MouseEvent) => void
+  onDragOver: (event: React.DragEvent) => void
+  onDrop: (event: React.DragEvent) => void
+  dropTarget: boolean
+}) {
+  return (
+    <div
+      className={`group-head${dropTarget ? ' drop-target' : ''}`}
+      onContextMenu={onMenu}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+    >
+      <button type="button" className="group-toggle" onClick={onToggle} aria-expanded={!group.collapsed}>
+        <span className="group-dot" style={{ backgroundColor: groupColorCss(group.color) }} />
+        <span className="group-name">{group.name}</span>
+        <span className="group-count">{count}</span>
+        <span className="group-chevron">{group.collapsed ? '\u25B8' : '\u25BE'}</span>
+      </button>
+    </div>
+  )
+}
+
+/**
+ * The three inline panels the group actions open: create/rename, pick a colour, pick a destination group.
+ *
+ * They live in the sidebar rather than as dialogs because the page is a native view drawn above the DOM:
+ * a small overlay over the tab strip is visible, a modal over the page needs the whole page hidden. The
+ * open state is in the store so the action dispatcher - which cannot see this component - can start one.
+ */
+function GroupPanels() {
+  const t = useTranslate()
+  const groups = useShell((state) => state.groups)
+  const groupEdit = useShell((state) => state.groupEdit)
+  const setGroupEdit = useShell((state) => state.setGroupEdit)
+  const moveTabTarget = useShell((state) => state.moveTabTarget)
+  const setMoveTabTarget = useShell((state) => state.setMoveTabTarget)
+  const recolorGroupId = useShell((state) => state.recolorGroupId)
+  const setRecolorGroupId = useShell((state) => state.setRecolorGroupId)
+  const [name, setName] = useState('')
+  const [color, setColor] = useState<GroupColorId>(DEFAULT_GROUP_COLOR)
+
+  // Seed the form when it opens, and again if the group's current name arrives from a push underneath it.
+  useEffect(() => {
+    if (groupEdit === null) return
+    setName(groupEdit.kind === 'rename' ? groups.find((group) => group.id === groupEdit.groupId)?.name ?? '' : '')
+    if (groupEdit.kind === 'create') setColor(DEFAULT_GROUP_COLOR)
+  }, [groupEdit, groups])
+
+  const submit = (event: React.FormEvent): void => {
+    event.preventDefault()
+    const edit = groupEdit
+    const clean = name.trim()
+    if (edit === null || clean === '') return
+    if (edit.kind === 'create') {
+      void window.aster.groups.create(clean, color).then((group) => {
+        // "New group and move this tab here" is one intent from the menu, so the move follows the
+        // create rather than making the user open the picker again after naming the group.
+        if (group !== null && edit.moveTabId !== undefined) {
+          void window.aster.tabs.move(edit.moveTabId, { pinned: false, groupId: group.id, beforeId: null })
+        }
+        setGroupEdit(null)
+      })
+      return
+    }
+    void window.aster.groups.rename(edit.groupId, clean).then(() => setGroupEdit(null))
+  }
+
+  const moveTo = (groupId: string | null): void => {
+    if (moveTabTarget === null) return
+    void window.aster.tabs.move(moveTabTarget, { pinned: false, groupId, beforeId: null })
+    setMoveTabTarget(null)
+  }
+
+  if (groupEdit === null && moveTabTarget === null && recolorGroupId === null) return null
+
+  return (
+    <div className="group-panels">
+      {groupEdit !== null ? (
+        <form className="group-editor" onSubmit={submit}>
+          <div className="group-editor-title">{groupEdit.kind === 'create' ? t('chrome.groupCreateTitle') : t('chrome.groupRenameTitle')}</div>
+          <input
+            autoFocus
+            className="group-editor-input"
+            maxLength={40}
+            placeholder={t('chrome.groupNamePlaceholder')}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          {groupEdit.kind === 'create' ? (
+            <div className="group-swatches" role="group" aria-label={t('chrome.groupColor')}>
+              {GROUP_COLORS.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`group-swatch${entry.id === color ? ' active' : ''}`}
+                  style={{ backgroundColor: groupColorCss(entry.id) }}
+                  aria-label={entry.label}
+                  title={entry.label}
+                  onClick={() => setColor(entry.id)}
+                />
+              ))}
+            </div>
+          ) : null}
+          <div className="group-editor-actions">
+            <button type="submit" className="group-editor-save" disabled={name.trim() === ''}>
+              {t('chrome.save')}
+            </button>
+            <button type="button" className="group-editor-cancel" onClick={() => setGroupEdit(null)}>
+              {t('chrome.cancel')}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {recolorGroupId !== null ? (
+        <div className="group-editor">
+          <div className="group-editor-title">{t('chrome.groupColor')}</div>
+          <div className="group-swatches" role="group" aria-label={t('chrome.groupColor')}>
+            {GROUP_COLORS.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={`group-swatch${groups.find((group) => group.id === recolorGroupId)?.color === entry.id ? ' active' : ''}`}
+                style={{ backgroundColor: groupColorCss(entry.id) }}
+                aria-label={entry.label}
+                title={entry.label}
+                onClick={() => {
+                  void window.aster.groups.setColor(recolorGroupId, entry.id)
+                  setRecolorGroupId(null)
+                }}
+              />
+            ))}
+          </div>
+          <div className="group-editor-actions">
+            <button type="button" className="group-editor-cancel" onClick={() => setRecolorGroupId(null)}>
+              {t('chrome.cancel')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {moveTabTarget !== null ? (
+        <div className="group-editor" role="menu" aria-label={t('chrome.moveToGroup')}>
+          <div className="group-editor-title">{t('chrome.moveToGroup')}</div>
+          <button type="button" className="group-choice" onClick={() => moveTo(null)}>
+            {t('chrome.ungrouped')}
+          </button>
+          {groups.map((group) => (
+            <button key={group.id} type="button" className="group-choice" onClick={() => moveTo(group.id)}>
+              <span className="group-dot" style={{ backgroundColor: groupColorCss(group.color) }} />
+              {group.name}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="group-choice"
+            onClick={() => {
+              const tabId = moveTabTarget
+              setMoveTabTarget(null)
+              setGroupEdit({ kind: 'create', moveTabId: tabId })
+            }}
+          >
+            {t('chrome.newGroupEllipsis')}
+          </button>
+          <button type="button" className="group-editor-cancel" onClick={() => setMoveTabTarget(null)}>
+            {t('chrome.cancel')}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+
 export function Sidebar() {
   const t = useTranslate()
-
   const tabs = useShell((state) => state.tabs)
+  const groups = useShell((state) => state.groups)
   const activeId = useShell((state) => state.activeId)
   const settings = useShell((state) => state.settings)
   const setProviderOpen = useShell((state) => state.setProviderOpen)
@@ -148,6 +398,7 @@ export function Sidebar() {
   // One menu instance for the whole sidebar: two rows each rendering their own would let two
   // menus open at once. The runner is taken without subscribing - App owns the subscription.
   const tabMenu = useTabContextMenu()
+  const groupMenu = useGroupContextMenu()
   const run = useAction()
 
   const testHooks = window.aster.testHooks === true
@@ -210,9 +461,16 @@ export function Sidebar() {
   }
 
   const userTabs = tabs.filter((tab) => !tab.agent)
-  // Grouping is a view of `userTabs`, never a filter: `planTabGroups` refuses to group when the sections do
-  // not add back up, so a heading can never be drawn over a list that lost a tab.
-  const userLayout: TabLayout<(typeof userTabs)[number]> = planTabGroups(userTabs)
+  const pinnedTabs = userTabs.filter((tab) => tab.pinned === true)
+  const unpinned = userTabs.filter((tab) => tab.pinned !== true)
+  // A `groupId` naming a group that is not in the list (an old file, a failed push) is drawn as
+  // ungrouped. The parser clears that on restore; this is the same rule for a live push.
+  const knownGroups = new Set(groups.map((group) => group.id))
+  const ungrouped = unpinned.filter((tab) => tab.groupId === undefined || tab.groupId === '' || !knownGroups.has(tab.groupId))
+  const sections = groups.map((group) => ({
+    group,
+    tabs: unpinned.filter((tab) => tab.groupId === group.id)
+  }))
   const agentGroups = [...new Set(tabs.filter((tab) => tab.agent).map((tab) => tab.group))]
   const activate = (id: number) => void window.aster.tabs.activate(id)
   const close = (id: number) => {
@@ -221,6 +479,34 @@ export function Sidebar() {
     const tab = tabs.find((item) => item.id === id)
     if (tab) useShell.getState().pushClosedTab(tab)
     void window.aster.tabs.close(id)
+  }
+
+  // Drag state is renderer-local: main receives one finished target, not a stream of moves. `dragOver`
+  // is a key ('pinned', 'tab:3', 'group:g1', 'ungrouped') used only to draw the row the cursor is over.
+  const [draggingId, setDraggingId] = useState<number | null>(null)
+  const [dragOver, setDragOver] = useState<string | null>(null)
+  const beginDrag = (id: number): void => {
+    setDraggingId(id)
+    setDragOver(null)
+  }
+  const dragHover = (key: string) => (event: React.DragEvent): void => {
+    if (draggingId === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'move'
+    setDragOver(key)
+  }
+  const dragDrop = (target: DropTarget) => (event: React.DragEvent): void => {
+    if (draggingId === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    void window.aster.tabs.move(draggingId, target)
+    setDraggingId(null)
+    setDragOver(null)
+  }
+  const endDrag = (): void => {
+    setDraggingId(null)
+    setDragOver(null)
   }
 
   // The preview is state, not a portal: it lives beside the list it describes and disappears with it.
@@ -234,54 +520,116 @@ export function Sidebar() {
           rather than on one tab, so they read as one block. */}
       <SidebarToolbar />
       <div className="sidebar-scroll">
-        {userLayout.mode === 'grouped' ? (
-          userLayout.groups.map((group) => (
-            <div key={group.purpose}>
-              {/* The heading carries its own count, so the sections can be added up at a glance. */}
-              <div className="group-label">{group.heading}</div>
+        <GroupPanels />
+
+        {/* Pinned tabs: live tabs drawn as tiles. The strip is a drop target even when empty, because
+            "pin something" needs a place to aim at before the first pin exists. */}
+        <div
+          className={`pinned-strip${dragOver === 'pinned' ? ' drop-target' : ''}`}
+          role="list"
+          aria-label={t('chrome.pinnedStrip')}
+          onDragOver={dragHover('pinned')}
+          onDrop={dragDrop({ pinned: true, groupId: null, beforeId: null })}
+        >
+          {pinnedTabs.length === 0 ? (
+            <span className="pinned-empty">{t('chrome.pinnedEmpty')}</span>
+          ) : (
+            pinnedTabs.map((tab) => (
+              <PinnedTile
+                key={tab.id}
+                tab={tab}
+                active={tab.id === activeId}
+                dragging={draggingId === tab.id}
+                dropTarget={dragOver === 'pinned:' + tab.id}
+                onActivate={() => activate(tab.id)}
+                onClose={() => close(tab.id)}
+                onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+                onDragStart={() => beginDrag(tab.id)}
+                onDragOver={dragHover('pinned:' + tab.id)}
+                onDrop={dragDrop({ pinned: true, groupId: null, beforeId: tab.id })}
+                onDragEnd={endDrag}
+              />
+            ))
+          )}
+        </div>
+
+        <div
+          className={`group-label ungroup-drop${dragOver === 'ungrouped' ? ' drop-target' : ''}`}
+          onDragOver={dragHover('ungrouped')}
+          onDrop={dragDrop({ pinned: false, groupId: null, beforeId: null })}
+        >
+          <span>Your tabs</span>
+          <button
+            type="button"
+            className="group-new"
+            title={t('chrome.groupNew')}
+            aria-label={t('chrome.groupNew')}
+            onClick={() => run('tabs:groupNew')}
+          >
+            +
+          </button>
+        </div>
+        <div className="tab-list">
+          {ungrouped.map((tab) => (
+            <TabRow
+              key={tab.id}
+              tab={tab}
+              active={tab.id === activeId}
+              access={accessFor(tab)}
+              dragging={draggingId === tab.id}
+              dropTarget={dragOver === 'tab:' + tab.id}
+              onActivate={() => activate(tab.id)}
+              onClose={() => close(tab.id)}
+              onToggleOwnership={() => void toggleOwnership(tab)}
+              onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+              onPeek={setPeek}
+              onDragStart={() => beginDrag(tab.id)}
+              onDragOver={dragHover('tab:' + tab.id)}
+              onDrop={dragDrop({ pinned: false, groupId: null, beforeId: tab.id })}
+              onDragEnd={endDrag}
+            />
+          ))}
+        </div>
+
+        {sections.map(({ group, tabs: groupTabs }) => (
+          <div key={group.id} className="group-section">
+            <GroupHeader
+              group={group}
+              count={groupTabs.length}
+              onToggle={() => void window.aster.groups.setCollapsed(group.id, !group.collapsed)}
+              onMenu={(event) => groupMenu.open(event, group.id)}
+              onDragOver={dragHover('group:' + group.id)}
+              onDrop={dragDrop({ pinned: false, groupId: group.id, beforeId: null })}
+              dropTarget={dragOver === 'group:' + group.id}
+            />
+            {group.collapsed ? null : (
               <div className="tab-list">
-                {group.tabs.map((tab) => (
+                {groupTabs.map((tab) => (
                   <TabRow
                     key={tab.id}
                     tab={tab}
                     active={tab.id === activeId}
                     access={accessFor(tab)}
+                    dragging={draggingId === tab.id}
+                    dropTarget={dragOver === 'tab:' + tab.id}
                     onActivate={() => activate(tab.id)}
                     onClose={() => close(tab.id)}
                     onToggleOwnership={() => void toggleOwnership(tab)}
                     onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
                     onPeek={setPeek}
+                    onDragStart={() => beginDrag(tab.id)}
+                    onDragOver={dragHover('tab:' + tab.id)}
+                    onDrop={dragDrop({ pinned: false, groupId: group.id, beforeId: tab.id })}
+                    onDragEnd={endDrag}
                   />
                 ))}
               </div>
-            </div>
-          ))
-        ) : (
-          <>
-            <div className="group-label">Your tabs</div>
-            {/* `inconsistent` means the sections did not add up. Saying so is the point: a flat list that
-                silently replaced a broken grouping is the failure this branch exists for. */}
-            {userLayout.reason === 'inconsistent' ? (
-              <div className="group-label">{t('chrome.groupsUnavailable')}</div>
-            ) : null}
-            <div className="tab-list">
-              {userTabs.map((tab) => (
-                <TabRow
-                  key={tab.id}
-                  tab={tab}
-                  active={tab.id === activeId}
-                  access={accessFor(tab)}
-                  onActivate={() => activate(tab.id)}
-                  onClose={() => close(tab.id)}
-                  onToggleOwnership={() => void toggleOwnership(tab)}
-                  onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
-                  onPeek={setPeek}
-                />
-              ))}
-            </div>
-          </>
-        )}
+            )}
+          </div>
+        ))}
 
+        {/* Agent groups are unchanged: the agent's own label is not a user group, and merging the two
+            would make take-over/hand-back move a tab between two systems that mean different things. */}
         {agentGroups.map((group) => (
           <div key={group}>
             <div className="group-label">{group}</div>
@@ -296,8 +644,7 @@ export function Sidebar() {
                   onClose={() => close(tab.id)}
                   onToggleOwnership={() => void toggleOwnership(tab)}
                   onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
-              onPeek={setPeek}
-
+                  onPeek={setPeek}
                 />
               ))}
             </div>
@@ -370,12 +717,21 @@ export function Sidebar() {
         />
       ) : null}
 
-      {tabMenu.menu ? (
+      {/* One menu instance for the whole sidebar, whichever surface opened it. Two mounts would let a
+          tab menu and a group menu stand open together, and the gate that counts mounts would be right
+          to call that a surface rendered twice. */}
+      {tabMenu.menu !== null || groupMenu.menu !== null ? (
         <ContextMenu
-          items={tabMenu.items}
-          onClose={tabMenu.close}
-          onPick={(item) => runTabItem(item, tabMenu.menu!.tabId, run)}
-          point={tabMenu.menu.point}
+          items={tabMenu.menu !== null ? tabMenu.items : groupMenu.items}
+          onClose={() => {
+            tabMenu.close()
+            groupMenu.close()
+          }}
+          onPick={(item) => {
+            if (tabMenu.menu !== null) runTabItem(item, tabMenu.menu.tabId, run)
+            else if (groupMenu.menu !== null) runGroupItem(item, groupMenu.menu.groupId, run)
+          }}
+          point={(tabMenu.menu ?? groupMenu.menu)!.point}
         />
       ) : null}
     </aside>

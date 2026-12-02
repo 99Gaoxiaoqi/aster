@@ -2,6 +2,7 @@
 import type { ActionId } from '../../shared/actions'
 import { useTranslate } from './use-i18n'
 import {
+  EMPTY_MENU_CONTEXT,
   type MenuContext,
   type MenuItem,
   menuItemsFor
@@ -73,10 +74,13 @@ export function ContextMenu({ items, point, onPick, onClose }: {
   const firstEnabled = useMemo(() => items.findIndex((item) => (item.kind === 'role' ? item.enabled : true)), [items])
   const [active, setActive] = useState(firstEnabled)
 
-  const enabled = useCallback(
-    (index: number): boolean => (items[index]?.kind === 'role' ? items[index].enabled : items[index] !== undefined),
-    [items]
-  )
+  const enabled = useCallback((index: number): boolean => {
+    const item = items[index]
+    if (item === undefined) return false
+    // Both action and role rows carry an `enabled` decision from the shared model. Reading only the role's
+    // made every greyed tab action clickable in this menu - and one of them now changes where a tab lives.
+    return item.kind === 'action' || item.kind === 'role' ? item.enabled : true
+  }, [items])
 
   const step = useCallback(
     (direction: 1 | -1): void => {
@@ -121,6 +125,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
         if (item !== undefined && enabled(active)) {
           event.preventDefault()
           onPick(item)
+          onClose()
         }
       }
     }
@@ -185,7 +190,9 @@ export function ContextMenu({ items, point, onPick, onClose }: {
               disabled={!isEnabled}
               onPointerEnter={() => setActive(index)}
               onClick={() => {
-                if (isEnabled) onPick(item)
+                if (!isEnabled) return
+                onPick(item)
+                onClose()
               }}
               style={{
                 ...rowStyle,
@@ -210,6 +217,7 @@ export const tabMenuContext = (tab: {
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
+  pinned?: boolean
 }): MenuContext => ({
   hasTab: true,
   isActive: false,
@@ -219,6 +227,7 @@ export const tabMenuContext = (tab: {
   canGoBack: tab.canGoBack,
   canGoForward: tab.canGoForward,
   loading: tab.loading,
+  pinned: tab.pinned === true,
   linkUrl: '',
   selectionText: ''
 })
@@ -260,4 +269,43 @@ export const runTabItem = (
   run: (id: ActionId, target: { tabId: number }) => void
 ): void => {
   if (item.kind === 'action') run(item.id, { tabId })
+}
+
+export interface GroupMenuState {
+  readonly groupId: string
+  readonly point: Point
+  readonly context: MenuContext
+}
+
+/**
+ * The group header's menu. Same component and same shared rows as the tab menu; the only difference is
+ * that a row's target is a group id instead of a tab id. A group menu without a group cannot exist, so
+ * the hook is opened with one and there is no "no target" state to draw.
+ */
+export const useGroupContextMenu = (): {
+  menu: GroupMenuState | null
+  open: (event: React.MouseEvent, groupId: string) => void
+  close: () => void
+  items: MenuItem[]
+} => {
+  const [menu, setMenu] = useState<GroupMenuState | null>(null)
+
+  const open = useCallback((event: React.MouseEvent, groupId: string): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    setMenu({ groupId, point: { x: event.clientX, y: event.clientY }, context: EMPTY_MENU_CONTEXT })
+  }, [])
+
+  const close = useCallback((): void => setMenu(null), [])
+  const items = useMemo(() => (menu === null ? [] : menuItemsFor('group', menu.context)), [menu])
+
+  return { menu, open, close, items }
+}
+
+export const runGroupItem = (
+  item: MenuItem,
+  groupId: string,
+  run: (id: ActionId, target: { groupId: string }) => void
+): void => {
+  if (item.kind === 'action') run(item.id, { groupId })
 }

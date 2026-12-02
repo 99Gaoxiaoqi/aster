@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { matchActions, type ActionId } from '../../shared/actions'
+import { ACTIONS, matchActions, type ActionId } from '../../shared/actions'
 import { HISTORY_ROWS, historyRows, worthAsking, type HistoryRow } from './palette-history'
 import { matchTabs, tabRowLabel } from './palette-tabs'
 import { useShell } from './store'
@@ -34,7 +34,16 @@ import { useTranslate } from './use-i18n'
  */
 export interface ActionTarget {
   tabId?: number
+  /** The group a group-menu row was opened on. */
+  groupId?: string
 }
+
+/**
+ * Group-scoped rows belong to an open group's menu: they need a target group to mean anything, and the
+ * palette has none. Offering them there would produce a row that does nothing, which is the failure the
+ * action table exists to prevent.
+ */
+const PALETTE_ACTIONS = ACTIONS.filter((action) => action.scope !== 'group')
 
 /**
  * The runner itself, without subscribing to anything.
@@ -149,6 +158,30 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         return
       case 'tabs:stop':
         void window.aster.tabs.stop(activeId ?? undefined)
+        return
+
+      // Pinning and grouping. The rows name a desired state; the tab list redraws from the push that
+      // follows. Nothing here computes the new strip - main owns the order, because it also owns the file.
+      case 'tabs:pin':
+        if (active && !active.agent && active.pinned !== true) void window.aster.tabs.setPinned(active.id, true)
+        return
+      case 'tabs:unpin':
+        if (active && active.pinned === true) void window.aster.tabs.setPinned(active.id, false)
+        return
+      case 'tabs:moveToGroup':
+        if (target?.tabId !== undefined) state.setMoveTabTarget(target.tabId)
+        return
+      case 'tabs:groupNew':
+        state.setGroupEdit({ kind: 'create' })
+        return
+      case 'groups:rename':
+        if (target?.groupId !== undefined) state.setGroupEdit({ kind: 'rename', groupId: target.groupId })
+        return
+      case 'groups:recolor':
+        if (target?.groupId !== undefined) state.setRecolorGroupId(target.groupId)
+        return
+      case 'groups:dissolve':
+        if (target?.groupId !== undefined) void window.aster.groups.remove(target.groupId)
         return
 
       case 'history:open':
@@ -274,7 +307,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   const restoreFocusTo = useRef<HTMLElement | null>(null)
 
   const tabs = useShell((state) => state.tabs)
-  const actions = useMemo(() => matchActions(query), [query])
+  const actions = useMemo(() => matchActions(query, PALETTE_ACTIONS), [query])
   // Tabs first: someone who typed half a page title wants that tab, not the action whose name
   // happens to contain the same letters.
   const tabHits = useMemo(() => matchTabs(query, tabs), [query, tabs])

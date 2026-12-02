@@ -94,6 +94,17 @@
   --radius-md: 8px;
   --radius-lg: 12px;
 
+  /* Tab-group colours. The session file stores one of the seven ids, never a hex value: a saved colour
+     then still exists after the palette is adjusted, and the dark theme can lift the same seven hues
+     without rewriting anybody's groups. */
+  --group-sky:    #3b6de0;
+  --group-mint:   #0f8f84;
+  --group-leaf:   #2f8f46;
+  --group-amber:  #b06b00;
+  --group-rose:   #c92a62;
+  --group-iris:   #6741d9;
+  --group-slate:  #5c6e83;
+
   --sidebar-width: 248px;
   --agent-width: 380px;
   --top-height: 46px;
@@ -162,6 +173,15 @@
   --shadow-deep:  #00000073;
   --scrim:        #000000b3;
   --scrim-top:    #161e2ad9;
+
+  /* The same seven group hues, lifted for a dark backboard. Ids are unchanged; only what they paint is. */
+  --group-sky:    #6f9bff;
+  --group-mint:   #3dc4b8;
+  --group-leaf:   #57c774;
+  --group-amber:  #e2a84b;
+  --group-rose:   #f06a94;
+  --group-iris:   #9d84f5;
+  --group-slate:  #93a3b5;
 }
 
 /* Light is the default in :root; naming it makes the attribute addressable, so a switch back does not
@@ -380,6 +400,183 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 .new-tab:hover { color: var(--ink); background: var(--wash); }
 .new-tab svg { width: 13px; height: 13px; }
+
+/* ------------------------------------------------------------------
+   Pinned tabs and user groups.
+   The strip is a drop target even when empty: "pin this" needs a place
+   to aim at before the first pin exists.
+   ------------------------------------------------------------------ */
+.pinned-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border: 1px dashed var(--separator);
+  border-radius: var(--radius-md);
+}
+.pinned-strip.drop-target { border-color: var(--accent-line); background: var(--accent-wash); }
+.pinned-empty {
+  padding: 0 4px;
+  color: var(--ink-faint);
+  font-size: calc(12px * var(--font-scale));
+}
+.pinned-tile {
+  position: relative;
+  width: 34px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 650;
+}
+.pinned-tile:hover { color: var(--ink); background: var(--hover); }
+.pinned-tile.active { color: var(--ink); background: var(--hover-strong); border-color: var(--border-strong); }
+.pinned-tile.dragging { opacity: .45; }
+.pinned-tile.drop-target { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.pinned-initial { line-height: 1; }
+.pinned-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-xs);
+}
+
+.ungroup-drop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border-radius: var(--radius-sm);
+}
+.ungroup-drop.drop-target { background: var(--accent-wash); color: var(--accent); }
+.group-new {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: calc(15px * var(--font-scale));
+  line-height: 1;
+}
+.group-new:hover { background: var(--hover); color: var(--ink); }
+
+.group-section { margin-bottom: 8px; }
+.group-head { border-radius: var(--radius-md); }
+.group-head.drop-target { background: var(--accent-wash); outline: 1px solid var(--accent-line); }
+.group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-muted);
+  text-align: left;
+}
+.group-toggle:hover { background: var(--hover); color: var(--ink); }
+.group-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: var(--radius-xs); }
+.group-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+}
+.group-count { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.group-chevron {
+  width: 10px;
+  color: var(--ink-faint);
+  font-size: calc(12px * var(--font-scale));
+  text-align: center;
+}
+
+.tab.dragging { opacity: .45; }
+.tab.drop-target { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+
+/* The inline panels the group actions open. Kept inside the sidebar so the native page view never has
+   to be hidden for a one-field form. */
+.group-panels { margin-bottom: 8px; }
+.group-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  margin-bottom: 8px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.group-editor-title { color: var(--ink); font-size: calc(12px * var(--font-scale)); font-weight: 700; }
+.group-editor-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-secondary);
+  color: var(--ink);
+  font-size: calc(13px * var(--font-scale));
+}
+.group-editor-actions { display: flex; gap: 6px; }
+.group-editor-save {
+  flex: 1 1 auto;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+}
+.group-editor-save:disabled { opacity: .5; }
+.group-editor-cancel {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+}
+.group-editor-cancel:hover { background: var(--hover); color: var(--ink); }
+.group-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: calc(13px * var(--font-scale));
+  text-align: left;
+}
+.group-choice:hover { background: var(--hover); }
+.group-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.group-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: var(--radius);
+}
+.group-swatch.active { border-color: var(--ink); }
 
 .sidebar-foot {
   padding: 12px;

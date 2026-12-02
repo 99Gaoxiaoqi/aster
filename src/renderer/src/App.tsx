@@ -66,11 +66,16 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true
-    void window.aster.tabs.list().then((tabs) => {
+    void Promise.all([
+      window.aster.tabs.list(),
+      // A failed group read must not hide the tabs: an empty list draws them all as ungrouped, which is
+      // wrong but usable, while a rejected pair would leave the sidebar blank.
+      window.aster.groups.list().catch(() => [])
+    ]).then(([tabs, groups]) => {
       if (!mounted) return
       const activeAgentTab = tabs.findLast((tab) => tab.agent)
       const active = tabs.find((tab) => !tab.agent) ?? tabs.at(-1)
-      setTabs(tabs, active?.id ?? null)
+      setTabs(tabs, active?.id ?? null, groups)
       if (activeAgentTab) void window.aster.tabs.activate(activeAgentTab.id)
     })
     void window.aster.agent.state().then(setAgent).catch(() => undefined)
@@ -86,7 +91,7 @@ export default function App() {
     void window.aster.window.isMaximized().then(setMaximized).catch(() => undefined)
 
     const unsubscribe = window.aster.onEvent((event) => {
-      if (event.type === 'tabs') setTabs(event.tabs, event.activeId)
+      if (event.type === 'tabs') setTabs(event.tabs, event.activeId, event.groups)
       else if (event.type === 'agent') setAgent(event.state)
       else if (event.type === 'permission') setPermission(event.card)
       else if (event.type === 'window') setMaximized(event.maximized)

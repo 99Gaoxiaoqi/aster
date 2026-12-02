@@ -1,8 +1,17 @@
 import { create } from 'zustand'
-import type { AgentState, ChatSummary, PermissionCard, TabInfo } from '../../shared/types'
+import type { AgentState, ChatSummary, PermissionCard, TabGroupInfo, TabInfo } from '../../shared/types'
 import type { PublicSettings } from './bridge'
 
 export type TabOwnership = 'user' | 'agent'
+
+/**
+ * What a group-editor panel is open for. Renderer-only: the editor asks for a name, and only a submitted
+ * form reaches main. Keeping the open editor here rather than in the sidebar lets the action dispatcher
+ * (which has no access to the sidebar's local state) start it from a menu row.
+ */
+export type GroupEdit =
+  | { readonly kind: 'create'; readonly moveTabId?: number }
+  | { readonly kind: 'rename'; readonly groupId: string }
 
 /** Per-tab take-over state. Kept beside `tabs` rather than on TabInfo because it is
  *  renderer-local: it must survive until main reports the new ownership back. */
@@ -24,11 +33,22 @@ interface ShellStore {
   chatListOpen: boolean
   settings: PublicSettings | null
   chats: ChatSummary[]
+  /** User-defined tab groups, pushed with every tab event. */
+  groups: TabGroupInfo[]
+  /** The inline group editor, or null when it is closed. */
+  groupEdit: GroupEdit | null
+  setGroupEdit: (edit: GroupEdit | null) => void
+  /** The tab whose "move to group" picker is open, or null. */
+  moveTabTarget: number | null
+  setMoveTabTarget: (tabId: number | null) => void
+  /** The group whose colour swatches are open, or null. */
+  recolorGroupId: string | null
+  setRecolorGroupId: (groupId: string | null) => void
   permission: PermissionCard | null
   agent: AgentState
   tabAccess: Record<number, TabAccess>
   setTabAccess: (id: number, patch: Partial<TabAccess>) => void
-  setTabs: (tabs: TabInfo[], activeId: number | null) => void
+  setTabs: (tabs: TabInfo[], activeId: number | null, groups?: TabGroupInfo[]) => void
   setAgent: (state: AgentState) => void
   setSettings: (settings: PublicSettings) => void
   setChats: (chats: ChatSummary[]) => void
@@ -130,6 +150,10 @@ export const useShell = create<ShellStore>((set, get) => ({
   closedTabs: [],
   settings: null,
   chats: [],
+  groups: [],
+  groupEdit: null,
+  moveTabTarget: null,
+  recolorGroupId: null,
   permission: null,
   agent: emptyAgent,
   tabAccess: {},
@@ -137,7 +161,11 @@ export const useShell = create<ShellStore>((set, get) => ({
     set((state) => ({
       tabAccess: { ...state.tabAccess, [id]: { ...initialAccess(state.tabs, id, state.tabAccess), ...patch } }
     })),
-  setTabs: (tabs, activeId) => set({ tabs, activeId }),
+  setTabs: (tabs, activeId, groups) =>
+    set((state) => ({ tabs, activeId, groups: groups ?? state.groups })),
+  setGroupEdit: (groupEdit) => set({ groupEdit }),
+  setMoveTabTarget: (moveTabTarget) => set({ moveTabTarget }),
+  setRecolorGroupId: (recolorGroupId) => set({ recolorGroupId }),
   setAgent: (agent) => set({ agent }),
   setSplitId: (splitId) => set({ splitId }),
   setSettings: (settings) => set({ settings }),

@@ -136,7 +136,12 @@ const INLINE_UNJUDGED_RULES = 0;
 // 30 since .space-chip and .space-add arrived: both are 24px controls in the sidebar's space bar,
 // and neither is part of a row unit table yet. When the space bar gets a unit of its own, this number
 // goes back down and the unit takes over.
-const UNJUDGED_HEIGHT_RULES = 31;
+// 31 before the tab pin/group surface. 39 now: `.pinned-dot` (5), `.group-dot` (8), `.group-swatch` (20),
+// `.group-new` (22), `.group-editor-input` / `.group-editor-save` / `.group-editor-cancel` (28), and
+// `.pinned-tile` (32). None shares a row with another sized control: the tile is a square icon block, the
+// dots are marks inside other controls, and each panel field is alone on its line - so there is no row
+// whose members could disagree and nothing for ROW_UNITS to hold together.
+const UNJUDGED_HEIGHT_RULES = 39;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();
