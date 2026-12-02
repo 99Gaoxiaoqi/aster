@@ -83,6 +83,14 @@ test('agent tabs are not saved, and a blank new-tab page is recognised by patter
     /isNewTabUrl\(|NEW_TAB_PATTERN/,
     'the blank-tab check no longer uses the pattern helper, which is the only form that matches both spellings',
   );
+
+  // A blank page is kept when it carries state the user chose. Without this, pinning the new-tab page or
+  // dropping it into a group would survive every push and vanish on the next restart.
+  assert.match(
+    body,
+    /!isNewTabUrl\(tab\.url\)\s*\|\|\s*tab\.pinned\s*\|\|\s*tab\.groupId\s*!==\s*''/,
+    'the blank-page filter no longer keeps the pages someone pinned or grouped',
+  );
 });
 
 /**

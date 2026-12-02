@@ -1394,11 +1394,11 @@ export class BrowserManager {
     // says who owned each tab instead of leaving the reader to infer it from the filter above.
     // The new-tab test is a pattern, not string equality: Chromium resolves `aster://newtab` to the
     // stored form `aster://newtab/`, so an equality check against the constant never filtered one.
-    // A pinned new-tab page is kept: somebody put it in the fixed strip, and dropping it on restart
-    // would silently undo that. Unpinned blank pages are still skipped.
+    // A pinned or grouped new-tab page is kept: somebody put it in the fixed strip or a group, and
+    // dropping it on restart would silently undo that. Unpinned, ungrouped blank pages are still skipped.
     // Private tabs are not saved. A session file that lists the pages somebody opened privately is the
     // one place where "private" would be a lie that survives a restart.
-    const records = [...this.tabs.values()].filter((tab) => !tab.agent && !tab.private && (!isNewTabUrl(tab.url) || tab.pinned))
+    const records = [...this.tabs.values()].filter((tab) => !tab.agent && !tab.private && (!isNewTabUrl(tab.url) || tab.pinned || tab.groupId !== ''))
     const activeIndex = Math.max(0, records.findIndex((tab) => tab.id === this.activeId))
     return {
       // A suspended tab is saved at the address it will come back to, not at the about:blank it is
