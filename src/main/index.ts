@@ -66,6 +66,8 @@ import { inferLoginState, redactCookies } from './login-state'
 import { planImport, scanProfiles, type BrowserKind } from './browser-import'
 import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
+import { ScheduledStore } from './scheduled-store'
+import { SkillRecorderSession } from './skill-record-session'
 import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
@@ -146,7 +148,9 @@ let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
 let spaces: SpacesStore | null = null
+let scheduled: ScheduledStore | null = null
 let activity: ActivityStore | null = null
+let recorder: SkillRecorderSession | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -967,6 +971,7 @@ async function bootstrap(): Promise<void> {
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
   downloads = new DownloadStore()
   spaces = new SpacesStore(join(app.getPath('userData'), 'spaces.json'))
+  scheduled = new ScheduledStore(join(app.getPath('userData'), 'scheduled.json'))
   // Constructing the store opens nothing: the 138 ms first-run migration is not on this path by design.
   activity = new ActivityStore({
     database: join(app.getPath('userData'), 'activity.db'),
@@ -1993,6 +1998,14 @@ function registerIpc(): void {
     return settings?.publicPath()
   })
 
+  ipcMain.handle('aster:scheduled:list', () => scheduled?.list() ?? [])
+  ipcMain.handle('aster:scheduled:add', (_event, request: { spec: unknown }) =>
+    scheduled?.add(request?.spec) ?? null
+  )
+  ipcMain.handle('aster:scheduled:remove', (_event, id: string) => scheduled?.remove(id) ?? false)
+  ipcMain.handle('aster:scheduled:set', (_event, request: { id: string; enabled: boolean }) =>
+    scheduled?.setEnabled(request?.id, request?.enabled) ?? false
+  )
   ipcMain.handle('aster:history:list', (_event, options: { query?: string; limit?: number } = {}) => {
     // The display merge, not the store's stream: imported visits were appended to their own file and the store
     // never reads it. `suggest` below stays on the raw store - see the note on `historyListRows`.

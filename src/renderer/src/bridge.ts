@@ -14,7 +14,7 @@ import type {
   AppearanceSettings
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
-import type { PublicSettings } from '../../shared/ipc'
+import type { PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../../shared/ipc'
 import type { SiteTrust } from '../../shared/site-info'
 
 /**
@@ -290,10 +290,21 @@ export interface AsterApi {
     preview: (tabId: number) => Promise<{ url: string; dataUrl: string; capturedAt: number; width: number } | null>
     watchCpu: (thresholds?: { percent?: number; sustainedMs?: number; clearMs?: number }) => Promise<void>
   }
+  /** The scheduled-tasks page; shapes come from the IPC contract, which the preload also reads. */
+  scheduled: {
+    list: () => Promise<ScheduledTaskRow[]>
+    add: (request: { spec: ScheduledSpec }) => Promise<{ id: string; nextAt: number | null } | null>
+    remove: (id: string) => Promise<boolean>
+    set: (request: { id: string; enabled: boolean }) => Promise<boolean>
+  }
   skills: {
     list: () => Promise<Array<{ name: string; file: string; updatedAt: number }>>
     read: (name: string) => Promise<string>
     save: (name: string, content: string) => Promise<{ name: string; file: string; updatedAt: number }>
+  }
+  /** Recording: the session lives in main, and the finished markdown is saved through `skills.save`. */
+  skill: {
+    record: (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => Promise<{ recording: boolean; steps: unknown[] }>
   }
   /**
    * The certificate panel's one question. `null` means the tab has not answered yet - a loading page,

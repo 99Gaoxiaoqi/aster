@@ -173,6 +173,15 @@ const api = {
     watchCpu: (thresholds?: { percent?: number; sustainedMs?: number; clearMs?: number }) =>
       ipcRenderer.invoke('aster:cpu:watch', thresholds) as Promise<void>
   },
+  /** The scheduled-tasks page. The spec is parsed in the renderer; main validates it again before storing. */
+  scheduled: {
+    list: () => ipcRenderer.invoke('aster:scheduled:list') as Promise<ScheduledTaskRow[]>,
+    add: (request: { spec: ScheduledSpec }) =>
+      ipcRenderer.invoke('aster:scheduled:add', request) as Promise<{ id: string; nextAt: number | null } | null>,
+    remove: (id: string) => ipcRenderer.invoke('aster:scheduled:remove', id) as Promise<boolean>,
+    set: (request: { id: string; enabled: boolean }) =>
+      ipcRenderer.invoke('aster:scheduled:set', request) as Promise<boolean>
+  },
   /** The one write the language picker needs; `markFirstRunDone` has the same shape for the same reason. */
   language: {
     set: (language: 'system' | 'zh-CN' | 'en') => ipcRenderer.invoke('aster:settings:language', language) as Promise<string>
