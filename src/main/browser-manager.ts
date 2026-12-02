@@ -1293,6 +1293,9 @@ export class BrowserManager {
       this.applyStoredZoom(record)
       this.withdrawTabPermissions(record.id)
       const url = wc.getURL()
+      // A recording is a sequence of pages the person moved through. Private pages are not reported: a skill
+      // written from a private visit would carry that url into a file the skills folder keeps.
+      if (!record.private && /^https?:/i.test(url)) this.recordingSink?.(url)
       // A private tab is not visited as far as anything on disk is concerned: no history entry, no
       // activity line. Both are written down, and a page somebody opened privately that shows up in a
       // list tomorrow is the exact failure the mode exists to prevent.
@@ -1318,6 +1321,10 @@ export class BrowserManager {
       record.loading = false
       this.publish()
     })
+    // Chromium's own report is the only signal a hung renderer gives. `responsive` is not the inverse event of a
+    // crash: a page can recover, and the state machine needs to hear that or the dialog outlives the hang.
+    wc.on('unresponsive', () => this.noteHang(record.id, 'unresponsive'))
+    wc.on('responsive', () => this.noteHang(record.id, 'responsive'))
     wc.setWindowOpenHandler(({ url }) => {
       this.createTab({ url, active: false })
       return { action: 'deny' }

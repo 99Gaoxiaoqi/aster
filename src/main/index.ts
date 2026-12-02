@@ -1356,6 +1356,14 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 
   browser.setWebSession(pageSession)
   browser.presenceSink = (snapshot) => broadcast({ type: 'presence', ...snapshot })
+  browser.hangSink = (dialog) => broadcast({ type: 'hang', dialog })
+  // The recorder is not a second navigation listener: the manager already sees every load, and a step is what
+  // `recordStep` says it is. Connecting them here keeps both modules free of each other's vocabulary.
+  recorder = new SkillRecorderSession()
+  recorder.sink = (event) => broadcast(event)
+  browser.recordingSink = (url) => {
+    recorder?.push({ action: 'go', url })
+  }
   browser.setBehaviourSource(
     () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
   )
@@ -2041,6 +2049,9 @@ function registerIpc(): void {
   })
   ipcMain.handle('aster:skills:list', () => skills?.list() ?? [])
   ipcMain.handle('aster:skills:read', (_event, name: string) => skills?.read(name) ?? '')
+  ipcMain.handle('aster:skill:record', (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
+    recorder?.handle(request?.op) ?? { recording: false, steps: [] }
+  )
   ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) =>
     skills?.save(input.name, input.content)
   )

@@ -5,10 +5,9 @@
  * watching the agent work, and the moment they want the run repeated is the moment it finished.
  *
  * Everything it draws is a catalogue key; the state machine is in `skill-recording.ts` so it can be
- * tested without a window. The bridge is declared locally and cast once, because
- * `aster:skill:record` is a channel another lane owns and does not exist in the preload types yet -
- * the same choice `spaces-bar.tsx` makes, for the same reason: keeping the missing dependency in one
- * place instead of pretending this file type-checks against a shape that is not there.
+ * tested without a window. The channel is `aster:skill:record`, exposed by the preload as
+ * `window.aster.skill` and typed by the IPC contract: the local interface and the cast it needed are
+ * gone, so a renamed bridge member is a compile error rather than a runtime `undefined`.
  */
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
@@ -16,19 +15,33 @@ import type { ReactElement } from 'react'
 import { applySkillEvent, canSave, controlsFor, IDLE, renderSteps, type RecordingState } from './skill-recording'
 import { useTranslate } from './use-i18n'
 
-interface SkillBridge {
-  record: (request: { op: 'start' | 'stop' | 'cancel' }) => Promise<{ recording: boolean; steps: unknown[] }>
-}
-
-const bridge = (): SkillBridge | undefined =>
-  (window.aster as unknown as { skill?: SkillBridge } | undefined)?.skill
-
 export function SkillRecorderPanel(): ReactElement {
   const t = useTranslate()
   const [state, setState] = useState<RecordingState>(IDLE)
   const [steps, setSteps] = useState<unknown[]>([])
   const [notice, setNotice] = useState('')
   const [name, setName] = useState('')
+
+  // The panel can mount in the middle of a recording. Reading the session on mount is what makes it show
+  // the real count instead of `0 steps` while main is already recording.
+  useEffect(() => {
+    let cancelled = false
+    void window.aster.skill.record({ op: 'state' }).then((answer) => {
+      if (cancelled) return
+      setSteps(answer.steps)
+      const count = answer.steps.length
+      setState(
+        answer.recording
+          ? { status: 'recording', count }
+          : count > 0
+            ? { status: 'review', count }
+            : IDLE
+      )
+    }).catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     const unsubscribe = window.aster.onEvent((event) => {
@@ -40,15 +53,10 @@ export function SkillRecorderPanel(): ReactElement {
   const controls = controlsFor(state)
 
   const send = async (op: 'start' | 'stop' | 'cancel'): Promise<void> => {
-    const channel = bridge()
-    if (!channel) {
-      setNotice(t('skill.failed'))
-      return
-    }
     try {
-      const answer = await channel.record({ op })
+      const answer = await window.aster.skill.record({ op })
       setSteps(answer.steps)
-      setState((current) =>
+      setState(
         op === 'cancel'
           ? IDLE
           : answer.recording

@@ -340,6 +340,11 @@ const api = {
     save: (name: string, content: string) =>
       ipcRenderer.invoke('aster:skills:save', { name, content }) as Promise<{ name: string; file: string; updatedAt: number }>
   },
+  /** The recorder: start/stop/cancel/state. Saving is the separate `skills.save` above. */
+  skill: {
+    record: (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
+      ipcRenderer.invoke('aster:skill:record', request) as Promise<{ recording: boolean; steps: unknown[] }>
+  },
   /**
    * Test-only hooks. False unless the app was started with ASTER_TEST_HOOKS=1, and read here in the
    * preload so the renderer cannot turn them on for itself. It exists to reach failure paths that no
