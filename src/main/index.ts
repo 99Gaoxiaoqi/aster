@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
+import { app, BrowserWindow, Menu, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
@@ -7,7 +7,8 @@ import { placeSelectionBar } from '../shared/selection-bar-model'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { userDataDecision } from './user-data-override'
-import { registerShortcuts } from './shortcuts'
+import { registerShortcuts, ACTION_EVENT } from './shortcuts'
+import { buildAppMenuTemplate } from './app-menu'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
 import {
@@ -212,6 +213,19 @@ function createWindow(): BrowserWindow {
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) void win.loadURL(devUrl)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
+
+  // A menu row is the same event an accelerator sends, so there is one action path and one set of handlers. No
+  // accelerators on the rows: `registerShortcuts` already claims every key in the table, and a menu accelerator
+  // would deliver the same key twice.
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      buildAppMenuTemplate({
+        run: (id) => {
+          if (!win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
+        }
+      }) as unknown as Electron.MenuItemConstructorOptions[]
+    )
+  )
 
   return win
 }
