@@ -401,6 +401,59 @@ export function Topbar() {
   const [siteOpen, setSiteOpen] = useState(false)
   /** Same rule as the suggestion list: an answer for an older tab is dropped, not drawn late. */
   const siteSeq = useRef(0)
+  /**
+   * Whether the page in the bar is already saved, and for which url.
+   *
+   * The url is part of the state on purpose: a check that started on page A and lands after the user
+   * moved to page B must not light the star on B. Storing the url makes the stale answer fail its own
+   * comparison instead of needing a third "busy" flag.
+   */
+  const [bookmarked, setBookmarked] = useState<string | null>(null)
+  const pageUrl = activeTab?.displayUrl ?? ''
+  const bookmarkable = /^https?:\/\//i.test(pageUrl)
+
+  useEffect(() => {
+    let live = true
+    if (!bookmarkable) {
+      setBookmarked(null)
+      return () => {
+        live = false
+      }
+    }
+    void window.aster.bookmarks
+      .list()
+      .then((rows) => {
+        if (!live) return
+        setBookmarked(rows.some((row) => row.url === pageUrl) ? pageUrl : null)
+      })
+      .catch(() => {
+        // No answer is not "not saved": leaving the star empty is the honest default, because a filled
+        // star that deletes nothing is worse than an empty one that adds.
+        if (live) setBookmarked(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [pageUrl, bookmarkable])
+
+  const toggleBookmark = (): void => {
+    if (!bookmarkable) return
+    if (bookmarked === pageUrl) {
+      void window.aster.bookmarks
+        .remove(pageUrl)
+        .then((removed) => {
+          if (removed) setBookmarked(null)
+        })
+        .catch(() => undefined)
+      return
+    }
+    void window.aster.bookmarks
+      .add(pageUrl, activeTab?.title || pageUrl)
+      .then((saved) => {
+        if (saved !== null) setBookmarked(saved.url)
+      })
+      .catch(() => undefined)
+  }
 
   // Ctrl+L and the palette both ask for the address bar by bumping a counter; a counter rather
   // than a boolean so a second request while it is already focused still selects the text again.
@@ -607,6 +660,30 @@ export function Topbar() {
                 value={address}
               />
             </label>
+            {/* Save/unsave. Disabled rather than hidden on internal pages: a control that comes and goes
+                moves the address field under the cursor, and the address field is the one thing on this
+                row that must not move. */}
+            <button
+              aria-label={bookmarked === pageUrl && bookmarkable ? 'Remove bookmark' : 'Bookmark this page'}
+              aria-pressed={bookmarked === pageUrl && bookmarkable}
+              className={`nav-button star${bookmarked === pageUrl && bookmarkable ? ' on' : ''}`}
+              disabled={!bookmarkable}
+              onClick={toggleBookmark}
+              title={bookmarked === pageUrl && bookmarkable ? t('bookmark.remove') : t('bookmark.save')}
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill={bookmarked === pageUrl && bookmarkable ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                viewBox="0 0 24 24"
+              >
+                <path d="M12 3.5l2.7 5.5 6 .9-4.35 4.24 1.03 6-5.38-2.83-5.38 2.83 1.03-6L3.3 9.9l6-.9z" />
+              </svg>
+            </button>
             {siteOpen ? <SitePanel onClose={() => setSiteOpen(false)} trust={siteTrust} /> : null}
             {shouldShowList(address, suggestRows) ? (
               <ul className="address-suggest" role="listbox">

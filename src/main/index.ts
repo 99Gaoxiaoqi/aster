@@ -1100,9 +1100,11 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         const target = url.searchParams.get('url') ?? ''
         notice = bookmarks?.remove(target) ? 'Removed that bookmark.' : 'That bookmark was not found.'
       }
+      const query = url.searchParams.get('q') ?? ''
       const html = renderBookmarksPage({
-        bookmarks: bookmarks?.list() ?? [],
+        bookmarks: bookmarks?.query(query) ?? [],
         notice,
+        query,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = {
@@ -1924,6 +1926,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
+  ipcMain.handle('aster:bookmarks:query', (_event, text: string) => bookmarks?.query(text) ?? [])
   ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
     const saved = bookmarks?.add(url, title) ?? null
     // Say something either way. Saving is silent by nature - the list is in another tab - and a

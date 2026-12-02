@@ -125,6 +125,25 @@ export interface CloseOthersReport {
   restorable: Array<{ url: string; title: string }>
 }
 
+/** One saved bookmark, as the store hands it over. Stored, not derived: `addedAt` is the moment it was saved. */
+export interface BookmarkEntry {
+  url: string
+  title: string
+  addedAt: number
+}
+
+/** One download row. The list lives in main; this is the part the chrome can render. */
+export interface DownloadRow {
+  id: string
+  filename: string
+  url: string
+  receivedBytes: number
+  totalBytes: number
+  state: 'running' | 'done' | 'failed' | 'interrupted'
+  path: string
+  startedAt: number
+}
+
 export interface IpcContract {
   'aster:suggest:query': (text: string) => Promise<string[]>
   'aster:site:trust': (tabId: number) => Promise<SiteTrust>
@@ -179,6 +198,16 @@ export interface IpcContract {
   // same to a caller who only awaits. `Promise<void>` says the answer carries no information, which is true.
   'aster:layout:setContentBounds': (bounds: Rect) => Promise<void>
   'aster:layout:setPageHidden': (hidden: boolean) => Promise<void>
+  // Bookmarks and downloads. Both are lists owned by main and rendered as `aster://` pages, so the
+  // only channels the chrome needs are read/add/remove plus a way to open the page itself. `query`
+  // is separate from `list` because an empty search and an empty list are different answers.
+  'aster:bookmarks:list': () => Promise<BookmarkEntry[]>
+  'aster:bookmarks:query': (text: string) => Promise<BookmarkEntry[]>
+  'aster:bookmarks:add': (url: string, title: string) => Promise<BookmarkEntry | null>
+  'aster:bookmarks:remove': (url: string) => Promise<boolean>
+  'aster:bookmarks:open': () => Promise<Maybe<TabInfo>>
+  'aster:downloads:list': () => Promise<DownloadRow[]>
+  'aster:downloads:open': () => Promise<Maybe<TabInfo>>
 }
 
 export type ChannelName = keyof IpcContract

@@ -15,6 +15,7 @@ import type {
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
 import type { PublicSettings } from '../../shared/ipc'
+import type { BookmarkEntry, DownloadRow } from '../../shared/ipc'
 import type { SiteTrust } from '../../shared/site-info'
 
 /**
@@ -193,12 +194,13 @@ export interface AsterApi {
     open: () => Promise<unknown>
   }
   downloads: {
-    list: () => Promise<Array<{ id: string; filename: string; state: string }>>
+    list: () => Promise<DownloadRow[]>
     open: () => Promise<unknown>
   }
   bookmarks: {
-    list: () => Promise<Array<{ url: string; title: string; addedAt: number }>>
-    add: (url: string, title: string) => Promise<unknown>
+    list: () => Promise<BookmarkEntry[]>
+    query: (text: string) => Promise<BookmarkEntry[]>
+    add: (url: string, title: string) => Promise<BookmarkEntry | null>
     remove: (url: string) => Promise<boolean>
     open: () => Promise<unknown>
   }

@@ -5,6 +5,7 @@ import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { PublicSettings } from '../shared/ipc'
+import type { BookmarkEntry, DownloadRow } from '../shared/ipc'
 import type {
   AgentState,
   AgentMessage,
@@ -279,14 +280,16 @@ const api = {
     open: () => ipcRenderer.invoke('aster:activity:open')
   },
   downloads: {
-    list: () => ipcRenderer.invoke('aster:downloads:list') as Promise<Array<{ id: string; filename: string; state: string }>>,
-    open: () => ipcRenderer.invoke('aster:downloads:open')
+    list: () => ipcRenderer.invoke('aster:downloads:list') as Promise<DownloadRow[]>,
+    open: () => ipcRenderer.invoke('aster:downloads:open') as Promise<TabInfo | null>
   },
   bookmarks: {
-    list: () => ipcRenderer.invoke('aster:bookmarks:list') as Promise<Array<{ url: string; title: string; addedAt: number }>>,
-    add: (url: string, title: string) => ipcRenderer.invoke('aster:bookmarks:add', url, title),
+    list: () => ipcRenderer.invoke('aster:bookmarks:list') as Promise<BookmarkEntry[]>,
+    query: (text: string) => ipcRenderer.invoke('aster:bookmarks:query', text) as Promise<BookmarkEntry[]>,
+    add: (url: string, title: string) =>
+      ipcRenderer.invoke('aster:bookmarks:add', url, title) as Promise<BookmarkEntry | null>,
     remove: (url: string) => ipcRenderer.invoke('aster:bookmarks:remove', url) as Promise<boolean>,
-    open: () => ipcRenderer.invoke('aster:bookmarks:open')
+    open: () => ipcRenderer.invoke('aster:bookmarks:open') as Promise<TabInfo | null>
   },
   page: {
     command: (command: 'print' | 'viewSource' | 'devTools') =>

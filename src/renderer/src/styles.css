@@ -246,6 +246,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .nav-button:hover:not(:disabled), .chrome:hover { color: var(--ink); background: var(--hover); border-color: var(--separator); }
 .nav-button svg, .chrome svg { width: 17px; height: 17px; }
 .nav-button:disabled { opacity: .28; }
+.nav-button.star.on { color: var(--warning); }
+.nav-button.star.on:hover:not(:disabled) { color: var(--warning); }
 
 .address {
   flex: 1 1 auto;

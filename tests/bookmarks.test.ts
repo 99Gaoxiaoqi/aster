@@ -222,3 +222,33 @@ test('the page rules never reintroduce the palette', () => {
   const html = renderBookmarksPage({ bookmarks: [{ url: 'https://example.com/', title: 'x', addedAt: 1 }], notice: '', escape, style: '' });
   assert.match(html, /<ul class="items">/, 'the list markup the rules target is gone');
 });
+
+test('query matches title and url, case-insensitively, and an empty query returns everything', () => {
+  const store = new BookmarkStore(path.join(scratch(), 'bookmarks.json'));
+  store.add('https://Example.com/Path', 'Example Page', 1);
+  store.add('https://other.test/docs', 'Other Docs', 2);
+
+  assert.deepEqual(store.query('example').map((entry) => entry.url), ['https://Example.com/Path']);
+  assert.deepEqual(store.query('DOCS').map((entry) => entry.url), ['https://other.test/docs'], 'the url is searchable too');
+  assert.equal(store.query('   ').length, 2, 'an empty search is the whole list, not an empty one');
+  assert.deepEqual(store.query('nothing-saved-matches'), []);
+});
+
+test('a search with no matches says so, instead of claiming nothing was ever saved', () => {
+  const html = renderBookmarksPage({ bookmarks: [], notice: '', query: 'cats', escape, style: '' });
+  assert.match(html, /Nothing matches that search/);
+  assert.doesNotMatch(html, /Nothing saved yet/, 'a failed search is not an empty library');
+  assert.match(html, /href="aster:\/\/bookmarks"/, 'the way back to the full list is missing');
+});
+
+test('the search box carries the current query, escaped, so the page round-trips', () => {
+  const html = renderBookmarksPage({
+    bookmarks: [{ url: 'https://example.com/', title: 'x', addedAt: 1 }],
+    notice: '',
+    query: '"><script>alert(1)</script>',
+    escape,
+    style: ''
+  });
+  assert.ok(html.includes('value="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"'), 'the query was not escaped');
+  assert.ok(!html.includes('<script>alert(1)</script>'), 'the query was rendered as markup');
+});

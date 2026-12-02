@@ -27,6 +27,8 @@ export interface BookmarksPageOptions {
   bookmarks: readonly Bookmark[]
   /** Whatever the page should say about the last action, already plain text. */
   notice: string
+  /** What the search box currently holds. Empty means "no filter". */
+  query?: string
   escape: Escape
   /** The shared `:root { ... }` block plus any page-agnostic rules, injected by the caller. */
   style: string
@@ -50,8 +52,9 @@ const row = (bookmark: Bookmark, escape: Escape): string => `
         <a class="remove" href="${removeHref(bookmark.url, escape)}" aria-label="Remove bookmark">Remove</a>
       </li>`
 
-export const renderBookmarksPage = ({ bookmarks, notice, escape, style }: BookmarksPageOptions): string => {
+export const renderBookmarksPage = ({ bookmarks, notice, query = '', escape, style }: BookmarksPageOptions): string => {
   const rows = bookmarks.map((bookmark) => row(bookmark, escape)).join('')
+  const filtered = query.trim() !== ''
 
   return `<!doctype html>
 <html lang="en">
@@ -65,11 +68,17 @@ export const renderBookmarksPage = ({ bookmarks, notice, escape, style }: Bookma
   <main>
     <header>
       <h1>Bookmarks</h1>
+      <form class="search" method="get">
+        <input aria-label="Search bookmarks" name="q" placeholder="Search bookmarks" type="search" value="${escape(query)}">
+        <button type="submit">Search</button>
+      </form>
       <p class="summary">${bookmarks.length} saved${notice === '' ? '' : ' - ' + escape(notice)}</p>
     </header>
     ${
       bookmarks.length === 0
-        ? '<p class="empty">Nothing saved yet. Press Ctrl+D on a page to keep it here.</p>'
+        ? filtered
+          ? '<p class="empty">Nothing matches that search. <a href="aster://bookmarks">Show all</a></p>'
+          : '<p class="empty">Nothing saved yet. Press Ctrl+D on a page to keep it here.</p>'
         : `<ul class="items">${rows}
     </ul>`
     }
@@ -87,6 +96,11 @@ export const renderBookmarksPage = ({ bookmarks, notice, escape, style }: Bookma
  * adding one has to be a deliberate act with a failing check attached.
  */
 export const BOOKMARKS_CSS = `
+  .search { display: flex; gap: 8px; margin: 0 0 12px; }
+  .search input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--border);
+                  border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; }
+  .search button { height: 34px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px;
+                   background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer; }
   .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
   .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border);

@@ -283,6 +283,8 @@ export const zhCN: Catalog = {
   'newtab.starter.bookmarks': '书签',
   'newtab.starter.downloads': '下载',
   'newtab.starter.activity': '活动',
+  'bookmark.save': '收藏此页',
+  'bookmark.remove': '取消收藏',
   'theme.dark': '深色',
   // Site panel (J3). The heading is a verdict, the reason says why, and a field the certificate did
   // not carry is drawn as 未知 - an empty cell would read as "nothing to report", which is a claim.
@@ -581,6 +583,8 @@ export const en: Catalog = {
   'newtab.starter.bookmarks': 'Bookmarks',
   'newtab.starter.downloads': 'Downloads',
   'newtab.starter.activity': 'Activity',
+  'bookmark.save': 'Bookmark this page',
+  'bookmark.remove': 'Remove bookmark',
   'theme.dark': 'Dark',
   'cpu.banner': '{label} is using a full core',
   'cpu.dismiss': 'Dismiss',
