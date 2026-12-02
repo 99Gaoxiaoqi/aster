@@ -90,6 +90,19 @@ export interface TabInfo {
    */
   agentOwned?: boolean
   group: string
+  /**
+   * 是否固定在侧栏顶部。固定的标签仍是活标签，只是换了一种画法。
+   *
+   * 可选是为了兼容旧的 TabInfo 字面量（测试里的调试行）；主进程总会写这个字段。
+   */
+  pinned?: boolean
+  /**
+   * 用户分组 id，空串表示未分组。
+   *
+   * 与 `group` 分开：`group` 是 agent 自己的分组标签，用户分组有自己的名字、颜色和折叠状态，
+   * 两者不能合并——agent 分组的行为在接管/交还里已经被测试钉住了。
+   */
+  groupId?: string
   color: string
   crashed: boolean
   /**
@@ -108,6 +121,15 @@ export interface TabInfo {
   muted?: boolean
 }
 
+export interface TabGroupInfo {
+  /** Stable id referenced by `TabInfo.groupId`; never shown to the user. */
+  id: string
+  name: string
+  /** A palette id (`blue`, `rose`, ...), not a hex value: the stylesheet owns the actual colour. */
+  color: string
+  collapsed: boolean
+}
+
 export interface Rect {
   x: number
   y: number
@@ -120,6 +142,10 @@ export interface CreateTabOptions {
   active?: boolean
   agent?: boolean
   group?: string
+  /** Open pinned, or restore one that was pinned. Pinned tabs are never in a user group. */
+  pinned?: boolean
+  /** The user group to join, when restoring a saved tab. */
+  groupId?: string
   /** Opens in the in-memory session and is left out of history, activity, downloads and restore. */
   private?: boolean
 }
@@ -174,7 +200,7 @@ export interface PromptRequest {
 
 /** Events main relays to the shell. */
 export type AsterEvent =
-  | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }
+  | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null; groups?: TabGroupInfo[] }
   | { type: 'agent'; state: AgentState }
   | { type: 'permission'; card: PermissionCard | null }
   | { type: 'window'; maximized: boolean }
