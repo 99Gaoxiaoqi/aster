@@ -48,6 +48,7 @@ export default function App() {
   const setSettings = useShell((state) => state.setSettings)
   const setChats = useShell((state) => state.setChats)
   const setPermission = useShell((state) => state.setPermission)
+  const setPresence = useShell((state) => state.setPresence)
   const setMaximized = useShell((state) => state.setMaximized)
   const agentOpen = useShell((state) => state.agentOpen)
   const activeId = useShell((state) => state.activeId)
@@ -74,6 +75,7 @@ export default function App() {
       if (activeAgentTab) void window.aster.tabs.activate(activeAgentTab.id)
     })
     void window.aster.agent.state().then(setAgent).catch(() => undefined)
+    void window.aster.agent.presence().then((snapshot) => setPresence(snapshot.seq, snapshot.tabs)).catch(() => undefined)
     void window.aster.settings.get().then((publicSettings) => {
       setSettings(publicSettings)
       // The language lives on the public settings, not on the appearance patch: it is not a behaviour switch,
@@ -90,13 +92,14 @@ export default function App() {
       else if (event.type === 'agent') setAgent(event.state)
       else if (event.type === 'permission') setPermission(event.card)
       else if (event.type === 'window') setMaximized(event.maximized)
+      else if (event.type === 'presence') setPresence(event.seq, event.tabs)
     })
 
     return () => {
       mounted = false
       unsubscribe()
     }
-  }, [setAgent, setChats, setMaximized, setPermission, setSettings, setTabs])
+  }, [setAgent, setChats, setMaximized, setPermission, setPresence, setSettings, setTabs])
 
   /**
    * A tab is a native `WebContentsView`, which paints above the window's DOM. A modal drawn over

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { resolveOwnership, useShell, type TabAccess } from './store'
+import { resolveOwnership, useShell, type TabAccess, type TabPresence } from './store'
 import { useAction } from './command-palette'
 import { ContextMenu, runTabItem, tabMenuContext, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
@@ -33,12 +33,14 @@ const DEBUG_TAB_ID = -1
 
 
 
-function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, onMenu, onPeek }: {
+function TabRow({ tab, active, access, presence, onActivate, onClose, onToggleOwnership, onMenu, onPeek }: {
   tab: TabInfo
   active: boolean
   /** null for a tab the agent never opened: those get no badge and no button, so
    *  ordinary user tabs stay visually unchanged. */
   access: TabAccess | null
+  /** What the agent is doing with this tab right now, or undefined when main has said nothing about it. */
+  presence: TabPresence | undefined
   onActivate: () => void
   onClose: () => void
   onToggleOwnership: () => void
@@ -49,6 +51,20 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
 }) {
   const t = useTranslate()
   const peekTimer = useRef<number | null>(null)
+  const presenceText = (state: string): string => {
+    switch (state) {
+      case 'running':
+        return t('presence.running')
+      case 'awaiting-input':
+        return t('presence.awaiting-input')
+      case 'error':
+        return t('presence.error')
+      case 'taken-over':
+        return t('presence.taken-over')
+      default:
+        return ''
+    }
+  }
   return (
     <button
       className={`tab${active ? ' active' : ''}${tab.agent ? ' agent' : ''}`}
@@ -84,7 +100,14 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
       type="button"
     >
       <span className="tab-dot" style={{ backgroundColor: tab.color }} />
-      <span className="tab-title">{tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}</span>
+      <span className="tab-title">
+        {tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}
+        {presence === undefined || presence.state === 'idle' ? null : (
+          <span className={`tab-presence ${presence.state}`} title={presence.label}>
+            {presenceText(presence.state)}
+          </span>
+        )}
+      </span>
       {tab.private === true ? (
         <span aria-label={t('chrome.privateTabLabel')} className="tab-private" title={t('chrome.privateTabHint')}>
           {'\u{1F576}'}
@@ -142,6 +165,7 @@ export function Sidebar() {
   const settings = useShell((state) => state.settings)
   const setProviderOpen = useShell((state) => state.setProviderOpen)
   const tabAccess = useShell((state) => state.tabAccess)
+  const presence = useShell((state) => state.presence)
   const setTabAccess = useShell((state) => state.setTabAccess)
   /** Set by the preload bridge only when the app started with `ASTER_TEST_HOOKS=1`. Without
    *  it the debug row below does not exist at all - not hidden by CSS, not rendered. */
@@ -246,6 +270,7 @@ export function Sidebar() {
                     tab={tab}
                     active={tab.id === activeId}
                     access={accessFor(tab)}
+                    presence={presence[tab.id]}
                     onActivate={() => activate(tab.id)}
                     onClose={() => close(tab.id)}
                     onToggleOwnership={() => void toggleOwnership(tab)}
@@ -271,6 +296,7 @@ export function Sidebar() {
                   tab={tab}
                   active={tab.id === activeId}
                   access={accessFor(tab)}
+                  presence={presence[tab.id]}
                   onActivate={() => activate(tab.id)}
                   onClose={() => close(tab.id)}
                   onToggleOwnership={() => void toggleOwnership(tab)}
@@ -292,6 +318,7 @@ export function Sidebar() {
                   tab={tab}
                   active={tab.id === activeId}
                   access={accessFor(tab)}
+                  presence={presence[tab.id]}
                   onActivate={() => activate(tab.id)}
                   onClose={() => close(tab.id)}
                   onToggleOwnership={() => void toggleOwnership(tab)}
@@ -328,11 +355,12 @@ export function Sidebar() {
             }}
             active={false}
             access={tabAccess[DEBUG_TAB_ID] ?? null}
+            presence={undefined}
             onActivate={triggerDebugFailure}
             onClose={() => setTabAccess(DEBUG_TAB_ID, { busy: false, error: null })}
             onToggleOwnership={triggerDebugFailure}
             onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
-              onPeek={setPeek}
+            onPeek={setPeek}
           />
         ) : null}
         <button

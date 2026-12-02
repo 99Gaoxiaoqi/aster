@@ -710,6 +710,9 @@ export class BrowserManager {
     }
     if (record.agent) return this.info(record)
     record.agent = true
+    // The same table-driven sync as take-over, in the other direction: without this the tab's presence stays
+    // `taken-over` after it belongs to the agent again, and the strip draws a mark for a state nobody is in.
+    void this.applyPresence(id, 'user:release')
     record.group = 'Agent work'
     record.color = AGENT_TAB_COLOR
     this.publish()
