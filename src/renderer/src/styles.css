@@ -266,6 +266,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .nav-button:hover:not(:disabled), .chrome:hover { color: var(--ink); background: var(--hover); border-color: var(--separator); }
 .nav-button svg, .chrome svg { width: 17px; height: 17px; }
 .nav-button:disabled { opacity: .28; }
+.nav-button.star.on { color: var(--warning); }
+.nav-button.star.on:hover:not(:disabled) { color: var(--warning); }
 
 .address {
   flex: 1 1 auto;
@@ -380,6 +382,18 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 
 .tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); }
+/* The agent's live state, inside the title cell so it cannot push the row's controls out of the grid.
+   The word is the signal (see the catalogue); the colour only separates working from stopped. */
+.tab-presence {
+  margin-left: 6px;
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1;
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+.tab-presence.running { color: var(--accent); }
+.tab-presence.awaiting-input { color: var(--ink-muted); }
+.tab-presence.error { color: var(--danger-text); }
 .tab-close {
   width: 22px; height: 22px;
   display: grid; place-items: center;
@@ -619,6 +633,30 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: var(--surface-secondary);
   overflow: hidden;
 }
+/* The unresponsive page row. A row above the page, like the find bar: a dialog over the page would be
+   inside the native view's rectangle and invisible. */
+.hang-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--ink);
+  background: var(--surface);
+  border-bottom: 1px solid var(--separator);
+}
+.hang-bar strong { color: var(--danger-text); }
+.hang-action {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: calc(12px * var(--font-scale));
+  color: var(--ink);
+  background: var(--wash);
+  cursor: pointer;
+}
+.hang-action:hover { background: var(--hover); }
+.hang-notice { color: var(--ink-muted); }
 .agent-panel {
   width: var(--agent-width);
   min-height: 0;

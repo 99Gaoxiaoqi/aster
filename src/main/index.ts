@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
+import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, protocol, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
@@ -9,7 +9,8 @@ import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder }
 import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
 import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision } from './user-data-override'
-import { registerShortcuts } from './shortcuts'
+import { registerShortcuts, ACTION_EVENT } from './shortcuts'
+import { buildAppMenuTemplate } from './app-menu'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
 import {
@@ -30,10 +31,12 @@ import {
   builtinSqliteDriver,
   describeHistoryResult,
   importHistoryToTemp,
+  mergeHistoryRows,
   readHistoryRows,
-  toImportedRecords
+  toImportedRecords,
+  type HistoryListRow
 } from './history-import'
-import { appendImportedHistory } from './imported-history-store'
+import { appendImportedHistory, loadImportedHistory } from './imported-history-store'
 import { siteTrust, type CertificateFacts } from './site-trust'
 import { SUGGESTION_TIMEOUT_MS, fetchSuggestions } from './search-suggestions'
 import { worthSuggesting } from '../shared/search-suggest'
@@ -64,14 +67,17 @@ import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { ActivityStore } from './activity-store'
 import { inferLoginState, redactCookies } from './login-state'
 import { planImport, scanProfiles, type BrowserKind } from './browser-import'
-import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
+import { DownloadStore, safeDownloadName, safeSavePath, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
+import { ScheduledStore } from './scheduled-store'
+import { SkillRecorderSession } from './skill-record-session'
 import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
 import { ACTIVITY_WINDOW, filterActivity } from './activity-filter'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
+import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
@@ -146,8 +152,19 @@ let keyOverrides: KeyOverrides = {}
 let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
+/**
+ * The `DownloadItem` behind a running row. The store keeps plain data; cancel needs the live object,
+ * and the page is an `aster://` document with no other way to reach it.
+ */
+const liveDownloads = new Map<string, DownloadItem>()
+/** Paths chosen in this session but not yet on disk, so two parallel downloads cannot pick the same name. */
+const reservedDownloadPaths = new Set<string>()
+/** Ids the user cancelled. `cancelled` and "the server dropped it" both arrive as `cancelled`. */
+const cancelledByUser = new Set<string>()
 let spaces: SpacesStore | null = null
+let scheduled: ScheduledStore | null = null
 let activity: ActivityStore | null = null
+let recorder: SkillRecorderSession | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -209,6 +226,19 @@ function createWindow(): BrowserWindow {
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) void win.loadURL(devUrl)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
+
+  // A menu row is the same event an accelerator sends, so there is one action path and one set of handlers. No
+  // accelerators on the rows: `registerShortcuts` already claims every key in the table, and a menu accelerator
+  // would deliver the same key twice.
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      buildAppMenuTemplate({
+        run: (id) => {
+          if (!win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
+        }
+      }) as unknown as Electron.MenuItemConstructorOptions[]
+    )
+  )
 
   return win
 }
@@ -763,6 +793,32 @@ async function translatePage(url: URL): Promise<string> {
   }
 }
 
+/** Where the import wizard writes visits; the display list reads the same file the import wrote. */
+const importedHistoryFile = (): string => join(app.getPath('userData'), 'history-imported.jsonl')
+
+/**
+ * The rows both history surfaces draw: the live store plus the imported file, deduplicated for display.
+ *
+ * Deliberately separate from `HistoryStore.suggest()`: the address bar ranks raw visits by frequency, and the
+ * display merge collapses each url to its newest visit. Feeding this list to the ranker would turn every url's
+ * count into 1 - which is why `mergeForHistoryList` returns a wrapper with `forDisplayOnly`, and why this
+ * function is only called from the list paths, never from the suggest handler.
+ */
+function historyListRows(options: { query?: string; limit?: number } = {}): {
+  rows: HistoryListRow[]
+  total: number
+  problems: readonly string[]
+} {
+  const imported = loadImportedHistory(importedHistoryFile())
+  const own =
+    history?.list(options.query === undefined ? { limit: 1_000 } : { query: options.query, limit: 1_000 }) ?? []
+  return {
+    rows: mergeHistoryRows(own, imported.records, options),
+    total: (history?.count() ?? 0) + imported.records.length,
+    problems: imported.problems
+  }
+}
+
 function historyPage(url: URL): string {
   const query = url.searchParams.get('q') ?? ''
   const action = url.searchParams.get('action')
@@ -775,8 +831,10 @@ function historyPage(url: URL): string {
     notice = 'Cleared local history.'
   }
 
-  const visits = history?.list({ query, limit: 500 }) ?? []
-  const total = history?.count() ?? 0
+  const display = historyListRows({ query, limit: 500 })
+  const visits = display.rows
+  const total = display.total
+  if (notice === '' && display.problems.length > 0) notice = display.problems[0] ?? ''
   const showClearConfirm = action === 'clear'
   const groups = new Map<string, typeof visits>()
   const dayFormat = new Intl.DateTimeFormat(undefined, {
@@ -806,7 +864,9 @@ function historyPage(url: URL): string {
             </a>
             <div class="visit-side">
               <time>${escapeHtml(timeFormat.format(new Date(visit.visitedAt)))}</time>
-              <a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">Remove</a>
+              ${visit.id === null
+                ? '<span class="count">导入</span>'
+                : `<a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">Remove</a>`}
             </div>
           </article>
         `).join('')}
@@ -931,8 +991,9 @@ async function bootstrap(): Promise<void> {
   settings = new SettingsStore()
   zoomStore = new ZoomStore()
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
-  downloads = new DownloadStore()
+  downloads = new DownloadStore(join(app.getPath('userData'), 'downloads.json'))
   spaces = new SpacesStore(join(app.getPath('userData'), 'spaces.json'))
+  scheduled = new ScheduledStore(join(app.getPath('userData'), 'scheduled.json'))
   // Constructing the store opens nothing: the 138 ms first-run migration is not on this path by design.
   activity = new ActivityStore({
     database: join(app.getPath('userData'), 'activity.db'),
@@ -942,9 +1003,18 @@ async function bootstrap(): Promise<void> {
   // started it, and the tab is usually gone before the bytes are.
   electronSession.defaultSession.on('will-download', (_event, item) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    // The system Downloads folder, and no save-as dialog: the event handler is the only place
+    // `setSavePath` can be called before Electron asks, and asking is the thing being avoided.
+    // `safeSavePath` is what stops the server's filename from choosing a directory.
+    const target = safeSavePath(app.getPath('downloads'), item.getFilename(), (candidate) =>
+      existsSync(candidate) || reservedDownloadPaths.has(candidate)
+    )
+    reservedDownloadPaths.add(target)
+    item.setSavePath(target)
+
     const row: DownloadRecord = {
       id,
-      filename: item.getFilename(),
+      filename: safeDownloadName(item.getFilename()),
       url: item.getURL(),
       receivedBytes: 0,
       totalBytes: item.getTotalBytes(),
@@ -952,6 +1022,7 @@ async function bootstrap(): Promise<void> {
       path: '',
       startedAt: Date.now()
     }
+    liveDownloads.set(id, item)
     downloads?.upsert(row)
     item.on('updated', (_event, state) => {
       downloads?.update(id, {
@@ -961,12 +1032,19 @@ async function bootstrap(): Promise<void> {
       })
     })
     item.once('done', (_event, state) => {
+      liveDownloads.delete(id)
+      reservedDownloadPaths.delete(target)
+      const final = stateFor(state)
       downloads?.update(id, {
         receivedBytes: item.getReceivedBytes(),
         totalBytes: item.getTotalBytes(),
-        state: stateFor(state),
+        // A cancel the user asked for is not the same fact as a download the server cut off, even
+        // though Electron reports both as `cancelled`. The page should not call the user's own click
+        // a failure.
+        state: final === 'failed' && cancelledByUser.has(id) ? 'interrupted' : final,
         path: state === 'completed' ? item.getSavePath() : ''
       })
+      cancelledByUser.delete(id)
     })
   })
 /**
@@ -1078,6 +1156,25 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 
   protocol.handle('aster', async (request: Request) => {
     const url = new URL(request.url)
+    if (url.hostname === 'error' || url.pathname === '/error') {
+      // The failed address arrives as a query parameter, not as the page's own url: the page has to
+      // survive long enough to show the address, and a navigation that keeps failing cannot.
+      const failed = url.searchParams.get('url') ?? ''
+      const rawCode = Number(url.searchParams.get('code') ?? '')
+      const html = renderErrorPage({
+        url: failed,
+        code: Number.isFinite(rawCode) ? rawCode : 0,
+        description: url.searchParams.get('desc') ?? '',
+        escape: escapeHtml,
+        style: PAGE_TOKENS + ERROR_CSS
+      })
+      return new Response(html, {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store'
+        }
+      })
+    }
     if (url.hostname === 'history' || url.pathname === '/history') {
       return new Response(historyPage(url), {
         headers: {
@@ -1098,9 +1195,11 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         const target = url.searchParams.get('url') ?? ''
         notice = bookmarks?.remove(target) ? 'Removed that bookmark.' : 'That bookmark was not found.'
       }
+      const query = url.searchParams.get('q') ?? ''
       const html = renderBookmarksPage({
-        bookmarks: bookmarks?.list() ?? [],
+        bookmarks: bookmarks?.query(query) ?? [],
         notice,
+        query,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = {
@@ -1219,6 +1318,27 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         } else {
           notice = '这个文件已经不在那个位置了'
         }
+      } else if (action === 'open') {
+        const id = url.searchParams.get('id') ?? ''
+        const row = downloads?.get(id)
+        if (row !== undefined && row.path !== '') {
+          const problem = await shell.openPath(row.path)
+          notice = problem === '' ? '已打开文件' : `打不开这个文件：${problem}`
+        } else {
+          notice = '这个文件已经不在那个位置了'
+        }
+      } else if (action === 'cancel') {
+        const id = url.searchParams.get('id') ?? ''
+        const item = liveDownloads.get(id)
+        if (item !== undefined) {
+          // Recorded before `cancel()`: the done event can arrive in the same tick, and by then the
+          // difference between a user's cancel and a dropped connection is no longer visible.
+          cancelledByUser.add(id)
+          item.cancel()
+          notice = '已取消下载'
+        } else {
+          notice = '这个下载已经结束了'
+        }
       }
       const html = renderDownloadsPage({
         downloads: downloads?.list() ?? [],
@@ -1317,6 +1437,14 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 
   browser.setWebSession(pageSession)
   browser.presenceSink = (snapshot) => broadcast({ type: 'presence', ...snapshot })
+  browser.hangSink = (dialog) => broadcast({ type: 'hang', dialog })
+  // The recorder is not a second navigation listener: the manager already sees every load, and a step is what
+  // `recordStep` says it is. Connecting them here keeps both modules free of each other's vocabulary.
+  recorder = new SkillRecorderSession()
+  recorder.sink = (event) => broadcast(event)
+  browser.recordingSink = (url) => {
+    recorder?.push({ action: 'go', url })
+  }
   browser.setBehaviourSource(
     () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
   )
@@ -1492,6 +1620,9 @@ function registerIpc(): void {
    */
   // The channel name is written here rather than passed in: the wiring gate reads literals, and a
   // channel it cannot see is a channel it cannot prove is handled.
+  ipcMain.handle('aster:page:hang', (_event, op: 'wait' | 'stop') =>
+    browser?.hangAction(op === 'stop' ? 'stop' : 'wait') ?? { stopped: false, reason: 'not-hanging' }
+  )
   ipcMain.handle(
     'aster:page:command',
     // WebContents satisfies CommandableContents structurally; the interface names only the five
@@ -1929,6 +2060,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
+  ipcMain.handle('aster:bookmarks:query', (_event, text: string) => bookmarks?.query(text) ?? [])
   ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
     const saved = bookmarks?.add(url, title) ?? null
     // Say something either way. Saving is silent by nature - the list is in another tab - and a
@@ -1966,8 +2098,18 @@ function registerIpc(): void {
     return settings?.publicPath()
   })
 
+  ipcMain.handle('aster:scheduled:list', () => scheduled?.list() ?? [])
+  ipcMain.handle('aster:scheduled:add', (_event, request: { spec: unknown }) =>
+    scheduled?.add(request?.spec) ?? null
+  )
+  ipcMain.handle('aster:scheduled:remove', (_event, id: string) => scheduled?.remove(id) ?? false)
+  ipcMain.handle('aster:scheduled:set', (_event, request: { id: string; enabled: boolean }) =>
+    scheduled?.setEnabled(request?.id, request?.enabled) ?? false
+  )
   ipcMain.handle('aster:history:list', (_event, options: { query?: string; limit?: number } = {}) => {
-    return history?.list(options) ?? []
+    // The display merge, not the store's stream: imported visits were appended to their own file and the store
+    // never reads it. `suggest` below stays on the raw store - see the note on `historyListRows`.
+    return historyListRows(options).rows
   })
   // A separate channel from `list`, because the two questions are different: the history page shows the
   // stream (one line per visit, in order), and the address bar shows one row per url ranked by how often
@@ -1999,6 +2141,9 @@ function registerIpc(): void {
   })
   ipcMain.handle('aster:skills:list', () => skills?.list() ?? [])
   ipcMain.handle('aster:skills:read', (_event, name: string) => skills?.read(name) ?? '')
+  ipcMain.handle('aster:skill:record', (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
+    recorder?.handle(request?.op) ?? { recording: false, steps: [] }
+  )
   ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) =>
     skills?.save(input.name, input.content)
   )

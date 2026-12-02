@@ -130,6 +130,25 @@ export class BookmarkStore {
     return this.data.map((bookmark) => ({ ...bookmark }))
   }
 
+  /**
+   * Search titles and urls, newest first.
+   *
+   * Matching is case-insensitive and on the literal text; a bookmark list is small and a person
+   * searching it is typing a word they saw, not building a query. An empty query is the whole list
+   * rather than nothing, because a search box that is empty and a list that is empty must not look
+   * the same.
+   */
+  query(text: string): Bookmark[] {
+    const needle = text.trim().toLowerCase()
+    const matches = needle === ''
+      ? this.data
+      : this.data.filter(
+          (bookmark) =>
+            bookmark.title.toLowerCase().includes(needle) || bookmark.url.toLowerCase().includes(needle)
+        )
+    return matches.map((bookmark) => ({ ...bookmark }))
+  }
+
   count(): number {
     return this.data.length
   }

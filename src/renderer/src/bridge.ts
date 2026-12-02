@@ -15,8 +15,8 @@ import type {
   AppearanceSettings
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
+import type { BookmarkEntry, DownloadRow, PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../../shared/ipc'
 import type { DropTarget } from '../../shared/tab-drag'
-import type { PublicSettings } from '../../shared/ipc'
 import type { SiteTrust } from '../../shared/site-info'
 
 /**
@@ -206,17 +206,22 @@ export interface AsterApi {
     open: () => Promise<unknown>
   }
   downloads: {
-    list: () => Promise<Array<{ id: string; filename: string; state: string }>>
+    list: () => Promise<DownloadRow[]>
     open: () => Promise<unknown>
   }
   bookmarks: {
-    list: () => Promise<Array<{ url: string; title: string; addedAt: number }>>
-    add: (url: string, title: string) => Promise<unknown>
+    list: () => Promise<BookmarkEntry[]>
+    query: (text: string) => Promise<BookmarkEntry[]>
+    add: (url: string, title: string) => Promise<BookmarkEntry | null>
     remove: (url: string) => Promise<boolean>
     open: () => Promise<unknown>
   }
   page: {
     command: (command: 'print' | 'viewSource' | 'devTools') => Promise<{ ok: boolean; detail: string }>
+    hang: (op: 'wait' | 'stop') => Promise<
+      | { stopped: true; tabId: number }
+      | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
+    >
   }
   /**
    * Sidebar toolbar: which actions are pinned, in display order.
@@ -263,7 +268,7 @@ export interface AsterApi {
     forget: (host: string) => Promise<boolean>
   },
   history: {
-    list: (options?: { query?: string; limit?: number }) => Promise<Array<{ id: string; title: string; url: string; visitedAt: number }>>
+    list: (options?: { query?: string; limit?: number }) => Promise<Array<{ id: string | null; title: string; url: string; visitedAt: number }>>
     /** One row per url, ranked. The typed shape here is a mirror of `RankedVisit`, which the bridge cannot
      * import: this file describes the wire, and the main process owns the value. */
     suggest: (options?: { query?: string; limit?: number }) =>
@@ -303,10 +308,21 @@ export interface AsterApi {
     preview: (tabId: number) => Promise<{ url: string; dataUrl: string; capturedAt: number; width: number } | null>
     watchCpu: (thresholds?: { percent?: number; sustainedMs?: number; clearMs?: number }) => Promise<void>
   }
+  /** The scheduled-tasks page; shapes come from the IPC contract, which the preload also reads. */
+  scheduled: {
+    list: () => Promise<ScheduledTaskRow[]>
+    add: (request: { spec: ScheduledSpec }) => Promise<{ id: string; nextAt: number | null } | null>
+    remove: (id: string) => Promise<boolean>
+    set: (request: { id: string; enabled: boolean }) => Promise<boolean>
+  }
   skills: {
     list: () => Promise<Array<{ name: string; file: string; updatedAt: number }>>
     read: (name: string) => Promise<string>
     save: (name: string, content: string) => Promise<{ name: string; file: string; updatedAt: number }>
+  }
+  /** Recording: the session lives in main, and the finished markdown is saved through `skills.save`. */
+  skill: {
+    record: (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => Promise<{ recording: boolean; steps: unknown[] }>
   }
   /**
    * The certificate panel's one question. `null` means the tab has not answered yet - a loading page,

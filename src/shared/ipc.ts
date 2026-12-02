@@ -127,7 +127,72 @@ export interface CloseOthersReport {
   restorable: Array<{ url: string; title: string }>
 }
 
+/** One saved bookmark, as the store hands it over. Stored, not derived: `addedAt` is the moment it was saved. */
+export interface BookmarkEntry {
+  url: string
+  title: string
+  addedAt: number
+}
+
+/** One download row. The list lives in main; this is the part the chrome can render. */
+export interface DownloadRow {
+  id: string
+  filename: string
+  url: string
+  receivedBytes: number
+  totalBytes: number
+  state: 'running' | 'done' | 'failed' | 'interrupted'
+  path: string
+  startedAt: number
+}
+
+/**
+ * One row of the history list, own visits and imported ones in one stream.
+ *
+ * `id` is null for a visit that exists only in the imported file: the live store cannot delete a row it never
+ * wrote, and a synthetic id would make the Remove link claim a deletion that does not happen.
+ */
+export interface HistoryListEntry {
+  id: string | null
+  title: string
+  url: string
+  visitedAt: number
+}
+
+/** A time of day on the person's clock, and the three shapes a task may schedule. Mirrors `main/scheduler.ts`. */
+export interface ScheduledLocalTime {
+  hour: number
+  minute: number
+}
+
+export type ScheduledSpec =
+  | { kind: 'daily'; at: ScheduledLocalTime }
+  | { kind: 'weekly'; weekday: number; at: ScheduledLocalTime }
+  | { kind: 'once'; at: number }
+
+/** One row of the scheduled-tasks page. `nextAt` is computed on read, so it cannot go stale in the file. */
+export interface ScheduledTaskRow {
+  id: string
+  spec: ScheduledSpec
+  lastRunAt: number | null
+  nextAt: number | null
+  enabled: boolean
+}
+
 export interface IpcContract {
+  'aster:scheduled:list': () => Promise<ScheduledTaskRow[]>
+  'aster:scheduled:add': (request: { spec: ScheduledSpec }) => Promise<{ id: string; nextAt: number | null } | null>
+  'aster:scheduled:remove': (id: string) => Promise<boolean>
+  'aster:scheduled:set': (request: { id: string; enabled: boolean }) => Promise<boolean>
+  'aster:skill:record': (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => Promise<{
+    recording: boolean
+    steps: unknown[]
+  }>
+  'aster:page:hang': (op: 'wait' | 'stop') => Promise<
+    | { stopped: true; tabId: number }
+    | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
+  >
+  'aster:history:list': (options?: { query?: string; limit?: number }) => Promise<HistoryListEntry[]>
   'aster:suggest:query': (text: string) => Promise<string[]>
   'aster:site:trust': (tabId: number) => Promise<SiteTrust>
   'aster:sleep:run': (policy?: SleepPolicy) => Promise<SleepReport>
@@ -194,6 +259,16 @@ export interface IpcContract {
   // same to a caller who only awaits. `Promise<void>` says the answer carries no information, which is true.
   'aster:layout:setContentBounds': (bounds: Rect) => Promise<void>
   'aster:layout:setPageHidden': (hidden: boolean) => Promise<void>
+  // Bookmarks and downloads. Both are lists owned by main and rendered as `aster://` pages, so the
+  // only channels the chrome needs are read/add/remove plus a way to open the page itself. `query`
+  // is separate from `list` because an empty search and an empty list are different answers.
+  'aster:bookmarks:list': () => Promise<BookmarkEntry[]>
+  'aster:bookmarks:query': (text: string) => Promise<BookmarkEntry[]>
+  'aster:bookmarks:add': (url: string, title: string) => Promise<BookmarkEntry | null>
+  'aster:bookmarks:remove': (url: string) => Promise<boolean>
+  'aster:bookmarks:open': () => Promise<Maybe<TabInfo>>
+  'aster:downloads:list': () => Promise<DownloadRow[]>
+  'aster:downloads:open': () => Promise<Maybe<TabInfo>>
 }
 
 export type ChannelName = keyof IpcContract

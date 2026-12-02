@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { AgentState, ChatSummary, PermissionCard, TabGroupInfo, TabInfo } from '../../shared/types'
+import { applyPresenceSnapshot, type PresenceView } from '../../shared/presence-snapshot'
 import type { PublicSettings } from './bridge'
 
 export type TabOwnership = 'user' | 'agent'
@@ -12,6 +13,9 @@ export type TabOwnership = 'user' | 'agent'
 export type GroupEdit =
   | { readonly kind: 'create'; readonly moveTabId?: number }
   | { readonly kind: 'rename'; readonly groupId: string }
+
+/** One tab's agent state, exactly as `aster:agent:presence` reports it. */
+export type TabPresence = PresenceView
 
 /** Per-tab take-over state. Kept beside `tabs` rather than on TabInfo because it is
  *  renderer-local: it must survive until main reports the new ownership back. */
@@ -48,6 +52,15 @@ interface ShellStore {
   agent: AgentState
   tabAccess: Record<number, TabAccess>
   setTabAccess: (id: number, patch: Partial<TabAccess>) => void
+  /**
+   * Per-tab agent state, pushed by `aster:event { type: 'presence' }`.
+   *
+   * `presenceSeq` is kept beside it because a snapshot answering a panel's opening can arrive after a newer
+   * push; applying it would move the strip backwards. An event with a sequence that is not newer is dropped.
+   */
+  presence: Record<number, TabPresence>
+  presenceSeq: number
+  setPresence: (seq: number, tabs: Record<number, TabPresence>) => void
   setTabs: (tabs: TabInfo[], activeId: number | null, groups?: TabGroupInfo[]) => void
   setAgent: (state: AgentState) => void
   setSettings: (settings: PublicSettings) => void
@@ -157,6 +170,16 @@ export const useShell = create<ShellStore>((set, get) => ({
   permission: null,
   agent: emptyAgent,
   tabAccess: {},
+  presence: {},
+  presenceSeq: 0,
+  setPresence: (seq, tabs) =>
+    set((state) => {
+      const applied = applyPresenceSnapshot(
+        { seq: state.presenceSeq, tabs: state.presence },
+        { seq, tabs }
+      )
+      return applied === null ? {} : { presence: applied.tabs, presenceSeq: applied.seq }
+    }),
   setTabAccess: (id, patch) =>
     set((state) => ({
       tabAccess: { ...state.tabAccess, [id]: { ...initialAccess(state.tabs, id, state.tabAccess), ...patch } }

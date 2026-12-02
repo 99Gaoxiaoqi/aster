@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { resolveOwnership, useShell, type TabAccess } from './store'
+import { resolveOwnership, useShell, type TabAccess, type TabPresence } from './store'
 import { useAction } from './command-palette'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
@@ -39,12 +39,14 @@ const DEBUG_TAB_ID = -1
 
 
 
-function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, onMenu, onPeek, onDragStart, onDragOver, onDrop, onDragEnd, dragging, dropTarget }: {
+function TabRow({ tab, active, access, presence, onActivate, onClose, onToggleOwnership, onMenu, onPeek, onDragStart, onDragOver, onDrop, onDragEnd, dragging, dropTarget }: {
   tab: TabInfo
   active: boolean
   /** null for a tab the agent never opened: those get no badge and no button, so
    *  ordinary user tabs stay visually unchanged. */
   access: TabAccess | null
+  /** What the agent is doing with this tab right now, or undefined when main has said nothing about it. */
+  presence: TabPresence | undefined
   onActivate: () => void
   onClose: () => void
   onToggleOwnership: () => void
@@ -62,6 +64,20 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
 }) {
   const t = useTranslate()
   const peekTimer = useRef<number | null>(null)
+  const presenceText = (state: string): string => {
+    switch (state) {
+      case 'running':
+        return t('presence.running')
+      case 'awaiting-input':
+        return t('presence.awaiting-input')
+      case 'error':
+        return t('presence.error')
+      case 'taken-over':
+        return t('presence.taken-over')
+      default:
+        return ''
+    }
+  }
   return (
     <button
       className={`tab${active ? ' active' : ''}${tab.agent ? ' agent' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
@@ -107,7 +123,14 @@ function TabRow({ tab, active, access, onActivate, onClose, onToggleOwnership, o
       type="button"
     >
       <span className="tab-dot" style={{ backgroundColor: tab.color }} />
-      <span className="tab-title">{tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}</span>
+      <span className="tab-title">
+        {tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}
+        {presence === undefined || presence.state === 'idle' ? null : (
+          <span className={`tab-presence ${presence.state}`} title={presence.label}>
+            {presenceText(presence.state)}
+          </span>
+        )}
+      </span>
       {tab.private === true ? (
         <span aria-label={t('chrome.privateTabLabel')} className="tab-private" title={t('chrome.privateTabHint')}>
           {'\u{1F576}'}
@@ -392,6 +415,7 @@ export function Sidebar() {
   const settings = useShell((state) => state.settings)
   const setProviderOpen = useShell((state) => state.setProviderOpen)
   const tabAccess = useShell((state) => state.tabAccess)
+  const presence = useShell((state) => state.presence)
   const setTabAccess = useShell((state) => state.setTabAccess)
   /** Set by the preload bridge only when the app started with `ASTER_TEST_HOOKS=1`. Without
    *  it the debug row below does not exist at all - not hidden by CSS, not rendered. */
@@ -576,6 +600,7 @@ export function Sidebar() {
               tab={tab}
               active={tab.id === activeId}
               access={accessFor(tab)}
+              presence={presence[tab.id]}
               dragging={draggingId === tab.id}
               dropTarget={dragOver === 'tab:' + tab.id}
               onActivate={() => activate(tab.id)}
@@ -610,6 +635,7 @@ export function Sidebar() {
                     tab={tab}
                     active={tab.id === activeId}
                     access={accessFor(tab)}
+                    presence={presence[tab.id]}
                     dragging={draggingId === tab.id}
                     dropTarget={dragOver === 'tab:' + tab.id}
                     onActivate={() => activate(tab.id)}
@@ -640,6 +666,7 @@ export function Sidebar() {
                   tab={tab}
                   active={tab.id === activeId}
                   access={accessFor(tab)}
+                  presence={presence[tab.id]}
                   onActivate={() => activate(tab.id)}
                   onClose={() => close(tab.id)}
                   onToggleOwnership={() => void toggleOwnership(tab)}
@@ -675,11 +702,12 @@ export function Sidebar() {
             }}
             active={false}
             access={tabAccess[DEBUG_TAB_ID] ?? null}
+            presence={undefined}
             onActivate={triggerDebugFailure}
             onClose={() => setTabAccess(DEBUG_TAB_ID, { busy: false, error: null })}
             onToggleOwnership={triggerDebugFailure}
             onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
-              onPeek={setPeek}
+            onPeek={setPeek}
           />
         ) : null}
         <button
@@ -757,6 +785,59 @@ export function Topbar() {
   const [siteOpen, setSiteOpen] = useState(false)
   /** Same rule as the suggestion list: an answer for an older tab is dropped, not drawn late. */
   const siteSeq = useRef(0)
+  /**
+   * Whether the page in the bar is already saved, and for which url.
+   *
+   * The url is part of the state on purpose: a check that started on page A and lands after the user
+   * moved to page B must not light the star on B. Storing the url makes the stale answer fail its own
+   * comparison instead of needing a third "busy" flag.
+   */
+  const [bookmarked, setBookmarked] = useState<string | null>(null)
+  const pageUrl = activeTab?.displayUrl ?? ''
+  const bookmarkable = /^https?:\/\//i.test(pageUrl)
+
+  useEffect(() => {
+    let live = true
+    if (!bookmarkable) {
+      setBookmarked(null)
+      return () => {
+        live = false
+      }
+    }
+    void window.aster.bookmarks
+      .list()
+      .then((rows) => {
+        if (!live) return
+        setBookmarked(rows.some((row) => row.url === pageUrl) ? pageUrl : null)
+      })
+      .catch(() => {
+        // No answer is not "not saved": leaving the star empty is the honest default, because a filled
+        // star that deletes nothing is worse than an empty one that adds.
+        if (live) setBookmarked(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [pageUrl, bookmarkable])
+
+  const toggleBookmark = (): void => {
+    if (!bookmarkable) return
+    if (bookmarked === pageUrl) {
+      void window.aster.bookmarks
+        .remove(pageUrl)
+        .then((removed) => {
+          if (removed) setBookmarked(null)
+        })
+        .catch(() => undefined)
+      return
+    }
+    void window.aster.bookmarks
+      .add(pageUrl, activeTab?.title || pageUrl)
+      .then((saved) => {
+        if (saved !== null) setBookmarked(saved.url)
+      })
+      .catch(() => undefined)
+  }
 
   // Ctrl+L and the palette both ask for the address bar by bumping a counter; a counter rather
   // than a boolean so a second request while it is already focused still selects the text again.
@@ -963,6 +1044,30 @@ export function Topbar() {
                 value={address}
               />
             </label>
+            {/* Save/unsave. Disabled rather than hidden on internal pages: a control that comes and goes
+                moves the address field under the cursor, and the address field is the one thing on this
+                row that must not move. */}
+            <button
+              aria-label={bookmarked === pageUrl && bookmarkable ? 'Remove bookmark' : 'Bookmark this page'}
+              aria-pressed={bookmarked === pageUrl && bookmarkable}
+              className={`nav-button star${bookmarked === pageUrl && bookmarkable ? ' on' : ''}`}
+              disabled={!bookmarkable}
+              onClick={toggleBookmark}
+              title={bookmarked === pageUrl && bookmarkable ? t('bookmark.remove') : t('bookmark.save')}
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill={bookmarked === pageUrl && bookmarkable ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                viewBox="0 0 24 24"
+              >
+                <path d="M12 3.5l2.7 5.5 6 .9-4.35 4.24 1.03 6-5.38-2.83-5.38 2.83 1.03-6L3.3 9.9l6-.9z" />
+              </svg>
+            </button>
             {siteOpen ? <SitePanel onClose={() => setSiteOpen(false)} trust={siteTrust} /> : null}
             {shouldShowList(address, suggestRows) ? (
               <ul className="address-suggest" role="listbox">

@@ -322,6 +322,45 @@ export const mergeForHistoryList = (
   return { entries, forDisplayOnly: true }
 }
 
+/** One row as the history list draws it: the merge above, plus the store's id when the row came from it. */
+export interface HistoryListRow {
+  /** Null for a visit that exists only in the imported file: it has no id the live store can delete by. */
+  readonly id: string | null
+  readonly title: string
+  readonly url: string
+  readonly visitedAt: number
+}
+
+/**
+ * The history page's rows: own visits and imported ones, deduplicated and newest first.
+ *
+ * Two questions are answered here rather than in `index.ts` so both callers (the `aster:history:list` handler
+ * and the `aster://history` page) cannot drift apart, and so the rule can be tested without Electron.
+ *
+ * The query is applied before the merge's limit, not after: filtering a already-truncated list would hide matching
+ * imported rows behind newer non-matching own ones. The id lookup is by (url, visitedAt), the same pair the imported
+ * file uses for its own deduplication - an imported row that won a url collapses to a row the live store cannot
+ * delete, and `id: null` says that rather than handing out an id that would not be found.
+ */
+export const mergeHistoryRows = (
+  own: readonly (ImportedVisitRecord & { id: string })[],
+  imported: readonly ImportedVisitRecord[],
+  options: { query?: string; limit?: number } = {}
+): HistoryListRow[] => {
+  const query = options.query?.trim().toLowerCase() ?? ''
+  const ownIds = new Map(own.map((record) => [`${record.url}\u0000${record.visitedAt}`, record.id]))
+  const matching = imported.filter(
+    (record) =>
+      query === '' || record.title.toLowerCase().includes(query) || record.url.toLowerCase().includes(query)
+  )
+  return mergeForHistoryList(own, matching, options.limit ?? 100).entries.map((record) => ({
+    id: ownIds.get(`${record.url}\u0000${record.visitedAt}`) ?? null,
+    title: record.title,
+    url: record.url,
+    visitedAt: record.visitedAt
+  }))
+}
+
 /** The sentence the wizard shows for each outcome. Kept here so the four never collapse into one. */
 export const describeHistoryResult = (result: HistoryImportResult): string => {
   switch (result.status) {

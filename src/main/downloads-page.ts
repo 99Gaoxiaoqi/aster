@@ -17,7 +17,7 @@
  *              there are two `<style>` blocks in the app, and a third copy of the palette is exactly
  *              what that check exists to prevent.
  */
-import { formatBytes, percentOf, type DownloadRecord } from './download-store'
+import { formatBytes, formatWhen, percentOf, type DownloadRecord } from './download-store'
 
 export type Escape = (value: string) => string
 
@@ -59,12 +59,21 @@ const row = (download: DownloadRecord, escape: Escape): string => `
         <span class="name" title="${escape(download.filename)}">${escape(download.filename)}</span>
         <span class="size">${escape(size(download))}</span>
         <span class="state">${escape(stateLabel(download.state))}</span>
+        <span class="when">${escape(formatWhen(download.startedAt))}</span>
+        <span class="actions">
         ${
           download.state === 'done' && download.path !== ''
-            ? `<a class="quiet" href="?action=reveal&id=${escape(encodeURIComponent(download.id))}">打开所在文件夹</a>`
+            ? `<a class="quiet" href="?action=open&id=${escape(encodeURIComponent(download.id))}">打开文件</a>
+        <a class="quiet" href="?action=reveal&id=${escape(encodeURIComponent(download.id))}">打开所在文件夹</a>`
+            : ''
+        }
+        ${
+          download.state === 'running'
+            ? `<a class="quiet" href="?action=cancel&id=${escape(encodeURIComponent(download.id))}">取消</a>`
             : ''
         }
         <a class="remove" href="${forgetHref(download.id, escape)}" aria-label="Remove from list">从列表移除</a>
+        </span>
       </li>`
 
 export const renderDownloadsPage = ({ downloads, notice, escape, style }: DownloadsPageOptions): string => {
@@ -106,11 +115,12 @@ export const DOWNLOADS_CSS = `
   .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
   .items { display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; list-style: none; }
   .row {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 12px;
     padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface);
   }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
-  .size, .state { color: var(--ink-faint); font-size: 12px; white-space: nowrap; }
+  .size, .state, .when { color: var(--ink-faint); font-size: 12px; white-space: nowrap; }
+  .actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
   .row[data-state='failed'] .state { color: var(--danger-text); }
   .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }

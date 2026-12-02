@@ -1,0 +1,90 @@
+/**
+ * @kind detection
+ *
+ * The application menu exists, names only actions the table already defines, and sends them through the one
+ * action path.
+ *
+ * The rule this file exists for: a menu is a second place where "what the app can do" can be written down, and a
+ * second place drifts. Every clickable row must carry an `ActionId` from `ACTIONS`; if a row needs behaviour the
+ * table does not have, the fix is a table row, not a private handler hidden in this file.
+ *
+ * Accelerators are deliberately absent and asserted absent: the keyboard layer already owns those keys, and a menu
+ * accelerator would fire the same action a second time on the same keystroke.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+
+import { ACTIONS, actionById, type ActionId } from '../src/shared/actions.js'
+import { buildAppMenuTemplate, type AppMenuItem } from '../src/main/app-menu.js'
+
+const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
+const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
+
+const flatten = (items: readonly AppMenuItem[]): AppMenuItem[] =>
+  items.flatMap((item) => [item, ...(item.submenu === undefined ? [] : flatten(item.submenu))])
+
+test('the menu has the five named groups, in the order a person reads them', () => {
+  const menu = buildAppMenuTemplate({ run: () => undefined })
+  assert.deepEqual(
+    menu.map((group) => group.label),
+    ['文件', '编辑', '视图', '历史', '帮助']
+  )
+  for (const group of menu) assert.ok((group.submenu ?? []).length > 0, `${group.label} is empty`)
+})
+
+test('every clickable row runs an id from the action table, and nothing else', () => {
+  const ran: ActionId[] = []
+  const clickable = flatten(buildAppMenuTemplate({ run: (id) => ran.push(id) })).filter(
+    (item) => item.click !== undefined
+  )
+  assert.ok(clickable.length >= 10, `expected a usable menu, found ${clickable.length} clickable rows`)
+  for (const item of clickable) item.click?.()
+  const known = new Set(ACTIONS.map((action) => action.id))
+  assert.deepEqual(
+    ran.filter((id) => !known.has(id)),
+    [],
+    'the menu invents an action id the table does not define'
+  )
+  // Zoom is called out because the task names those three keys: they were in the table and unbindable.
+  for (const id of ['zoom:in', 'zoom:out', 'zoom:reset'] as ActionId[]) {
+    assert.ok(ran.includes(id), `${id} is missing from the menu`)
+    assert.ok(actionById(id) !== undefined)
+  }
+})
+
+test('roles cover the editing commands, so the menu does not reimplement them', () => {
+  const roles = new Set(
+    flatten(buildAppMenuTemplate({ run: () => undefined }))
+      .map((item) => item.role)
+      .filter((role): role is string => role !== undefined)
+  )
+  for (const role of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'quit', 'about']) {
+    assert.ok(roles.has(role), `the menu is missing the ${role} role`)
+  }
+})
+
+test('no row carries an accelerator: the keyboard layer already claims those keys', () => {
+  const withAccelerator = flatten(buildAppMenuTemplate({ run: () => undefined })).filter(
+    (item) => 'accelerator' in item || 'accelerator' in (item as Record<string, unknown>)
+  )
+  assert.deepEqual(withAccelerator, [], 'a menu accelerator would deliver a second copy of the same keystroke')
+})
+
+test('the window installs the menu, and rows go out on the event the renderer listens to', () => {
+  const main = code(read('src/main/index.ts'))
+  assert.match(main, /Menu\.setApplicationMenu\(/, 'no application menu is installed')
+  assert.match(main, /buildAppMenuTemplate\(\{/, 'the template is never built')
+  assert.match(main, /win\.webContents\.send\(ACTION_EVENT, id\)/, 'a menu row does not reach the action runner')
+  assert.match(
+    code(read('src/renderer/src/command-palette.tsx')),
+    /window\.aster\.actions\.onInvoke/,
+    'the renderer does not listen on the event the menu sends'
+  )
+})
+
+/** Comments mention things in prose; a channel or menu call is only evidence when it is code. */
+function code(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+}

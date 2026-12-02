@@ -417,12 +417,13 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // sits on the settings panel - again counted rather than judged.
 // 45 since the site-permissions view: `.permissions-revoke` is the same shape as the line above.
 // 46 since the skills panel: `.skills-item` paints only a hover wash, so its text sits on the panel.
-// 56 since the tab pin/group surface: seven controls paint no background of their own (`.pinned-empty`,
-// `.group-new`, `.group-toggle`, `.group-choice`, `.group-editor-cancel`, `.tab-close`, and the active
-// group swatch's transparent border), the two drop targets paint an accent wash, and the group editor
-// and pinned strip paint a solid `--surface` that is paired with ink elsewhere. Counted, not judged:
-// these are text over a hover wash or an unknown parent.
-const TRANSLUCENT_PAIRS = 56;
+// 47 since the unresponsive-page row: `.hang-action` carries text on `--wash` (the bar itself sets an opaque
+// pair and is judged), so the button is another text-over-an-unknown-parent case, counted rather than judged.
+// The tab pin/group surface adds ten more: seven controls paint no background of their own (`.pinned-empty`,
+// `.group-new`, `.group-toggle`, `.group-choice`, `.group-editor-cancel`, `.tab-close`, and the active group
+// swatch's transparent border), the two drop targets paint an accent wash, and the group editor and pinned
+// strip paint a solid `--surface` paired with ink elsewhere. Counted, not judged.
+const TRANSLUCENT_PAIRS = 57;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

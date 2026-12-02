@@ -4,7 +4,7 @@ import type { AdblockReport } from '../main/adblock-store'
 import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
-import type { PublicSettings } from '../shared/ipc'
+import type { BookmarkEntry, DownloadRow, HistoryListEntry, PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../shared/ipc'
 import type { DropTarget } from '../shared/tab-drag'
 import type {
   AgentState,
@@ -191,6 +191,15 @@ const api = {
     watchCpu: (thresholds?: { percent?: number; sustainedMs?: number; clearMs?: number }) =>
       ipcRenderer.invoke('aster:cpu:watch', thresholds) as Promise<void>
   },
+  /** The scheduled-tasks page. The spec is parsed in the renderer; main validates it again before storing. */
+  scheduled: {
+    list: () => ipcRenderer.invoke('aster:scheduled:list') as Promise<ScheduledTaskRow[]>,
+    add: (request: { spec: ScheduledSpec }) =>
+      ipcRenderer.invoke('aster:scheduled:add', request) as Promise<{ id: string; nextAt: number | null } | null>,
+    remove: (id: string) => ipcRenderer.invoke('aster:scheduled:remove', id) as Promise<boolean>,
+    set: (request: { id: string; enabled: boolean }) =>
+      ipcRenderer.invoke('aster:scheduled:set', request) as Promise<boolean>
+  },
   /** The one write the language picker needs; `markFirstRunDone` has the same shape for the same reason. */
   language: {
     set: (language: 'system' | 'zh-CN' | 'en') => ipcRenderer.invoke('aster:settings:language', language) as Promise<string>
@@ -297,18 +306,26 @@ const api = {
     open: () => ipcRenderer.invoke('aster:activity:open')
   },
   downloads: {
-    list: () => ipcRenderer.invoke('aster:downloads:list') as Promise<Array<{ id: string; filename: string; state: string }>>,
-    open: () => ipcRenderer.invoke('aster:downloads:open')
+    list: () => ipcRenderer.invoke('aster:downloads:list') as Promise<DownloadRow[]>,
+    open: () => ipcRenderer.invoke('aster:downloads:open') as Promise<TabInfo | null>
   },
   bookmarks: {
-    list: () => ipcRenderer.invoke('aster:bookmarks:list') as Promise<Array<{ url: string; title: string; addedAt: number }>>,
-    add: (url: string, title: string) => ipcRenderer.invoke('aster:bookmarks:add', url, title),
+    list: () => ipcRenderer.invoke('aster:bookmarks:list') as Promise<BookmarkEntry[]>,
+    query: (text: string) => ipcRenderer.invoke('aster:bookmarks:query', text) as Promise<BookmarkEntry[]>,
+    add: (url: string, title: string) =>
+      ipcRenderer.invoke('aster:bookmarks:add', url, title) as Promise<BookmarkEntry | null>,
     remove: (url: string) => ipcRenderer.invoke('aster:bookmarks:remove', url) as Promise<boolean>,
-    open: () => ipcRenderer.invoke('aster:bookmarks:open')
+    open: () => ipcRenderer.invoke('aster:bookmarks:open') as Promise<TabInfo | null>
   },
   page: {
     command: (command: 'print' | 'viewSource' | 'devTools') =>
-      ipcRenderer.invoke('aster:page:command', command) as Promise<{ ok: boolean; detail: string }>
+      ipcRenderer.invoke('aster:page:command', command) as Promise<{ ok: boolean; detail: string }>,
+    /** The unresponsive dialog's two answers. The dialog itself arrives on the shell event stream. */
+    hang: (op: 'wait' | 'stop') =>
+      ipcRenderer.invoke('aster:page:hang', op) as Promise<
+        | { stopped: true; tabId: number }
+        | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
+      >
   },
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) =>
@@ -332,9 +349,7 @@ const api = {
   },
   history: {
     list: (options: { query?: string; limit?: number } = {}) =>
-      ipcRenderer.invoke('aster:history:list', options) as Promise<
-        Array<{ id: string; title: string; url: string; visitedAt: number }>
-      >,
+      ipcRenderer.invoke('aster:history:list', options) as Promise<HistoryListEntry[]>,
     /**
      * One row per url, ranked. `visitCount` and `visitedAt` (the latest) are what the address bar sorts by.
      *
@@ -350,6 +365,11 @@ const api = {
     read: (name: string) => ipcRenderer.invoke('aster:skills:read', name) as Promise<string>,
     save: (name: string, content: string) =>
       ipcRenderer.invoke('aster:skills:save', { name, content }) as Promise<{ name: string; file: string; updatedAt: number }>
+  },
+  /** The recorder: start/stop/cancel/state. Saving is the separate `skills.save` above. */
+  skill: {
+    record: (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
+      ipcRenderer.invoke('aster:skill:record', request) as Promise<{ recording: boolean; steps: unknown[] }>
   },
   /**
    * Test-only hooks. False unless the app was started with ASTER_TEST_HOOKS=1, and read here in the

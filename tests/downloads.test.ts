@@ -13,13 +13,19 @@
  * records that they have not been observed.
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 
 import {
   DownloadStore,
   MAX_DOWNLOADS,
   formatBytes,
+  formatWhen,
   percentOf,
+  safeDownloadName,
+  safeSavePath,
   sanitizeDownloads,
   stateFor,
   type DownloadRecord
@@ -149,3 +155,93 @@ test('the page css reads only variables the app defines', () => {
   const unknown = [...used].filter((name) => !known.has(name))
   assert.deepEqual(unknown, [], 'these variables are not in the shared token block: ' + unknown.join(', '))
 })
+
+test('a server filename cannot choose its own directory', () => {
+  assert.equal(safeDownloadName('../../etc/passwd'), 'passwd');
+  assert.equal(safeDownloadName('..\\..\\Windows\\evil.exe'), 'evil.exe');
+  assert.equal(safeDownloadName('C:\\Windows\\System32\\evil.exe'), 'evil.exe');
+  assert.equal(safeDownloadName('/etc/passwd'), 'passwd');
+  assert.equal(safeDownloadName('..'), 'download');
+  assert.equal(safeDownloadName('.'), 'download');
+  assert.equal(safeDownloadName(''), 'download');
+  assert.equal(safeDownloadName('report.pdf'), 'report.pdf');
+  // Windows refuses these names outright; a prefixed name is still recognisable and can be created.
+  assert.equal(safeDownloadName('CON'), '_CON');
+  assert.equal(safeDownloadName('con.txt'), '_con.txt');
+  // Characters Windows refuses, control bytes, and the trailing dots/spaces it silently strips.
+  assert.equal(safeDownloadName('a<b>c|d?.zip'), 'a_b_c_d_.zip');
+  assert.equal(safeDownloadName('a\u0000b.txt'), 'ab.txt');
+  assert.equal(safeDownloadName('name. . '), 'name');
+});
+
+test('every escaped name still resolves inside the download directory', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aster-download-path-'));
+  try {
+    for (const evil of ['../../evil.txt', '..\\..\\evil.txt', 'C:\\Windows\\evil.exe', '/etc/passwd', '....//evil']) {
+      const saved = safeSavePath(dir, evil, () => false);
+      assert.ok(
+        path.resolve(saved).startsWith(path.resolve(dir) + path.sep),
+        `${evil} escaped to ${saved}`,
+      );
+      assert.ok(!path.basename(saved).includes('..'), `${evil} kept a parent segment in ${saved}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an existing file gets a numbered name instead of being overwritten', () => {
+  const dir = path.resolve('/downloads');
+  const taken = new Set([path.join(dir, 'report.pdf'), path.join(dir, 'report (1).pdf')]);
+  assert.equal(safeSavePath(dir, 'report.pdf', (candidate) => taken.has(candidate)), path.join(dir, 'report (2).pdf'));
+
+  const free = safeSavePath(dir, 'report.pdf', () => false);
+  assert.equal(free, path.join(dir, 'report.pdf'));
+});
+
+test('the list survives a restart, and a running row comes back interrupted', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aster-downloads-store-'));
+  const file = path.join(dir, 'downloads.json');
+  try {
+    const first = new DownloadStore(file);
+    first.upsert(row({ id: 'done', filename: 'a.zip', state: 'done', path: path.join(dir, 'a.zip') }));
+    first.upsert(row({ id: 'live', filename: 'b.zip', state: 'running' }));
+
+    const second = new DownloadStore(file);
+    assert.equal(second.list().length, 2, 'the list was not restored');
+    assert.equal(second.get('done')?.path, path.join(dir, 'a.zip'));
+    // The item lived in the session that is gone; claiming it is still running would be a row that
+    // never finishes.
+    assert.equal(second.get('live')?.state, 'interrupted');
+
+    second.clear();
+    assert.equal(new DownloadStore(file).list().length, 0, 'clearing the list was not persisted');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the page shows when a download started, and offers the actions its state allows', () => {
+  const when = formatWhen(1_700_000_000_000);
+  assert.match(when, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+
+  const done = renderDownloadsPage({
+    downloads: [row({ id: 'a', filename: 'a.zip', state: 'done', path: 'C:\\Users\\me\\a.zip', startedAt: 1_700_000_000_000 })],
+    notice: '',
+    escape,
+    style: DOWNLOADS_CSS
+  });
+  assert.ok(done.includes(when), 'the start time is missing from the row');
+  assert.ok(done.includes('打开文件'), 'a finished download cannot be opened');
+  assert.ok(done.includes('打开所在文件夹'));
+  assert.ok(!done.includes('取消'), 'a finished download is offering to cancel itself');
+
+  const running = renderDownloadsPage({
+    downloads: [row({ id: 'b', filename: 'b.zip', state: 'running' })],
+    notice: '',
+    escape,
+    style: DOWNLOADS_CSS
+  });
+  assert.ok(running.includes('取消'), 'a running download cannot be cancelled');
+  assert.ok(!running.includes('打开文件'), 'a running download offers to open a file that is not there yet');
+});
