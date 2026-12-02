@@ -417,7 +417,9 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // sits on the settings panel - again counted rather than judged.
 // 45 since the site-permissions view: `.permissions-revoke` is the same shape as the line above.
 // 46 since the skills panel: `.skills-item` paints only a hover wash, so its text sits on the panel.
-const TRANSLUCENT_PAIRS = 46;
+// 47 since the unresponsive-page row: `.hang-action` carries text on `--wash` (the bar itself sets an opaque
+// pair and is judged), so the button is another text-over-an-unknown-parent case, counted rather than judged.
+const TRANSLUCENT_PAIRS = 47;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

@@ -204,6 +204,10 @@ export interface AsterApi {
   }
   page: {
     command: (command: 'print' | 'viewSource' | 'devTools') => Promise<{ ok: boolean; detail: string }>
+    hang: (op: 'wait' | 'stop') => Promise<
+      | { stopped: true; tabId: number }
+      | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
+    >
   }
   /**
    * Sidebar toolbar: which actions are pinned, in display order.

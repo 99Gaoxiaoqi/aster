@@ -1532,6 +1532,9 @@ function registerIpc(): void {
    */
   // The channel name is written here rather than passed in: the wiring gate reads literals, and a
   // channel it cannot see is a channel it cannot prove is handled.
+  ipcMain.handle('aster:page:hang', (_event, op: 'wait' | 'stop') =>
+    browser?.hangAction(op === 'stop' ? 'stop' : 'wait') ?? { stopped: false, reason: 'not-hanging' }
+  )
   ipcMain.handle(
     'aster:page:command',
     // WebContents satisfies CommandableContents structurally; the interface names only the five

@@ -6,6 +6,7 @@ import { FindBar } from './find-bar'
 import { AppearanceSettingsView } from './settings'
 import { FirstRunWizard } from './first-run'
 import { CpuBanner } from './cpu-banner'
+import { PageHangPrompt } from './page-hang-prompt'
 import { applyAppearance } from './apply-appearance'
 import { setLanguageSetting } from './use-i18n'
 import { MODAL_FLAGS, useShell } from './store'
@@ -140,6 +141,7 @@ export default function App() {
           {/* Above the page on purpose: the page is a native view above the DOM, so a bar layered
             over it would be invisible. Here the page yields the row instead. */}
         <CpuBanner />
+        <PageHangPrompt />
         <FindBar />
         <div className="page" ref={pageRef} />
         </section>

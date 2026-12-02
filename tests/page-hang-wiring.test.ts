@@ -1,0 +1,55 @@
+/**
+ * @kind detection
+ *
+ * The unresponsive page reaches a listener, a state machine, a dialog and an answer.
+ *
+ * `page-hang.ts` was complete and tested while nothing imported it, which is the shape this project keeps
+ * recording: the module is right, the connection is missing, and no gate can see the difference. This file pins
+ * the four hops - Chromium's event pair in `browser-manager`, the single state machine, the broadcast, and a
+ * renderer that draws the row and calls back. The state machine's own rules (grace, no nagging, another tab does
+ * not close this dialog) stay in `page-hang.test.ts`; repeating them here would test the module twice and the
+ * wiring zero times.
+ *
+ * Layer 3 - a real page actually hanging and the row appearing - needs a window and a page told to block.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+
+const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
+const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
+const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+
+test('browser-manager listens to both reports and feeds the state machine', () => {
+  const manager = code(read('src/main/browser-manager.ts'))
+  assert.match(manager, /import\s*\{[\s\S]*?applyHangEvent[\s\S]*?\}\s*from '\.\/page-hang'/, 'page-hang is not imported')
+  assert.match(manager, /wc\.on\('unresponsive'/, 'no unresponsive listener: a hang would be silent')
+  assert.match(manager, /wc\.on\('responsive'/, 'no responsive listener: a recovered page would leave its dialog up')
+  assert.match(manager, /applyHangEvent\(/, 'the events are heard but never applied')
+  assert.match(manager, /dialogDue\(/, 'the grace period is not consulted, so the row would appear instantly')
+})
+
+test('the dialog is broadcast, and the answer comes back through one channel', () => {
+  const main = code(read('src/main/index.ts'))
+  assert.match(main, /browser\.hangSink = \(dialog\) => broadcast\(\{ type: 'hang', dialog \}\)/, 'the state never reaches a window')
+  assert.match(main, /handle\('aster:page:hang'/, 'there is no way to answer the dialog')
+  assert.match(read('src/preload/index.ts'), /invoke\('aster:page:hang'/, 'the preload does not expose the answer')
+  assert.match(read('src/shared/ipc.ts'), /'aster:page:hang':/, 'the contract does not declare the answer')
+})
+
+test('the renderer draws the prompt and both buttons answer main', () => {
+  const prompt = code(read('src/renderer/src/page-hang-prompt.tsx'))
+  assert.match(prompt, /payload\.type !== 'hang'/, 'the component ignores the event it is for')
+  assert.match(prompt, /window\.aster\.page\.hang\('wait'\)|answer\('wait'\)/, 'the wait button does nothing')
+  assert.match(prompt, /answer\('stop'\)/, 'the stop button does nothing')
+  assert.match(prompt, /hang\.recovered/, 'a stop after recovery is silent')
+  assert.match(code(read('src/renderer/src/App.tsx')), /<PageHangPrompt \/>/, 'the prompt is never mounted')
+})
+
+test('closing the hung tab withdraws its question', () => {
+  const manager = code(read('src/main/browser-manager.ts'))
+  const close = /closeTab\(id: number\): void \{[\s\S]*?\n  \}/.exec(manager)
+  assert.ok(close !== null, 'closeTab is missing')
+  assert.match(close[0], /initialHangState\(\)/, 'a closed tab leaves the dialog pointing at a tab that no longer exists')
+})

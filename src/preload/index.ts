@@ -299,7 +299,13 @@ const api = {
   },
   page: {
     command: (command: 'print' | 'viewSource' | 'devTools') =>
-      ipcRenderer.invoke('aster:page:command', command) as Promise<{ ok: boolean; detail: string }>
+      ipcRenderer.invoke('aster:page:command', command) as Promise<{ ok: boolean; detail: string }>,
+    /** The unresponsive dialog's two answers. The dialog itself arrives on the shell event stream. */
+    hang: (op: 'wait' | 'stop') =>
+      ipcRenderer.invoke('aster:page:hang', op) as Promise<
+        | { stopped: true; tabId: number }
+        | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
+      >
   },
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) =>

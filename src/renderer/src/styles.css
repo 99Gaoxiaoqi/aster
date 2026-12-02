@@ -434,6 +434,30 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: var(--surface-secondary);
   overflow: hidden;
 }
+/* The unresponsive page row. A row above the page, like the find bar: a dialog over the page would be
+   inside the native view's rectangle and invisible. */
+.hang-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--ink);
+  background: var(--surface);
+  border-bottom: 1px solid var(--separator);
+}
+.hang-bar strong { color: var(--danger-text); }
+.hang-action {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: calc(12px * var(--font-scale));
+  color: var(--ink);
+  background: var(--wash);
+  cursor: pointer;
+}
+.hang-action:hover { background: var(--hover); }
+.hang-notice { color: var(--ink-muted); }
 .agent-panel {
   width: var(--agent-width);
   min-height: 0;
