@@ -86,38 +86,24 @@ test('agent tabs are not saved, and a blank new-tab page is recognised by patter
 });
 
 /**
- * A gap that is real today, written down so it cannot change silently.
+ * The gap that used to live here - "ownership is written and then dropped on restore" - is closed.
  *
- * `present` returns whether the gap still exists. The two assertions around it are deliberately
- * opposite: a gap that closed must fail (so the record gets deleted rather than becoming a stale claim
- * that ownership is still dropped), and a gap that was never recorded must not exist in the first place.
+ * `restore()` now takes the whole session tab (`agent`, `group`, `pinned`, `groupId`) rather than a list
+ * of urls, and the assertions below pin the call so a future simplification cannot silently reopen it.
+ * The old shape was a record kept alive by a test whose only job was to notice the day it stopped being
+ * true; that day arrived, so the record is gone rather than rewritten into a weaker claim.
  */
-const KNOWN_GAPS: Array<{ id: string; where: string; present: (sources: { main: string; manager: string }) => boolean; reason: string }> = [
-  {
-    id: 'ownership is written and then dropped on restore',
-    where: MAIN + ' passes `session.tabs.map((tab) => tab.url)` into restore()',
-    present: ({ main }) => /\.restore\(\s*\n?\s*session\.tabs\.map\(\(tab\)\s*=>\s*tab\.url\)/.test(main),
-    reason:
-      'restore() takes urls only, so a tab that was saved with agent:true comes back as a user tab; fixing it means the restore signature carries ownership, which is a change to two files the batch has not agreed on',
-  },
-];
-
-test('the ownership gap and the code agree, in both directions', () => {
-  const sources = { main: read(MAIN), manager: read(MANAGER) };
-  assert.ok(sources.main.includes('restore('), MAIN + ' no longer calls restore(), so this check judged nothing');
-
-  const closed = KNOWN_GAPS.filter((gap) => !gap.present(sources));
-  assert.deepEqual(
-    closed.map((gap) => gap.id),
-    [],
-    'these recorded gaps no longer exist, so their records are now false claims - delete them:\n  ' +
-      closed.map((gap) => gap.id + '\n    at ' + gap.where).join('\n  '),
-  );
-
-  for (const gap of KNOWN_GAPS) {
-    assert.ok(
-      gap.reason.trim().split(/\s+/).length >= 12,
-      gap.id + ': the reason is too short to say why the gap is tolerated',
-    );
-  }
-});
+test('restore receives the whole saved tab, not just its url', () => {
+  const main = read(MAIN)
+  assert.ok(main.includes('restore('), MAIN + ' no longer calls restore(), so this check judged nothing')
+  assert.match(
+    main,
+    /browser\.restore\(\s*session\.tabs,\s*session\.activeIndex,\s*session\.groups\s*\)/,
+    MAIN + ' passes something narrower than the saved session into restore(); ownership, pins or groups would be dropped',
+  )
+  assert.doesNotMatch(
+    main,
+    /session\.tabs\.map\(\(tab\)\s*=>\s*tab\.url\)/,
+    MAIN + ' maps the session back to urls before restoring, which drops ownership and group membership',
+  )
+})

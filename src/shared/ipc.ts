@@ -19,6 +19,7 @@
  * all 111 channels - a contract half-filled with guesses would be worse than none.
  */
 import type { SiteTrust } from './site-info'
+import type { DropTarget } from './tab-drag'
 import type {
   AgentState,
   AppearanceSettings,
@@ -28,6 +29,7 @@ import type {
   ProviderConfig,
   Rect,
   Settings,
+  TabGroupInfo,
   TabInfo
 } from './types'
 
@@ -173,6 +175,19 @@ export interface IpcContract {
   'aster:tabs:splitId': () => Promise<number | null>
   'aster:tabs:takeOver': (id: number) => Promise<TabInfo | null>
   'aster:tabs:handBack': (id: number) => Promise<TabInfo | null>
+  // Ordering and pinning are one gesture on screen and one decision here. The target is the pure model's
+  // input, not a pair of booleans: "move to index 2 and out of a group" has to be applied atomically, or a
+  // failed second call leaves a tab in a group the user already left.
+  'aster:tabs:move': (id: number, target: DropTarget) => Promise<boolean>
+  'aster:tabs:setPinned': (id: number, pinned: boolean) => Promise<Maybe<TabInfo>>
+  // The groups themselves. Read as one list because a tab's `groupId` is only meaningful against it,
+  // and written per field because rename, colour and collapse are three separate user intents.
+  'aster:groups:list': () => Promise<TabGroupInfo[]>
+  'aster:groups:create': (name: string, color: string) => Promise<TabGroupInfo | null>
+  'aster:groups:setName': (id: string, name: string) => Promise<TabGroupInfo[]>
+  'aster:groups:setColor': (id: string, color: string) => Promise<TabGroupInfo[]>
+  'aster:groups:setCollapsed': (id: string, collapsed: boolean) => Promise<TabGroupInfo[]>
+  'aster:groups:remove': (id: string) => Promise<TabGroupInfo[]>
   'aster:tabs:debugTakeOver': (id: number) => Promise<TabInfo | null>
   // Batch four: layout. Both handlers delegate to void methods, so there is nothing to read back - and that is
   // worth writing down, because "returns nothing" and "returns undefined because the manager is missing" look the

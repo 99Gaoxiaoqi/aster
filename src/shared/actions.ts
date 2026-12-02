@@ -14,7 +14,7 @@
  * and a module with no dependencies is the only kind that can be read from all three.
  */
 
-export type ActionScope = 'app' | 'tab' | 'page'
+export type ActionScope = 'app' | 'tab' | 'page' | 'group'
 
 /**
  * `id` is the contract. It is also the IPC channel name with the `aster:` prefix removed, so
@@ -44,6 +44,13 @@ export type ActionId =
   | 'tabs:takeOver'
   | 'tabs:handBack'
   | 'tabs:split'
+  | 'tabs:pin'
+  | 'tabs:unpin'
+  | 'tabs:moveToGroup'
+  | 'tabs:groupNew'
+  | 'groups:rename'
+  | 'groups:recolor'
+  | 'groups:dissolve'
   | 'palette:open'
   | 'find:open'
   | 'zoom:in'
@@ -109,6 +116,13 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'tabs:forward', label: '前进', accelerator: 'Alt+Right', scope: 'tab', keywords: ['forward'] },
   { id: 'tabs:reload', label: '刷新', accelerator: 'CmdOrCtrl+R', scope: 'tab', keywords: ['reload', 'refresh'] },
   { id: 'tabs:stop', label: '停止加载', accelerator: 'Esc', scope: 'tab', keywords: ['stop'] },
+  { id: 'tabs:pin', label: '固定标签页', accelerator: null, scope: 'tab', keywords: ['pin', '固定', 'pinned'] },
+  { id: 'tabs:unpin', label: '取消固定', accelerator: null, scope: 'tab', keywords: ['unpin', '取消固定'] },
+  { id: 'tabs:moveToGroup', label: '移动到分组', accelerator: null, scope: 'tab', keywords: ['group', 'move', '分组', '移动'] },
+  { id: 'tabs:groupNew', label: '新建标签分组', accelerator: null, scope: 'app', keywords: ['group', 'new', '分组', '新建'] },
+  { id: 'groups:rename', label: '重命名分组', accelerator: null, scope: 'group', keywords: ['rename', 'group', '重命名'] },
+  { id: 'groups:recolor', label: '更改分组颜色', accelerator: null, scope: 'group', keywords: ['color', 'colour', 'group', '颜色'] },
+  { id: 'groups:dissolve', label: '解散分组', accelerator: null, scope: 'group', keywords: ['dissolve', 'group', '解散'] },
 
   // --- places -------------------------------------------------------------------------------
   { id: 'history:open', label: '历史记录', accelerator: 'CmdOrCtrl+H', scope: 'app', keywords: ['history'] },
@@ -207,7 +221,16 @@ export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
   { id: 'page:print', reason: 'all three page commands share one channel; the command name is the argument, not the address' },
   { id: 'page:viewSource', reason: 'same single channel as the print command, one argument further along' },
   { id: 'page:translateSelection', reason: 'reads the selection in main and opens the result as a tab; the renderer never sees the text' },
-  { id: 'page:devTools', reason: 'same single channel as the print command, one argument further along' }
+  { id: 'page:devTools', reason: 'same single channel as the print command, one argument further along' },
+  // Pinning and grouping are renderer gestures whose state lives in main; the row names the desired
+  // state, and the one handler for pins plus the move channel are what actually change it.
+  { id: 'tabs:pin', reason: 'the menu row and the palette ask for one desired state; the tab list redraws from the push that follows' },
+  { id: 'tabs:unpin', reason: 'the same handler as pin with the opposite boolean; a second channel would be a second spelling of one fact' },
+  { id: 'tabs:moveToGroup', reason: 'the tab menu cannot draw submenus, so the row opens a renderer picker and the chosen picker row performs the move' },
+  { id: 'tabs:groupNew', reason: 'creating a group starts as an inline form in the sidebar; nothing crosses the bridge until the form is submitted' },
+  { id: 'groups:rename', reason: 'the group header opens an inline editor, and the editor writes the finished name through the groups channel' },
+  { id: 'groups:recolor', reason: 'the header opens a swatch row; the chosen swatch is written through the groups channel with no channel per colour' },
+  { id: 'groups:dissolve', reason: 'dissolving asks nothing after the menu row is chosen, so the dispatcher calls the groups channel directly' }
 ]
 
 /** The IPC channel an action ends up on, or null when it stays in the renderer. */

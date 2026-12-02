@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Menu, Notification, WebContentsView, clipboard, session, shell } from 'electron'
 import type {
   TabInfo,
+  TabGroupInfo,
   Rect,
   CreateTabOptions,
   ConfirmActionRequest,
@@ -9,6 +10,19 @@ import type {
   PermissionCard
 } from '../shared/types'
 import { REMEMBERABLE_ACTIONS } from '../shared/types'
+import { normalizeDropTarget, planTabDrop, type DropTarget } from '../shared/tab-drag'
+import {
+  DEFAULT_GROUP_COLOR,
+  copyGroups,
+  isGroupColor,
+  normalizeGroupName,
+  recolorGroup as withGroupColor,
+  removeGroup as withoutGroup,
+  renameGroup as withGroupName,
+  sanitizeGroups,
+  setGroupCollapsed as withGroupCollapsed
+} from '../shared/user-groups'
+import type { SessionSnapshot, SessionTab } from '../shared/tab-session'
 import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
@@ -46,6 +60,10 @@ interface TabRecord {
   crashed: boolean
   muted: boolean
   private: boolean
+  /** Fixed to the sidebar's tile strip. Independent of ownership: it changes where a tab is drawn. */
+  pinned: boolean
+  /** A user group id, or '' for ungrouped. Separate from `group`, which is the agent's own label. */
+  groupId: string
   /** Set when the tab was unloaded for being idle; the url to come back to. */
   suspendedUrl: string | null
   /** Last time this tab was the active one, used by the idle sweep. */
@@ -57,11 +75,7 @@ interface TabRecord {
    * current save policy keeps only user tabs; restore already honours it so persisting agent tabs
    * later is a one-line change, not a new type.
    */
-export interface RestorableTab {
-  readonly url: string
-  readonly agent?: boolean
-  readonly group?: string
-}
+export type RestorableTab = SessionTab
 
 /** Our own world for the selection bar, so the page cannot see or rewrite it. */
 const SELECTION_WORLD = 1901
@@ -106,6 +120,9 @@ export class BrowserManager {
   private readonly activeCards = new Map<string, PermissionCard>()
   private readonly permissionTimers = new Map<string, NodeJS.Timeout>()
   private nextTabId = 1
+  private nextGroupId = 1
+  /** User-defined groups, in creation order. The tabs refer to these by id. */
+  private readonly groups: TabGroupInfo[] = []
   private activeId: number | null = null
   private contentBounds: Rect | null = null
   private pageHidden = false
@@ -143,7 +160,12 @@ export class BrowserManager {
 
   constructor(
     private readonly win: BrowserWindow,
-    private readonly emit: (event: { type: 'tabs'; tabs: TabInfo[]; activeId: number | null }) => void,
+    private readonly emit: (event: {
+      type: 'tabs'
+      tabs: TabInfo[]
+      activeId: number | null
+      groups?: TabGroupInfo[]
+    }) => void,
     private readonly agentTabLimit = 20,
     private readonly onVisit?: (visit: { title: string; url: string; owner: 'user' | 'agent' }) => void,
     private readonly permissionStore?: PermissionStore,
@@ -162,9 +184,10 @@ export class BrowserManager {
    * drop: a tab the agent opened must come back owned by the agent, or `handBackTab()` would refuse
    * it and the agent would lose access to its own tab after a restart.
    */
-  restore(tabs: readonly (RestorableTab | string)[], activeIndex: number): void {
+  restore(tabs: readonly (RestorableTab | string)[], activeIndex: number, groups: readonly TabGroupInfo[] = []): void {
     if (this.restored) return
     this.restored = true
+    this.adoptGroups(groups)
     if (tabs.length === 0) {
       this.createTab({ active: true })
       return
@@ -176,8 +199,28 @@ export class BrowserManager {
       const options: CreateTabOptions = { url: tab.url, active: index === last }
       if (tab.agent !== undefined) options.agent = tab.agent
       if (tab.group !== undefined) options.group = tab.group
+      if (tab.pinned === true) options.pinned = true
+      if (tab.groupId !== undefined) options.groupId = tab.groupId
       this.createTab(options)
     })
+  }
+
+  /**
+   * Take the group list from a session file, and keep new ids from colliding with the old ones.
+   *
+   * Sanitised rather than trusted: this list came from disk, and an id-less or duplicate group would
+   * either be unreachable or make two sections answer the same id.
+   */
+  private adoptGroups(raw: readonly TabGroupInfo[]): void {
+    const groups = sanitizeGroups(raw)
+    this.groups.length = 0
+    this.groups.push(...groups)
+    let highest = 0
+    for (const group of groups) {
+      const match = /^g(\d+)$/.exec(group.id)
+      if (match !== null) highest = Math.max(highest, Number(match[1]))
+    }
+    this.nextGroupId = highest + 1
   }
 
   createTab(options: CreateTabOptions = {}): TabInfo {
@@ -191,6 +234,10 @@ export class BrowserManager {
     // makes the in-memory claim true for the page cache as well.
     const privateSession = isPrivate ? privateSessionFor() : undefined
     const group = options.group ?? (agent ? 'Agent work' : 'Workspace')
+    // A pinned tab has no user group: the fixed strip is its own place, and a group header that counted
+    // tabs it does not draw would be a lie in the only number the header carries.
+    const pinned = options.pinned === true
+    const groupId = pinned ? '' : options.groupId ?? ''
     const view = new WebContentsView({
       webPreferences: {
         sandbox: true,
@@ -228,6 +275,8 @@ export class BrowserManager {
       crashed: false,
       muted: false,
       private: isPrivate,
+      pinned,
+      groupId,
       suspendedUrl: null,
       lastActiveAt: Date.now()
     }
@@ -273,6 +322,9 @@ export class BrowserManager {
     // The mapping lives in `wake-tab-view` because that is where both bugs were: `pinned: false` for
     // every tab, then `includes(record.suspendedUrl ?? '')`, which for an awake tab is `includes('')`
     // and therefore false for every real pin. Both looked right and neither had a failing test.
+    const pinnedTabUrls = [...this.tabs.values()]
+      .filter((record) => record.pinned && record.suspendedUrl === null && record.url.trim() !== '')
+      .map((record) => record.url)
     const tabs: WakeTab[] = wakeTabView(
       [...this.tabs.values()].map((record) => ({
         id: record.id,
@@ -281,7 +333,9 @@ export class BrowserManager {
         url: record.url,
         lastActiveAt: record.lastActiveAt
       })),
-      this.pinnedUrls?.() ?? []
+      // Two kinds of pin protect a page: a url the person saved in the fixed strip, and a *tab* the person
+      // pinned. The second is a live page with no saved url, so it is added from the records themselves.
+      [...(this.pinnedUrls?.() ?? []), ...pinnedTabUrls]
     )
     const target = tabs.find((tab) => tab.id === String(id))
     // The tab being woken is reported as asleep before the plan runs, because that is the question being
@@ -539,7 +593,7 @@ export class BrowserManager {
         url: record.suspendedUrl ?? record.url,
         title: record.title,
         active: record.id === activeId,
-        pinned: pinnedUrls.includes(record.suspendedUrl ?? record.url),
+        pinned: record.pinned || pinnedUrls.includes(record.suspendedUrl ?? record.url),
         agent: record.agent
       })),
       'others'
@@ -598,6 +652,123 @@ export class BrowserManager {
   /** Most recently closed first. A copy: a caller that sorts the live array would reorder the stack. */
   closedStackSnapshot(): Array<{ url: string; title: string; closedAt: number }> {
     return this.closedStack.map((entry) => ({ ...entry }))
+  }
+
+  /**
+   * The user's groups, newest last. A copy: the renderer must not be able to mutate the manager's list,
+   * and the next push is the only way a change becomes visible.
+   */
+  listGroups(): TabGroupInfo[] {
+    return copyGroups(this.groups)
+  }
+
+  createGroup(name: string, color: string): TabGroupInfo | null {
+    const clean = normalizeGroupName(name)
+    if (clean === '') return null
+    let id = `g${this.nextGroupId++}`
+    while (this.groups.some((group) => group.id === id)) id = `g${this.nextGroupId++}`
+    const group: TabGroupInfo = {
+      id,
+      name: clean,
+      color: isGroupColor(color) ? color : DEFAULT_GROUP_COLOR,
+      collapsed: false
+    }
+    this.replaceGroups([...this.groups, group])
+    return { ...group }
+  }
+
+  renameGroup(id: string, name: string): TabGroupInfo[] {
+    return this.replaceGroups(withGroupName(this.groups, id, name))
+  }
+
+  setGroupColor(id: string, color: string): TabGroupInfo[] {
+    return this.replaceGroups(withGroupColor(this.groups, id, color))
+  }
+
+  setGroupCollapsed(id: string, collapsed: boolean): TabGroupInfo[] {
+    return this.replaceGroups(withGroupCollapsed(this.groups, id, collapsed))
+  }
+
+  /** Dissolving keeps the tabs: a group is an arrangement, and deleting the pages with it is not asked for. */
+  removeGroup(id: string): TabGroupInfo[] {
+    for (const tab of this.tabs.values()) {
+      if (tab.groupId === id) tab.groupId = ''
+    }
+    return this.replaceGroups(withoutGroup(this.groups, id))
+  }
+
+  private replaceGroups(next: TabGroupInfo[]): TabGroupInfo[] {
+    this.groups.length = 0
+    this.groups.push(...next)
+    this.publish()
+    this.scheduleSave()
+    return copyGroups(this.groups)
+  }
+
+  /** Pin or unpin one tab. Pinning clears group membership; the fixed strip is not inside a group. */
+  setTabPinned(id: number, pinned: boolean): TabInfo | null {
+    const record = this.tabs.get(id)
+    if (!record) return null
+    if (record.pinned !== pinned) {
+      record.pinned = pinned
+      if (pinned) record.groupId = ''
+      this.publish()
+      this.scheduleSave()
+    }
+    return this.info(record)
+  }
+
+  /**
+   * Apply one drag.
+   *
+   * The decision is `planTabDrop`; this only refuses malformed input, writes the result and reorders the
+   * map. `false` means the gesture changed nothing - an agent tab, an unknown id, a drop on itself - and
+   * that is an answer, not an error.
+   */
+  moveTab(id: number, rawTarget: DropTarget): boolean {
+    const target = normalizeDropTarget(rawTarget)
+    if (target === null) return false
+    const plan = planTabDrop(
+      [...this.tabs.values()].map((record) => ({
+        id: record.id,
+        agent: record.agent,
+        pinned: record.pinned,
+        groupId: record.groupId === '' ? null : record.groupId
+      })),
+      id,
+      target
+    )
+    if (plan === null) return false
+    const record = this.tabs.get(id)
+    if (!record) return false
+    record.pinned = plan.pinned
+    record.groupId = plan.pinned ? '' : plan.groupId ?? ''
+    this.applyUserOrder(plan.order)
+    this.publish()
+    this.scheduleSave()
+    return true
+  }
+
+  /** Rewrite the map's order from the user-tab order, leaving agent tabs exactly where they were. */
+  private applyUserOrder(order: readonly number[]): void {
+    const records = [...this.tabs.values()]
+    const users = records.filter((record) => !record.agent)
+    if (order.length !== users.length) return
+    const queue = order.map((tabId) => this.tabs.get(tabId)).filter((record): record is TabRecord => record !== undefined && !record.agent)
+    if (queue.length !== users.length) return
+    let cursor = 0
+    const next = new Map<number, TabRecord>()
+    for (const record of records) {
+      if (record.agent) {
+        next.set(record.id, record)
+        continue
+      }
+      const replacement = queue[cursor]
+      cursor += 1
+      if (replacement !== undefined) next.set(replacement.id, replacement)
+    }
+    this.tabs.clear()
+    for (const [tabId, record] of next) this.tabs.set(tabId, record)
   }
 
   listTabs(): TabInfo[] {
@@ -873,7 +1044,7 @@ export class BrowserManager {
     return {
       id: record.id,
       active: record.id === this.activeId,
-      pinned: false,
+      pinned: record.pinned,
       agent: record.agent,
       agentNeeds: record.agent || this.splitId === record.id,
       playing: alive ? wc.isCurrentlyAudible() : false,
@@ -1218,19 +1389,28 @@ export class BrowserManager {
     this.tabs.clear()
   }
 
-  sessionState(): { tabs: RestorableTab[]; activeIndex: number } {
+  sessionState(): SessionSnapshot {
     // Agent tabs are scratch space and are not saved; `agent` is written explicitly so the file
     // says who owned each tab instead of leaving the reader to infer it from the filter above.
     // The new-tab test is a pattern, not string equality: Chromium resolves `aster://newtab` to the
     // stored form `aster://newtab/`, so an equality check against the constant never filtered one.
+    // A pinned new-tab page is kept: somebody put it in the fixed strip, and dropping it on restart
+    // would silently undo that. Unpinned blank pages are still skipped.
     // Private tabs are not saved. A session file that lists the pages somebody opened privately is the
     // one place where "private" would be a lie that survives a restart.
-    const records = [...this.tabs.values()].filter((tab) => !tab.agent && !tab.private && !isNewTabUrl(tab.url))
+    const records = [...this.tabs.values()].filter((tab) => !tab.agent && !tab.private && (!isNewTabUrl(tab.url) || tab.pinned))
     const activeIndex = Math.max(0, records.findIndex((tab) => tab.id === this.activeId))
     return {
       // A suspended tab is saved at the address it will come back to, not at the about:blank it is
       // sitting on.
-      tabs: records.map((tab) => ({ url: tab.suspendedUrl ?? tab.url, agent: false, group: tab.group })),
+      tabs: records.map((tab) => ({
+        url: tab.suspendedUrl ?? tab.url,
+        agent: false,
+        group: tab.group,
+        pinned: tab.pinned,
+        groupId: tab.groupId
+      })),
+      groups: this.listGroups(),
       activeIndex
     }
   }
@@ -1495,6 +1675,8 @@ export class BrowserManager {
       agent: record.agent,
       agentOwned: record.agentOwned,
       group: record.group,
+      pinned: record.pinned,
+      groupId: record.groupId,
       color: record.color,
       crashed: record.crashed,
       muted: record.muted,
@@ -1503,7 +1685,7 @@ export class BrowserManager {
   }
 
   private publish(): void {
-    this.emit({ type: 'tabs', tabs: this.listTabs(), activeId: this.activeId })
+    this.emit({ type: 'tabs', tabs: this.listTabs(), activeId: this.activeId, groups: this.listGroups() })
   }
 
   private scheduleSave(): void {
@@ -1537,7 +1719,7 @@ export function privateSessionFor(): Electron.Session {
   return privateSession
 }
 
-export let sessionSaver: ((state: { tabs: RestorableTab[]; activeIndex: number }) => void) | null = null
+export let sessionSaver: ((state: SessionSnapshot) => void) | null = null
 export function setSessionSaver(saver: typeof sessionSaver): void {
   sessionSaver = saver
 }

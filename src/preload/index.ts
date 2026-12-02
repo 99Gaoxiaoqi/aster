@@ -5,6 +5,7 @@ import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { PublicSettings } from '../shared/ipc'
+import type { DropTarget } from '../shared/tab-drag'
 import type {
   AgentState,
   AgentMessage,
@@ -15,6 +16,7 @@ import type {
   McpState,
   PromptRequest,
   ProviderConfig,
+  TabGroupInfo,
   TabInfo,
   Rect,
   ConfirmAction
@@ -55,7 +57,23 @@ const api = {
     setSplit: (id: number | null) => ipcRenderer.invoke('aster:tabs:setSplit', id) as Promise<number | null>,
     splitId: () => ipcRenderer.invoke('aster:tabs:splitId') as Promise<number | null>,
     takeOver: (id: number) => ipcRenderer.invoke('aster:tabs:takeOver', id) as Promise<TabInfo>,
-    handBack: (id: number) => ipcRenderer.invoke('aster:tabs:handBack', id) as Promise<TabInfo>
+    handBack: (id: number) => ipcRenderer.invoke('aster:tabs:handBack', id) as Promise<TabInfo>,
+    /** One drag: the target says pinned/group and the row to insert before. Applied atomically in main. */
+    move: (id: number, target: DropTarget) => ipcRenderer.invoke('aster:tabs:move', id, target) as Promise<boolean>,
+    setPinned: (id: number, pinned: boolean) =>
+      ipcRenderer.invoke('aster:tabs:setPinned', id, pinned) as Promise<TabInfo | null>
+  },
+  groups: {
+    list: () => ipcRenderer.invoke('aster:groups:list') as Promise<TabGroupInfo[]>,
+    create: (name: string, color: string) =>
+      ipcRenderer.invoke('aster:groups:create', name, color) as Promise<TabGroupInfo | null>,
+    rename: (id: string, name: string) =>
+      ipcRenderer.invoke('aster:groups:setName', id, name) as Promise<TabGroupInfo[]>,
+    setColor: (id: string, color: string) =>
+      ipcRenderer.invoke('aster:groups:setColor', id, color) as Promise<TabGroupInfo[]>,
+    setCollapsed: (id: string, collapsed: boolean) =>
+      ipcRenderer.invoke('aster:groups:setCollapsed', id, collapsed) as Promise<TabGroupInfo[]>,
+    remove: (id: string) => ipcRenderer.invoke('aster:groups:remove', id) as Promise<TabGroupInfo[]>
   },
   layout: {
     setContentBounds: (bounds: Rect) => ipcRenderer.invoke('aster:layout:setContentBounds', bounds),

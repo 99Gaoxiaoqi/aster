@@ -15,7 +15,7 @@
  * chrome, and a native popup would open on the wrong window).
  */
 
-export type MenuKind = 'tab' | 'page' | 'link' | 'selection'
+export type MenuKind = 'tab' | 'page' | 'link' | 'selection' | 'group'
 
 /** Who the tab currently belongs to. `agent`/`user` mirrors `TabInfo.agent`. */
 export type Ownership = 'agent' | 'user'
@@ -35,6 +35,8 @@ export interface MenuContext {
   readonly canGoBack: boolean
   readonly canGoForward: boolean
   readonly loading: boolean
+  /** Whether the tab is pinned to the sidebar's fixed strip. */
+  readonly pinned: boolean
   readonly linkUrl: string
   readonly selectionText: string
 }
@@ -47,6 +49,7 @@ export const EMPTY_MENU_CONTEXT: MenuContext = {
   canGoBack: false,
   canGoForward: false,
   loading: false,
+  pinned: false,
   linkUrl: '',
   selectionText: ''
 }
@@ -95,7 +98,13 @@ const copyText = (label: string): LayoutEntry => ({ clipboard: label, label })
 
 /** Row order, grouped by separators. Written out so "generated" never means "arbitrary order". */
 const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
-  tab: [['tabs:activate'], ['tabs:close', 'tabs:closeOthers', 'tabs:reopen', 'tabs:toggleMute'], ['tabs:takeOver', 'tabs:handBack']],
+  tab: [
+    ['tabs:activate'],
+    ['tabs:pin', 'tabs:unpin', 'tabs:moveToGroup'],
+    ['tabs:close', 'tabs:closeOthers', 'tabs:reopen', 'tabs:toggleMute'],
+    ['tabs:takeOver', 'tabs:handBack']
+  ],
+  group: [['groups:rename', 'groups:recolor', 'groups:dissolve']],
   page: [
     [role('copy'), role('selectAll')],
     ['tabs:back', 'tabs:forward', 'tabs:reload', 'tabs:stop'],
@@ -133,6 +142,14 @@ const enabledFor = (action: AppAction, context: MenuContext): boolean => {
       return context.hasTab && context.ownership === 'agent'
     case 'tabs:handBack':
       return context.hasTab && context.ownership === 'user' && context.originAgent
+    case 'tabs:pin':
+      // Only the user's own tabs: pinning is a layout choice, and a pinned agent tab would sit in the
+      // user's strip while still belonging to the agent, which is the ownership boundary read backwards.
+      return context.hasTab && context.ownership === 'user' && !context.pinned
+    case 'tabs:unpin':
+      return context.hasTab && context.pinned
+    case 'tabs:moveToGroup':
+      return context.hasTab && context.ownership === 'user' && !context.pinned
     default:
       return true
   }

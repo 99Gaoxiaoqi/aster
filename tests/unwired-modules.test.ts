@@ -90,6 +90,8 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
+  'src/shared/tab-groups.ts':
+    'the purpose classifier is finished and tested, and the sidebar stopped calling it when user-defined tab groups landed: a list split by both purpose and an explicit group would move one tab twice, and the user choice must win. The wiring point is src/renderer/src/chrome.tsx if a future surface chooses the purpose view; the module is kept tested rather than deleted because it classifies offline and may serve the new-tab page without a rewrite',
   'src/agent/external-permissions.ts':
     'the rules are finished and tested, and the spike drives them over a real stdio session, but nothing imports them yet: there is no MCP server to gate. The wiring point is a new aster:mcp:start channel in src/main/index.ts, which must not exist until the grant policy is approved - a gate with no caller is the correct state here, not an oversight',
   // Recorded from the reason its owner gave in #aster, not invented here: the filter rules are done and

@@ -10,10 +10,12 @@ import type {
   PromptRequest,
   ProviderConfig,
   Rect,
+  TabGroupInfo,
   TabInfo,
   AppearanceSettings
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
+import type { DropTarget } from '../../shared/tab-drag'
 import type { PublicSettings } from '../../shared/ipc'
 import type { SiteTrust } from '../../shared/site-info'
 
@@ -58,6 +60,17 @@ export interface AsterApi {
     takeOver: (id: number) => Promise<TabInfo>
     /** Give a page back to the agent after a take-over. */
     handBack: (id: number) => Promise<TabInfo>
+    /** One drag, applied atomically: pinned/group membership and the row to insert before. */
+    move: (id: number, target: DropTarget) => Promise<boolean>
+    setPinned: (id: number, pinned: boolean) => Promise<TabInfo | null>
+  }
+  groups: {
+    list: () => Promise<TabGroupInfo[]>
+    create: (name: string, color: string) => Promise<TabGroupInfo | null>
+    rename: (id: string, name: string) => Promise<TabGroupInfo[]>
+    setColor: (id: string, color: string) => Promise<TabGroupInfo[]>
+    setCollapsed: (id: string, collapsed: boolean) => Promise<TabGroupInfo[]>
+    remove: (id: string) => Promise<TabGroupInfo[]>
   }
   layout: {
     setContentBounds: (bounds: Rect) => Promise<unknown>

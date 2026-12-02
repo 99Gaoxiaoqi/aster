@@ -6,6 +6,8 @@ import { dirname, extname, join, resolve, sep } from 'node:path'
 import { placeSelectionBar } from '../shared/selection-bar-model'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
+import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
+import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision } from './user-data-override'
 import { registerShortcuts } from './shortcuts'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
@@ -110,10 +112,11 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-interface SessionFile {
-  tabs: Array<{ url: string; agent?: boolean; group?: string }>
-  activeIndex: number
-}
+/**
+ * What `session.json` holds. The parser and serializer live in `shared/tab-session.ts` so the migration
+ * from the url-only format is testable without an Electron window; this type is the main process's view.
+ */
+type SessionFile = SessionSnapshot
 
 let mainWindow: BrowserWindow | null = null
 let browser: BrowserManager | null = null
@@ -453,14 +456,12 @@ function broadcast(event: unknown): void {
 function readSession(): SessionFile {
   try {
     const file = sessionPath()
-    if (!existsSync(file)) return { tabs: [], activeIndex: 0 }
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<SessionFile>
-    return {
-      tabs: Array.isArray(parsed.tabs) ? parsed.tabs : [],
-      activeIndex: typeof parsed.activeIndex === 'number' ? parsed.activeIndex : 0
-    }
+    if (!existsSync(file)) return parseSession(null)
+    // The parser owns every version this build has written: bare url strings, then tabs with ownership,
+    // then pinned flags and user groups. A cast here would make an old file a runtime shape error.
+    return parseSession(JSON.parse(readFileSync(file, 'utf8')))
   } catch {
-    return { tabs: [], activeIndex: 0 }
+    return parseSession(null)
   }
 }
 
@@ -469,10 +470,7 @@ function writeSession(state: SessionFile): void {
     const file = sessionPath()
     mkdirSync(dirname(file), { recursive: true })
     const temporary = `${file}.${process.pid}.tmp`
-    const contents = JSON.stringify({
-      tabs: state.tabs,
-      activeIndex: state.activeIndex
-    } satisfies SessionFile)
+    const contents = JSON.stringify(serializeSession(state))
     writeFileSync(temporary, contents, { mode: 0o600 })
     renameSync(temporary, file)
   } catch {
@@ -1340,11 +1338,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   setSessionSaver((state) => writeSession(state))
 
   writeRuntimeRecord()
-  const session = settings.get().restoreSession ? readSession() : { tabs: [], activeIndex: 0 }
-  browser.restore(
-    session.tabs.map((tab) => tab.url),
-    session.activeIndex
-  )
+  const session = settings.get().restoreSession ? readSession() : parseSession(null)
+  browser.restore(session.tabs, session.activeIndex, session.groups)
   agent.start()
 
   registerIpc()
@@ -1374,6 +1369,16 @@ function registerIpc(): void {
   ipcMain.handle('aster:tabs:splitId', () => browser?.splitTabId() ?? null)
   ipcMain.handle('aster:tabs:takeOver', (_event, id: number) => browser?.takeOverTab(id) ?? null)
   ipcMain.handle('aster:tabs:handBack', (_event, id: number) => browser?.handBackTab(id) ?? null)
+  ipcMain.handle('aster:tabs:move', (_event, id: number, target: DropTarget) => browser?.moveTab(id, target) ?? false)
+  ipcMain.handle('aster:tabs:setPinned', (_event, id: number, pinned: boolean) => browser?.setTabPinned(id, pinned) ?? null)
+  ipcMain.handle('aster:groups:list', () => browser?.listGroups() ?? [])
+  ipcMain.handle('aster:groups:create', (_event, name: string, color: string) => browser?.createGroup(name, color) ?? null)
+  ipcMain.handle('aster:groups:setName', (_event, id: string, name: string) => browser?.renameGroup(id, name) ?? [])
+  ipcMain.handle('aster:groups:setColor', (_event, id: string, color: string) => browser?.setGroupColor(id, color) ?? [])
+  ipcMain.handle('aster:groups:setCollapsed', (_event, id: string, collapsed: boolean) =>
+    browser?.setGroupCollapsed(id, collapsed) ?? []
+  )
+  ipcMain.handle('aster:groups:remove', (_event, id: string) => browser?.removeGroup(id) ?? [])
   // Same call as takeOver, so a failure here fails through the same throw path the UI already
   // renders. Registered only under ASTER_TEST_HOOKS=1: with the variable unset the channel
   // does not exist and invoke rejects, which is what makes the hook provably absent.
