@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, ipcMain, net, protocol, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
@@ -62,7 +62,7 @@ import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { ActivityStore } from './activity-store'
 import { inferLoginState, redactCookies } from './login-state'
 import { planImport, scanProfiles, type BrowserKind } from './browser-import'
-import { DownloadStore, type DownloadRecord, stateFor } from './download-store'
+import { DownloadStore, safeDownloadName, safeSavePath, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
 import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
@@ -143,6 +143,15 @@ let keyOverrides: KeyOverrides = {}
 let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
+/**
+ * The `DownloadItem` behind a running row. The store keeps plain data; cancel needs the live object,
+ * and the page is an `aster://` document with no other way to reach it.
+ */
+const liveDownloads = new Map<string, DownloadItem>()
+/** Paths chosen in this session but not yet on disk, so two parallel downloads cannot pick the same name. */
+const reservedDownloadPaths = new Set<string>()
+/** Ids the user cancelled. `cancelled` and "the server dropped it" both arrive as `cancelled`. */
+const cancelledByUser = new Set<string>()
 let spaces: SpacesStore | null = null
 let activity: ActivityStore | null = null
 
@@ -933,7 +942,7 @@ async function bootstrap(): Promise<void> {
   settings = new SettingsStore()
   zoomStore = new ZoomStore()
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
-  downloads = new DownloadStore()
+  downloads = new DownloadStore(join(app.getPath('userData'), 'downloads.json'))
   spaces = new SpacesStore(join(app.getPath('userData'), 'spaces.json'))
   // Constructing the store opens nothing: the 138 ms first-run migration is not on this path by design.
   activity = new ActivityStore({
@@ -944,9 +953,18 @@ async function bootstrap(): Promise<void> {
   // started it, and the tab is usually gone before the bytes are.
   electronSession.defaultSession.on('will-download', (_event, item) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    // The system Downloads folder, and no save-as dialog: the event handler is the only place
+    // `setSavePath` can be called before Electron asks, and asking is the thing being avoided.
+    // `safeSavePath` is what stops the server's filename from choosing a directory.
+    const target = safeSavePath(app.getPath('downloads'), item.getFilename(), (candidate) =>
+      existsSync(candidate) || reservedDownloadPaths.has(candidate)
+    )
+    reservedDownloadPaths.add(target)
+    item.setSavePath(target)
+
     const row: DownloadRecord = {
       id,
-      filename: item.getFilename(),
+      filename: safeDownloadName(item.getFilename()),
       url: item.getURL(),
       receivedBytes: 0,
       totalBytes: item.getTotalBytes(),
@@ -954,6 +972,7 @@ async function bootstrap(): Promise<void> {
       path: '',
       startedAt: Date.now()
     }
+    liveDownloads.set(id, item)
     downloads?.upsert(row)
     item.on('updated', (_event, state) => {
       downloads?.update(id, {
@@ -963,12 +982,19 @@ async function bootstrap(): Promise<void> {
       })
     })
     item.once('done', (_event, state) => {
+      liveDownloads.delete(id)
+      reservedDownloadPaths.delete(target)
+      const final = stateFor(state)
       downloads?.update(id, {
         receivedBytes: item.getReceivedBytes(),
         totalBytes: item.getTotalBytes(),
-        state: stateFor(state),
+        // A cancel the user asked for is not the same fact as a download the server cut off, even
+        // though Electron reports both as `cancelled`. The page should not call the user's own click
+        // a failure.
+        state: final === 'failed' && cancelledByUser.has(id) ? 'interrupted' : final,
         path: state === 'completed' ? item.getSavePath() : ''
       })
+      cancelledByUser.delete(id)
     })
   })
 /**
@@ -1222,6 +1248,27 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
           notice = '已在文件夹中定位'
         } else {
           notice = '这个文件已经不在那个位置了'
+        }
+      } else if (action === 'open') {
+        const id = url.searchParams.get('id') ?? ''
+        const row = downloads?.get(id)
+        if (row !== undefined && row.path !== '') {
+          const problem = await shell.openPath(row.path)
+          notice = problem === '' ? '已打开文件' : `打不开这个文件：${problem}`
+        } else {
+          notice = '这个文件已经不在那个位置了'
+        }
+      } else if (action === 'cancel') {
+        const id = url.searchParams.get('id') ?? ''
+        const item = liveDownloads.get(id)
+        if (item !== undefined) {
+          // Recorded before `cancel()`: the done event can arrive in the same tick, and by then the
+          // difference between a user's cancel and a dropped connection is no longer visible.
+          cancelledByUser.add(id)
+          item.cancel()
+          notice = '已取消下载'
+        } else {
+          notice = '这个下载已经结束了'
         }
       }
       const html = renderDownloadsPage({

@@ -25,6 +25,11 @@
  *   download it ever made is a memory leak wearing a history feature.
  */
 
+import { existsSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+
+import { readJsonFile, writeJsonFileAtomic } from './store-file'
+
 export type DownloadState = 'running' | 'done' | 'failed' | 'interrupted'
 
 export interface DownloadRecord {
@@ -88,6 +93,80 @@ export const formatBytes = (bytes: number): string => {
   return (value >= 10 ? Math.round(value) : Math.round(value * 10) / 10) + ' ' + units[unit]
 }
 
+/** When a download started, in the same shape a file manager would show. */
+export const formatWhen = (ms: number): string => {
+  if (!Number.isFinite(ms)) return ''
+  const date = new Date(ms)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/**
+ * Windows device names. A file called `CON` cannot be created at all, and `CON.txt` is the same device
+ * with a decorative extension - so the check is on the stem, not only on the whole name.
+ */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+
+/**
+ * A filename that can only ever name a file inside its directory.
+ *
+ * The input comes from the server (`Content-Disposition` or the last url segment), which means it can be
+ * `../../.ssh/authorized_keys`, `C:\Windows\System32\drivers\etc\hosts`, or a name with a NUL in it. The
+ * rule here is subtractive rather than a sanitizer chain: take the last segment under either separator,
+ * drop characters Windows refuses, drop the trailing dots and spaces Windows silently strips (a name in
+ * the list must match the name on disk), and refuse the reserved device names by prefixing an underscore.
+ * The result is a single path segment - never absolute, never `..`, never containing a separator.
+ */
+export const safeDownloadName = (input: string): string => {
+  const last = input.split(/[\\/]/).pop() ?? ''
+  let name = last
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[<>:"|?*]/g, '_')
+    .trim()
+    .replace(/[. ]+$/g, '')
+  if (name === '' || name === '.' || name === '..') return 'download'
+  if (WINDOWS_RESERVED.test(name)) name = '_' + name
+  if (name.length > 180) {
+    const dot = name.lastIndexOf('.')
+    const ext = dot > 0 ? name.slice(dot) : ''
+    name = name.slice(0, Math.max(1, 180 - ext.length)).replace(/[. ]+$/g, '') + ext
+  }
+  return name === '' || name === '.' || name === '..' ? 'download' : name
+}
+
+/**
+ * Where to put a download, given its actual name.
+ *
+ * Two guarantees, both tested:
+ *   containment - the answer resolves inside `dir`. A name that would escape is replaced, not trusted;
+ *   no overwrite - an existing file gets a ` (1)`, ` (2)` suffix, because two downloads named
+ *                  `report.pdf` must not end with one of them silently eating the other.
+ *
+ * `exists` is injected so the suffix arithmetic can be tested without creating files.
+ */
+export const safeSavePath = (
+  dir: string,
+  filename: string,
+  exists: (path: string) => boolean = existsSync
+): string => {
+  const base = resolve(dir)
+  const prefix = base.endsWith(sep) ? base : base + sep
+
+  const name = safeDownloadName(filename)
+  const first = join(base, name)
+  if (!resolve(first).startsWith(prefix)) return join(base, 'download')
+  if (!exists(first)) return first
+
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 ? name.slice(dot) : ''
+  const stem = ext === '' ? name : name.slice(0, dot)
+  for (let index = 1; index <= 999; index++) {
+    const candidate = join(base, `${stem} (${index})${ext}`)
+    if (!exists(candidate)) return candidate
+  }
+  return join(base, `${Date.now()}-${name}`)
+}
+
 /**
  * Keep a row only when it can be rendered.
  *
@@ -126,14 +205,52 @@ export const sanitizeDownloads = (raw: unknown): DownloadRecord[] => {
 }
 
 /**
- * The download list, newest first.
+ * The download list, newest first, optionally written where it can be read again.
  *
- * Deliberately in memory only. A download that finished is history; the *file* is the artefact, and
- * it is on disk where the user put it. Persisting this list would mean a stale row outliving its
- * file, and a list that offers to open a folder for a file that is gone.
+ * It used to be memory only, on the argument that the file is the artefact. That is true of the bytes
+ * and false of the list: after a restart the user remembers a download arrived, and a list that starts
+ * empty teaches them the app forgot. So rows are persisted, with two rules that keep the list honest:
+ *
+ *   A `running` row cannot survive a restart. The item it referred to lived in the session, and that
+ *   session is gone. It is loaded as `interrupted`, which is exactly what happened, instead of a row
+ *   that claims to be progressing forever.
+ *
+ *   Progress is not written. `update` persists only when the *state* changes; a `progressing` event
+ *   fires many times a second and writing the file that often would turn a download into disk churn.
+ *
+ * When constructed without a file (the tests), the store is the same in-memory list it always was.
  */
 export class DownloadStore {
   private rows: DownloadRecord[] = []
+  private readonly file: string | null
+
+  constructor(file: string | null = null) {
+    this.file = file
+    if (file !== null) this.rows = this.load(file)
+  }
+
+  private load(file: string): DownloadRecord[] {
+    const read = readJsonFile<DownloadRecord[]>(
+      file,
+      (raw) => {
+        // Strict on the root: a file that parses but is not a list is corrupt, not empty, and calling
+        // it empty would let the next write replace whatever is left of it.
+        if (!Array.isArray(raw)) throw new Error('the downloads file is not a list')
+        return sanitizeDownloads(raw)
+      },
+      []
+    )
+    return read.value.map((row) => (row.state === 'running' ? { ...row, state: 'interrupted' as const } : row))
+  }
+
+  private write(): void {
+    if (this.file === null) return
+    try {
+      writeJsonFileAtomic(this.file, this.rows)
+    } catch {
+      // A list that cannot be saved must not take the download with it.
+    }
+  }
 
   list(): DownloadRecord[] {
     return this.rows.map((row) => ({ ...row }))
@@ -147,6 +264,7 @@ export class DownloadStore {
   /** Add or replace a row, newest first, bounded. Returns the row as stored. */
   upsert(record: DownloadRecord): DownloadRecord {
     this.rows = [record, ...this.rows.filter((row) => row.id !== record.id)].slice(0, MAX_DOWNLOADS)
+    this.write()
     return { ...record }
   }
 
@@ -168,10 +286,14 @@ export class DownloadStore {
       startedAt: patch.startedAt ?? current.startedAt
     }
     this.rows[index] = next
+    // Only a state change is worth a write: progress updates arrive many times a second, and a file
+    // write per chunk would make the store the slowest part of a download.
+    if (next.state !== current.state) this.write()
     return { ...next }
   }
 
   clear(): void {
     this.rows = []
+    this.write()
   }
 }
