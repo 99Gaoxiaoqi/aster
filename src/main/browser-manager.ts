@@ -1247,8 +1247,18 @@ export class BrowserManager {
       // A suspended tab has been navigated to about:blank on purpose; taking that as its address would
       // write a blank page into the session file and restore a blank tab next launch.
       if (record.suspendedUrl === null) {
-        record.url = wc.getURL() || record.url
-        record.displayUrl = record.url
+        const actual = wc.getURL()
+        if (actual.startsWith('aster://error')) {
+          // The generated page carries the address that failed, and that address - not the page's own
+          // url - is what the bar and the session file must keep. A failed navigation is a failed
+          // attempt to reach somewhere, and saving `aster://error?...` would restore the failure.
+          const failed = new URL(actual).searchParams.get('url') ?? ''
+          record.url = failed === '' ? actual : failed
+          record.displayUrl = record.url
+        } else {
+          record.url = actual || record.url
+          record.displayUrl = record.url
+        }
       }
       record.loading = wc.isLoading()
       const history = wc.navigationHistory
@@ -1306,6 +1316,26 @@ export class BrowserManager {
       }
     })
     wc.on('did-navigate-in-page', refresh)
+    /**
+     * The failure path, for every tab including the agent's.
+     *
+     * `-3` is `ERR_ABORTED`, which is what every superseded navigation and every cancelled download
+     * page reports; drawing an error for it would replace the page the user actually reached.
+     * Subframes are excluded because an ad iframe that fails is not a failed page.
+     */
+    wc.on('did-fail-load', (_event, code, description, validatedURL, isMainFrame) => {
+      if (!isMainFrame || code === -3) return
+      if (validatedURL === '' || validatedURL.startsWith('aster://') || validatedURL.startsWith('about:')) return
+      // A suspended tab is loading about:blank on purpose; a failure there is not the user's page.
+      if (record.suspendedUrl !== null) return
+      const target = new URL('aster://error')
+      target.searchParams.set('url', validatedURL)
+      target.searchParams.set('code', String(code))
+      target.searchParams.set('desc', description)
+      record.loading = false
+      this.publish()
+      void wc.loadURL(target.toString()).catch(() => undefined)
+    })
     wc.on('page-favicon-updated', () => {
       // Favicons will be added to persistence in the next milestone.
       refresh()

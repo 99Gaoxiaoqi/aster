@@ -70,6 +70,7 @@ import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
 import { ACTIVITY_WINDOW, filterActivity } from './activity-filter'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
+import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
@@ -1106,6 +1107,25 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 
   protocol.handle('aster', async (request: Request) => {
     const url = new URL(request.url)
+    if (url.hostname === 'error' || url.pathname === '/error') {
+      // The failed address arrives as a query parameter, not as the page's own url: the page has to
+      // survive long enough to show the address, and a navigation that keeps failing cannot.
+      const failed = url.searchParams.get('url') ?? ''
+      const rawCode = Number(url.searchParams.get('code') ?? '')
+      const html = renderErrorPage({
+        url: failed,
+        code: Number.isFinite(rawCode) ? rawCode : 0,
+        description: url.searchParams.get('desc') ?? '',
+        escape: escapeHtml,
+        style: PAGE_TOKENS + ERROR_CSS
+      })
+      return new Response(html, {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store'
+        }
+      })
+    }
     if (url.hostname === 'history' || url.pathname === '/history') {
       return new Response(historyPage(url), {
         headers: {
