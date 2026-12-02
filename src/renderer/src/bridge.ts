@@ -250,7 +250,7 @@ export interface AsterApi {
     forget: (host: string) => Promise<boolean>
   },
   history: {
-    list: (options?: { query?: string; limit?: number }) => Promise<Array<{ id: string; title: string; url: string; visitedAt: number }>>
+    list: (options?: { query?: string; limit?: number }) => Promise<Array<{ id: string | null; title: string; url: string; visitedAt: number }>>
     /** One row per url, ranked. The typed shape here is a mirror of `RankedVisit`, which the bridge cannot
      * import: this file describes the wire, and the main process owns the value. */
     suggest: (options?: { query?: string; limit?: number }) =>

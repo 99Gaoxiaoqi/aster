@@ -4,7 +4,7 @@ import type { AdblockReport } from '../main/adblock-store'
 import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
-import type { PublicSettings } from '../shared/ipc'
+import type { HistoryListEntry, PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../shared/ipc'
 import type {
   AgentState,
   AgentMessage,
@@ -314,9 +314,7 @@ const api = {
   },
   history: {
     list: (options: { query?: string; limit?: number } = {}) =>
-      ipcRenderer.invoke('aster:history:list', options) as Promise<
-        Array<{ id: string; title: string; url: string; visitedAt: number }>
-      >,
+      ipcRenderer.invoke('aster:history:list', options) as Promise<HistoryListEntry[]>,
     /**
      * One row per url, ranked. `visitCount` and `visitedAt` (the latest) are what the address bar sorts by.
      *

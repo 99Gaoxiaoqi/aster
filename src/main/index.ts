@@ -28,10 +28,12 @@ import {
   builtinSqliteDriver,
   describeHistoryResult,
   importHistoryToTemp,
+  mergeHistoryRows,
   readHistoryRows,
-  toImportedRecords
+  toImportedRecords,
+  type HistoryListRow
 } from './history-import'
-import { appendImportedHistory } from './imported-history-store'
+import { appendImportedHistory, loadImportedHistory } from './imported-history-store'
 import { siteTrust, type CertificateFacts } from './site-trust'
 import { SUGGESTION_TIMEOUT_MS, fetchSuggestions } from './search-suggestions'
 import { worthSuggesting } from '../shared/search-suggest'
@@ -765,6 +767,32 @@ async function translatePage(url: URL): Promise<string> {
   }
 }
 
+/** Where the import wizard writes visits; the display list reads the same file the import wrote. */
+const importedHistoryFile = (): string => join(app.getPath('userData'), 'history-imported.jsonl')
+
+/**
+ * The rows both history surfaces draw: the live store plus the imported file, deduplicated for display.
+ *
+ * Deliberately separate from `HistoryStore.suggest()`: the address bar ranks raw visits by frequency, and the
+ * display merge collapses each url to its newest visit. Feeding this list to the ranker would turn every url's
+ * count into 1 - which is why `mergeForHistoryList` returns a wrapper with `forDisplayOnly`, and why this
+ * function is only called from the list paths, never from the suggest handler.
+ */
+function historyListRows(options: { query?: string; limit?: number } = {}): {
+  rows: HistoryListRow[]
+  total: number
+  problems: readonly string[]
+} {
+  const imported = loadImportedHistory(importedHistoryFile())
+  const own =
+    history?.list(options.query === undefined ? { limit: 1_000 } : { query: options.query, limit: 1_000 }) ?? []
+  return {
+    rows: mergeHistoryRows(own, imported.records, options),
+    total: (history?.count() ?? 0) + imported.records.length,
+    problems: imported.problems
+  }
+}
+
 function historyPage(url: URL): string {
   const query = url.searchParams.get('q') ?? ''
   const action = url.searchParams.get('action')
@@ -777,8 +805,10 @@ function historyPage(url: URL): string {
     notice = 'Cleared local history.'
   }
 
-  const visits = history?.list({ query, limit: 500 }) ?? []
-  const total = history?.count() ?? 0
+  const display = historyListRows({ query, limit: 500 })
+  const visits = display.rows
+  const total = display.total
+  if (notice === '' && display.problems.length > 0) notice = display.problems[0] ?? ''
   const showClearConfirm = action === 'clear'
   const groups = new Map<string, typeof visits>()
   const dayFormat = new Intl.DateTimeFormat(undefined, {
@@ -808,7 +838,9 @@ function historyPage(url: URL): string {
             </a>
             <div class="visit-side">
               <time>${escapeHtml(timeFormat.format(new Date(visit.visitedAt)))}</time>
-              <a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">Remove</a>
+              ${visit.id === null
+                ? '<span class="count">导入</span>'
+                : `<a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">Remove</a>`}
             </div>
           </article>
         `).join('')}
@@ -1962,7 +1994,9 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('aster:history:list', (_event, options: { query?: string; limit?: number } = {}) => {
-    return history?.list(options) ?? []
+    // The display merge, not the store's stream: imported visits were appended to their own file and the store
+    // never reads it. `suggest` below stays on the raw store - see the note on `historyListRows`.
+    return historyListRows(options).rows
   })
   // A separate channel from `list`, because the two questions are different: the history page shows the
   // stream (one line per visit, in order), and the address bar shows one row per url ranked by how often

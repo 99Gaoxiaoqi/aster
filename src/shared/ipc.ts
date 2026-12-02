@@ -125,7 +125,53 @@ export interface CloseOthersReport {
   restorable: Array<{ url: string; title: string }>
 }
 
+/**
+ * One row of the history list, own visits and imported ones in one stream.
+ *
+ * `id` is null for a visit that exists only in the imported file: the live store cannot delete a row it never
+ * wrote, and a synthetic id would make the Remove link claim a deletion that does not happen.
+ */
+export interface HistoryListEntry {
+  id: string | null
+  title: string
+  url: string
+  visitedAt: number
+}
+
+/** A time of day on the person's clock, and the three shapes a task may schedule. Mirrors `main/scheduler.ts`. */
+export interface ScheduledLocalTime {
+  hour: number
+  minute: number
+}
+
+export type ScheduledSpec =
+  | { kind: 'daily'; at: ScheduledLocalTime }
+  | { kind: 'weekly'; weekday: number; at: ScheduledLocalTime }
+  | { kind: 'once'; at: number }
+
+/** One row of the scheduled-tasks page. `nextAt` is computed on read, so it cannot go stale in the file. */
+export interface ScheduledTaskRow {
+  id: string
+  spec: ScheduledSpec
+  lastRunAt: number | null
+  nextAt: number | null
+  enabled: boolean
+}
+
 export interface IpcContract {
+  'aster:scheduled:list': () => Promise<ScheduledTaskRow[]>
+  'aster:scheduled:add': (request: { spec: ScheduledSpec }) => Promise<{ id: string; nextAt: number | null } | null>
+  'aster:scheduled:remove': (id: string) => Promise<boolean>
+  'aster:scheduled:set': (request: { id: string; enabled: boolean }) => Promise<boolean>
+  'aster:skill:record': (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => Promise<{
+    recording: boolean
+    steps: unknown[]
+  }>
+  'aster:page:hang': (op: 'wait' | 'stop') => Promise<
+    | { stopped: true; tabId: number }
+    | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
+  >
+  'aster:history:list': (options?: { query?: string; limit?: number }) => Promise<HistoryListEntry[]>
   'aster:suggest:query': (text: string) => Promise<string[]>
   'aster:site:trust': (tabId: number) => Promise<SiteTrust>
   'aster:sleep:run': (policy?: SleepPolicy) => Promise<SleepReport>
