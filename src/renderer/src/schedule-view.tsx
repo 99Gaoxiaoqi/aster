@@ -12,36 +12,21 @@
  * - **The sentence box refuses** rather than guesses. `schedule-text.ts` decides, and the reason is
  *   shown as a catalogue key; a typo that silently became midnight is the failure worth avoiding.
  *
- * The bridge is declared locally and cast once: `aster:scheduled:list` is owned by another lane and
- * is not in the preload types yet, the same trade `spaces-bar.tsx` makes.
+ * The bridge is the preload's own `scheduled` member, typed by the IPC contract:
+ * `aster:scheduled:list` used to be owned by another lane and guessed here through a cast. Now the
+ * shape has one source, and a renamed member is a compile error at this call site instead of an
+ * undefined at runtime.
  */
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import { describeNext, describeSpec, parseScheduleText, type ScheduleSpec } from './schedule-text'
+import type { ScheduledTaskRow } from '../../shared/ipc'
+import { describeNext, describeSpec, parseScheduleText } from './schedule-text'
 import { useTranslate } from './use-i18n'
-
-interface ScheduledTask {
-  id: string
-  spec: ScheduleSpec
-  lastRunAt: number | null
-  nextAt: number | null
-  enabled: boolean
-}
-
-interface ScheduleBridge {
-  list: () => Promise<ScheduledTask[]>
-  add: (request: { spec: ScheduleSpec }) => Promise<{ id: string; nextAt: number | null }>
-  remove: (id: string) => Promise<void>
-  set: (request: { id: string; enabled: boolean }) => Promise<void>
-}
-
-const bridge = (): ScheduleBridge | undefined =>
-  (window.aster as unknown as { scheduled?: ScheduleBridge } | undefined)?.scheduled
 
 export function ScheduleView(): ReactElement {
   const t = useTranslate()
-  const [tasks, setTasks] = useState<ScheduledTask[]>([])
+  const [tasks, setTasks] = useState<ScheduledTaskRow[]>([])
   const [text, setText] = useState('')
   const [reason, setReason] = useState('')
   const [notice, setNotice] = useState('')
@@ -49,14 +34,8 @@ export function ScheduleView(): ReactElement {
   const [now, setNow] = useState(() => Date.now())
 
   const load = async (): Promise<void> => {
-    const channel = bridge()
-    if (!channel) {
-      setNotice(t('schedule.readFailed'))
-      setRead(true)
-      return
-    }
     try {
-      setTasks(await channel.list())
+      setTasks(await window.aster.scheduled.list())
     } catch {
       setNotice(t('schedule.readFailed'))
     } finally {
@@ -82,13 +61,13 @@ export function ScheduleView(): ReactElement {
       return
     }
     setReason('')
-    const channel = bridge()
-    if (!channel) {
-      setNotice(t('schedule.addFailed'))
-      return
-    }
     try {
-      await channel.add({ spec: parsed.spec })
+      // `null` is main refusing a spec it will not store. The list must not pretend otherwise.
+      const added = await window.aster.scheduled.add({ spec: parsed.spec })
+      if (added === null) {
+        setNotice(t('schedule.addFailed'))
+        return
+      }
       setText('')
       await load()
     } catch {
@@ -96,22 +75,18 @@ export function ScheduleView(): ReactElement {
     }
   }
 
-  const toggle = async (task: ScheduledTask): Promise<void> => {
-    const channel = bridge()
-    if (!channel) return
+  const toggle = async (task: ScheduledTaskRow): Promise<void> => {
     try {
-      await channel.set({ id: task.id, enabled: !task.enabled })
+      await window.aster.scheduled.set({ id: task.id, enabled: !task.enabled })
       await load()
     } catch {
       setNotice(t('schedule.removeFailed'))
     }
   }
 
-  const remove = async (task: ScheduledTask): Promise<void> => {
-    const channel = bridge()
-    if (!channel) return
+  const remove = async (task: ScheduledTaskRow): Promise<void> => {
     try {
-      await channel.remove(task.id)
+      await window.aster.scheduled.remove(task.id)
       await load()
     } catch {
       setNotice(t('schedule.removeFailed'))

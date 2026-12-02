@@ -178,6 +178,11 @@ export type AsterEvent =
   | { type: 'agent'; state: AgentState }
   | { type: 'permission'; card: PermissionCard | null }
   | { type: 'window'; maximized: boolean }
+  | {
+      type: 'presence'
+      seq: number
+      tabs: Record<number, { state: string; holder: string; canStartRound: boolean; label: string }>
+    }
   | { type: 'settings'; settings: Omit<Settings, 'provider'> & { provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean } } }
 
 export type BrowserApiMethodName =

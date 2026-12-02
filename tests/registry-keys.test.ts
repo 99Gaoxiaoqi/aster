@@ -66,8 +66,10 @@ const duplicates = (values: readonly string[]): string[] => {
 
 test('the extractor finds the table, and the table is not empty', () => {
   const keys = awaitingWiringKeys(readFileSync(TABLE_FILE, 'utf8'))
-  // Control: a regex that stopped matching would make the next test pass for the wrong reason.
-  assert.ok(keys.length >= 5, `expected several records, found ${keys.length}`)
+  // Control: a regex that stopped matching would make the next test pass for the wrong reason. The threshold is
+  // 3 since the wiring lane closed the page-hang, scheduler and skill-recorder records; a table that shrank is
+  // the point of the table, but it must still be read as a table and not as an empty string.
+  assert.ok(keys.length >= 3, `expected several records, found ${keys.length}`)
   assert.ok(keys.every((key) => key.startsWith('src/')), 'every key is a repository path')
 })
 

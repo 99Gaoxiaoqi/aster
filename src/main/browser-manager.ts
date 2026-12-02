@@ -20,6 +20,16 @@ import { next, presenceOf, type AgentEvent, type AgentState, type Presence } fro
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
+import {
+  HANG_GRACE_MS,
+  applyHangEvent,
+  chooseStop,
+  chooseWait,
+  dialogDue,
+  hangDialog,
+  initialHangState,
+  type HangState
+} from './page-hang'
 import { SEARCH_PROBE_SCRIPT } from './site-search-probe'
 import { wakeTabView } from './wake-tab-view'
 import { selectionProblem } from './translate'
@@ -62,6 +72,11 @@ export interface RestorableTab {
   readonly agent?: boolean
   readonly group?: string
 }
+
+/** The answer to the unresponsive dialog. Refusals are values so a click that does nothing can say why. */
+export type HangActionResult =
+  | { stopped: true; tabId: number }
+  | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
 
 /** Our own world for the selection bar, so the page cannot see or rewrite it. */
 const SELECTION_WORLD = 1901
@@ -561,6 +576,12 @@ export class BrowserManager {
     this.rememberClosed(record)
     // A closed tab has no presence: keeping it would be a state about something that no longer exists.
     if (this.presence.delete(id)) this.emitPresence()
+    // The dialog is about one tab; if that tab is gone, the question is gone with it.
+    if (this.hangState.tabId === id) {
+      this.clearHangTimer()
+      this.hangState = initialHangState()
+      this.publishHang()
+    }
     if (this.splitId === id) this.splitId = null
     this.withdrawTabPermissions(id)
     const remaining = [...this.tabs.values()].filter((tab) => tab.id !== id)
@@ -666,6 +687,24 @@ export class BrowserManager {
   /** Set by index.ts: the manager decides the states, the shell decides where they go. */
   presenceSink: ((snapshot: { seq: number; tabs: Record<number, Presence> }) => void) | null = null
 
+  /**
+   * Set by index.ts: a page load while the skill recorder is open is one replayable `go` step.
+   *
+   * The manager owns the navigation event; the recorder owns what a step is. A sink keeps the two from knowing
+   * each other's job, the same shape as `presenceSink` above.
+   */
+  recordingSink: ((url: string) => void) | null = null
+
+  /**
+   * Set by index.ts: the unresponsive dialog as the shell should draw it, or null when it should go away.
+   *
+   * One state machine for the whole app, not one per tab: Chromium may report two tabs, and two dialogs stacked is
+   * not a question a person can answer. `page-hang.ts` decides that a second tab takes the dialog over.
+   */
+  hangSink: ((dialog: { title: string; body: string; since: number } | null) => void) | null = null
+  private hangState: HangState = initialHangState()
+  private hangTimer: NodeJS.Timeout | null = null
+
   /** What the panel reads when it opens. The sequence number is what stops a stale answer overwriting a push. */
   presenceSnapshot(): { seq: number; tabs: Record<number, Presence> } {
     const tabs: Record<number, Presence> = {}
@@ -679,6 +718,54 @@ export class BrowserManager {
   private emitPresence(): void {
     this.presenceSeq += 1
     this.presenceSink?.(this.presenceSnapshot())
+  }
+
+  /**
+   * Feed one Chromium report into the one state machine, and publish when the answer changes.
+   *
+   * The grace period is a timer rather than a filter at publish time: `dialogDue` is a question about "now", and a
+   * dialog that is only evaluated when an event arrives would never appear for a page that hangs and stays silent.
+   */
+  private noteHang(tabId: number, type: 'unresponsive' | 'responsive'): void {
+    const at = Date.now()
+    this.hangState = applyHangEvent(this.hangState, { type, tabId, at })
+    this.clearHangTimer()
+    if (this.hangState.phase !== 'hanging' || this.hangState.since === null) {
+      this.publishHang()
+      return
+    }
+    const delay = Math.max(0, this.hangState.since + HANG_GRACE_MS - at)
+    this.hangTimer = setTimeout(() => {
+      this.hangTimer = null
+      if (dialogDue(this.hangState, Date.now())) this.publishHang()
+    }, delay)
+    this.hangTimer.unref()
+  }
+
+  /** The user's answer to the dialog: keep waiting, or end the page. */
+  hangAction(op: 'wait' | 'stop'): HangActionResult {
+    if (op === 'wait') {
+      this.hangState = chooseWait(this.hangState)
+      this.clearHangTimer()
+      this.publishHang()
+      return { stopped: false, reason: 'waiting' }
+    }
+    const result = chooseStop(this.hangState)
+    // Closing the tab is the "end it" Chromium offered: the renderer is stuck, so asking it to stop loading is a
+    // message it may never process. `closeTab` also clears this same state and republishes null.
+    if (result.stopped) this.closeTab(result.tabId)
+    return result
+  }
+
+  private clearHangTimer(): void {
+    if (this.hangTimer !== null) {
+      clearTimeout(this.hangTimer)
+      this.hangTimer = null
+    }
+  }
+
+  private publishHang(): void {
+    this.hangSink?.(hangDialog(this.hangState))
   }
 
   takeOverTab(id: number): TabInfo {
@@ -710,6 +797,9 @@ export class BrowserManager {
     }
     if (record.agent) return this.info(record)
     record.agent = true
+    // The same table-driven sync as take-over, in the other direction: without this the tab's presence stays
+    // `taken-over` after it belongs to the agent again, and the strip draws a mark for a state nobody is in.
+    void this.applyPresence(id, 'user:release')
     record.group = 'Agent work'
     record.color = AGENT_TAB_COLOR
     this.publish()
@@ -1300,6 +1390,9 @@ export class BrowserManager {
       this.applyStoredZoom(record)
       this.withdrawTabPermissions(record.id)
       const url = wc.getURL()
+      // A recording is a sequence of pages the person moved through. Private pages are not reported: a skill
+      // written from a private visit would carry that url into a file the skills folder keeps.
+      if (!record.private && /^https?:/i.test(url)) this.recordingSink?.(url)
       // A private tab is not visited as far as anything on disk is concerned: no history entry, no
       // activity line. Both are written down, and a page somebody opened privately that shows up in a
       // list tomorrow is the exact failure the mode exists to prevent.
@@ -1345,6 +1438,10 @@ export class BrowserManager {
       record.loading = false
       this.publish()
     })
+    // Chromium's own report is the only signal a hung renderer gives. `responsive` is not the inverse event of a
+    // crash: a page can recover, and the state machine needs to hear that or the dialog outlives the hang.
+    wc.on('unresponsive', () => this.noteHang(record.id, 'unresponsive'))
+    wc.on('responsive', () => this.noteHang(record.id, 'responsive'))
     wc.setWindowOpenHandler(({ url }) => {
       this.createTab({ url, active: false })
       return { action: 'deny' }
