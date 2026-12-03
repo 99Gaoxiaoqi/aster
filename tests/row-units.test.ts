@@ -144,7 +144,9 @@ const INLINE_UNJUDGED_RULES = 0;
 // `.pinned-tile` (32). None shares a row with another sized control: the tile is a square icon block, the
 // dots are marks inside other controls, and each panel field is alone on its line - so there is no row
 // whose members could disagree and nothing for ROW_UNITS to hold together.
-const UNJUDGED_HEIGHT_RULES = 39;
+// 42 now: `.toolbar-glyph` (16), the bookmark bar's title input (24) and `.toolbar-icon` (16) are sized
+// controls outside any row unit; each is alone in its row.
+const UNJUDGED_HEIGHT_RULES = 42;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

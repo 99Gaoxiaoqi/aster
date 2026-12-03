@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 
 import { ACTIONS, actionById } from '../../shared/actions'
 import type { ActionId } from '../../shared/actions'
+import { ACTION_ICONS } from './action-icons'
 import { useAction } from './command-palette'
 import { useTranslate } from './use-i18n'
 import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
@@ -71,12 +72,13 @@ export function SidebarToolbar(): ReactElement {
       {pinned.map((id) => {
         const action = actionById(id as ActionId)
         if (action === undefined) return null
+        const Icon = ACTION_ICONS[action.id]
         return (
           <button
             key={id}
             type="button"
             className="icon-button"
-            title={t('toolbar.pinHint', { label: action.label })}
+            title={action.label}
             aria-label={action.label}
             draggable
             onDragStart={() => setDragging(pinned.indexOf(id))}
@@ -95,7 +97,11 @@ export function SidebarToolbar(): ReactElement {
               unpin(id)
             }}
           >
-            {action.label.slice(0, 1)}
+            {Icon === undefined ? (
+              <span className="toolbar-glyph" aria-hidden="true">{action.label.slice(0, 1)}</span>
+            ) : (
+              <Icon aria-hidden="true" className="toolbar-icon" size={16} strokeWidth={1.5} />
+            )}
           </button>
         )
       })}
@@ -106,6 +112,7 @@ export function SidebarToolbar(): ReactElement {
         title={full ? t('toolbar.full', { limit: TOOLBAR_LIMIT }) : t('toolbar.add')}
         aria-label={t('toolbar.add')}
         aria-expanded={choosing}
+        data-disabled-reason={full ? t('toolbar.full', { limit: TOOLBAR_LIMIT }) : undefined}
         disabled={full}
         onClick={() => setChoosing((open) => !open)}
       >

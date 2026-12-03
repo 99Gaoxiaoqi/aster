@@ -226,6 +226,21 @@ test('a source file that changed mid-migration stops the run and keeps the rows'
   assert.equal(store.health().entries, 2, 'a failed run must not overwrite or extend what it had committed');
 });
 
+test('an undo restores entries with their original times, not the moment of the undo', () => {
+  const directory = scratch();
+  const store = newStore(directory);
+  store.append({ kind: 'navigate', label: 'a', at: 10 });
+  store.append({ kind: 'tool', label: 'b', detail: 'why', ok: false, at: 20 });
+  const snapshot = store.list();
+  store.clear();
+  assert.equal(store.list().length, 0);
+
+  assert.equal(store.restore(snapshot), 2);
+  const restored = store.list();
+  assert.deepEqual(restored.map((entry) => entry.label), ['b', 'a'], 'the restored order is not the old order');
+  assert.deepEqual(restored.map((entry) => entry.at), [20, 10], 'the undo rewrote the times');
+});
+
 test('clearing does not resurrect the old file on the next start', async () => {
   const directory = scratch();
   writeLegacy(path.join(directory, 'activity.jsonl'), [line(1, 'a'), line(2, 'b')]);

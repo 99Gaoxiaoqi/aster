@@ -194,6 +194,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
                 onPick(item)
                 onClose()
               }}
+              title={!isEnabled && item.kind === 'action' && item.reason !== null ? t(item.reason) : undefined}
               style={{
                 ...rowStyle,
                 background: index === active && isEnabled ? 'var(--hover)' : 'transparent',

@@ -63,6 +63,8 @@ export type MenuItem =
       readonly label: string
       readonly accelerator: string | null
       readonly enabled: boolean
+      /** Message key explaining a disabled row, null when the action can fire. */
+      readonly reason: MenuReasonKey | null
       readonly separated: boolean
     }
   | {
@@ -189,6 +191,52 @@ export const actionEnabled = (id: ActionId, context: MenuContext): boolean => {
   return action !== undefined && enabledFor(action, context)
 }
 
+/**
+ * Why a row is grey, as a message key rather than a sentence: this module also runs in main, where the
+ * renderer catalogue does not exist. The native page menu ignores it; the drawn tab menu reads it as
+ * the row's title, so a disabled item can still be understood.
+ */
+export type MenuReasonKey =
+  | 'menu.reason.noTab'
+  | 'menu.reason.active'
+  | 'menu.reason.noBack'
+  | 'menu.reason.noForward'
+  | 'menu.reason.loadingDone'
+  | 'menu.reason.pinned'
+  | 'menu.reason.notPinned'
+  | 'menu.reason.agentTab'
+  | 'menu.reason.notAgentTab'
+  | 'menu.reason.notUserTab'
+
+const reasonKeyFor = (id: ActionId, context: MenuContext): MenuReasonKey | null => {
+  if (!context.hasTab) return id === 'tabs:unpin' ? 'menu.reason.notPinned' : 'menu.reason.noTab'
+  switch (id) {
+    case 'tabs:activate':
+      return context.isActive ? 'menu.reason.active' : null
+    case 'tabs:back':
+      return context.canGoBack ? null : 'menu.reason.noBack'
+    case 'tabs:forward':
+      return context.canGoForward ? null : 'menu.reason.noForward'
+    case 'tabs:stop':
+      return context.loading ? null : 'menu.reason.loadingDone'
+    case 'tabs:pin':
+      if (context.pinned) return 'menu.reason.pinned'
+      return context.ownership === 'user' ? null : 'menu.reason.agentTab'
+    case 'tabs:unpin':
+      return context.pinned ? null : 'menu.reason.notPinned'
+    case 'tabs:moveToGroup':
+      if (context.pinned) return 'menu.reason.pinned'
+      return context.ownership === 'user' ? null : 'menu.reason.agentTab'
+    case 'tabs:takeOver':
+      return context.ownership === 'agent' ? null : 'menu.reason.notAgentTab'
+    case 'tabs:handBack':
+      if (context.ownership === 'agent') return 'menu.reason.notUserTab'
+      return context.originAgent ? null : 'menu.reason.notAgentTab'
+    default:
+      return null
+  }
+}
+
 export const menuItemsFor = (kind: MenuKind, context: MenuContext): MenuItem[] => {
   const items: MenuItem[] = []
 
@@ -205,6 +253,7 @@ export const menuItemsFor = (kind: MenuKind, context: MenuContext): MenuItem[] =
           label: action.label,
           accelerator: action.accelerator,
           enabled: enabledFor(action, context),
+          reason: reasonKeyFor(action.id, context),
           separated
         })
         firstInGroup = false

@@ -236,6 +236,40 @@ export class ActivityStore {
     }
   }
 
+  /**
+   * Put entries back after an undo, with their original times.
+   *
+   * `append()` stamps `now`, which is right for a new event and wrong for a restored one: an undo
+   * that rewrites every row to the same minute is not a restore, it is a second record of undoing.
+   * Inserts oldest-first so the list comes back in its old order.
+   */
+  restore(entries: readonly ActivityEntry[]): number {
+    if (entries.length === 0) return 0
+    const database = this.open()
+    if (!database) return 0
+    try {
+      database.exec('BEGIN IMMEDIATE')
+      const insert = this.statement(
+        database,
+        'INSERT INTO activity (source_line, source_hash, at, kind, label, detail, ok) VALUES (NULL, NULL, ?, ?, ?, ?, ?)'
+      )
+      for (const entry of [...entries].reverse()) {
+        insert.run(entry.at, entry.kind, entry.label, entry.detail ?? null, entry.ok ? 1 : 0)
+      }
+      database.exec('COMMIT')
+      this.prune(database)
+      return entries.length
+    } catch (error) {
+      this.runtimeError = `恢复失败：${messageOf(error)}`
+      try {
+        database.exec('ROLLBACK')
+      } catch {
+        /* the transaction is already gone; the reason above is what the caller needs */
+      }
+      return 0
+    }
+  }
+
   /** Newest first, which is the order the panel reads them in. Same cap and same default as the JSONL log. */
   list(limit = 200): ActivityEntry[] {
     const capped = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), MAX_ENTRIES) : 200

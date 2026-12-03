@@ -21,6 +21,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import type { ScheduledTaskRow } from '../../shared/ipc'
+import { useShell } from './store'
 import { describeNext, describeSpec, parseScheduleText } from './schedule-text'
 import { useTranslate } from './use-i18n'
 
@@ -31,8 +32,8 @@ export function ScheduleView(): ReactElement {
   const [reason, setReason] = useState('')
   const [notice, setNotice] = useState('')
   const [read, setRead] = useState(false)
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
+  const showToast = useShell((state) => state.showToast)
 
   const load = async (): Promise<void> => {
     try {
@@ -86,10 +87,20 @@ export function ScheduleView(): ReactElement {
   }
 
   const remove = async (task: ScheduledTaskRow): Promise<void> => {
+    const schedule = describeSpec(task.spec)
+    const label = t(schedule.key, schedule.params)
     try {
       await window.aster.scheduled.remove(task.id)
-      setConfirmRemoveId(null)
       await load()
+      // One press, and the undo is beside the message for five seconds. A task is a spec that can be
+      // stored again unchanged, so a confirmation step would be a step the system can take instead.
+      showToast(t('schedule.deleted', { label }), {
+        label: t('toast.undo'),
+        run: async () => {
+          await window.aster.scheduled.add({ spec: task.spec })
+          await load()
+        }
+      })
     } catch {
       setNotice(t('schedule.removeFailed'))
     }
@@ -129,21 +140,9 @@ export function ScheduleView(): ReactElement {
                 <button type="button" className="skills-input" onClick={() => void toggle(task)}>
                   {task.enabled ? t('schedule.disable') : t('schedule.enable')}
                 </button>
-                {confirmRemoveId === task.id ? (
-                  <>
-                    {/* Removing a task cannot be undone from this list, so it takes a second press. */}
-                    <button type="button" className="skills-input" onClick={() => void remove(task)}>
-                      {t('schedule.confirmRemove')}
-                    </button>
-                    <button type="button" className="skills-input" onClick={() => setConfirmRemoveId(null)}>
-                      {t('schedule.cancel')}
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="skills-input" onClick={() => setConfirmRemoveId(task.id)}>
-                    {t('schedule.remove')}
-                  </button>
-                )}
+                <button type="button" className="skills-input" onClick={() => void remove(task)}>
+                  {t('schedule.remove')}
+                </button>
               </li>
             )
           })}

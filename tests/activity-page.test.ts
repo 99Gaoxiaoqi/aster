@@ -81,15 +81,8 @@ test('the filter chip and the clear-filter link keep their wording, because thos
   assert.match(empty, /看全部/, 'the way back from an empty filter result is still offered');
 });
 
-test('clearing the activity log takes two presses, and cancelling keeps the filter', () => {
-  const first = render({ filter: { kind: 'tool', query: '' }, total: 1 });
-  assert.match(first, /清空记录/);
-  assert.doesNotMatch(first, /confirm=yes/, 'the first link already confirms the clear');
-
-  const second = render({ filter: { kind: 'tool', query: '' }, total: 1, showClearConfirm: true });
-  assert.match(second, /确认清空记录/);
-  assert.match(second, /confirm=yes/);
-  const cancel = /class="quiet" href="([^"]+)"/.exec(second);
-  assert.ok(cancel !== null, 'there is no way back from the confirmation');
-  assert.match(cancel[1], /kind=tool/, 'cancelling drops the filter the person was looking at');
+test('clearing the activity log is one press, and the undo belongs to the shell', () => {
+  const html = render({ filter: { kind: 'tool', query: '' }, total: 1 });
+  assert.match(html, /清空记录/);
+  assert.doesNotMatch(html, /confirm=yes/, 'the page still asks for a second press');
 });

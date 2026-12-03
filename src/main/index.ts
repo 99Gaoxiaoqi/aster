@@ -57,7 +57,7 @@ import {
   type CpuState,
   type CpuThresholds
 } from './cpu-monitor'
-import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES } from './activity-log'
+import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES, type ActivityEntry } from './activity-log'
 import { megabytes, sanitizeSelection } from '../shared/clear-data'
 import { SkillsStore } from './skills-store'
 import { PermissionStore } from './permission-store'
@@ -129,6 +129,15 @@ let browser: BrowserManager | null = null
 let agent: AgentHost | null = null
 let settings: SettingsStore | null = null
 let history: HistoryStore | null = null
+/**
+ * The rows a clear removed, kept for one undo.
+ *
+ * One slot per list, not a general history: the undo lives next to the message for five seconds, so
+ * the only snapshot that can still be used is the most recent one. Keeping more would be a second
+ * history nobody asked for.
+ */
+let clearedDownloads: DownloadRecord[] = []
+let clearedActivity: ActivityEntry[] = []
 let siteSearch: SiteSearchStore | null = null
 /**
  * The session page content loads in. Resolved lazily, and that is not tidiness: `session.defaultSession` throws
@@ -481,6 +490,19 @@ function syncThemeSurface(): void {
 
 function broadcast(event: unknown): void {
   mainWindow?.webContents.send('aster:event', event)
+}
+
+/**
+ * Reload an open generated page after an undo changed what it shows.
+ *
+ * The page is a static document, so a restored row would otherwise appear only on the next visit.
+ * Only the named page is reloaded: reloading the tab in front because an undo happened in the sidebar
+ * would throw away a half-filled form on the page the person is actually using.
+ */
+function reloadInternalPage(prefix: string): void {
+  for (const tab of browser?.listTabs() ?? []) {
+    if (tab.url.startsWith(prefix)) browser?.reload(tab.id)
+  }
 }
 
 function readSession(): SessionFile {
@@ -1217,18 +1239,15 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       // one until the day someone presses it.
       const action = url.searchParams.get('action')
       let notice = url.searchParams.get('notice') ?? ''
-      let pending: { url: string; title: string } | undefined
-      if (action === 'remove') {
+      if (action === 'remove' && url.searchParams.get('confirm') === 'yes') {
         const target = url.searchParams.get('url') ?? ''
         const existing = bookmarks?.list().find((entry) => entry.url === target)
-        // Two presses, and the first one only asks. A bookmark is a page someone chose to keep, and a
-        // single stray click on the row drops it with nothing on screen to press afterwards.
-        if (url.searchParams.get('confirm') === 'yes') {
-          notice = bookmarks?.remove(target) ? '已移除这条书签。' : '没有找到这条书签。'
-        } else if (existing !== undefined) {
-          pending = { url: existing.url, title: existing.title }
-        } else {
-          notice = '没有找到这条书签。'
+        const removed = bookmarks?.remove(target) ?? false
+        notice = removed ? '已移除这条书签。' : '没有找到这条书签。'
+        // The page cannot show an undo: it is a generated document with no bridge. Main tells the
+        // shell, which owns the one toast slot and re-adds the bookmark when it is pressed.
+        if (removed && existing !== undefined) {
+          broadcast({ type: 'ux', notice: { kind: 'bookmark-removed', url: existing.url, title: existing.title } })
         }
       }
       const query = url.searchParams.get('q') ?? ''
@@ -1236,7 +1255,6 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         bookmarks: bookmarks?.query(query) ?? [],
         notice,
         query,
-        ...(pending === undefined ? {} : { pending }),
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = {
@@ -1303,10 +1321,11 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     }
     if (url.hostname === 'activity' || url.pathname === '/activity') {
       let notice = ''
-      const showClearConfirm = url.searchParams.get('action') === 'clear'
-      if (url.searchParams.get('action') === 'clear' && url.searchParams.get('confirm') === 'yes') {
+      if (url.searchParams.get('action') === 'clear') {
+        clearedActivity = activity?.list(MAX_ACTIVITY_ENTRIES) ?? []
         activity?.clear()
         notice = '记录已清空'
+        broadcast({ type: 'ux', notice: { kind: 'activity-cleared', count: clearedActivity.length } })
       }
       // The filters come from the url, so the page stays a static document: a link is a filter, and
       // reloading the page keeps it. `filterActivity` decides; this only reads the two parameters.
@@ -1323,7 +1342,6 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         total: all.length,
         window: shown.length,
         notice,
-        showClearConfirm,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -1336,7 +1354,6 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     if (url.hostname === 'downloads' || url.pathname === '/downloads') {
       const action = url.searchParams.get('action')
       let notice = ''
-      const showClearConfirm = action === 'clear'
       if (action === 'forget') {
         const id = url.searchParams.get('id') ?? ''
         notice = downloads?.get(id) === undefined ? '那条记录已经不在了' : '已从列表移除'
@@ -1346,9 +1363,11 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
           downloads.clear()
           for (const entry of [...kept].reverse()) downloads?.upsert(entry)
         }
-      } else if (action === 'clear' && url.searchParams.get('confirm') === 'yes') {
+      } else if (action === 'clear') {
+        clearedDownloads = downloads?.list() ?? []
         downloads?.clear()
         notice = '列表已清空'
+        broadcast({ type: 'ux', notice: { kind: 'downloads-cleared', count: clearedDownloads.length } })
       } else if (action === 'reveal') {
         const id = url.searchParams.get('id') ?? ''
         const row = downloads?.get(id)
@@ -1383,7 +1402,6 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       const html = renderDownloadsPage({
         downloads: downloads?.list() ?? [],
         notice,
-        showClearConfirm,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -2100,22 +2118,31 @@ function registerIpc(): void {
     return { cleared: done, unknown }
   })
 
+  ipcMain.handle('aster:data:undoClear', (_event, kind: unknown) => {
+    if (kind === 'downloads') {
+      const restored = downloads?.restore(clearedDownloads) ?? 0
+      clearedDownloads = []
+      reloadInternalPage('aster://downloads')
+      return restored > 0
+    }
+    if (kind === 'activity') {
+      const restored = activity?.restore(clearedActivity) ?? 0
+      clearedActivity = []
+      reloadInternalPage('aster://activity')
+      return restored > 0
+    }
+    return false
+  })
+
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
   ipcMain.handle('aster:bookmarks:query', (_event, text: string) => bookmarks?.query(text) ?? [])
   ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
     const saved = bookmarks?.add(url, title) ?? null
-    // Say something either way. Saving is silent by nature - the list is in another tab - and a
-    // shortcut that appears to do nothing is indistinguishable from a shortcut that is not wired,
-    // which is exactly what this feature was accused of being.
-    try {
-      const { Notification } = require('electron') as typeof import('electron')
-      new Notification({
-        title: saved === null ? '无法收藏这个页面' : '已收藏',
-        body: saved === null ? '只支持 http 和 https 页面' : saved.title,
-        silent: true
-      }).show()
-    } catch {
-      // A notification is a courtesy; losing it must not lose the bookmark.
+    // The shell owns the feedback: a mini bar under the address bar, which does not leave the
+    // window. The OS notification this used to fire interrupted whatever the person was doing and
+    // was invisible when the window was focused.
+    if (saved !== null) {
+      broadcast({ type: 'ux', notice: { kind: 'bookmark-added', url: saved.url, title: saved.title } })
     }
     return saved
   })

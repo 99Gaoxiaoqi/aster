@@ -117,6 +117,24 @@ test('a copy is handed out, so a caller cannot change the list behind the store'
   assert.equal(store.list()[0].filename, 'file.zip')
 })
 
+test('an undo puts the cleared rows back, ahead of anything that arrived since', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aster-downloads-undo-'))
+  try {
+    const store = new DownloadStore(path.join(dir, 'downloads.json'))
+    store.upsert(row({ id: 'old', startedAt: 1 }))
+    store.upsert(row({ id: 'old2', startedAt: 2 }))
+    const cleared = store.list()
+    store.clear()
+    store.upsert(row({ id: 'new', startedAt: 3 }))
+    assert.equal(store.restore(cleared), 2)
+    // The cleared snapshot was in list order (newest first), and that order is what the page shows.
+    assert.deepEqual(store.list().map((entry) => entry.id), ['old2', 'old', 'new'], 'restored rows lost their order or shadowed a newer one')
+    assert.equal(new DownloadStore(path.join(dir, 'downloads.json')).list().length, 3, 'the restore was not written')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('the page prints the filename escaped and never the raw url', () => {
   const html = renderDownloadsPage({
     downloads: [row({ filename: '<img onerror=alert(1)>.zip', path: 'C:\\x\\<img>.zip', state: 'done', totalBytes: 2048 })],
@@ -137,16 +155,11 @@ test('an empty list says so instead of rendering an empty box', () => {
   assert.ok(!html.includes('清空列表'), 'nothing to clear, so no clear button')
 })
 
-test('clearing the download list takes two presses', () => {
+test('clearing the download list is one press, with the undo left to the shell', () => {
   const rowItem = row({ state: 'done', path: 'C:\\x\\file.zip', totalBytes: 2048 })
-  const first = renderDownloadsPage({ downloads: [rowItem], notice: '', escape, style: DOWNLOADS_CSS })
-  assert.ok(first.includes('清空列表'))
-  assert.ok(!first.includes('confirm=yes'), 'the first link already confirms the clear')
-
-  const second = renderDownloadsPage({ downloads: [rowItem], notice: '', showClearConfirm: true, escape, style: DOWNLOADS_CSS })
-  assert.ok(second.includes('确认清空列表'))
-  assert.ok(second.includes('confirm=yes'), 'the confirmation link does not confirm')
-  assert.ok(second.includes('取消'), 'there is no way back from the confirmation')
+  const html = renderDownloadsPage({ downloads: [rowItem], notice: '', escape, style: DOWNLOADS_CSS })
+  assert.ok(html.includes('清空列表'))
+  assert.ok(!html.includes('confirm=yes'), 'the page still asks for a second press')
 })
 
 test('the page css reads only variables the app defines', () => {

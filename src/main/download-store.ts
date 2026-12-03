@@ -268,6 +268,20 @@ export class DownloadStore {
     return { ...record }
   }
 
+  /**
+   * Put rows back after an undo.
+   *
+   * Merged rather than replaced: a download that finished during the five seconds the toast was up
+   * must not disappear because somebody undid a clear that happened before it. Restored rows go back
+   * in their old order; anything newer stays in front of them.
+   */
+  restore(rows: readonly DownloadRecord[]): number {
+    const restored = new Set(rows.map((row) => row.id))
+    this.rows = [...rows, ...this.rows.filter((row) => !restored.has(row.id))].slice(0, MAX_DOWNLOADS)
+    this.write()
+    return rows.length
+  }
+
   /** Update a row in place. Returns undefined for an id this store does not know. */
   update(id: string, patch: Partial<Omit<DownloadRecord, 'id'>>): DownloadRecord | undefined {
     const index = this.rows.findIndex((row) => row.id === id)

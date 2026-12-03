@@ -11,6 +11,7 @@ import { DefaultBrowserSettings } from './default-browser-settings'
 import { UpdateSettings } from './update-settings'
 import { McpSettings } from './mcp-settings'
 import { PermissionsView } from './permissions-view'
+import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
 import { readableError } from './surface-error'
@@ -192,6 +193,9 @@ export function AppearanceSettingsView() {
     <div className="overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
       <div aria-label={t('settings.title')} aria-modal="true" className="dialog" role="dialog">
         <h2>{t('settings.title')}</h2>
+
+        {/* First, because nothing else on this page matters until the agent has a model. */}
+        <ProviderSettings />
 
         <div>
           {/*

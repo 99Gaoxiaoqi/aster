@@ -423,7 +423,11 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // `.group-new`, `.group-toggle`, `.group-choice`, `.group-editor-cancel`, `.tab-close`, and the active group
 // swatch's transparent border), the two drop targets paint an accent wash, and the group editor and pinned
 // strip paint a solid `--surface` paired with ink elsewhere. Counted, not judged.
-const TRANSLUCENT_PAIRS = 57;
+// 57 after the tab pin/group surface, then the toast and toolbar round: the undo toast's action paints
+// `--accent-wash`, its close button and the bookmark bar's buttons paint `transparent`, the bookmark
+// bar's edit input has no background of its own, and the shared control-state fill (rest/hover/press)
+// is translucent by design. Counted, not judged.
+const TRANSLUCENT_PAIRS = 62;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

@@ -205,7 +205,23 @@ export function AgentPanel() {
         <span className={`status-dot ${agent.status}`} />
         <div className="agent-title">
           <strong>{agent.chatName ?? t('agent.panelLabel')}</strong>
-          <span>{settings?.provider.hasKey ? `${settings.provider.model} · ${statusText}` : statusText}</span>
+          {settings?.provider.hasKey ? (
+            <span>
+              <button
+                className="agent-model-link"
+                onClick={() => setSettingsOpen(true)}
+                title={t('agent.modelSettings')}
+                type="button"
+              >
+                {settings.provider.model}
+              </button>
+              {' · '}{statusText}
+            </span>
+          ) : (
+            <button className="agent-model-link" onClick={() => setSettingsOpen(true)} type="button">
+              {statusText}
+            </button>
+          )}
         </div>
         <button
           aria-label={t('agent.conversations')}
@@ -273,7 +289,19 @@ export function AgentPanel() {
             {agent.status === 'running' ? (
               <button className="stop" onClick={() => void window.aster.agent.stop()} type="button">{t('agent.stop')}</button>
             ) : (
-              <button className="send" disabled={!input.trim() || !agent.configured} onClick={submit} type="button">{t('agent.send')}</button>
+              <button
+                className="send"
+                data-disabled-reason={
+                  !agent.configured
+                    ? t('agent.connectFirst')
+                    : !input.trim()
+                      ? t('agent.typeFirst')
+                      : undefined
+                }
+                disabled={!input.trim() || !agent.configured}
+                onClick={submit}
+                type="button"
+              >{t('agent.send')}</button>
             )}
           </div>
         </div>

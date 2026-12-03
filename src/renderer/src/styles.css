@@ -68,6 +68,13 @@
   --wash:         #0b1b330a;
   --hover:        #0b1b3314;
   --hover-strong: #0b1b331f;
+
+  /* Four control states, one scale: rest 8%, hover 12%, press 16% + a 0.97 scale, disabled 40%.
+     Defined as tokens so a new control borrows the states instead of inventing a fifth opacity. */
+  --control-rest:     #0b1b3314;
+  --control-hover:    #0b1b331f;
+  --control-press:    #0b1b3329;
+  --control-disabled: 0.4;
   --shadow-soft:  #0c25401f;
   --shadow-deep:  #0c254033;
   --scrim:        #0c2540a6;
@@ -169,6 +176,9 @@
   --wash:         #ffffff08;
   --hover:        #ffffff14;
   --hover-strong: #ffffff1f;
+  --control-rest:     #ffffff14;
+  --control-hover:    #ffffff1f;
+  --control-press:    #ffffff29;
   --shadow-soft:  #00000040;
   --shadow-deep:  #00000073;
   --scrim:        #000000b3;
@@ -203,8 +213,28 @@ button, input, textarea {
   font: inherit;
   color: inherit;
 }
-button { cursor: pointer; }
-button:disabled { cursor: not-allowed; opacity: .45; }
+button { cursor: pointer; transition: transform 150ms ease-out; }
+/* The four states the design fixes: press is 80ms in and 150ms back, and the scale is small enough
+   to feel like a press rather than a jump. Disabled is one opacity, not three; a control that is
+   disabled must also carry data-disabled-reason so the layer can say why after two seconds. */
+button:not(:disabled):active { transform: scale(.97); transition-duration: 80ms; }
+button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
+
+.icon-button,
+.nav-button,
+.ghost {
+  background: var(--control-rest);
+}
+.icon-button:hover:not(:disabled),
+.nav-button:hover:not(:disabled),
+.ghost:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+.icon-button:active:not(:disabled),
+.nav-button:active:not(:disabled),
+.ghost:active:not(:disabled) {
+  background: var(--control-press);
+}
 
 .shell {
   height: 100%;
@@ -265,7 +295,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 .nav-button:hover:not(:disabled), .chrome:hover { color: var(--ink); background: var(--hover); border-color: var(--separator); }
 .nav-button svg, .chrome svg { width: 17px; height: 17px; }
-.nav-button:disabled { opacity: .28; }
 .nav-button.star.on { color: var(--warning); }
 .nav-button.star.on:hover:not(:disabled) { color: var(--warning); }
 
@@ -558,7 +587,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   font-size: calc(12px * var(--font-scale));
   font-weight: 700;
 }
-.group-editor-save:disabled { opacity: .5; }
 .group-editor-cancel {
   height: 28px;
   padding: 0 10px;
@@ -698,7 +726,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .skills-path { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skills-textarea { min-height: 160px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-family: ui-monospace, monospace; font-size: calc(12px * var(--font-scale)); resize: vertical; }
 .skills-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
-.skills-button:disabled { color: var(--ink-faint); cursor: default; }
+.skills-button:disabled { color: var(--ink-faint); }
 
 /* Remembered site permissions: a list of origins, each with the actions it was granted. Rows reuse the
    same spacing rhythm as the adblock list so the settings page reads as one surface. */
@@ -1379,10 +1407,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   cursor: pointer;
 }
 
-.pin-add:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
+/* The add control keeps its dashed shape; disabled colour comes from the shared state scale. */
 
 /* A refusal answers the press that caused it; it sits beside the button rather than replacing its
    label, so the control keeps one meaning. */
@@ -1529,8 +1554,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .space-rename:disabled,
 .space-remove:disabled {
   color: var(--ink-faint);
-  cursor: default;
-  opacity: 0.5;
 }
 
 /* Hover preview for a tab. Positioned by the component; the card only styles itself. */
@@ -1661,3 +1684,131 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* ------------------------------------------------------------------
+   The one transient notice. Bottom of the sidebar, not the bottom of
+   the window: the page is a native view above the DOM, so a centred
+   toast would be painted under it and never seen.
+   ------------------------------------------------------------------ */
+.toast {
+  position: fixed;
+  left: 10px;
+  bottom: 10px;
+  z-index: 60;
+  width: calc(var(--sidebar-width) - 20px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 24px var(--shadow-deep);
+  font-size: calc(12px * var(--font-scale));
+}
+.toast-text { flex: 1; min-width: 0; }
+.toast-action {
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent-wash);
+  color: var(--accent);
+  padding: 4px 8px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+}
+.toast-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+.toast-close:hover { background: var(--hover); color: var(--ink); }
+
+/* The sidebar toolbar's icon slot: one size for real icons and for the text placeholder, so a
+   missing icon does not change the row's height. */
+.toolbar-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 650;
+}
+
+/* The bookmark confirmation under the address field. Absolute, so the row does not move while it is
+   up; 2.5 seconds is long enough to read and short enough not to be chrome. */
+.bookmark-bar {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 20px var(--shadow-soft);
+  font-size: calc(12px * var(--font-scale));
+}
+.bookmark-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bookmark-bar button {
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  padding: 2px 6px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+}
+.bookmark-bar button:hover { background: var(--accent-wash); }
+.bookmark-bar-edit { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bookmark-bar-edit input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+}
+
+/* The model name in the agent header: the entry to provider settings sits where the model is used. */
+.agent-model-link {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.agent-model-link:hover { color: var(--accent); text-decoration: underline; }
+
+/* The tooltip a disabled control gives after two seconds of hover. Fixed so it is never clipped by
+   the row it points at; the layer clamps it inside the window. */
+.reason-tip {
+  position: fixed;
+  z-index: 70;
+  max-width: 260px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 6px 18px var(--shadow-soft);
+  font-size: calc(12px * var(--font-scale));
+  pointer-events: none;
+}
+.toolbar-icon { width: 16px; height: 16px; }

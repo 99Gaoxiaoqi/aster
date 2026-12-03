@@ -123,6 +123,7 @@ export interface AsterApi {
   data: {
     counts: () => Promise<{ history: number; activity: number; cookies: number; cache: number }>
     clear: (kinds: string[]) => Promise<{ cleared: string[]; unknown: string[] }>
+    undoClear: (kind: 'downloads' | 'activity') => Promise<boolean>
   }
   import: {
     scan: (browser: 'chrome' | 'edge') => Promise<{

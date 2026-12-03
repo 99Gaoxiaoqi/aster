@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { AgentPanel } from './agent-panel'
-import { SettingsDialog, Sidebar, Topbar } from './chrome'
+import { Sidebar, Topbar } from './chrome'
 import { CommandPalette, useActionRunner } from './command-palette'
 import { FindBar } from './find-bar'
 import { AppearanceSettingsView } from './settings'
@@ -10,6 +10,8 @@ import { PageHangPrompt } from './page-hang-prompt'
 import { applyAppearance } from './apply-appearance'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { MODAL_FLAGS, useShell } from './store'
+import { Toast } from './toast'
+import { DisabledReasonLayer } from './disabled-reason'
 
 /** Whether the operating system is in dark mode right now. */
 const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -100,13 +102,47 @@ export default function App() {
       else if (event.type === 'permission') setPermission(event.card)
       else if (event.type === 'window') setMaximized(event.maximized)
       else if (event.type === 'presence') setPresence(event.seq, event.tabs)
+      else if (event.type === 'ux') {
+        // A generated page (bookmarks, downloads, activity) cannot show a toast: it has no bridge.
+        // Main says what it did and the shell says it in the interface language, with the same undo
+        // slot every other transient notice uses.
+        const shell = useShell.getState()
+        const undo = { label: t('toast.undo') }
+        if (event.notice.kind === 'bookmark-added') {
+          // Saving is confirmed under the address bar, not in the sidebar: the star is on that row,
+          // and Ctrl+D has no other visible answer.
+          shell.showStarNotice('saved', event.notice.url, event.notice.title)
+        } else if (event.notice.kind === 'bookmark-removed') {
+          const notice = event.notice
+          shell.showToast(t('toast.bookmarkRemoved', { title: notice.title }), {
+            ...undo,
+            run: async () => {
+              await window.aster.bookmarks.add(notice.url, notice.title)
+            }
+          })
+        } else if (event.notice.kind === 'downloads-cleared') {
+          shell.showToast(t('toast.downloadsCleared', { count: event.notice.count }), {
+            ...undo,
+            run: async () => {
+              await window.aster.data.undoClear('downloads')
+            }
+          })
+        } else {
+          shell.showToast(t('toast.activityCleared', { count: event.notice.count }), {
+            ...undo,
+            run: async () => {
+              await window.aster.data.undoClear('activity')
+            }
+          })
+        }
+      }
     })
 
     return () => {
       mounted = false
       unsubscribe()
     }
-  }, [setAgent, setChats, setMaximized, setPermission, setPresence, setSettings, setTabs])
+  }, [setAgent, setChats, setMaximized, setPermission, setPresence, setSettings, setTabs, t])
 
   /**
    * A tab is a native `WebContentsView`, which paints above the window's DOM. A modal drawn over
@@ -156,9 +192,10 @@ export default function App() {
       {/* Above the settings dialog: on a first run nothing else is open anyway, and the wizard is the one
         thing that should be. */}
       <FirstRunWizard />
-      <SettingsDialog />
       <AppearanceSettingsView />
       <CommandPalette onRun={runAction} />
+      <Toast />
+      <DisabledReasonLayer />
     </div>
   )
 }

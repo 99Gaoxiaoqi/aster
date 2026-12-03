@@ -31,8 +31,6 @@ export interface ActivityPageOptions {
   total?: number
   /** How many of them the page was given to show. */
   window?: number
-  /** True after a first press on "clear": the header now asks for the second one. */
-  showClearConfirm?: boolean
 }
 
 const kindLabel = (kind: ActivityEntry['kind']): string => {
@@ -84,8 +82,7 @@ export const renderActivityPage = ({
   now = Date.now(),
   filter = { kind: '', query: '' },
   total,
-  window: windowSize,
-  showClearConfirm = false
+  window: windowSize
 }: ActivityPageOptions): string => {
   const active = normaliseFilter(filter)
   const narrowed = active.kind !== null || active.query !== ''
@@ -104,12 +101,6 @@ export const renderActivityPage = ({
     else groups.push({ day, rows: [row(entry, escape, now)] })
   }
 
-  // Cancelling the clear must not also drop the filter being looked at; that would answer a
-  // different question than the one on screen.
-  const keep = new URLSearchParams()
-  if (active.kind !== null) keep.set('kind', active.kind)
-  if (active.query !== '') keep.set('q', active.query)
-  const cancelHref = keep.size === 0 ? '?' : `?${keep.toString()}`
   const body =
     entries.length === 0
       ? narrowed
@@ -145,11 +136,7 @@ export const renderActivityPage = ({
         <input class="query" name="q" placeholder="搜标签或地址" type="search" value="${escape(active.query)}">
         ${active.kind === null ? '' : `<input name="kind" type="hidden" value="${escape(active.kind)}">`}
       </form>
-      ${entries.length === 0
-        ? ''
-        : showClearConfirm
-          ? `<a class="danger" href="?action=clear&confirm=yes">确认清空记录</a> <a class="quiet" href="${cancelHref}">取消</a>`
-          : '<a class="danger" href="?action=clear">清空记录</a>'}
+      ${entries.length === 0 ? '' : '<a class="danger" href="?action=clear">清空记录</a>'}
     </header>
     ${body}
   </main>

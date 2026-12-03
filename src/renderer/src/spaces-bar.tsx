@@ -274,6 +274,7 @@ export function SpacesBar(): ReactElement | null {
                   type="button"
                   className="space-remove"
                   aria-label={t('spaces.deleteNamed', { name: nameOf(space) })}
+                  data-disabled-reason={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
                   disabled={busy || spaces.length <= 1}
                   title={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
                   onClick={() => setConfirmRemoveId(space.id)}

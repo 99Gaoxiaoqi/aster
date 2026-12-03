@@ -40,14 +40,14 @@ test('the page and the route agree on the query parameters they use', () => {
   );
 });
 
-test('a bookmark is not removed on the first press', () => {
-  // The page arms `?action=remove&url=...` and only its confirmation carries `confirm=yes`. If the
-  // route stops reading `confirm`, the first press deletes again and the page's own test still passes.
+test('a bookmark removal tells the shell, so the undo exists', () => {
+  // The page cannot show an undo: it is a generated document with no bridge. If the route stops
+  // broadcasting the removal, the bookmark is gone with no way back and the page's own test passes.
   const route = routeSource();
   const start = route.indexOf("url.hostname === 'bookmarks'");
-  const branch = route.slice(start, start + 1500);
-  const removeBlock = /if \(action === 'remove'\) \{[\s\S]*?confirm[\s\S]*?remove\(/.exec(branch);
-  assert.ok(removeBlock !== null, 'the bookmarks route removes without checking for the confirmation step');
+  const branch = route.slice(start, start + 2000);
+  assert.match(branch, /bookmark-removed/, 'the bookmarks route removes without telling the shell');
+  assert.match(branch, /confirm/, 'the route no longer reads the confirmation parameter the page emits');
 });
 
 test('the page is given styles to render with', () => {

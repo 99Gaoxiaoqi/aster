@@ -197,22 +197,19 @@ test('the remove link survives a url with a query string', () => {
   // Two encodings for two readers: percent-encoding for the request, html-escaping for the attribute.
   assert.ok(href.startsWith('?action=remove&url='), 'the remove link does not name the action: ' + href);
   assert.ok(!href.includes('&b=c'), 'the url was not percent-encoded before being put in the link');
-  assert.ok(!href.includes('confirm=yes'), 'the row link deletes on the first press');
+  assert.ok(href.includes('confirm=yes'), 'the row link no longer performs the removal it names');
 });
 
-test('a first press asks, and only the second one carries confirm=yes', () => {
-  const pending = { url: 'https://example.com/?a=1&b=2', title: '<b>keep me</b>' };
-  const html = renderBookmarksPage({ bookmarks: [], notice: '', pending, escape, style: '' });
-  assert.match(html, /class="confirm"/, 'the confirmation bar is missing');
-  assert.ok(!html.includes('<b>keep me</b>'), 'the pending title was rendered as markup');
-  assert.match(html, /确认移除/);
-  const confirm = /class="danger" href="([^"]+)"/.exec(html);
-  assert.ok(confirm !== null, 'the confirmation has no second press');
-  assert.ok(confirm[1].includes('confirm=yes'), 'the confirmation link does not confirm anything');
-  assert.ok(confirm[1].includes('url=https%3A%2F%2Fexample.com%2F%3Fa%3D1%26b%3D2'), 'the url was not round-tripped');
-
-  const plain = renderBookmarksPage({ bookmarks: [], notice: '', escape, style: '' });
-  assert.doesNotMatch(plain, /class="confirm"/, 'a page nobody pressed anything on is asking for confirmation');
+test('a bookmark is removed in one press, and the page keeps no confirmation bar', () => {
+  const html = renderBookmarksPage({
+    bookmarks: [{ url: 'https://example.com/', title: 'kept', addedAt: 1 }],
+    notice: '',
+    escape,
+    style: '',
+  });
+  assert.doesNotMatch(html, /class="confirm"/, 'the page asks for a second press after all');
+  // The undo lives in the shell toast; the page only reports the outcome.
+  assert.match(html, /移除/);
 });
 
 test('an empty list says so instead of rendering an empty list', () => {

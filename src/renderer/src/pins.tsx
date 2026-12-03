@@ -110,6 +110,7 @@ export function Pins(): ReactElement | null {
         type="button"
         className="pin-add"
         aria-label={t('pins.pinCurrent')}
+        data-disabled-reason={activeTab === null ? t('pins.noPage') : undefined}
         disabled={activeTab === null}
         onClick={() => void pinCurrent()}
       >

@@ -21,6 +21,7 @@
   "type": "commonjs",
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.5.2",
+    "lucide-react": "^1.86.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

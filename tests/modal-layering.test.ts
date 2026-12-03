@@ -31,8 +31,7 @@ const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'u
  */
 const FLAGS: Record<string, string> = {
   paletteOpen: 'modal: the command palette is a DOM overlay',
-  settingsOpen: 'modal: the appearance dialog is a DOM overlay',
-  providerOpen: 'modal: the model-connection dialog is a DOM overlay',
+  settingsOpen: 'modal: the settings dialog is a DOM overlay',
   agentOpen: 'not modal: a side panel that shares the row with the page, so the page is not covered',
   chatListOpen: 'not modal: it expands inside the sidebar, above no page content',
   findOpen: 'not modal: the page has to stay visible while it is searched, so the bar takes its own row instead of hiding it'

@@ -199,6 +199,17 @@ export interface PromptRequest {
 }
 
 /** Events main relays to the shell. */
+/**
+ * Something the shell should tell the user about, sent from main because the page that did it is a
+ * generated document with no bridge of its own. The renderer turns the kind into words; main only
+ * says what happened, so the notice follows the interface language rather than the page's.
+ */
+export type UxNotice =
+  | { readonly kind: 'bookmark-added'; readonly url: string; readonly title: string }
+  | { readonly kind: 'bookmark-removed'; readonly url: string; readonly title: string }
+  | { readonly kind: 'downloads-cleared'; readonly count: number }
+  | { readonly kind: 'activity-cleared'; readonly count: number }
+
 export type AsterEvent =
   | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null; groups?: TabGroupInfo[] }
   | { type: 'agent'; state: AgentState }
@@ -209,6 +220,7 @@ export type AsterEvent =
       seq: number
       tabs: Record<number, { state: string; holder: string; canStartRound: boolean; label: string }>
     }
+  | { type: 'ux'; notice: UxNotice }
   | { type: 'settings'; settings: Omit<Settings, 'provider'> & { provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean } } }
 
 export type BrowserApiMethodName =

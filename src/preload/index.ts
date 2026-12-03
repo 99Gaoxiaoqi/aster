@@ -139,7 +139,10 @@ const api = {
   },
   data: {
     counts: () => ipcRenderer.invoke('aster:data:counts'),
-    clear: (kinds: string[]) => ipcRenderer.invoke('aster:data:clear', kinds)
+    clear: (kinds: string[]) => ipcRenderer.invoke('aster:data:clear', kinds),
+    /** Put back what the last clear of a list removed, for the toast's undo. */
+    undoClear: (kind: 'downloads' | 'activity') =>
+      ipcRenderer.invoke('aster:data:undoClear', kind) as Promise<boolean>
   },
   import: {
     /** Which of that browser's profiles have bookmarks this app could read. */

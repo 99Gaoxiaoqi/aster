@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import type { AgentState, ChatSummary, PermissionCard, TabGroupInfo, TabInfo } from '../../shared/types'
 import { applyPresenceSnapshot, type PresenceView } from '../../shared/presence-snapshot'
 import type { PublicSettings } from './bridge'
+import { toastAfter, type Toast, type ToastAction } from './toast-model'
+import { starNoticeAfter, type StarNotice, type StarNoticeKind } from './star-model'
 
 export type TabOwnership = 'user' | 'agent'
 
@@ -70,13 +72,6 @@ interface ShellStore {
   setAgentOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
   /**
-   * The provider dialog, separate from `settingsOpen` on purpose: appearance and provider are two
-   * surfaces and both used to key off one flag, so mounting the second one would have stacked two
-   * modals on top of each other. Two flags means the code says which dialog is open.
-   */
-  providerOpen: boolean
-  setProviderOpen: (open: boolean) => void
-  /**
    * The find bar is NOT modal: it takes a row above the page and the page yields that space.
    * Hiding the page instead - what the palette and settings dialogs do - would hide the very thing
    * the user is searching for.
@@ -101,6 +96,14 @@ interface ShellStore {
   closedTabs: TabInfo[]
   pushClosedTab: (tab: TabInfo) => void
   popClosedTab: () => TabInfo | undefined
+  /** The one transient notice slot, with at most one undo action. */
+  toast: Toast | null
+  showToast: (text: string, action?: ToastAction) => void
+  dismissToast: (id: number) => void
+  /** The bookmark bar under the address bar. One at a time, auto-hidden by the component. */
+  starNotice: StarNotice | null
+  showStarNotice: (kind: StarNoticeKind, url: string, title: string) => void
+  dismissStarNotice: (id: number) => void
 }
 
 /** Ownership of a tab, in priority order:
@@ -142,9 +145,9 @@ const emptyAgent: AgentState = {
  * the dialog opened behind the page for a whole release.
  *
  * Adding a flag is not enough to hide the page - it has to be named here, and the gate in
- * tests/modal-visibility checks that every *Open field is either listed or explained.
+ * tests/modal-layering checks that every *Open field is either listed or explained.
  */
-export const MODAL_FLAGS = ['paletteOpen', 'settingsOpen', 'providerOpen'] as const
+export const MODAL_FLAGS = ['paletteOpen', 'settingsOpen'] as const
 
 export type ModalFlag = (typeof MODAL_FLAGS)[number]
 
@@ -155,12 +158,13 @@ export const useShell = create<ShellStore>((set, get) => ({
   agentOpen: true,
   splitId: null,
   settingsOpen: false,
-  providerOpen: false,
   findOpen: false,
   chatListOpen: false,
   paletteOpen: false,
   addressFocusSignal: 0,
   closedTabs: [],
+  toast: null,
+  starNotice: null,
   settings: null,
   chats: [],
   groups: [],
@@ -197,7 +201,6 @@ export const useShell = create<ShellStore>((set, get) => ({
   setMaximized: (maximized) => set({ maximized }),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-  setProviderOpen: (providerOpen) => set({ providerOpen }),
   setFindOpen: (findOpen) => set({ findOpen }),
   setChatListOpen: (chatListOpen) => set({ chatListOpen }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
@@ -209,5 +212,12 @@ export const useShell = create<ShellStore>((set, get) => ({
     const tab = stack.at(-1)
     if (tab) set({ closedTabs: stack.slice(0, -1) })
     return tab
-  }
+  },
+  showToast: (text, action) => set((state) => ({ toast: toastAfter(state.toast, text, action) })),
+  dismissToast: (id) =>
+    set((state) => (state.toast?.id === id ? { toast: null } : {})),
+  showStarNotice: (kind, url, title) =>
+    set((state) => ({ starNotice: starNoticeAfter(state.starNotice, kind, url, title) })),
+  dismissStarNotice: (id) =>
+    set((state) => (state.starNotice?.id === id ? { starNotice: null } : {}))
 }))

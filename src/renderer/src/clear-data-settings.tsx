@@ -120,7 +120,12 @@ export function ClearDataSettings(): ReactElement {
         ))}
       </ul>
 
-      <button disabled={selected.length === 0} onClick={() => void run()} type="button">
+      <button
+        data-disabled-reason={selected.length === 0 ? t('clear.nothingSelected') : undefined}
+        disabled={selected.length === 0}
+        onClick={() => void run()}
+        type="button"
+      >
         {confirming
           ? t('clear.confirmNamed', { names: selected.map((kind) => t(TITLE_KEY[kind])).join(', ') })
           : t('clear.confirmButton')}

@@ -3,7 +3,9 @@ import { resolveOwnership, useShell, type TabAccess, type TabPresence } from './
 import { useAction } from './command-palette'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
+import { Star } from 'lucide-react'
 import { Peek, type PeekTarget } from './peek'
+import { STAR_BAR_MS } from './star-model'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
 import { worthSuggesting } from '../../shared/search-suggest'
 import { Pins } from './pins'
@@ -18,7 +20,7 @@ import {
   type GroupColorId
 } from '../../shared/user-groups'
 import type { DropTarget } from '../../shared/tab-drag'
-import type { TabInfo, ConfirmAction, TabGroupInfo } from '../../shared/types'
+import type { TabInfo, TabGroupInfo } from '../../shared/types'
 
 // Chromium resolves 'aster://newtab' to 'aster://newtab/' on load, so any comparison against the
 // slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
@@ -339,7 +341,12 @@ function GroupPanels() {
             </div>
           ) : null}
           <div className="group-editor-actions">
-            <button type="submit" className="group-editor-save" disabled={name.trim() === ''}>
+            <button
+              type="submit"
+              className="group-editor-save"
+              data-disabled-reason={name.trim() === '' ? t('chrome.groupNameRequired') : undefined}
+              disabled={name.trim() === ''}
+            >
               {t('chrome.save')}
             </button>
             <button type="button" className="group-editor-cancel" onClick={() => setGroupEdit(null)}>
@@ -415,7 +422,7 @@ export function Sidebar() {
   const groups = useShell((state) => state.groups)
   const activeId = useShell((state) => state.activeId)
   const settings = useShell((state) => state.settings)
-  const setProviderOpen = useShell((state) => state.setProviderOpen)
+  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const tabAccess = useShell((state) => state.tabAccess)
   const presence = useShell((state) => state.presence)
   const setTabAccess = useShell((state) => state.setTabAccess)
@@ -724,7 +731,7 @@ export function Sidebar() {
           <span className="foot-label">{t('chrome.history')}</span>
           <span className="model-chip">{t('chrome.localVisits')}</span>
         </button>
-        <button className="foot-row" onClick={() => setProviderOpen(true)} type="button">
+        <button className="foot-row" onClick={() => setSettingsOpen(true)} type="button">
           <span className="foot-label">{t('chrome.agentModel')}</span>
           <span className="model-chip">
             {settings?.provider.model || t('chrome.notConnected')}
@@ -795,6 +802,12 @@ export function Topbar() {
    * comparison instead of needing a third "busy" flag.
    */
   const [bookmarked, setBookmarked] = useState<string | null>(null)
+  /** The saved title, so the bar can name what is in the library rather than what the tab renamed itself to. */
+  const [bookmarkedTitle, setBookmarkedTitle] = useState('')
+  const [editTitle, setEditTitle] = useState<string | null>(null)
+  const starNotice = useShell((state) => state.starNotice)
+  const showStarNotice = useShell((state) => state.showStarNotice)
+  const dismissStarNotice = useShell((state) => state.dismissStarNotice)
   const pageUrl = activeTab?.displayUrl ?? ''
   const bookmarkable = /^https?:\/\//i.test(pageUrl)
 
@@ -810,7 +823,9 @@ export function Topbar() {
       .list()
       .then((rows) => {
         if (!live) return
-        setBookmarked(rows.some((row) => row.url === pageUrl) ? pageUrl : null)
+        const saved = rows.find((row) => row.url === pageUrl)
+        setBookmarked(saved === undefined ? null : pageUrl)
+        setBookmarkedTitle(saved?.title ?? '')
       })
       .catch(() => {
         // No answer is not "not saved": leaving the star empty is the honest default, because a filled
@@ -824,22 +839,76 @@ export function Topbar() {
 
   const toggleBookmark = (): void => {
     if (!bookmarkable) return
+    // A filled star shows what is saved instead of removing it: removing a library entry is a
+    // destructive action, and the bar puts the verb where the person can read it first.
     if (bookmarked === pageUrl) {
-      void window.aster.bookmarks
-        .remove(pageUrl)
-        .then((removed) => {
-          if (removed) setBookmarked(null)
-        })
-        .catch(() => undefined)
+      showStarNotice('exists', pageUrl, bookmarkedTitle || activeTab?.title || pageUrl)
       return
     }
     void window.aster.bookmarks
       .add(pageUrl, activeTab?.title || pageUrl)
       .then((saved) => {
-        if (saved !== null) setBookmarked(saved.url)
+        if (saved === null) {
+          setBookmarked(null)
+          showStarNotice('failed', pageUrl, activeTab?.title || pageUrl)
+          return
+        }
+        setBookmarked(saved.url)
+        setBookmarkedTitle(saved.title)
+        // Main also broadcasts this for Ctrl+D. Showing it here as well covers a preload that predates
+        // the broadcast and makes the response immediate; a second notice only restarts the same bar.
+        showStarNotice('saved', saved.url, saved.title)
+      })
+      .catch(() => {
+        setBookmarked(null)
+        showStarNotice('failed', pageUrl, activeTab?.title || pageUrl)
+      })
+  }
+
+  const removeBookmark = (): void => {
+    void window.aster.bookmarks
+      .remove(pageUrl)
+      .then((removed) => {
+        if (removed) {
+          setBookmarked(null)
+          setBookmarkedTitle('')
+        }
+        if (starNotice !== null) dismissStarNotice(starNotice.id)
       })
       .catch(() => undefined)
   }
+
+  const saveBookmarkTitle = (): void => {
+    const clean = editTitle?.trim() ?? ''
+    setEditTitle(null)
+    if (clean === '' || clean === bookmarkedTitle) return
+    void window.aster.bookmarks
+      .add(pageUrl, clean)
+      .then((saved) => {
+        if (saved === null) {
+          showStarNotice('failed', pageUrl, clean)
+          return
+        }
+        setBookmarked(saved.url)
+        setBookmarkedTitle(saved.title)
+        showStarNotice('saved', saved.url, saved.title)
+      })
+      .catch(() => showStarNotice('failed', pageUrl, clean))
+  }
+
+  // The bar is for the page it names. It leaves on its own after 2.5 seconds, and stops leaving while
+  // the title is being edited: a form that closes while someone is typing is worse than no cleanup.
+  useEffect(() => {
+    if (starNotice === null || editTitle !== null) return
+    const timer = window.setTimeout(() => dismissStarNotice(starNotice.id), STAR_BAR_MS)
+    return () => window.clearTimeout(timer)
+  }, [starNotice?.id, editTitle])
+
+  // A bar about page A must not survive the move to page B.
+  useEffect(() => {
+    setEditTitle(null)
+    if (starNotice !== null && starNotice.url !== pageUrl) dismissStarNotice(starNotice.id)
+  }, [pageUrl])
 
   // Ctrl+L and the palette both ask for the address bar by bumping a counter; a counter rather
   // than a boolean so a second request while it is already focused still selects the text again.
@@ -955,6 +1024,7 @@ export function Topbar() {
           <button
             aria-label={t('chrome.back')}
             className="nav-button"
+            data-disabled-reason={!activeTab?.canGoBack ? t('chrome.noBack') : undefined}
             disabled={!activeTab?.canGoBack}
             onClick={() => void window.aster.tabs.back(activeId ?? undefined)}
             type="button"
@@ -964,6 +1034,7 @@ export function Topbar() {
           <button
             aria-label={t('chrome.forward')}
             className="nav-button"
+            data-disabled-reason={!activeTab?.canGoForward ? t('chrome.noForward') : undefined}
             disabled={!activeTab?.canGoForward}
             onClick={() => void window.aster.tabs.forward(activeId ?? undefined)}
             type="button"
@@ -1053,23 +1124,49 @@ export function Topbar() {
               aria-label={bookmarked === pageUrl && bookmarkable ? t('bookmark.remove') : t('bookmark.save')}
               aria-pressed={bookmarked === pageUrl && bookmarkable}
               className={`nav-button star${bookmarked === pageUrl && bookmarkable ? ' on' : ''}`}
+              data-disabled-reason={!bookmarkable ? t('chrome.starInternal') : undefined}
               disabled={!bookmarkable}
               onClick={toggleBookmark}
               title={bookmarked === pageUrl && bookmarkable ? t('bookmark.remove') : t('bookmark.save')}
               type="button"
             >
-              <svg
+              <Star
                 aria-hidden="true"
                 fill={bookmarked === pageUrl && bookmarkable ? 'currentColor' : 'none'}
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                viewBox="0 0 24 24"
-              >
-                <path d="M12 3.5l2.7 5.5 6 .9-4.35 4.24 1.03 6-5.38-2.83-5.38 2.83 1.03-6L3.3 9.9l6-.9z" />
-              </svg>
+                size={16}
+                strokeWidth={2}
+              />
             </button>
+            {starNotice !== null && starNotice.url === pageUrl ? (
+              <div className="bookmark-bar" role="status">
+                {starNotice.kind === 'failed' ? (
+                  <span className="bookmark-bar-text">{t('bookmark.failed')}</span>
+                ) : editTitle !== null ? (
+                  <form
+                    className="bookmark-bar-edit"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      saveBookmarkTitle()
+                    }}
+                  >
+                    <input
+                      aria-label={t('bookmark.edit')}
+                      autoFocus
+                      onChange={(event) => setEditTitle(event.target.value)}
+                      value={editTitle}
+                    />
+                    <button type="submit">{t('chrome.save')}</button>
+                    <button type="button" onClick={() => setEditTitle(null)}>{t('chrome.cancel')}</button>
+                  </form>
+                ) : (
+                  <>
+                    <span className="bookmark-bar-text">{t('bookmark.saved', { title: starNotice.title })}</span>
+                    <button type="button" onClick={() => setEditTitle(starNotice.title)}>{t('bookmark.edit')}</button>
+                    <button type="button" onClick={removeBookmark}>{t('bookmark.remove')}</button>
+                  </>
+                )}
+              </div>
+            ) : null}
             {siteOpen ? <SitePanel onClose={() => setSiteOpen(false)} trust={siteTrust} /> : null}
             {shouldShowList(address, suggestRows) ? (
               <ul className="address-suggest" role="listbox">
@@ -1127,125 +1224,4 @@ export function Topbar() {
   )
 }
 
-export function SettingsDialog() {
-  const t = useTranslate()
-  const settings = useShell((state) => state.settings)
-  const open = useShell((state) => state.providerOpen)
-  const setSettingsOpen = useShell((state) => state.setProviderOpen)
-  const setSettings = useShell((state) => state.setSettings)
-  const [baseUrl, setBaseUrl] = useState('')
-  const [model, setModel] = useState('')
-  const [protocol, setProtocol] = useState<'openai-chat' | 'anthropic-messages'>('openai-chat')
-  const [apiKey, setApiKey] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [grants, setGrants] = useState<Array<{ origin: string; action: ConfirmAction; updatedAt: number }>>([])
 
-  useEffect(() => {
-    if (!open) return
-    if (settings) {
-      setBaseUrl(settings.provider.baseUrl)
-      setModel(settings.provider.model)
-      setProtocol(settings.provider.protocol)
-      setApiKey('')
-    }
-    setError(null)
-    void window.aster.permission.list().then(setGrants).catch(() => undefined)
-  }, [open, settings])
-
-  if (!open) return null
-
-  const save = async () => {
-    setSaving(true)
-    setError(null)
-    try {
-      const saved = await window.aster.settings.saveProvider({
-        baseUrl: baseUrl.trim(),
-        model: model.trim(),
-        protocol,
-        apiKey: apiKey.trim()
-      })
-      setSettings(saved)
-      setSettingsOpen(false)
-    } catch (caught) {
-      setError(readableError(caught))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const forget = async (origin: string, action: ConfirmAction) => {
-    await window.aster.permission.forget(origin, action)
-    setGrants(await window.aster.permission.list())
-  }
-
-  return (
-    <div className="overlay">
-      <form
-        aria-label={t('provider.formLabel')}
-        className="dialog"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void save()
-        }}
-      >
-        <h2>{t('provider.title')}</h2>
-        <p>{t('provider.intro')}</p>
-
-        <label className="field">
-          <span>{t('provider.baseUrl')}</span>
-          <input onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" value={baseUrl} />
-        </label>
-        <label className="field">
-          <span>{t('provider.protocol')}</span>
-          <select
-            className="protocol-select"
-            onChange={(event) => setProtocol(event.target.value as 'openai-chat' | 'anthropic-messages')}
-            value={protocol}
-          >
-            <option value="openai-chat">OpenAI Chat Completions</option>
-            <option value="anthropic-messages">Anthropic Messages</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>{t('provider.model')}</span>
-          <input onChange={(event) => setModel(event.target.value)} placeholder="gpt-4.1-mini" value={model} />
-        </label>
-        <label className="field">
-          <span>{t('provider.apiKey')}</span>
-          <input
-            onChange={(event) => setApiKey(event.target.value)}
-            placeholder={settings?.provider.hasKey ? t('provider.keySaved') : t('provider.keyRequired')}
-            type="password"
-            value={apiKey}
-          />
-          <small>{t('provider.keyHint')}</small>
-        </label>
-
-        <section aria-label={t('provider.grants')} className="grant-section">
-          <h3>{t('provider.grants')}</h3>
-          {grants.length === 0 ? (
-            <p>{t('provider.grantsEmpty')}</p>
-          ) : grants.map((grant) => (
-            <article key={`${grant.origin}-${grant.action}`}>
-              <div>
-                <strong>{grant.origin}</strong>
-                <span>{grant.action} · {new Date(grant.updatedAt).toLocaleString()}</span>
-              </div>
-              <button className="ghost" onClick={() => void forget(grant.origin, grant.action)} type="button">
-                {t('provider.forget')}
-              </button>
-            </article>
-          ))}
-        </section>
-
-        {error ? <p style={{ color: 'var(--danger)', marginBottom: 0 }}>{error}</p> : null}
-
-        <div className="dialog-actions">
-          <button className="ghost" onClick={() => setSettingsOpen(false)} type="button">{t('provider.cancel')}</button>
-          <button className="primary" disabled={saving} type="submit">{saving ? t('provider.saving') : t('provider.save')}</button>
-        </div>
-      </form>
-    </div>
-  )
-}
