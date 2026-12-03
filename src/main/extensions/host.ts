@@ -18,6 +18,25 @@ import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import { installChromeWebStore, uninstallExtension } from 'electron-chrome-web-store'
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron'
 
+/** Mirrors electron-chrome-web-store's ExtensionInstallDetails (not exported by the package). */
+interface ExtensionInstallDetails {
+  id: string
+  localizedName: string
+  manifest: chrome.runtime.Manifest
+  icon: Electron.NativeImage
+  browserWindow?: Electron.BrowserWindow
+  frame: Electron.WebFrameMain
+}
+
+/** Mirrors electron-chrome-web-store's InstallFailure (not exported by the package). */
+interface InstallFailure {
+  id: string
+  localizedName: string
+  result: string
+  message?: string
+  frame: Electron.WebFrameMain
+}
+
 import type { ExtensionPrompt, ExtensionResult } from '../../shared/extensions'
 
 import type { ExtensionManager } from './manager'
@@ -92,7 +111,7 @@ export const setupExtensionSupport = async (wire: ExtensionWire): Promise<Electr
     session: wire.session,
     extensionsPath: wire.extensionsPath,
     autoUpdate: true,
-    async beforeInstall(details) {
+    async beforeInstall(details: ExtensionInstallDetails) {
       const capabilities = manifestCapabilities(details.manifest)
       // The store's listing sends the manifest's raw `__MSG_…__` when the description is localized;
       // showing a placeholder is worse than showing nothing.
@@ -111,7 +130,7 @@ export const setupExtensionSupport = async (wire: ExtensionWire): Promise<Electr
       return { action: allowed ? 'allow' : 'deny' }
     },
     // The store page shows nothing when an install fails; this is where it is said.
-    onInstallFailed(failure: { localizedName: string; message?: string; result?: unknown }) {
+    onInstallFailed(failure: InstallFailure) {
       wire.failed({
         code: 'failed',
         name: failure.localizedName,
