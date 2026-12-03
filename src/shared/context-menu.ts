@@ -127,8 +127,11 @@ const enabledFor = (action: AppAction, context: MenuContext): boolean => {
     case 'tabs:activate':
       return context.hasTab && !context.isActive
     case 'tabs:close':
-    case 'tabs:reopen':
       return context.hasTab
+    // The one action that is most useful when no tab is open: it brings one back. Requiring a tab
+    // here made the palette hide reopen exactly in the state that needs it.
+    case 'tabs:reopen':
+      return true
     case 'tabs:back':
       return context.hasTab && context.canGoBack
     case 'tabs:forward':

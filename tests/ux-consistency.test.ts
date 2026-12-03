@@ -90,7 +90,7 @@ test('with no tab, nothing that needs a page is offered', () => {
     assert.equal(actionEnabled(id, none), false, `${id} cannot run with no tab`)
   }
   // And the ones that are about the app, not a page, survive.
-  for (const id of ['tabs:create', 'palette:open', 'settings:open', 'history:open', 'downloads:open'] as const) {
+  for (const id of ['tabs:create', 'palette:open', 'settings:open', 'history:open', 'downloads:open', 'tabs:reopen'] as const) {
     assert.equal(actionEnabled(id, none), true, `${id} does not need a tab`)
   }
 })
