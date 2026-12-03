@@ -12,6 +12,7 @@ import { BrowserManager, privateSessionFor, setExtensionTabs, setSessionSaver, s
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
 import { DnrManager } from './extensions/dnr/manager'
+import { protectedFromExtensions } from './extensions/protected-pages'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import { removeStorePackage, setupExtensionSupport } from './extensions/host'
 import {
@@ -625,6 +626,11 @@ function installAdblock(bucket: number, target: Electron.Session, extensionRules
   target.webRequest.onBeforeRequest((details, callback) => {
     if (details.webContentsId !== undefined && details.resourceType === 'mainFrame') {
       frameUrls.set(details.webContentsId, details.url)
+    }
+
+    if (protectedFromExtensions(details.url) || (details.frame?.url !== undefined && protectedFromExtensions(details.frame.url))) {
+      callback({})
+      return
     }
 
     // Extensions first (their own content blockers are ahead of the browser's): a block or redirect
@@ -2841,7 +2847,20 @@ function registerIpc(): void {
     const contents = active === null ? null : browser?.webContentsOf(active.id) ?? null
     return {
       tabId: contents === null || contents.isDestroyed() ? -1 : contents.id,
-      pinned: (extensions?.list() ?? []).filter((entry) => entry.pinned && entry.enabled).map((entry) => entry.id),
+      // Only extensions with a toolbar action have a button. Chrome shows nothing for one without an
+      // `action`/`browser_action`; drawing an empty square would be a control that does not exist.
+      pinned: (extensions?.list() ?? [])
+        .filter((entry) => entry.pinned && entry.enabled)
+        .filter((entry) => {
+          const manifest = pageSession().extensions.getExtension(entry.id)?.manifest
+          return (
+            manifest !== undefined &&
+            (manifest.action !== undefined ||
+              manifest.browser_action !== undefined ||
+              manifest.page_action !== undefined)
+          )
+        })
+        .map((entry) => entry.id),
       // Split layout: the shell's session holds no extension state, so the buttons must name the
       // partition the pages live in or their crx:// icons and clicks resolve to nothing.
       partition: pageSession() === electronSession.defaultSession ? null : webSessionPartition

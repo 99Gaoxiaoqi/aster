@@ -112,6 +112,9 @@ export const setupExtensionSupport = async (wire: ExtensionWire): Promise<Electr
     extensionsPath: wire.extensionsPath,
     autoUpdate: true,
     async beforeInstall(details: ExtensionInstallDetails) {
+      // The store page decides whether to ask at all; when a click produces no install, the presence
+      // or absence of this line is the difference between "the page never asked" and "we refused".
+      console.log(`[extensions] store install: ${details.id} v${details.manifest.version ?? '?'}`)
       const capabilities = manifestCapabilities(details.manifest)
       // The store's listing sends the manifest's raw `__MSG_…__` when the description is localized;
       // showing a placeholder is worse than showing nothing.

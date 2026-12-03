@@ -36,6 +36,8 @@ export function SidebarToolbar(): ReactElement {
   const [extensionIds, setExtensionIds] = useState<string[]>([])
   const [extensionTab, setExtensionTab] = useState(-1)
   const [extensionPartition, setExtensionPartition] = useState<string | null>(null)
+  /** Bumped after the action state is fetched, so the elements remount and draw it. */
+  const [extensionGeneration, setExtensionGeneration] = useState(0)
 
   useEffect(() => {
     let mounted = true
@@ -58,11 +60,20 @@ export function SidebarToolbar(): ReactElement {
     const refresh = (): void => {
       void window.aster.extensions
         ?.toolbar?.()
-        .then((state) => {
+        .then(async (state) => {
           if (!mounted || state === undefined) return
           setExtensionIds(state.pinned)
           setExtensionTab(state.tabId)
           setExtensionPartition(state.partition)
+          // A standalone <browser-action> never fetches its action: only the list element does, and
+          // this strip draws individual buttons. Fetch once into the element's cache, then remount so
+          // each connected button reads its title, icon and badge.
+          const api = (window as unknown as { browserAction?: { getState: (partition: string) => Promise<unknown> } })
+            .browserAction
+          if (api !== undefined && state.pinned.length > 0) {
+            await api.getState(state.partition ?? '_self').catch(() => undefined)
+            if (mounted) setExtensionGeneration((value) => value + 1)
+          }
         })
         .catch(() => undefined)
     }
@@ -139,7 +150,7 @@ export function SidebarToolbar(): ReactElement {
       {extensionIds.length > 0 ? <span className="toolbar-divider" aria-hidden="true" /> : null}
       {extensionIds.map((id) =>
         createElement('button', {
-          key: `extension-${id}`,
+          key: `extension-${id}-${extensionGeneration}`,
           is: 'browser-action',
           id,
           className: 'extension-action',
