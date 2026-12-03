@@ -37,6 +37,7 @@ export interface PageCopy {
     readonly seeAll: string
     readonly remove: string
     readonly removeLabel: string
+    readonly suspect: string
     readonly noticeRemoved: string
     readonly noticeNotFound: string
   }
@@ -83,6 +84,12 @@ export interface PageCopy {
     readonly permission: string
     readonly download: string
     readonly noticeCleared: string
+  }
+  readonly unknown: {
+    readonly title: string
+    readonly heading: string
+    readonly newTab: string
+    readonly history: string
   }
   readonly history: {
     readonly library: string
@@ -152,6 +159,7 @@ const zh: PageCopy = {
     seeAll: '看全部',
     remove: '移除',
     removeLabel: '移除书签',
+    suspect: '（疑似编码异常）',
     noticeRemoved: '已移除这条书签。',
     noticeNotFound: '没有找到这条书签。'
   },
@@ -198,6 +206,12 @@ const zh: PageCopy = {
     permission: '权限',
     download: '下载',
     noticeCleared: '记录已清空'
+  },
+  unknown: {
+    title: '未知页面',
+    heading: '这个内部地址不存在',
+    newTab: '打开新标签页',
+    history: '查看历史记录'
   },
   history: {
     library: 'Aster 资料库',
@@ -267,6 +281,7 @@ const en: PageCopy = {
     seeAll: 'See all',
     remove: 'Remove',
     removeLabel: 'Remove bookmark',
+    suspect: ' (possible encoding damage)',
     noticeRemoved: 'That bookmark was removed.',
     noticeNotFound: 'That bookmark was not found.'
   },
@@ -313,6 +328,12 @@ const en: PageCopy = {
     permission: 'Permission',
     download: 'Download',
     noticeCleared: 'The log was cleared'
+  },
+  unknown: {
+    title: 'Unknown page',
+    heading: 'This internal address does not exist',
+    newTab: 'Open a new tab',
+    history: 'View history'
   },
   history: {
     library: 'Aster library',

@@ -117,7 +117,7 @@ test('a copy is handed out, so a caller cannot change the list behind the store'
   assert.equal(store.list()[0].filename, 'file.zip')
 })
 
-test('an undo puts the cleared rows back, ahead of anything that arrived since', () => {
+test('an undo puts cleared rows behind anything that arrived since', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'aster-downloads-undo-'))
   try {
     const store = new DownloadStore(path.join(dir, 'downloads.json'))
@@ -127,9 +127,41 @@ test('an undo puts the cleared rows back, ahead of anything that arrived since',
     store.clear()
     store.upsert(row({ id: 'new', startedAt: 3 }))
     assert.equal(store.restore(cleared), 2)
-    // The cleared snapshot was in list order (newest first), and that order is what the page shows.
-    assert.deepEqual(store.list().map((entry) => entry.id), ['old2', 'old', 'new'], 'restored rows lost their order or shadowed a newer one')
+    // Newer rows stay in front; the restored snapshot keeps its old order behind them.
+    assert.deepEqual(store.list().map((entry) => entry.id), ['new', 'old2', 'old'])
     assert.equal(new DownloadStore(path.join(dir, 'downloads.json')).list().length, 3, 'the restore was not written')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an undo never rolls a same-id download back to its cleared progress', () => {
+  const store = new DownloadStore()
+  store.upsert(row({ id: 'x', receivedBytes: 10, state: 'running', startedAt: 1 }))
+  store.upsert(row({ id: 'y', receivedBytes: 20, state: 'running', startedAt: 2 }))
+  const cleared = store.list()
+  store.clear()
+  const current = store.upsert(row({ id: 'x', receivedBytes: 99, state: 'running', startedAt: 1 }))
+  assert.equal(store.restore(cleared), 2)
+  const rows = store.list()
+  assert.equal(rows[0]?.id, 'x', 'the newer row must stay first')
+  assert.equal(rows[0]?.receivedBytes, current.receivedBytes, 'the old snapshot overwrote newer progress')
+  assert.deepEqual(rows.map((entry) => entry.id), ['x', 'y'])
+})
+
+test('a failed restore write keeps the list unchanged and reports zero', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aster-downloads-undo-fail-'))
+  try {
+    let fail = false
+    const store = new DownloadStore(path.join(dir, 'downloads.json'), () => {
+      if (fail) throw new Error('disk full')
+    })
+    store.upsert(row({ id: 'a', startedAt: 1 }))
+    const cleared = store.list()
+    store.clear()
+    fail = true
+    assert.equal(store.restore(cleared), 0)
+    assert.deepEqual(store.list(), [], 'a failed restore must not change memory')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

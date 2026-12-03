@@ -17,16 +17,15 @@
 import { existsSync, unlinkSync } from 'node:fs'
 
 import { readJsonFile, writeJsonFileAtomic } from './store-file'
-import { looksGarbled, repairGarbledText } from './text-repair'
+import { looksGarbled } from './text-repair'
 import { join } from 'node:path'
-
-/** Prefix for a title whose original bytes were lost (the GBK decode used replacement characters). */
-const DAMAGED_TITLE = '[encoding damaged] '
 
 export interface Bookmark {
   url: string
   title: string
   addedAt: number
+  /** Set on rows whose title looks like UTF-8 read as GBK. Advisory; the stored title is untouched. */
+  suspectEncoding?: boolean
 }
 
 /** Enough to cover real use, small enough that the page stays a page. */
@@ -91,6 +90,8 @@ export class BookmarkStore {
   }
 
   private data: Bookmark[]
+  /** Urls whose title looks damaged. Rebuilt from the file; never written back. */
+  private readonly suspects = new Set<string>()
   private readonly file: string
 
   constructor(
@@ -98,23 +99,10 @@ export class BookmarkStore {
     private readonly writeFile: typeof writeJsonFileAtomic = writeJsonFileAtomic
   ) {
     this.file = file
-    const loaded = this.load()
-    let repaired = false
-    this.data = loaded.map((bookmark) => {
-      const title = repairGarbledText(bookmark.title)
-      if (title !== null) {
-        repaired = true
-        return { ...bookmark, title: title.slice(0, MAX_TITLE) }
-      }
-      if (!looksGarbled(bookmark.title)) return bookmark
-      // The replacement characters mean the original bytes are gone; naming the damage is the honest
-      // option, and the url is still there to open the page. Idempotent: the new title has no markers.
-      repaired = true
-      return { ...bookmark, title: (DAMAGED_TITLE + bookmark.url).slice(0, MAX_TITLE) }
-    })
-    // Rewriting is best effort: the repaired list is already in memory, and a failed repair write must
-    // not turn startup into a crash. The next successful write persists it.
-    if (repaired) this.write()
+    this.data = this.load()
+    for (const bookmark of this.data) {
+      if (looksGarbled(bookmark.title)) this.suspects.add(bookmark.url)
+    }
   }
 
   /**
@@ -155,7 +143,14 @@ export class BookmarkStore {
   }
 
   list(): Bookmark[] {
-    return this.data.map((bookmark) => ({ ...bookmark }))
+    return this.data.map((bookmark) => this.decorate(bookmark))
+  }
+
+  /** The row plus the advisory flag; the flag never enters the file. */
+  private decorate(bookmark: Bookmark): Bookmark {
+    return this.suspects.has(bookmark.url)
+      ? { ...bookmark, suspectEncoding: true }
+      : { ...bookmark }
   }
 
   /**
@@ -174,7 +169,7 @@ export class BookmarkStore {
           (bookmark) =>
             bookmark.title.toLowerCase().includes(needle) || bookmark.url.toLowerCase().includes(needle)
         )
-    return matches.map((bookmark) => ({ ...bookmark }))
+    return matches.map((bookmark) => this.decorate(bookmark))
   }
 
   count(): number {
@@ -188,8 +183,7 @@ export class BookmarkStore {
    * than the one it hoped for - the same contract as `setAppearance` and `setLevel`.
    */
   add(url: string, title: string, now: number = Date.now()): Bookmark | null {
-    const repaired = repairGarbledText(title)
-    const bookmark = asBookmark({ url, title: repaired ?? title, addedAt: now })
+    const bookmark = asBookmark({ url, title, addedAt: now })
     if (bookmark === null) return null
     const before = this.data
     const next = [bookmark, ...before.filter((entry) => entry.url !== bookmark.url)].slice(0, MAX_BOOKMARKS)
@@ -200,7 +194,33 @@ export class BookmarkStore {
       this.data = before
       return null
     }
-    return { ...bookmark }
+    if (looksGarbled(bookmark.title)) this.suspects.add(bookmark.url)
+    else this.suspects.delete(bookmark.url)
+    return this.decorate(bookmark)
+  }
+
+  /**
+   * Put a bookmark back after an undo, keeping its original time and position.
+   *
+   * `add` is the save verb: it stamps now and moves the row to the front. An undo is not a save, and
+   * restoring through `add` would reorder the list and lose the moment the bookmark was taken.
+   */
+  restore(bookmark: Bookmark, index: number): Bookmark | null {
+    const entry = asBookmark(bookmark)
+    if (entry === null) return null
+    const existing = this.data.find((row) => row.url === entry.url)
+    if (existing !== undefined) return this.decorate(existing)
+    const before = this.data
+    const next = [...before]
+    const at = Number.isFinite(index) ? Math.min(Math.max(Math.trunc(index), 0), next.length) : next.length
+    next.splice(at, 0, entry)
+    this.data = next.slice(0, MAX_BOOKMARKS)
+    if (!this.write()) {
+      this.data = before
+      return null
+    }
+    if (looksGarbled(entry.title)) this.suspects.add(entry.url)
+    return this.decorate(entry)
   }
 
   remove(url: string): boolean {
@@ -212,6 +232,7 @@ export class BookmarkStore {
       this.data = before
       return false
     }
+    this.suspects.delete(url)
     return true
   }
 

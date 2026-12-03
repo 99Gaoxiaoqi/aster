@@ -317,6 +317,8 @@ const api = {
     query: (text: string) => ipcRenderer.invoke('aster:bookmarks:query', text) as Promise<BookmarkEntry[]>,
     add: (url: string, title: string) =>
       ipcRenderer.invoke('aster:bookmarks:add', url, title) as Promise<BookmarkEntry | null>,
+    restore: (bookmark: BookmarkEntry, index: number) =>
+      ipcRenderer.invoke('aster:bookmarks:restore', bookmark, index) as Promise<BookmarkEntry | null>,
     remove: (url: string) => ipcRenderer.invoke('aster:bookmarks:remove', url) as Promise<boolean>,
     open: () => ipcRenderer.invoke('aster:bookmarks:open') as Promise<TabInfo | null>
   },

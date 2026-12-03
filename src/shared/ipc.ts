@@ -132,6 +132,8 @@ export interface BookmarkEntry {
   url: string
   title: string
   addedAt: number
+  /** Advisory: the title looks like UTF-8 read as GBK. The title itself is stored unchanged. */
+  suspectEncoding?: boolean
 }
 
 /** One download row. The list lives in main; this is the part the chrome can render. */
@@ -265,6 +267,7 @@ export interface IpcContract {
   'aster:bookmarks:list': () => Promise<BookmarkEntry[]>
   'aster:bookmarks:query': (text: string) => Promise<BookmarkEntry[]>
   'aster:bookmarks:add': (url: string, title: string) => Promise<BookmarkEntry | null>
+  'aster:bookmarks:restore': (bookmark: BookmarkEntry, index: number) => Promise<BookmarkEntry | null>
   'aster:bookmarks:remove': (url: string) => Promise<boolean>
   'aster:bookmarks:open': () => Promise<Maybe<TabInfo>>
   'aster:downloads:list': () => Promise<DownloadRow[]>

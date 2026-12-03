@@ -11,6 +11,7 @@ import { applyAppearance } from './apply-appearance'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { MODAL_FLAGS, useShell } from './store'
 import { Toast } from './toast'
+import { undoOrReport } from './undo'
 import { DisabledReasonLayer } from './disabled-reason'
 
 /** Whether the operating system is in dark mode right now. */
@@ -108,32 +109,32 @@ export default function App() {
         // slot every other transient notice uses.
         const shell = useShell.getState()
         const undo = { label: t('toast.undo') }
+        /** One failure policy: report in a fresh toast whose Retry runs the same attempt. */
+        const attemptUndo = (work: () => Promise<boolean>): (() => Promise<void>) => {
+          const run = (): Promise<void> =>
+            undoOrReport(work, () => shell.showToast(t('toast.undoFailed'), { label: t('toast.retry'), run }))
+          return run
+        }
         if (event.notice.kind === 'bookmark-added') {
           // Saving is confirmed under the address bar, not in the sidebar: the star is on that row,
           // and Ctrl+D has no other visible answer.
           shell.showStarNotice('saved', event.notice.url, event.notice.title)
         } else if (event.notice.kind === 'bookmark-removed') {
           const notice = event.notice
-          shell.showToast(t('toast.bookmarkRemoved', { title: notice.title }), {
-            ...undo,
-            run: async () => {
-              await window.aster.bookmarks.add(notice.url, notice.title)
-            }
+          const run = attemptUndo(async () => {
+            const restored = await window.aster.bookmarks.restore(
+              { url: notice.url, title: notice.title, addedAt: notice.addedAt },
+              notice.index
+            )
+            return restored !== null
           })
+          shell.showToast(t('toast.bookmarkRemoved', { title: notice.title }), { ...undo, run })
         } else if (event.notice.kind === 'downloads-cleared') {
-          shell.showToast(t('toast.downloadsCleared', { count: event.notice.count }), {
-            ...undo,
-            run: async () => {
-              await window.aster.data.undoClear('downloads')
-            }
-          })
+          const run = attemptUndo(() => window.aster.data.undoClear('downloads'))
+          shell.showToast(t('toast.downloadsCleared', { count: event.notice.count }), { ...undo, run })
         } else {
-          shell.showToast(t('toast.activityCleared', { count: event.notice.count }), {
-            ...undo,
-            run: async () => {
-              await window.aster.data.undoClear('activity')
-            }
-          })
+          const run = attemptUndo(() => window.aster.data.undoClear('activity'))
+          shell.showToast(t('toast.activityCleared', { count: event.notice.count }), { ...undo, run })
         }
       }
     })

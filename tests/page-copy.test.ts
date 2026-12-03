@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
 
 import {
@@ -79,6 +81,31 @@ test('the list pages speak the requested language and keep user text escaped', (
   const activity = renderActivityPage({ entries: [], notice: '', escape, style: '', lang: 'en' })
   assert.match(activity, /No activity yet/)
   assert.ok(!CJK.test(activity))
+})
+
+test('an unknown internal address follows the interface language', () => {
+  const english = pageCopy('en').unknown
+  assert.ok(!CJK.test(english.title + english.heading + english.newTab + english.history))
+  const source = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/index.ts'), 'utf8')
+  const start = source.indexOf('function unknownInternalPage')
+  assert.ok(start >= 0)
+  const body = source.slice(start, source.indexOf('\n}', start))
+  assert.match(body, /pageLanguage\(\)/)
+  assert.match(body, /lang="\$\{htmlLang\}"/)
+  assert.match(body, /copy\.heading/)
+  assert.doesNotMatch(body, /lang="zh-CN"/)
+})
+
+test('a flagged bookmark title is annotated, never rewritten', () => {
+  const html = renderBookmarksPage({
+    bookmarks: [{ url: 'https://x.test/', title: '鏂板缓', addedAt: 0, suspectEncoding: true }],
+    notice: '',
+    escape,
+    style: '',
+    lang: 'en'
+  })
+  assert.match(html, /鏂板缓/)
+  assert.match(html, /possible encoding damage/)
 })
 
 test('a filled sentence keeps its placeholders when a value is missing', () => {

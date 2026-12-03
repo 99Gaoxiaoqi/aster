@@ -4,6 +4,7 @@ import { useAction } from './command-palette'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
 import { Star } from 'lucide-react'
+import { undoOrReport } from './undo'
 import { Peek, type PeekTarget } from './peek'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
 import { worthSuggesting } from '../../shared/search-suggest'
@@ -803,6 +804,8 @@ export function Topbar() {
   const [bookmarked, setBookmarked] = useState<string | null>(null)
   /** The saved title, so the bar can name what is in the library rather than what the tab renamed itself to. */
   const [bookmarkedTitle, setBookmarkedTitle] = useState('')
+  const [bookmarkedAddedAt, setBookmarkedAddedAt] = useState(0)
+  const [bookmarkedIndex, setBookmarkedIndex] = useState(0)
   const [editTitle, setEditTitle] = useState<string | null>(null)
   const starNotice = useShell((state) => state.starNotice)
   const showStarNotice = useShell((state) => state.showStarNotice)
@@ -825,9 +828,12 @@ export function Topbar() {
       .list()
       .then((rows) => {
         if (!live) return
-        const saved = rows.find((row) => row.url === pageUrl)
+        const index = rows.findIndex((row) => row.url === pageUrl)
+        const saved = index >= 0 ? rows[index] : undefined
         setBookmarked(saved === undefined ? null : pageUrl)
         setBookmarkedTitle(saved?.title ?? '')
+        setBookmarkedAddedAt(saved?.addedAt ?? 0)
+        setBookmarkedIndex(Math.max(index, 0))
       })
       .catch(() => {
         // No answer is not "not saved": leaving the star empty is the honest default, because a filled
@@ -847,9 +853,12 @@ export function Topbar() {
       if (event.notice.kind === 'bookmark-added' && event.notice.url === pageUrl) {
         setBookmarked(pageUrl)
         setBookmarkedTitle(event.notice.title)
+        setBookmarkedAddedAt(event.notice.addedAt)
+        setBookmarkedIndex(0)
       } else if (event.notice.kind === 'bookmark-removed' && event.notice.url === pageUrl) {
         setBookmarked(null)
         setBookmarkedTitle('')
+        setBookmarkedAddedAt(0)
       }
     })
   }, [pageUrl])
@@ -872,6 +881,8 @@ export function Topbar() {
         }
         setBookmarked(saved.url)
         setBookmarkedTitle(saved.title)
+        setBookmarkedAddedAt(saved.addedAt)
+        setBookmarkedIndex(0)
         // Main also broadcasts this for Ctrl+D. Showing it here as well covers a preload that predates
         // the broadcast and makes the response immediate; a second notice only restarts the same bar.
         showStarNotice('saved', saved.url, saved.title)
@@ -884,6 +895,8 @@ export function Topbar() {
 
   const removeBookmark = (): void => {
     const title = bookmarkedTitle || activeTab?.title || pageUrl
+    const addedAt = bookmarkedAddedAt || Date.now()
+    const index = bookmarkedIndex
     void window.aster.bookmarks
       .remove(pageUrl)
       .then((removed) => {
@@ -894,13 +907,20 @@ export function Topbar() {
         }
         setBookmarked(null)
         setBookmarkedTitle('')
+        setBookmarkedAddedAt(0)
         setEditTitle(null)
         if (starNotice !== null) dismissStarNotice(starNotice.id)
+        const undo = (): Promise<void> =>
+          undoOrReport(
+            async () => {
+              const restored = await window.aster.bookmarks.restore({ url: pageUrl, title, addedAt }, index)
+              return restored !== null
+            },
+            () => showToast(t('toast.undoFailed'), { label: t('toast.retry'), run: undo })
+          )
         showToast(t('toast.bookmarkRemoved', { title }), {
           label: t('toast.undo'),
-          run: async () => {
-            await window.aster.bookmarks.add(pageUrl, title)
-          }
+          run: undo
         })
       })
       .catch(() => showStarNotice('remove-failed', pageUrl, title))
@@ -919,6 +939,8 @@ export function Topbar() {
         }
         setBookmarked(saved.url)
         setBookmarkedTitle(saved.title)
+        setBookmarkedAddedAt(saved.addedAt)
+        setBookmarkedIndex(0)
         showStarNotice('saved', saved.url, saved.title)
       })
       .catch(() => showStarNotice('failed', pageUrl, clean))

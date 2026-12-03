@@ -46,7 +46,7 @@ export interface BookmarksPageOptions {
 const row = (bookmark: Bookmark, escape: Escape, copy: PageCopy['bookmarks']): string => `
       <li class="row">
         <a class="open" href="${escape(bookmark.url)}">
-          <strong>${escape(bookmark.title)}</strong>
+          <strong>${escape(bookmark.title)}${bookmark.suspectEncoding === true ? `<span class="suspect">${escape(copy.suspect)}</span>` : ''}</strong>
           <span>${escape(bookmark.url)}</span>
         </a>
         <a class="remove" href="?action=remove&url=${escape(encodeURIComponent(bookmark.url))}&confirm=yes" aria-label="${escape(copy.removeLabel)}">${escape(copy.remove)}</a>
@@ -110,6 +110,7 @@ export const BOOKMARKS_CSS = `
                color: inherit; text-decoration: none; }
   .row .open strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis;
                       white-space: nowrap; }
+  .row .open strong .suspect { color: var(--ink-faint); font-size: 12px; font-weight: 400; }
   .row .open span { color: var(--ink-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis;
                     white-space: nowrap; }
   .row .remove { color: var(--danger-text); font-size: 12px; text-decoration: none; }

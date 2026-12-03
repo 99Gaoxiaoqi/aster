@@ -241,6 +241,36 @@ test('an undo restores entries with their original times, not the moment of the 
   assert.deepEqual(restored.map((entry) => entry.at), [20, 10], 'the undo rewrote the times');
 });
 
+test('an undo after new activity keeps the new entry and the restored ones', () => {
+  const directory = scratch();
+  const store = newStore(directory);
+  store.append({ kind: 'navigate', label: 'a', at: 10 });
+  store.append({ kind: 'tool', label: 'b', at: 20 });
+  const snapshot = store.list();
+  store.clear();
+  store.append({ kind: 'download', label: 'new', at: 30 });
+  assert.equal(store.restore(snapshot), 2);
+  const labels = store.list().map((entry) => entry.label);
+  assert.equal(labels.includes('new'), true, 'the undo deleted activity that happened after the clear');
+  assert.equal(labels.filter((label) => label === 'a').length, 1);
+  assert.equal(labels.filter((label) => label === 'b').length, 1);
+});
+
+test('a prune failure after commit is not reported as a failed restore', () => {
+  const directory = scratch();
+  const store = newStore(directory);
+  store.append({ kind: 'navigate', label: 'a', at: 10 });
+  const snapshot = store.list();
+  store.clear();
+  // Housekeeping failing after COMMIT must not make the caller clear a snapshot that is already back.
+  const interior = store as unknown as { prune: () => void };
+  interior.prune = () => {
+    throw new Error('prune failed');
+  };
+  assert.equal(store.restore(snapshot), 1);
+  assert.deepEqual(store.list().map((entry) => entry.label), ['a']);
+});
+
 test('clearing does not resurrect the old file on the next start', async () => {
   const directory = scratch();
   writeLegacy(path.join(directory, 'activity.jsonl'), [line(1, 'a'), line(2, 'b')]);

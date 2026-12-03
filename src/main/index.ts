@@ -5,6 +5,8 @@ import { dirname, extname, join, resolve, sep } from 'node:path'
 
 import { placeSelectionBar } from '../shared/selection-bar-model'
 import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
+import { historySummary } from './history-summary'
+import { UndoSnapshot } from './undo-snapshot'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
@@ -139,10 +141,15 @@ let history: HistoryStore | null = null
  *
  * One slot per list, not a general history: the undo lives next to the message for five seconds, so
  * the only snapshot that can still be used is the most recent one. Keeping more would be a second
- * history nobody asked for.
+ * history nobody asked for - and the timer below is what stops even this one outliving its toast.
  */
-let clearedDownloads: DownloadRecord[] = []
-let clearedActivity: ActivityEntry[] = []
+const CLEAR_UNDO_MS = 5_000
+const undoTimers = {
+  set: (callback: () => void, ms: number): unknown => setTimeout(callback, ms),
+  clear: (handle: unknown): void => clearTimeout(handle as NodeJS.Timeout)
+}
+const clearedDownloads = new UndoSnapshot<DownloadRecord>(CLEAR_UNDO_MS, undoTimers)
+const clearedActivity = new UndoSnapshot<ActivityEntry>(CLEAR_UNDO_MS, undoTimers)
 let siteSearch: SiteSearchStore | null = null
 /**
  * The session page content loads in. Resolved lazily, and that is not tidiness: `session.defaultSession` throws
@@ -570,12 +577,14 @@ function sessionPath(): string {
  * unknown internal address says so, and offers the two places a person is likely to have meant.
  */
 function unknownInternalPage(url: URL): string {
+  const lang = pageLanguage()
+  const { htmlLang, unknown: copy } = pageCopy(lang)
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${htmlLang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>未知页面</title>
+<title>${escapeHtml(copy.title)}</title>
 <style>
   :root {
     color-scheme: light;
@@ -633,11 +642,11 @@ function unknownInternalPage(url: URL): string {
 <body>
 <main>
   <mark>Aster</mark>
-  <h1>这个内部地址不存在</h1>
+  <h1>${escapeHtml(copy.heading)}</h1>
   <p class="target"><code>${escapeHtml(url.href)}</code></p>
   <p class="actions">
-    <a href="aster://newtab">打开新标签页</a>
-    <a href="aster://history">查看历史记录</a>
+    <a href="aster://newtab">${escapeHtml(copy.newTab)}</a>
+    <a href="aster://history">${escapeHtml(copy.history)}</a>
   </p>
 </main>
 </body>
@@ -919,11 +928,7 @@ function historyPage(url: URL): string {
     </section>
   `).join('')
 
-  const summary = escapeHtml(fill(copy.summary, {
-    notice: notice === '' ? '' : escapeHtml(notice) + ' ',
-    total,
-    shown: visits.length
-  }))
+  const summary = historySummary(copy, notice, total, visits.length, escapeHtml)
 
   return `<!doctype html>
 <html lang="${htmlLang}">
@@ -1255,13 +1260,25 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       let notice = url.searchParams.get('notice') ?? ''
       if (action === 'remove' && url.searchParams.get('confirm') === 'yes') {
         const target = url.searchParams.get('url') ?? ''
-        const existing = bookmarks?.list().find((entry) => entry.url === target)
+        const rows = bookmarks?.list() ?? []
+        const index = rows.findIndex((entry) => entry.url === target)
+        const existing = index >= 0 ? rows[index] : undefined
         const removed = bookmarks?.remove(target) ?? false
         notice = removed ? pageCopy(pageLanguage()).bookmarks.noticeRemoved : pageCopy(pageLanguage()).bookmarks.noticeNotFound
         // The page cannot show an undo: it is a generated document with no bridge. Main tells the
-        // shell, which owns the one toast slot and re-adds the bookmark when it is pressed.
+        // shell, which owns the one toast slot and restores the row when it is pressed - with the time
+        // and list position it had, because an undo is not a new save.
         if (removed && existing !== undefined) {
-          broadcast({ type: 'ux', notice: { kind: 'bookmark-removed', url: existing.url, title: existing.title } })
+          broadcast({
+            type: 'ux',
+            notice: {
+              kind: 'bookmark-removed',
+              url: existing.url,
+              title: existing.title,
+              addedAt: existing.addedAt,
+              index
+            }
+          })
         }
       }
       const query = url.searchParams.get('q') ?? ''
@@ -1337,10 +1354,10 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     if (url.hostname === 'activity' || url.pathname === '/activity') {
       let notice = ''
       if (url.searchParams.get('action') === 'clear') {
-        clearedActivity = activity?.list(MAX_ACTIVITY_ENTRIES) ?? []
+        clearedActivity.keep(activity?.list(MAX_ACTIVITY_ENTRIES) ?? [])
         activity?.clear()
         notice = pageCopy(pageLanguage()).activity.noticeCleared
-        broadcast({ type: 'ux', notice: { kind: 'activity-cleared', count: clearedActivity.length } })
+        broadcast({ type: 'ux', notice: { kind: 'activity-cleared', count: clearedActivity.current.length } })
       }
       // The filters come from the url, so the page stays a static document: a link is a filter, and
       // reloading the page keeps it. `filterActivity` decides; this only reads the two parameters.
@@ -1381,10 +1398,10 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
           for (const entry of [...kept].reverse()) downloads?.upsert(entry)
         }
       } else if (action === 'clear') {
-        clearedDownloads = downloads?.list() ?? []
+        clearedDownloads.keep(downloads?.list() ?? [])
         downloads?.clear()
         notice = pageCopy(pageLanguage()).downloads.noticeCleared
-        broadcast({ type: 'ux', notice: { kind: 'downloads-cleared', count: clearedDownloads.length } })
+        broadcast({ type: 'ux', notice: { kind: 'downloads-cleared', count: clearedDownloads.current.length } })
       } else if (action === 'reveal') {
         const id = url.searchParams.get('id') ?? ''
         const row = downloads?.get(id)
@@ -2139,16 +2156,27 @@ function registerIpc(): void {
 
   ipcMain.handle('aster:data:undoClear', (_event, kind: unknown) => {
     if (kind === 'downloads') {
-      const restored = downloads?.restore(clearedDownloads) ?? 0
-      clearedDownloads = []
+      if (clearedDownloads.current.length === 0) return false
+      const restored = downloads?.restore(clearedDownloads.current) ?? 0
+      if (restored === 0) {
+        // The snapshot survives so the toast's retry can work; it still expires with the toast.
+        clearedDownloads.rearm()
+        return false
+      }
+      clearedDownloads.drop()
       reloadInternalPage('aster://downloads')
-      return restored > 0
+      return true
     }
     if (kind === 'activity') {
-      const restored = activity?.restore(clearedActivity) ?? 0
-      clearedActivity = []
+      if (clearedActivity.current.length === 0) return false
+      const restored = activity?.restore(clearedActivity.current) ?? 0
+      if (restored === 0) {
+        clearedActivity.rearm()
+        return false
+      }
+      clearedActivity.drop()
       reloadInternalPage('aster://activity')
-      return restored > 0
+      return true
     }
     return false
   })
@@ -2161,10 +2189,13 @@ function registerIpc(): void {
     // window. The OS notification this used to fire interrupted whatever the person was doing and
     // was invisible when the window was focused.
     if (saved !== null) {
-      broadcast({ type: 'ux', notice: { kind: 'bookmark-added', url: saved.url, title: saved.title } })
+      broadcast({ type: 'ux', notice: { kind: 'bookmark-added', url: saved.url, title: saved.title, addedAt: saved.addedAt } })
     }
     return saved
   })
+  ipcMain.handle('aster:bookmarks:restore', (_event, bookmark: unknown, index: unknown) =>
+    bookmarks?.restore(bookmark as Parameters<BookmarkStore['restore']>[0], Number(index)) ?? null
+  )
   ipcMain.handle('aster:bookmarks:remove', (_event, url: string) => bookmarks?.remove(url) ?? false)
   ipcMain.handle('aster:bookmarks:open', () => browser?.createTab({ url: 'aster://bookmarks' }) ?? null)
   ipcMain.handle('aster:zoom:step', (_event, direction: 1 | -1) => {
