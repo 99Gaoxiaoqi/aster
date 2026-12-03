@@ -59,11 +59,12 @@ export function ClearDataSettings(): ReactElement {
     void refresh()
   }, [refresh])
 
-  // The confirmation lapses on its own: a button that stays armed is a button that fires on the
-  // second thought of somebody who forgot they had pressed it.
+  // The confirmation lapses after three seconds: a button that stays armed is a button that fires on
+  // the second thought of somebody who forgot they had pressed it. Three seconds is enough to read the
+  // names it shows and commit, and short enough that coming back later finds a plain button.
   useEffect(() => {
     if (!confirming) return
-    const timer = setTimeout(() => setConfirming(false), 6000)
+    const timer = setTimeout(() => setConfirming(false), 3000)
     return () => clearTimeout(timer)
   }, [confirming])
 
@@ -121,6 +122,7 @@ export function ClearDataSettings(): ReactElement {
       </ul>
 
       <button
+        className={confirming ? 'danger' : undefined}
         data-disabled-reason={selected.length === 0 ? t('clear.nothingSelected') : undefined}
         disabled={selected.length === 0}
         onClick={() => void run()}

@@ -22,8 +22,15 @@ import type { ReactElement } from 'react'
 
 import type { ScheduledTaskRow } from '../../shared/ipc'
 import { useShell } from './store'
-import { describeNext, describeSpec, parseScheduleText } from './schedule-text'
+import { describeNext, describeSpec, parseScheduleText, type NextLabel } from './schedule-text'
 import { useTranslate } from './use-i18n'
+
+/** A spec sentence with its numeric weekday replaced by this language's day name. */
+const scheduleSentence = (t: (key: string, params?: Record<string, string | number>) => string, label: NextLabel): string => {
+  const params = { ...label.params }
+  if (typeof params.day === 'number') params.day = t(`schedule.day${params.day}`)
+  return t(label.key, params)
+}
 
 export function ScheduleView(): ReactElement {
   const t = useTranslate()
@@ -88,7 +95,7 @@ export function ScheduleView(): ReactElement {
 
   const remove = async (task: ScheduledTaskRow): Promise<void> => {
     const schedule = describeSpec(task.spec)
-    const label = t(schedule.key, schedule.params)
+    const label = scheduleSentence(t, schedule)
     try {
       await window.aster.scheduled.remove(task.id)
       await load()
@@ -105,6 +112,11 @@ export function ScheduleView(): ReactElement {
       setNotice(t('schedule.removeFailed'))
     }
   }
+
+  // The sentence the typed text would store, shown while typing. A format lesson in a placeholder
+  // teaches once; the echo answers "did it understand me?" every time.
+  const preview = text.trim() === '' ? null : parseScheduleText(text)
+  const previewLabel = preview?.ok ? describeSpec(preview.spec) : null
 
   return (
     <section className="skills-view" aria-label={t('schedule.section')}>
@@ -123,6 +135,10 @@ export function ScheduleView(): ReactElement {
         </button>
       </div>
 
+      {previewLabel !== null ? (
+        <p className="skills-status">{scheduleSentence(t, previewLabel)}</p>
+      ) : null}
+
       {reason ? <p className="skills-status">{reason}</p> : null}
       {notice ? <p className="skills-status">{notice}</p> : null}
       {!read ? <p className="skills-status">{t('schedule.reading')}</p> : null}
@@ -133,12 +149,20 @@ export function ScheduleView(): ReactElement {
           {tasks.map((task) => {
             const schedule = describeSpec(task.spec)
             const next = describeNext(task.nextAt, now)
+            const label = scheduleSentence(t, schedule)
             return (
               <li key={task.id} className="skills-item">
-                <span className="skills-name">{t(schedule.key, schedule.params)}</span>
-                <span className="skills-age">{t(next.key, next.params)}</span>
-                <button type="button" className="skills-input" onClick={() => void toggle(task)}>
-                  {task.enabled ? t('schedule.disable') : t('schedule.enable')}
+                <span className="skills-name">{label}</span>
+                <span className="skills-age">{scheduleSentence(t, next)}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={task.enabled}
+                  aria-label={t('schedule.toggleNamed', { label })}
+                  className={`switch${task.enabled ? ' on' : ''}`}
+                  onClick={() => void toggle(task)}
+                >
+                  <span className="switch-knob" />
                 </button>
                 <button type="button" className="skills-input" onClick={() => void remove(task)}>
                   {t('schedule.remove')}

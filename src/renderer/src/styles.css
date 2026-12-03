@@ -1812,3 +1812,31 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   pointer-events: none;
 }
 .toolbar-icon { width: 16px; height: 16px; }
+
+/* A switch, not a pair of words: the state is the shape of the control, so there is no On/Off copy to
+   keep in step with the action. Same 24px control height as the buttons beside it. */
+.switch {
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-secondary);
+  transition: background 150ms ease-out, border-color 150ms ease-out;
+}
+.switch.on { background: var(--accent); border-color: var(--accent); }
+.switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 150ms ease-out;
+}
+.switch.on .switch-knob { transform: translateX(16px); background: var(--accent-ink); }
+
+.skills-idle-hint { margin: 8px 0 0; }

@@ -53,10 +53,13 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
   const controls = controlsFor(state)
 
   // Recording is offered after there is a run worth repeating. Before the first message there is
-  // nothing to record, so the control is not on screen - an idle row under an empty panel is one more
-  // thing to read that cannot be used yet. A recording that is already running stays visible even
-  // after the transcript is cleared, because hiding a running recorder would lose the stop button.
-  if (!available && state.status === 'idle' && notice === '') return null
+  // nothing to record, so the control is not on screen - but the feature is not invisible either: one
+  // grey sentence says where it will appear, which is the difference between "hidden" and "missing".
+  // A recording that is already running stays visible even after the transcript is cleared, because
+  // hiding a running recorder would lose the stop button.
+  if (!available && state.status === 'idle' && notice === '') {
+    return <p className="hint skills-idle-hint">{t('skill.idleHint')}</p>
+  }
 
   const send = async (op: 'start' | 'stop' | 'cancel'): Promise<void> => {
     try {

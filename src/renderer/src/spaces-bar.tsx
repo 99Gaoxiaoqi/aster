@@ -263,7 +263,7 @@ export function SpacesBar(): ReactElement | null {
                     disabled={busy}
                     onClick={() => void remove(space.id)}
                   >
-                    {t('spaces.confirmDelete')}
+                    {t('spaces.confirmDeleteNamed', { name: nameOf(space), count: space.tabs.length })}
                   </button>
                   <button type="button" className="space-rename" disabled={busy} onClick={() => setConfirmRemoveId(null)}>
                     {t('spaces.cancel')}
