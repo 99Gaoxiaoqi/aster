@@ -4,6 +4,7 @@ import { applyPresenceSnapshot, type PresenceView } from '../../shared/presence-
 import type { PublicSettings } from './bridge'
 import { toastAfter, type Toast, type ToastAction } from './toast-model'
 import { starNoticeAfter, type StarNotice, type StarNoticeKind } from './star-model'
+import { STAR_BAR_MS } from './star-model'
 
 export type TabOwnership = 'user' | 'agent'
 
@@ -100,10 +101,13 @@ interface ShellStore {
   toast: Toast | null
   showToast: (text: string, action?: ToastAction) => void
   dismissToast: (id: number) => void
-  /** The bookmark bar under the address bar. One at a time, auto-hidden by the component. */
+  /** The bookmark bar under the address bar. One at a time; the store owns its 2.5s expiry. */
   starNotice: StarNotice | null
   showStarNotice: (kind: StarNoticeKind, url: string, title: string) => void
   dismissStarNotice: (id: number) => void
+  /** Stop the expiry while a title is being edited, and start it again afterwards. */
+  holdStarNotice: (id: number) => void
+  releaseStarNotice: (id: number) => void
 }
 
 /** Ownership of a tab, in priority order:
@@ -216,8 +220,48 @@ export const useShell = create<ShellStore>((set, get) => ({
   showToast: (text, action) => set((state) => ({ toast: toastAfter(state.toast, text, action) })),
   dismissToast: (id) =>
     set((state) => (state.toast?.id === id ? { toast: null } : {})),
-  showStarNotice: (kind, url, title) =>
-    set((state) => ({ starNotice: starNoticeAfter(state.starNotice, kind, url, title) })),
-  dismissStarNotice: (id) =>
+  showStarNotice: (kind, url, title) => {
+    const current = get().starNotice
+    // The local press and main's `bookmark-added` broadcast describe the same save. Bumping the id twice
+    // restarted the 2.5s clock, which is how the bar outlived its window; an identical notice keeps the
+    // one already shown and the timer it started.
+    if (current !== null && current.kind === kind && current.url === url && current.title === title) return
+    const next = starNoticeAfter(current, kind, url, title)
+    set({ starNotice: next })
+    armStarBar(next.id)
+  },
+  dismissStarNotice: (id) => {
+    disarmStarBar()
     set((state) => (state.starNotice?.id === id ? { starNotice: null } : {}))
+  },
+  holdStarNotice: (id) => {
+    if (get().starNotice?.id === id) disarmStarBar()
+  },
+  releaseStarNotice: (id) => {
+    if (get().starNotice?.id === id) armStarBar(id)
+  }
 }))
+
+/**
+ * The bar's timer lives in the store, not in a component effect.
+ *
+ * The effect version was cleared and re-created on every render that touched its dependencies, and a
+ * bar whose dismissal depends on which component happened to stay mounted is a bar that can stay
+ * forever. One slot, one timer, replaced with the notice it belongs to.
+ */
+let starBarTimer: number | null = null
+
+const disarmStarBar = (): void => {
+  if (starBarTimer !== null) window.clearTimeout(starBarTimer)
+  starBarTimer = null
+}
+
+const armStarBar = (id: number): void => {
+  disarmStarBar()
+  starBarTimer = window.setTimeout(() => {
+    starBarTimer = null
+    useShell.setState((state) => ({
+      starNotice: state.starNotice?.id === id ? null : state.starNotice
+    }))
+  }, STAR_BAR_MS)
+}

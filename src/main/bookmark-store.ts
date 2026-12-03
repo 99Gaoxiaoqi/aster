@@ -17,7 +17,11 @@
 import { existsSync, unlinkSync } from 'node:fs'
 
 import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import { looksGarbled, repairGarbledText } from './text-repair'
 import { join } from 'node:path'
+
+/** Prefix for a title whose original bytes were lost (the GBK decode used replacement characters). */
+const DAMAGED_TITLE = '[encoding damaged] '
 
 export interface Bookmark {
   url: string
@@ -89,9 +93,28 @@ export class BookmarkStore {
   private data: Bookmark[]
   private readonly file: string
 
-  constructor(file: string = defaultFile()) {
+  constructor(
+    file: string = defaultFile(),
+    private readonly writeFile: typeof writeJsonFileAtomic = writeJsonFileAtomic
+  ) {
     this.file = file
-    this.data = this.load()
+    const loaded = this.load()
+    let repaired = false
+    this.data = loaded.map((bookmark) => {
+      const title = repairGarbledText(bookmark.title)
+      if (title !== null) {
+        repaired = true
+        return { ...bookmark, title: title.slice(0, MAX_TITLE) }
+      }
+      if (!looksGarbled(bookmark.title)) return bookmark
+      // The replacement characters mean the original bytes are gone; naming the damage is the honest
+      // option, and the url is still there to open the page. Idempotent: the new title has no markers.
+      repaired = true
+      return { ...bookmark, title: (DAMAGED_TITLE + bookmark.url).slice(0, MAX_TITLE) }
+    })
+    // Rewriting is best effort: the repaired list is already in memory, and a failed repair write must
+    // not turn startup into a crash. The next successful write persists it.
+    if (repaired) this.write()
   }
 
   /**
@@ -115,14 +138,19 @@ export class BookmarkStore {
     return read.value
   }
 
-  private write(): void {
+  private write(): boolean {
     // The same layer that reads: a write that touches the real file directly can leave it half-written, and
     // half-written is exactly the state the read side has to recover from. Fixing only the read half would
     // have left the creator of corrupt files in place.
+    //
+    // The answer is returned, not swallowed: a caller that shows "saved" before the bytes are on disk is
+    // the silent-success bug this store must not have. Disk full, a read-only file and an antivirus lock
+    // are all real, and all have to reach the surface.
     try {
-      writeJsonFileAtomic(this.file, this.data)
+      this.writeFile(this.file, this.data)
+      return true
     } catch {
-      // A bookmark that cannot be written must not take the window down with it.
+      return false
     }
   }
 
@@ -160,18 +188,30 @@ export class BookmarkStore {
    * than the one it hoped for - the same contract as `setAppearance` and `setLevel`.
    */
   add(url: string, title: string, now: number = Date.now()): Bookmark | null {
-    const bookmark = asBookmark({ url, title, addedAt: now })
+    const repaired = repairGarbledText(title)
+    const bookmark = asBookmark({ url, title: repaired ?? title, addedAt: now })
     if (bookmark === null) return null
-    this.data = [bookmark, ...this.data.filter((entry) => entry.url !== bookmark.url)].slice(0, MAX_BOOKMARKS)
-    this.write()
+    const before = this.data
+    const next = [bookmark, ...before.filter((entry) => entry.url !== bookmark.url)].slice(0, MAX_BOOKMARKS)
+    // Commit to memory only after the file accepted the new list. Returning a row that is not on disk
+    // is what let the star fill while the library stayed unchanged.
+    this.data = next
+    if (!this.write()) {
+      this.data = before
+      return null
+    }
     return { ...bookmark }
   }
 
   remove(url: string): boolean {
-    const before = this.data.length
-    this.data = this.data.filter((entry) => entry.url !== url)
-    if (this.data.length === before) return false
-    this.write()
+    const before = this.data
+    const next = before.filter((entry) => entry.url !== url)
+    if (next.length === before.length) return false
+    this.data = next
+    if (!this.write()) {
+      this.data = before
+      return false
+    }
     return true
   }
 
