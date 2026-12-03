@@ -106,10 +106,33 @@ from opening hundreds of renderers. The first implementation uses:
 Secrets stay on disk under the OS user account in the first release. A later milestone
 moves provider tokens behind the operating system credential store where available.
 
+## Extensions
+
+Chromium extensions run in the browsing session and nowhere else.
+
+- `electron-chrome-extensions` answers the `chrome.*` APIs it can (tabs, windows, actions,
+  context menus, notifications, cookies, webNavigation) and `electron-chrome-web-store` installs,
+  loads and updates Chrome Web Store extensions. Both are pinned versions with local patches
+  (`patches/`): the shim's APIs must be registered before the library freezes `chrome`, event
+  listeners must be able to answer `hasListener`, and a stopped MV3 worker must not be started twice
+  at launch.
+- `src/main/extensions/` owns the rest: the state machine (`extensions.json`: on/off, pinned, loaded
+  unpacked; Electron has no disabled state, so "off" is unloaded plus a recorded path), package
+  inspection (zip/CRX3 with signature verification), permission previews, and the five APIs the
+  library has no backend for - `bookmarks`, `history`, `topSites`, `sessions`, `management`.
+- A shim preload (`src/preload/extension-shims.ts`) defines those five APIs in extension contexts and
+  routes calls to main, where the app's own stores answer. Main checks the caller's manifest again;
+  the preload's gate is a convenience.
+- **Private tabs are outside all of it.** The private session is never given the library, the
+  preloads or a tab entry, so an extension cannot list, read or drive a private page. Its closed
+  tabs are kept out of the recently-closed list that extensions read.
+- Pinned is a recorded toolbar order; this build records it and shows it in settings but does not
+  draw an action-button strip yet.
+- Not yet: declarativeNetRequest/ad-block integration, native messaging, `storage.sync` separation,
+  extension windows, and importing an extension with its settings.
+
 ## Non-goals for v0.1
 
-- Chromium extension support
 - profile import
-- Chrome Web Store compatibility
 - remote/cloud synchronization
 - paid or hosted services

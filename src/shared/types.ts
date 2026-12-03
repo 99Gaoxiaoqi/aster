@@ -1,4 +1,5 @@
 import type { EngineInfo } from './engines'
+import type { ExtensionResult, ExtensionState } from './extensions'
 
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
 
@@ -311,6 +312,8 @@ export type AsterEvent =
       tabs: Record<number, { state: string; holder: string; canStartRound: boolean; label: string }>
     }
   | { type: 'ux'; notice: UxNotice }
+  | { type: 'extensions'; state: ExtensionState }
+  | { type: 'extensionResult'; result: ExtensionResult }
   | { type: 'settings'; settings: Omit<Settings, 'provider'> & { provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean } } }
 
 export type BrowserApiMethodName =

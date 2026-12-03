@@ -1,0 +1,213 @@
+diff --git a/node_modules/electron-chrome-web-store/dist/cjs/browser/index.js b/node_modules/electron-chrome-web-store/dist/cjs/browser/index.js
+index 4580b78..50ab64f 100644
+--- a/node_modules/electron-chrome-web-store/dist/cjs/browser/index.js
++++ b/node_modules/electron-chrome-web-store/dist/cjs/browser/index.js
+@@ -51,9 +51,9 @@ var import_electron3 = require("electron");
+ var path = __toESM(require("node:path"));
+ var import_electron = require("electron");
+ var fetch = (
+-  // Prefer Node's fetch until net.fetch crash is fixed
+-  // https://github.com/electron/electron/pull/45050
+-  globalThis.fetch || import_electron.net?.fetch || (() => {
++  // Aster: prefer Chromium's net.fetch (that crash is fixed since Electron 34). Unlike Node's
++  // fetch it goes through the system proxy, which is how a store download reaches the network.
++  import_electron.net?.fetch || globalThis.fetch || (() => {
+     throw new Error(
+       "electron-chrome-web-store: Missing fetch API. Please upgrade Electron or Node."
+     );
+@@ -975,12 +975,8 @@ async function loadAllExtensions(session, extensionsPath, options = {}) {
+         d("loading unpacked extension %s", ext.path);
+         extension = await sessionExtensions.loadExtension(ext.path);
+       }
+-      if (extension && extension.manifest.manifest_version === 3 && extension.manifest.background?.service_worker) {
+-        const scope = `chrome-extension://${extension.id}`;
+-        await session.serviceWorkers.startWorkerForScope(scope).catch(() => {
+-          console.error(`Failed to start worker for extension ${extension.id}`);
+-        });
+-      }
++      // Aster: no startWorkerForScope here. Electron registers an MV3 extension's worker as it
++      // loads it, which runs it; a start asked before that registration ends fails every launch.
+     } catch (error) {
+       console.error(`Failed to load extension from ${ext.path}`);
+       console.error(error);
+@@ -1230,8 +1226,11 @@ async function beginInstall({ sender, senderFrame }, state, details) {
+       const response = await fetch(iconUrl.href);
+       const imageBuffer = Buffer.from(await response.arrayBuffer());
+       icon = import_electron3.nativeImage.createFromBuffer(imageBuffer);
+-    } catch {
+-      return { result: Result.ICON_ERROR };
++    } catch (error) {
++      // Aster: the listing's icon is only shown in the install dialog. One that does not arrive
++      // (a proxy in the way, an image host down) must not stop an install whose package is next.
++      d3("icon not fetched: %s", error);
++      icon = void 0;
+     }
+     const browserWindow = import_electron3.BrowserWindow.fromWebContents(sender);
+     if (!senderFrame || senderFrame.isDestroyed()) {
+@@ -1296,6 +1295,9 @@ function registerWebStoreApi(webStoreState) {
+     const { senderFrame } = event;
+     d3("beginInstall", details);
+     const result = await beginInstall(event, webStoreState, details);
++    // Aster: a failed install is told - the store page itself says nothing about one.
++    if (![Result.SUCCESS, Result.USER_CANCELLED, Result.INSTALL_IN_PROGRESS].includes(result.result))
++      webStoreState.onInstallFailed?.({ id: details.id, localizedName: details.localizedName, result: result.result, message: result.message, frame: senderFrame });
+     if (result.result === Result.SUCCESS) {
+       queueMicrotask(() => {
+         const sessionExtensions = webStoreState.session.extensions || webStoreState.session;
+@@ -1490,7 +1492,7 @@ async function fetchAvailableUpdates(extensions) {
+   let updates;
+   try {
+     const apps = result?.response?.app || [];
+-    updates = apps.filter((app5) => app5.updatecheck.status === "ok").map((app5) => {
++    updates = apps.filter((app5) => app5.updatecheck?.status === "ok").map((app5) => {
+       const extensionId = app5.appid;
+       const extension = extensionMap[extensionId];
+       const manifest = app5.updatecheck.manifest;
+@@ -1628,6 +1630,7 @@ async function installChromeWebStore(opts = {}) {
+   const autoUpdate = typeof opts.autoUpdate === "boolean" ? opts.autoUpdate : true;
+   const minimumManifestVersion = typeof opts.minimumManifestVersion === "number" ? opts.minimumManifestVersion : 3;
+   const beforeInstall = typeof opts.beforeInstall === "function" ? opts.beforeInstall : void 0;
++  const onInstallFailed = typeof opts.onInstallFailed === "function" ? opts.onInstallFailed : void 0;
+   const webStoreState = {
+     session,
+     extensionsPath,
+@@ -1635,7 +1638,8 @@ async function installChromeWebStore(opts = {}) {
+     allowlist: opts.allowlist ? new Set(opts.allowlist) : void 0,
+     denylist: opts.denylist ? new Set(opts.denylist) : void 0,
+     minimumManifestVersion,
+-    beforeInstall
++    beforeInstall,
++    onInstallFailed
+   };
+   const preloadPath = resolvePreloadPath(opts.modulePath);
+   if ("registerPreloadScript" in session) {
+diff --git a/node_modules/electron-chrome-web-store/dist/esm/browser/index.mjs b/node_modules/electron-chrome-web-store/dist/esm/browser/index.mjs
+index 85ba0e0..971b7ae 100644
+--- a/node_modules/electron-chrome-web-store/dist/esm/browser/index.mjs
++++ b/node_modules/electron-chrome-web-store/dist/esm/browser/index.mjs
+@@ -12,9 +12,9 @@ import { app as app2, BrowserWindow, ipcMain, nativeImage } from "electron";
+ import * as path from "node:path";
+ import { app, net } from "electron";
+ var fetch = (
+-  // Prefer Node's fetch until net.fetch crash is fixed
+-  // https://github.com/electron/electron/pull/45050
+-  globalThis.fetch || net?.fetch || (() => {
++  // Aster: prefer Chromium's net.fetch (that crash is fixed since Electron 34). Unlike Node's
++  // fetch it goes through the system proxy, which is how a store download reaches the network.
++  net?.fetch || globalThis.fetch || (() => {
+     throw new Error(
+       "electron-chrome-web-store: Missing fetch API. Please upgrade Electron or Node."
+     );
+@@ -252,12 +252,8 @@ async function loadAllExtensions(session, extensionsPath, options = {}) {
+         d("loading unpacked extension %s", ext.path);
+         extension = await sessionExtensions.loadExtension(ext.path);
+       }
+-      if (extension && extension.manifest.manifest_version === 3 && extension.manifest.background?.service_worker) {
+-        const scope = `chrome-extension://${extension.id}`;
+-        await session.serviceWorkers.startWorkerForScope(scope).catch(() => {
+-          console.error(`Failed to start worker for extension ${extension.id}`);
+-        });
+-      }
++      // Aster: no startWorkerForScope here. Electron registers an MV3 extension's worker as it
++      // loads it, which runs it; a start asked before that registration ends fails every launch.
+     } catch (error) {
+       console.error(`Failed to load extension from ${ext.path}`);
+       console.error(error);
+@@ -507,8 +503,11 @@ async function beginInstall({ sender, senderFrame }, state, details) {
+       const response = await fetch(iconUrl.href);
+       const imageBuffer = Buffer.from(await response.arrayBuffer());
+       icon = nativeImage.createFromBuffer(imageBuffer);
+-    } catch {
+-      return { result: Result.ICON_ERROR };
++    } catch (error) {
++      // Aster: the listing's icon is only shown in the install dialog. One that does not arrive
++      // (a proxy in the way, an image host down) must not stop an install whose package is next.
++      d3("icon not fetched: %s", error);
++      icon = void 0;
+     }
+     const browserWindow = BrowserWindow.fromWebContents(sender);
+     if (!senderFrame || senderFrame.isDestroyed()) {
+@@ -573,6 +572,9 @@ function registerWebStoreApi(webStoreState) {
+     const { senderFrame } = event;
+     d3("beginInstall", details);
+     const result = await beginInstall(event, webStoreState, details);
++    // Aster: a failed install is told - the store page itself says nothing about one.
++    if (![Result.SUCCESS, Result.USER_CANCELLED, Result.INSTALL_IN_PROGRESS].includes(result.result))
++      webStoreState.onInstallFailed?.({ id: details.id, localizedName: details.localizedName, result: result.result, message: result.message, frame: senderFrame });
+     if (result.result === Result.SUCCESS) {
+       queueMicrotask(() => {
+         const sessionExtensions = webStoreState.session.extensions || webStoreState.session;
+@@ -767,7 +769,7 @@ async function fetchAvailableUpdates(extensions) {
+   let updates;
+   try {
+     const apps = result?.response?.app || [];
+-    updates = apps.filter((app5) => app5.updatecheck.status === "ok").map((app5) => {
++    updates = apps.filter((app5) => app5.updatecheck?.status === "ok").map((app5) => {
+       const extensionId = app5.appid;
+       const extension = extensionMap[extensionId];
+       const manifest = app5.updatecheck.manifest;
+@@ -905,6 +907,7 @@ async function installChromeWebStore(opts = {}) {
+   const autoUpdate = typeof opts.autoUpdate === "boolean" ? opts.autoUpdate : true;
+   const minimumManifestVersion = typeof opts.minimumManifestVersion === "number" ? opts.minimumManifestVersion : 3;
+   const beforeInstall = typeof opts.beforeInstall === "function" ? opts.beforeInstall : void 0;
++  const onInstallFailed = typeof opts.onInstallFailed === "function" ? opts.onInstallFailed : void 0;
+   const webStoreState = {
+     session,
+     extensionsPath,
+@@ -912,7 +915,8 @@ async function installChromeWebStore(opts = {}) {
+     allowlist: opts.allowlist ? new Set(opts.allowlist) : void 0,
+     denylist: opts.denylist ? new Set(opts.denylist) : void 0,
+     minimumManifestVersion,
+-    beforeInstall
++    beforeInstall,
++    onInstallFailed
+   };
+   const preloadPath = resolvePreloadPath(opts.modulePath);
+   if ("registerPreloadScript" in session) {
+diff --git a/node_modules/electron-chrome-web-store/dist/types/browser/index.d.ts b/node_modules/electron-chrome-web-store/dist/types/browser/index.d.ts
+index 895f303..4b519fe 100644
+--- a/node_modules/electron-chrome-web-store/dist/types/browser/index.d.ts
++++ b/node_modules/electron-chrome-web-store/dist/types/browser/index.d.ts
+@@ -1,7 +1,7 @@
+ export { loadAllExtensions } from './loader';
+ export { installExtension, uninstallExtension, downloadExtension } from './installer';
+ export { updateExtensions } from './updater';
+-import { BeforeInstall, ExtensionId } from './types';
++import { BeforeInstall, ExtensionId, InstallFailure } from './types';
+ interface ElectronChromeWebStoreOptions {
+     /**
+      * Session to enable the Chrome Web Store in.
+@@ -53,6 +53,8 @@ interface ElectronChromeWebStoreOptions {
+      * to be taken.
+      */
+     beforeInstall?: BeforeInstall;
++    /** Aster: called when an install from the store failed, with the reason. */
++    onInstallFailed?: (failure: InstallFailure) => void;
+ }
+ /**
+  * Install Chrome Web Store support.
+diff --git a/node_modules/electron-chrome-web-store/dist/types/browser/types.d.ts b/node_modules/electron-chrome-web-store/dist/types/browser/types.d.ts
+index 3c8c4f9..0499363 100644
+--- a/node_modules/electron-chrome-web-store/dist/types/browser/types.d.ts
++++ b/node_modules/electron-chrome-web-store/dist/types/browser/types.d.ts
+@@ -10,6 +10,14 @@ export interface ExtensionInstallDetails {
+ export type BeforeInstall = (details: ExtensionInstallDetails) => Promise<{
+     action: 'allow' | 'deny';
+ }>;
++/** Aster: why an install from the store did not finish (the store page says nothing of it). */
++export interface InstallFailure {
++    id: string;
++    localizedName: string;
++    result: string;
++    message?: string;
++    frame: Electron.WebFrameMain;
++}
+ export interface WebStoreState {
+     session: Electron.Session;
+     extensionsPath: string;
+@@ -18,4 +26,5 @@ export interface WebStoreState {
+     denylist?: Set<ExtensionId>;
+     minimumManifestVersion: number;
+     beforeInstall?: BeforeInstall;
++    onInstallFailed?: (failure: InstallFailure) => void;
+ }

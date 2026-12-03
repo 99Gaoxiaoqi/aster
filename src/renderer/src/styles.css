@@ -1941,3 +1941,22 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .tool-button:hover:not(:disabled) { color: var(--ink); background: var(--wash); }
 .tool-button:disabled { color: var(--ink-faint); cursor: default; }
 .skill-select { max-width: 160px; padding: 2px 6px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+
+/* Extensions (Settings). Rows follow the adblock/permissions rhythm: one border, one gap, the row
+   gap taken from the ladder rather than a new number. */
+.extensions-settings { display: flex; flex-direction: column; gap: var(--row-gap); padding: 12px 0; }
+.extensions-toolbar { display: flex; flex-wrap: wrap; gap: var(--row-gap); }
+.extensions-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.extensions-button:disabled { color: var(--ink-faint); cursor: default; }
+.extensions-remove { padding: 2px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.extensions-remove:disabled { color: var(--ink-faint); cursor: default; }
+.extensions-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.extensions-empty { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.extensions-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.extensions-item { display: flex; align-items: center; justify-content: space-between; gap: var(--row-gap); padding: 6px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); }
+.extensions-about { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.extensions-name { color: var(--ink); font-size: calc(12px * var(--font-scale)); font-weight: 600; overflow-wrap: anywhere; }
+.extensions-meta { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.extensions-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--row-gap); }
+.extensions-toggle { display: flex; align-items: center; gap: 4px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.extension-permission-list { margin: 0 0 12px; padding-left: 16px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.45; }

@@ -7,6 +7,7 @@ import { AppearanceSettingsView } from './settings'
 import { FirstRunWizard } from './first-run'
 import { CpuBanner } from './cpu-banner'
 import { PageHangPrompt } from './page-hang-prompt'
+import { ExtensionInstallPrompt } from './extension-install-prompt'
 import { applyAppearance } from './apply-appearance'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { MODAL_FLAGS, useShell } from './store'
@@ -203,6 +204,7 @@ export default function App() {
       {/* Above the settings dialog: on a first run nothing else is open anyway, and the wizard is the one
         thing that should be. */}
       <FirstRunWizard />
+      <ExtensionInstallPrompt />
       <AppearanceSettingsView />
       <CommandPalette onRun={runAction} />
       <Toast />

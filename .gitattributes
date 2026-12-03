@@ -1,0 +1,2 @@
+# Patch files are byte-exact: a line-ending conversion breaks patch-package on a fresh checkout.
+patches/*.patch -text

@@ -23,7 +23,9 @@ export default defineConfig({
         // file you can read rather than a branch inside a 111-channel object.
         input: {
           index: resolve('src/preload/index.ts'),
-          page: resolve('src/preload/page.ts')
+          page: resolve('src/preload/page.ts'),
+          // Injected into extension contexts only: the five Chrome APIs Electron has no backend for.
+          'extension-shims': resolve('src/preload/extension-shims.ts')
         }
       }
     }

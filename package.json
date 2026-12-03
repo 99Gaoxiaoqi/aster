@@ -12,7 +12,8 @@
     "dist": "electron-vite build && electron-builder --dir",
     "dist:win": "node scripts/fetch-runtime.mjs && electron-vite build && electron-builder --win nsis && node scripts/record-build.mjs",
     "runtime:fetch": "node scripts/fetch-runtime.mjs",
-    "runtime:check": "node scripts/fetch-runtime.mjs --check"
+    "runtime:check": "node scripts/fetch-runtime.mjs --check",
+    "postinstall": "patch-package"
   },
   "keywords": [],
   "author": "Aster project",
@@ -22,6 +23,8 @@
   "dependencies": {
     "@earendil-works/pi-ai": "^1.5.2",
     "@earendil-works/pi-coding-agent": "^1.5.2",
+    "electron-chrome-extensions": "4.9.0",
+    "electron-chrome-web-store": "0.13.0",
     "lucide-react": "^1.86.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -37,6 +40,7 @@
     "electron": "45.3.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "patch-package": "^8.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   }

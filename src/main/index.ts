@@ -8,7 +8,19 @@ import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../share
 import { historySummary } from './history-summary'
 import { UndoSnapshot } from './undo-snapshot'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
-import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
+import { BrowserManager, privateSessionFor, setExtensionTabs, setSessionSaver, setShortcutBinder } from './browser-manager'
+import { ExtensionManager, MissingFilesError } from './extensions/manager'
+import { ExtensionShims } from './extensions/shims'
+import { removeStorePackage, setupExtensionSupport } from './extensions/host'
+import {
+  installPackageFile,
+  loadUnpackedFolder,
+  pickFolder,
+  pickPackage,
+  reloadUnpacked,
+  type InstallTarget
+} from './extensions/install'
+import type { ExtensionPrompt, ExtensionResult, ExtensionState } from '../shared/extensions'
 import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
 import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
@@ -167,6 +179,18 @@ let webSession: Electron.Session | null = null
 const pageSession = (): Electron.Session => webSession ?? electronSession.defaultSession
 let skills: SkillsStore | null = null
 let permissions: PermissionStore | null = null
+/**
+ * Extension support. `extensionError` is non-null when the library could not start: the settings page
+ * shows it rather than an empty list, because "no extensions" and "extensions do not work" are
+ * different facts and only one of them is the user's to fix by installing something.
+ */
+let extensions: ExtensionManager | null = null
+let extensionShims: ExtensionShims | null = null
+let extensionError: string | null = null
+/** A store install that was allowed and has not reported back yet. */
+let installingExtension: { id: string; name: string } | null = null
+/** An install waiting for an answer from the shell, by prompt id. */
+const pendingExtensionPrompts = new Map<string, (allowed: boolean) => void>()
 
 const gotSingleInstance = app.requestSingleInstanceLock()
 if (!gotSingleInstance) {
@@ -568,6 +592,219 @@ function syncThemeSurface(): void {
 
 function broadcast(event: unknown): void {
   mainWindow?.webContents.send('aster:event', event)
+}
+
+/** How long an install waits for an answer before it is treated as a refusal. */
+const EXTENSION_PROMPT_TIMEOUT_MS = 120_000
+const promptTimers = new Map<string, ReturnType<typeof setTimeout>>()
+let activeExtensionPrompt: ExtensionPrompt | null = null
+
+/**
+ * Run a bookmark mutation and tell extension listeners what changed.
+ *
+ * The snapshot is taken before the write because the events are a difference, not a full list: an
+ * extension that syncs on `onCreated` must not be told that every bookmark it already had was created.
+ */
+const mutateBookmarks = <T>(work: () => T): T => {
+  const before = bookmarks?.list() ?? []
+  const result = work()
+  extensionShims?.bookmarksChanged(before)
+  return result
+}
+
+const extensionState = (): ExtensionState => ({
+  available: extensionError === null && extensions !== null,
+  error: extensionError,
+  list: extensions?.list() ?? [],
+  prompt: activeExtensionPrompt,
+  installing: installingExtension
+})
+
+const broadcastExtensionState = (): void => {
+  broadcast({ type: 'extensions', state: extensionState() })
+}
+
+/**
+ * Ask before an extension is installed, and wait for the shell's answer.
+ *
+ * A prompt that is never answered becomes a refusal after two minutes: a store install that waits on a
+ * closed window would otherwise leave the store page in "installing" for ever, which is the silent
+ * hang this codebase treats as a defect. No answer is not a yes.
+ */
+const askExtensionPrompt = (prompt: ExtensionPrompt): Promise<boolean> =>
+  new Promise<boolean>((resolve) => {
+    activeExtensionPrompt = prompt
+    pendingExtensionPrompts.set(prompt.id, resolve)
+    promptTimers.set(
+      prompt.id,
+      setTimeout(() => settleExtensionPrompt(prompt.id, false), EXTENSION_PROMPT_TIMEOUT_MS)
+    )
+    broadcastExtensionState()
+  })
+
+const settleExtensionPrompt = (id: string, allowed: boolean): void => {
+  const resolver = pendingExtensionPrompts.get(id)
+  if (resolver === undefined) return
+  const timer = promptTimers.get(id)
+  if (timer !== undefined) clearTimeout(timer)
+  promptTimers.delete(id)
+  pendingExtensionPrompts.delete(id)
+  if (activeExtensionPrompt?.id === id) activeExtensionPrompt = null
+  resolver(allowed)
+  broadcastExtensionState()
+}
+
+/** The result of an install, for the surface that asked and for anyone watching the list. */
+const reportExtensionResult = (result: ExtensionResult): void => {
+  broadcast({ type: 'extensionResult', result })
+  broadcastExtensionState()
+}
+
+/**
+ * Extension support for the browsing session, and only that session.
+ *
+ * A private tab lives in its own session created in `browser-manager.ts`; it is never passed here, no
+ * preload is registered on it, and no extension is loaded in it. Chrome's incognito behaves the same
+ * way by default, and nothing in this build offers to turn extensions on for a private page.
+ */
+async function setUpExtensions(): Promise<void> {
+  if (browser === null) return
+  const target = pageSession()
+  const extensionsPath = join(app.getPath('userData'), 'Extensions')
+  const manager = new ExtensionManager(
+    join(app.getPath('userData'), 'extensions.json'),
+    { extensions: target.extensions },
+    {
+      changed: () => {
+        extensionShims?.extensionsChanged()
+        broadcastExtensionState()
+      },
+      removed: () => extensionShims?.extensionsChanged(),
+      removeStorePackage: removeStorePackage(target, extensionsPath)
+    }
+  )
+  const shims = new ExtensionShims({
+    session: target,
+    manager,
+    bookmarks: () => bookmarks?.list() ?? [],
+    addBookmark: (url, title) => bookmarks?.add(url, title) ?? null,
+    renameBookmark: (url, title) => bookmarks?.rename(url, title) ?? null,
+    removeBookmark: (url) => bookmarks?.remove(url) ?? false,
+    history: () => history?.all() ?? [],
+    addVisit: (url) => history?.append({ title: '', url }),
+    removeVisits: (match) => history?.removeWhere(match) ?? 0,
+    clearHistory: () => history?.clear(),
+    // A private page's url stays out of extension reach: the closed stack outlives the tab, and an
+    // extension listing recently closed tabs is exactly the reader that would otherwise publish it.
+    closedTabs: () =>
+      (browser?.closedStackSnapshot() ?? [])
+        .filter((entry) => !entry.private)
+        .map((entry) => ({ url: entry.url, title: entry.title, closedAt: entry.closedAt })),
+    restoreClosed: (url) => {
+      browser?.createTab({ url, active: true })
+      browser?.forgetClosed(url)
+    }
+  })
+  extensions = manager
+  extensionShims = shims
+  if (process.env.ASTER_TEST_HOOKS === '1') {
+    // A service worker's console is otherwise invisible in main. Off by default, like every other
+    // test hook in this build: it exists so a runtime check can read what an extension printed.
+    target.serviceWorkers.on('console-message', (_event, details) => {
+      console.log(`[extension-sw] ${details.message}`)
+    })
+  }
+  try {
+    const library = await setupExtensionSupport({
+      session: target,
+      extensionsPath,
+      manager,
+      shims,
+      shimPreload: join(__dirname, '../preload/extension-shims.js'),
+      confirm: askExtensionPrompt,
+      failed: (result) => {
+        installingExtension = null
+        reportExtensionResult(result)
+      },
+      started: (id, name) => {
+        installingExtension = { id, name }
+        broadcastExtensionState()
+      },
+      createTab: async (details) => {
+        const tab = browser?.createTab({
+          ...(details.url === undefined ? {} : { url: details.url }),
+          active: details.active ?? true
+        })
+        const contents = tab === undefined ? null : browser?.webContentsOf(tab.id) ?? null
+        if (contents === null || contents === undefined || mainWindow === null) {
+          throw new Error('The tab could not be opened.')
+        }
+        return [contents, mainWindow]
+      },
+      selectTab: (contents) => {
+        const id = browser?.tabIdOfWebContents(contents.id)
+        if (id !== null && id !== undefined) browser?.activate(id)
+      },
+      removeTab: (contents) => {
+        const id = browser?.tabIdOfWebContents(contents.id)
+        if (id !== null && id !== undefined) browser?.closeTab(id)
+      },
+      windowOf: (window) => (mainWindow !== null && window === mainWindow ? mainWindow : undefined)
+    })
+    setExtensionTabs({
+      addTab: (contents, window) => library.addTab(contents, window),
+      removeTab: (contents) => library.removeTab(contents),
+      selectTab: (contents) => library.selectTab(contents),
+      tabClosed: () => extensionShims?.closedChanged()
+    })
+    // The store library loads and unloads extensions by itself (an install from the page, an update):
+    // settings has to hear about those, and `chrome.management` listeners get onInstalled/onUninstalled.
+    target.extensions.on('extension-loaded', (_event, extension) => {
+      // The store library gives no completion callback, so the extension arriving is the completion.
+      if (installingExtension !== null && installingExtension.id === extension.id) {
+        const name = installingExtension.name
+        installingExtension = null
+        reportExtensionResult({ code: 'added', name })
+      }
+      extensionShims?.extensionsChanged()
+      broadcastExtensionState()
+    })
+    target.extensions.on('extension-unloaded', () => {
+      extensionShims?.extensionsChanged()
+      broadcastExtensionState()
+    })
+  } catch (error) {
+    // Extensions failing to start must not be a browser that will not open; it is said in settings.
+    extensionError = error instanceof Error ? error.message : String(error)
+    console.error('[extensions] support could not start', error)
+  }
+  broadcastExtensionState()
+}
+
+/** The install target the IPC handlers share: one window, one manager, one Extensions folder. */
+const extensionInstallTarget = async (
+  work: (target: InstallTarget) => Promise<ExtensionResult>
+): Promise<ExtensionState> => {
+  if (extensions === null) {
+    reportExtensionResult({ code: 'failed', detail: extensionError ?? 'Extensions are not available.' })
+    return extensionState()
+  }
+  const target = {
+    manager: extensions,
+    session: { extensions: pageSession().extensions },
+    extensionsPath: join(app.getPath('userData'), 'Extensions'),
+    confirm: askExtensionPrompt,
+    window: mainWindow
+  }
+  try {
+    reportExtensionResult(await work(target))
+  } catch (error) {
+    reportExtensionResult({
+      code: 'failed',
+      detail: error instanceof Error ? error.message : String(error)
+    })
+  }
+  return extensionState()
 }
 
 /**
@@ -1362,7 +1599,12 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     else seen.visitCount += 1
   }
   const frequent = [...counts.values()].sort((a, b) => b.visitCount - a.visitCount).slice(0, 8)
-  return { closed: browser?.closedStackSnapshot() ?? [], frequent, language: settings?.getLanguage() ?? 'system' }
+  // Private closes are left out: the new-tab page is shared with anyone looking at this profile.
+  return {
+    closed: (browser?.closedStackSnapshot() ?? []).filter((entry) => !entry.private),
+    frequent,
+    language: settings?.getLanguage() ?? 'system'
+  }
 }
 
   // The selection bar, page half arrives here (see src/preload/page-selection.ts for the page end).
@@ -1436,7 +1678,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         const rows = bookmarks?.list() ?? []
         const index = rows.findIndex((entry) => entry.url === target)
         const existing = index >= 0 ? rows[index] : undefined
-        const removed = bookmarks?.remove(target) ?? false
+        const removed = mutateBookmarks(() => bookmarks?.remove(target) ?? false)
         notice = removed ? pageCopy(pageLanguage()).bookmarks.noticeRemoved : pageCopy(pageLanguage()).bookmarks.noticeNotFound
         // The page cannot show an undo: it is a generated document with no bridge. Main tells the
         // shell, which owns the one toast slot and restores the row when it is pressed - with the time
@@ -1691,6 +1933,15 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     settings.get().agentTabLimit,
     (visit) => {
       history?.append(visit)
+      // chrome.history.onVisited: the page, as the extension API describes it. Broadcast after the
+      // store accepted it, so a listener that asks for the item it was told about finds it.
+      extensionShims?.visited({
+        id: '',
+        title: visit.title,
+        url: visit.url,
+        visitedAt: Date.now(),
+        ...(visit.owner === undefined ? {} : { owner: visit.owner })
+      })
     },
     permissions,
     // The permission card and the activity log are two different sinks and used to be swapped here:
@@ -1708,6 +1959,10 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   applyProxyToSessions()
 
   browser.setWebSession(pageSession)
+  // Before the session is restored: restored tabs are created by BrowserManager, and each one has to
+  // reach the extension library as it exists. A setup that failed leaves extension support off, which
+  // settings reports; the browser itself keeps working.
+  await setUpExtensions()
   browser.presenceSink = (snapshot) => broadcast({ type: 'presence', ...snapshot })
   browser.hangSink = (dialog) => broadcast({ type: 'hang', dialog })
   // The recorder is not a second navigation listener: the manager already sees every load, and a step is what
@@ -2366,7 +2621,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
   ipcMain.handle('aster:bookmarks:query', (_event, text: string) => bookmarks?.query(text) ?? [])
   ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
-    const saved = bookmarks?.add(url, title) ?? null
+    const saved = mutateBookmarks(() => bookmarks?.add(url, title) ?? null)
     // The shell owns the feedback: a mini bar under the address bar, which does not leave the
     // window. The OS notification this used to fire interrupted whatever the person was doing and
     // was invisible when the window was focused.
@@ -2376,10 +2631,78 @@ function registerIpc(): void {
     return saved
   })
   ipcMain.handle('aster:bookmarks:restore', (_event, bookmark: unknown, index: unknown) =>
-    bookmarks?.restore(bookmark as Parameters<BookmarkStore['restore']>[0], Number(index)) ?? null
+    mutateBookmarks(
+      () => bookmarks?.restore(bookmark as Parameters<BookmarkStore['restore']>[0], Number(index)) ?? null
+    )
   )
-  ipcMain.handle('aster:bookmarks:remove', (_event, url: string) => bookmarks?.remove(url) ?? false)
+  ipcMain.handle('aster:bookmarks:remove', (_event, url: string) =>
+    mutateBookmarks(() => bookmarks?.remove(url) ?? false)
+  )
   ipcMain.handle('aster:bookmarks:open', () => browser?.createTab({ url: 'aster://bookmarks' }) ?? null)
+
+  // Extensions: one state shape for every call, so the surface never reads a list from one moment and
+  // an error from another. A mutation returns the state it produced, not void.
+  ipcMain.handle('aster:extensions:state', () => extensionState())
+  ipcMain.handle('aster:extensions:setEnabled', async (_event, id: string, enabled: boolean) => {
+    try {
+      await extensions?.setEnabled(id, enabled)
+    } catch (error) {
+      reportExtensionResult({
+        code: 'failed',
+        detail: error instanceof MissingFilesError ? error.message : error instanceof Error ? error.message : String(error)
+      })
+    }
+    return extensionState()
+  })
+  ipcMain.handle('aster:extensions:setPinned', (_event, id: string, pinned: boolean) => {
+    extensions?.setPinned(id, pinned)
+    return extensionState()
+  })
+  ipcMain.handle('aster:extensions:remove', async (_event, id: string) => {
+    try {
+      await extensions?.uninstall(id)
+    } catch (error) {
+      reportExtensionResult({
+        code: 'failed',
+        detail: error instanceof Error ? error.message : String(error)
+      })
+    }
+    return extensionState()
+  })
+  ipcMain.handle('aster:extensions:loadUnpacked', () =>
+    extensionInstallTarget(async (target) => {
+      const folder = await pickFolder(target)
+      return folder === null ? { code: 'cancelled' } : loadUnpackedFolder(target, folder)
+    })
+  )
+  ipcMain.handle('aster:extensions:installFile', () =>
+    extensionInstallTarget(async (target) => {
+      const file = await pickPackage(target)
+      return file === null ? { code: 'cancelled' } : installPackageFile(target, file)
+    })
+  )
+  ipcMain.handle('aster:extensions:reload', (_event, id: string) =>
+    extensionInstallTarget((target) => reloadUnpacked(target, id))
+  )
+  ipcMain.handle('aster:extensions:openOptions', (_event, id: string) => {
+    const url = extensions?.optionsUrl(id) ?? null
+    if (url === null) return null
+    return browser?.createTab({ url, active: true }) ?? null
+  })
+  ipcMain.handle('aster:extensions:answerPrompt', (_event, id: string, allowed: boolean) => {
+    settleExtensionPrompt(id, allowed)
+    return extensionState()
+  })
+  /**
+   * Install a folder whose path was chosen by something other than the native dialog.
+   *
+   * A test hook, off unless ASTER_TEST_HOOKS=1, and it goes through the same prompt and the same load
+   * path as the dialog: a hook that skipped the prompt would verify a flow the product does not have.
+   */
+  ipcMain.handle('aster:extensions:testLoadFolder', (_event, folder: string) => {
+    if (process.env.ASTER_TEST_HOOKS !== '1') throw new Error('test hooks are off')
+    return extensionInstallTarget((target) => loadUnpackedFolder(target, folder))
+  })
   ipcMain.handle('aster:zoom:step', (_event, direction: 1 | -1) => {
     if (zoomStore === null || browser === null) return 1
     browser.setZoomStore(zoomStore)

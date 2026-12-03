@@ -316,6 +316,9 @@ export class BrowserManager {
     }
     this.tabs.set(id, record)
     this.bindTab(record)
+    // Chrome extension bookkeeping, for the browsing session only: a private tab is never one of the
+    // extension library's tabs, so no extension can name it, let alone read it.
+    if (!isPrivate) extensionTabs?.addTab(view.webContents, this.win)
 
     // The contents are captured before loading: a tab or window closed mid-load leaves `view.webContents`
     // gone by the time this catch runs, and asking it whether it is destroyed throws instead of answering.
@@ -578,6 +581,7 @@ export class BrowserManager {
     record.view.setBackgroundColor('#ffffff') // colour-literal:ok #ffffff --surface: arbitrary sites are mostly white, so a blue wait behind a white page would flash twice
     this.activeId = id
     record.lastActiveAt = Date.now()
+    if (!record.private) extensionTabs?.selectTab(record.view.webContents)
     this.reviveSuspended(record)
     if (this.contentBounds) this.applyBounds(record.view)
     record.view.webContents.focus()
@@ -649,6 +653,10 @@ export class BrowserManager {
     const record = this.tabs.get(id)
     if (!record) return
     this.rememberClosed(record)
+    if (!record.private) {
+      extensionTabs?.removeTab(record.view.webContents)
+      extensionTabs?.tabClosed()
+    }
     // A closed tab has no presence: keeping it would be a state about something that no longer exists.
     if (this.presence.delete(id)) this.emitPresence()
     // The dialog is about one tab; if that tab is gone, the question is gone with it.
@@ -682,10 +690,17 @@ export class BrowserManager {
    * and would crowd out the pages someone actually lost, and a tab that never got a url, which has nothing
    * to reopen.
    */
-  private rememberClosed(record: { url: string; title: string; suspendedUrl: string | null }): void {
+  private rememberClosed(record: {
+    url: string
+    title: string
+    suspendedUrl: string | null
+    private: boolean
+  }): void {
     const url = record.suspendedUrl ?? record.url
     if (url === '' || url.startsWith('aster://') || url === 'about:blank') return
-    const entry = { url, title: record.title || url, closedAt: Date.now() }
+    // The flag travels with the entry so extension-facing readers can leave a private page out: the
+    // stack is the one place a closed private url outlives its tab.
+    const entry = { url, title: record.title || url, closedAt: Date.now(), private: record.private }
     const withoutDuplicate = this.closedStack.filter((item) => item.url !== url)
     withoutDuplicate.unshift(entry)
     this.closedStack.length = 0
@@ -693,8 +708,17 @@ export class BrowserManager {
   }
 
   /** Most recently closed first. A copy: a caller that sorts the live array would reorder the stack. */
-  closedStackSnapshot(): Array<{ url: string; title: string; closedAt: number }> {
+  closedStackSnapshot(): Array<{ url: string; title: string; closedAt: number; private: boolean }> {
     return this.closedStack.map((entry) => ({ ...entry }))
+  }
+
+  /**
+   * Drop one entry from the closed stack: an extension restored it, so it is no longer something that
+   * can be reopened. Without this, chrome.sessions.restore would list and reopen the same tab for ever.
+   */
+  forgetClosed(url: string): void {
+    const index = this.closedStack.findIndex((entry) => entry.url === url)
+    if (index >= 0) this.closedStack.splice(index, 1)
   }
 
   /**
@@ -853,7 +877,7 @@ export class BrowserManager {
    * url, and not persisted: this is a convenience inside one run, and writing it to disk would make a
    * "recently closed" list that survives a restart and slowly fills with pages nobody remembers.
    */
-  private readonly closedStack: Array<{ url: string; title: string; closedAt: number }> = []
+  private readonly closedStack: Array<{ url: string; title: string; closedAt: number; private: boolean }> = []
 
   private static readonly CLOSED_STACK_LIMIT = 12
 
@@ -1877,6 +1901,27 @@ export function privateSessionFor(): Electron.Session {
     privateSession = session.fromPartition('aster-private', { cache: false })
   }
   return privateSession
+}
+
+/**
+ * Chrome extension tab bookkeeping: the extension library tracks a tab by its `webContents` and its
+ * window, and has to be told when one is opened, switched to and closed. An interface rather than the
+ * library's class so this file stays testable without Electron's extension engine.
+ *
+ * Private tabs are never passed in. That is the isolation rule: an extension inside the browser has
+ * the same view of a private page as one outside it - none.
+ */
+export interface ExtensionTabSink {
+  addTab: (contents: Electron.WebContents, window: Electron.BaseWindow) => void
+  removeTab: (contents: Electron.WebContents) => void
+  selectTab: (contents: Electron.WebContents) => void
+  /** A tab closed: the recently-closed list changed. Only non-private closes are reported. */
+  tabClosed: () => void
+}
+
+let extensionTabs: ExtensionTabSink | null = null
+export function setExtensionTabs(sink: ExtensionTabSink | null): void {
+  extensionTabs = sink
 }
 
 export let sessionSaver: ((state: SessionSnapshot) => void) | null = null

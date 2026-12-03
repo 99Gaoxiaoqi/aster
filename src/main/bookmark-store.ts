@@ -223,6 +223,28 @@ export class BookmarkStore {
     return this.decorate(entry)
   }
 
+  /**
+   * Change a saved page's title, keeping its identity and its place.
+   *
+   * `add` is the save verb and moves the row to the top; an extension renaming a bookmark
+   * (chrome.bookmarks.update) is not saving it again, so the two must not be the same call.
+   */
+  rename(url: string, title: string): Bookmark | null {
+    const existing = this.data.find((entry) => entry.url === url)
+    if (existing === undefined) return null
+    const cleaned = asBookmark({ ...existing, title })
+    if (cleaned === null) return null
+    const before = this.data
+    this.data = before.map((entry) => (entry.url === url ? cleaned : entry))
+    if (!this.write()) {
+      this.data = before
+      return null
+    }
+    if (looksGarbled(cleaned.title)) this.suspects.add(url)
+    else this.suspects.delete(url)
+    return this.decorate(cleaned)
+  }
+
   remove(url: string): boolean {
     const before = this.data
     const next = before.filter((entry) => entry.url !== url)

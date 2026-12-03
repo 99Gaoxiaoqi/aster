@@ -1,0 +1,84 @@
+/**
+ * @kind detection
+ *
+ * Where extension support is attached, and where it must not be.
+ *
+ * The rule is a privacy property, not a preference: a private tab's session is created in
+ * `browser-manager.ts` and must never be handed to the extension library, never receive its preload,
+ * and never contribute a tab to its list. None of that can be observed from a unit test - it needs a
+ * real Electron session - so this reads the wiring itself, the way `closed-stack.test.ts` reads the
+ * close path. It is a shape assertion, and it fails the moment the shape changes, which is the point.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const ROOT = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
+const source = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
+
+const sectionOf = (text: string, start: string, end: string): string => {
+  const from = text.indexOf(start)
+  assert.ok(from >= 0, `expected to find ${start}`)
+  const to = text.indexOf(end, from)
+  assert.ok(to > from, `expected to find ${end} after ${start}`)
+  return text.slice(from, to)
+}
+
+const main = source('src/main/index.ts')
+const manager = source('src/main/browser-manager.ts')
+const host = source('src/main/extensions/host.ts')
+const shims = source('src/main/extensions/shims.ts')
+const preload = source('src/preload/extension-shims.ts')
+
+test('extension support starts on the browsing session, before the saved tabs come back', () => {
+  const bootstrap = sectionOf(main, 'browser.setWebSession(pageSession)', 'browser.restore(')
+  assert.match(bootstrap, /await setUpExtensions\(\)/, 'the sink must exist before restored tabs are created')
+  const setup = sectionOf(main, 'async function setUpExtensions', 'const extensionInstallTarget')
+  assert.match(setup, /const target = pageSession\(\)/, 'the browsing session, named once')
+  assert.match(setup, /session: target/, 'the library and the shims get that session')
+  assert.doesNotMatch(setup, /privateSessionFor|aster-private/, 'a private session is never passed in')
+})
+
+test('no preload is registered on the private session: extension support is not attached to it', () => {
+  const setup = sectionOf(main, 'async function setUpExtensions', 'const extensionInstallTarget')
+  const registrations = setup.match(/registerPreloadScript/g) ?? []
+  assert.equal(registrations.length, 0, 'registration belongs to ExtensionShims.install, and only for the target session')
+  const install = sectionOf(shims, 'install(preloadPath: string): void {', 'private static readonly bySession')
+  assert.match(install, /type: 'service-worker'/, 'MV3 workers need the shim')
+  assert.match(install, /type: 'frame'/, 'extension pages need the shim')
+  assert.match(host, /wire\.shims\.install\(wire\.shimPreload\)/, 'the shim must be registered before the library freezes chrome')
+  const constructor = host.indexOf('new ElectronChromeExtensions')
+  const shimInstall = host.indexOf('wire.shims.install')
+  assert.ok(constructor > shimInstall, 'the shim preload has to be registered first')
+})
+
+test('a private tab is never added to the extension library, switched in it, or removed from it', () => {
+  assert.match(manager, /if \(!isPrivate\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/)
+  assert.match(manager, /if \(!record\.private\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/)
+  assert.match(manager, /if \(!record\.private\) \{[^}]*extensionTabs\?\.removeTab/)
+})
+
+test('a closed private tab is kept out of the list extensions read', () => {
+  const stack = sectionOf(manager, 'private rememberClosed(', 'closedStackSnapshot()')
+  assert.match(stack, /private: record\.private/, 'the entry remembers what it was')
+  const host = sectionOf(main, 'closedTabs: () =>', 'restoreClosed:')
+  assert.match(host, /filter\(\(entry\) => !entry\.private\)/)
+})
+
+test('every shim call is checked against the caller’s manifest, not just the preload', () => {
+  const invoke = sectionOf(shims, 'private async invoke(', 'private bookmarks(')
+  assert.match(invoke, /callerOf\(\)/, 'the caller is resolved from the context, not from a payload')
+  assert.match(invoke, /has no/, 'the declared permission is checked again in main')
+  assert.match(shims, /shims\.callerOf\(event\)/, 'a frame answers with its own url')
+  assert.match(shims, /callerOfUrl\(worker\.scope\)/, 'a service worker answers with its scope')
+  assert.match(shims, /worker\.ipc\.handle\(CRX_INVOKE/, 'a worker invoke does not reach ipcMain in Electron')
+  assert.match(shims, /const CALLER_PATTERN = \/\^chrome-extension/, 'only a chrome-extension:// context may call')
+})
+
+test('the preload defines each API only when its permission is declared', () => {
+  for (const permission of ['bookmarks', 'history', 'topSites', 'sessions', 'management']) {
+    assert.match(preload, new RegExp(`permissions\\.includes\\('${permission}'\\)`))
+  }
+  assert.match(preload, /executeInMainWorld\(\{ func: install \}\)/, 'isolated frames get the APIs in the main world')
+})

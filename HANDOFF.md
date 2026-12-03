@@ -117,6 +117,8 @@ Under `%APPDATA%\Aster`:
 - `skills/*.md` — local skills
 - `chats/*.json` — durable conversations
 - `permissions.json` — remembered low-risk grants
+- `extensions.json` — which extensions are on, off, pinned, or loaded from a folder
+- `Extensions/` — packages installed from the Chrome Web Store or from a file
 
 ## Verification conventions used so far
 

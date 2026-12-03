@@ -5,6 +5,7 @@ import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { BookmarkEntry, DownloadRow, HistoryListEntry, PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../shared/ipc'
+import type { ExtensionState } from '../shared/extensions'
 import type { DropTarget } from '../shared/tab-drag'
 import type {
   AgentModelsSettings,
@@ -123,6 +124,26 @@ const api = {
   defaultBrowser: {
     status: () => ipcRenderer.invoke('aster:defaultBrowser:status') as Promise<{ answer: 'yes' | 'no' | 'unknown'; detail: string }>,
     open: () => ipcRenderer.invoke('aster:defaultBrowser:open') as Promise<{ opened: boolean }>
+  },
+  extensions: {
+    state: () => ipcRenderer.invoke('aster:extensions:state') as Promise<ExtensionState>,
+    setEnabled: (id: string, enabled: boolean) =>
+      ipcRenderer.invoke('aster:extensions:setEnabled', id, enabled) as Promise<ExtensionState>,
+    setPinned: (id: string, pinned: boolean) =>
+      ipcRenderer.invoke('aster:extensions:setPinned', id, pinned) as Promise<ExtensionState>,
+    remove: (id: string) => ipcRenderer.invoke('aster:extensions:remove', id) as Promise<ExtensionState>,
+    loadUnpacked: () => ipcRenderer.invoke('aster:extensions:loadUnpacked') as Promise<ExtensionState>,
+    installFile: () => ipcRenderer.invoke('aster:extensions:installFile') as Promise<ExtensionState>,
+    reload: (id: string) => ipcRenderer.invoke('aster:extensions:reload', id) as Promise<ExtensionState>,
+    openOptions: (id: string) => ipcRenderer.invoke('aster:extensions:openOptions', id) as Promise<unknown>,
+    answerPrompt: (id: string, allowed: boolean) =>
+      ipcRenderer.invoke('aster:extensions:answerPrompt', id, allowed) as Promise<ExtensionState>,
+    /**
+     * A folder installed without the native picker. Refused by main unless ASTER_TEST_HOOKS=1: it is
+     * how a runtime check drives the real install path (prompt included) from a script.
+     */
+    debugLoadFolder: (folder: string) =>
+      ipcRenderer.invoke('aster:extensions:testLoadFolder', folder) as Promise<ExtensionState>
   },
   adblock: {
     state: () => ipcRenderer.invoke('aster:adblock:state') as Promise<AdblockReport>,

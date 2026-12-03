@@ -1,0 +1,62 @@
+diff --git a/node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js b/node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js
+index 67d3be4..4ee48c0 100644
+--- a/node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js
++++ b/node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js
+@@ -118,17 +118,21 @@
+         constructor(name) {
+           this.name = name;
+         }
++        // Aster: the listeners are kept here so hasListener/hasListeners can answer. Both used to
++        // throw, and an extension that asks before it adds one stopped at its first line.
+         addListener(callback) {
++          (this.callbacks ??= new Set()).add(callback);
+           electron.addExtensionListener(extensionId, this.name, callback);
+         }
+         removeListener(callback) {
++          this.callbacks?.delete(callback);
+           electron.removeExtensionListener(extensionId, this.name, callback);
+         }
+         getRules(ruleIdentifiers, callback) {
+           throw new Error("Method not implemented.");
+         }
+         hasListener(callback) {
+-          throw new Error("Method not implemented.");
++          return !!this.callbacks?.has(callback);
+         }
+         removeRules(ruleIdentifiers, callback) {
+           throw new Error("Method not implemented.");
+@@ -137,7 +141,7 @@
+           throw new Error("Method not implemented.");
+         }
+         hasListeners() {
+-          throw new Error("Method not implemented.");
++          return !!this.callbacks?.size;
+         }
+       }
+       class ChromeSetting {
+@@ -492,13 +496,23 @@
+               onRemoved: new ExtensionEvent("tabs.onRemoved"),
+               onUpdated: new ExtensionEvent("tabs.onUpdated"),
+               onActivated: new ExtensionEvent("tabs.onActivated"),
+-              onReplaced: new ExtensionEvent("tabs.onReplaced")
++              onReplaced: new ExtensionEvent("tabs.onReplaced"),
++              // Aster: Chrome's other tab events, present to listen to. A tab manager's worker adds
++              // its listeners as it starts and used to stop at the first one that was not there.
++              onMoved: new ExtensionEvent("tabs.onMoved"),
++              onAttached: new ExtensionEvent("tabs.onAttached"),
++              onDetached: new ExtensionEvent("tabs.onDetached"),
++              onHighlighted: new ExtensionEvent("tabs.onHighlighted"),
++              onZoomChange: new ExtensionEvent("tabs.onZoomChange")
+             };
+             return api;
+           }
+         },
+         topSites: {
+-          factory: () => {
++          // Aster: its own chrome.topSites (from its history) is defined by the shim preload that runs
++          // before this one; keep it. Only without one is the empty stub used.
++          factory: (base) => {
++            if (base && typeof base.get === "function") return base;
+             return {
+               get: invokeExtension2("topSites.get", { noop: true, defaultResponse: [] })
+             };

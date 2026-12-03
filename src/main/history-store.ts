@@ -65,6 +65,39 @@ export class HistoryStore {
     return visits
   }
 
+  /**
+   * Every visit the log holds, oldest first.
+   *
+   * `list()` is capped because it feeds a page; an export (chrome.history's own reads) is not a page and
+   * must not silently stop at a thousand lines.
+   */
+  all(): Visit[] {
+    return this.visits().map((visit) => ({ ...visit }))
+  }
+
+  /**
+   * Remove every visit `match` accepts; the number removed is the answer, because "delete this url"
+   * on a url visited once and on one visited fifty times are different outcomes a caller may show.
+   */
+  removeWhere(match: (visit: Visit) => boolean): number {
+    const lines = this.lines()
+    const kept: string[] = []
+    let removed = 0
+    for (const line of lines) {
+      const visit = parseVisit(line)
+      if (visit !== null && match(visit)) {
+        removed += 1
+        continue
+      }
+      kept.push(line)
+    }
+    if (removed > 0) {
+      this.writeLines(kept)
+      this.cachedVisits = null
+    }
+    return removed
+  }
+
   count(): number {
     return this.lines().reduce((total, line) => total + (parseVisit(line) ? 1 : 0), 0)
   }

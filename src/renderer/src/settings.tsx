@@ -3,6 +3,7 @@ import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { AdblockSettings } from './adblock-settings'
+import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
 import { ClearDataSettings } from './clear-data-settings'
 import { ImportSettings } from './import-settings'
@@ -310,6 +311,10 @@ export function AppearanceSettingsView() {
         <BehaviourSettings />
 
         <AdblockSettings />
+
+        {/* Extensions: their own block for the same reason the ad-blocker has one - the list and its
+            install paths are a separate conversation from the five appearance preferences above. */}
+        <ExtensionsSettings />
 
         {/*
           The remembered site permissions. Mounted here rather than on a page of its own: a permission is

@@ -17,6 +17,7 @@ import type {
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
 import type { BookmarkEntry, DownloadRow, PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../../shared/ipc'
+import type { ExtensionState } from '../../shared/extensions'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { SiteTrust } from '../../shared/site-info'
 
@@ -255,6 +256,19 @@ export interface AsterApi {
   defaultBrowser: {
     status: () => Promise<{ answer: 'yes' | 'no' | 'unknown'; detail: string }>
     open: () => Promise<{ opened: boolean }>
+  }
+  extensions: {
+    state: () => Promise<ExtensionState>
+    setEnabled: (id: string, enabled: boolean) => Promise<ExtensionState>
+    setPinned: (id: string, pinned: boolean) => Promise<ExtensionState>
+    remove: (id: string) => Promise<ExtensionState>
+    loadUnpacked: () => Promise<ExtensionState>
+    installFile: () => Promise<ExtensionState>
+    reload: (id: string) => Promise<ExtensionState>
+    openOptions: (id: string) => Promise<unknown>
+    answerPrompt: (id: string, allowed: boolean) => Promise<ExtensionState>
+    /** Test-hook channel: main refuses it unless ASTER_TEST_HOOKS=1. */
+    debugLoadFolder: (folder: string) => Promise<ExtensionState>
   }
   adblock: {
     state: () => Promise<AdblockReport>
