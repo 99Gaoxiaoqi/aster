@@ -111,7 +111,7 @@ export const setupExtensionSupport = async (wire: ExtensionWire): Promise<Electr
       return { action: allowed ? 'allow' : 'deny' }
     },
     // The store page shows nothing when an install fails; this is where it is said.
-    onInstallFailed(failure) {
+    onInstallFailed(failure: { localizedName: string; message?: string; result?: unknown }) {
       wire.failed({
         code: 'failed',
         name: failure.localizedName,
