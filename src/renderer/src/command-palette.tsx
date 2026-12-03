@@ -90,6 +90,9 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'window:maximize':
         void window.aster.window.maximize()
         return
+      case 'window:fullscreen':
+        void window.aster.window.fullscreen()
+        return
       case 'window:close':
         void window.aster.window.close()
         return

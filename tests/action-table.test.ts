@@ -82,6 +82,7 @@ test('the table covers the actions the keyboard layer promises', () => {  // Nam
     'tabs:reload',
     'tabs:navigate',
     'history:open',
+    'window:fullscreen',
     'tabs:takeOver',
     'tabs:handBack',
     'agent:toggle',
@@ -126,6 +127,19 @@ test('zoom is on the keys the action table promises, and they collide with nothi
     'zoom:out': 'CmdOrCtrl+-',
     'zoom:reset': 'CmdOrCtrl+0'
   })
+})
+
+test('fullscreen is F11 and lands on the channel that actually toggles the window', () => {
+  const action = ACTIONS.find((candidate) => candidate.id === 'window:fullscreen')
+  assert.ok(action, 'fullscreen is missing from ACTIONS')
+  assert.equal(action.accelerator, 'F11')
+  assert.equal(channelFor('window:fullscreen'), 'aster:window:fullscreen')
+  // Not just "a handler exists": the handle has to read the current state and set the opposite one,
+  // or F11 would be a one-way trip into full screen with no way back from the keyboard.
+  assert.match(
+    MAIN,
+    /ipcMain\.handle\('aster:window:fullscreen'[\s\S]{0,240}?isFullScreen\(\)[\s\S]{0,160}?setFullScreen\(/
+  )
 })
 
 test('scope filtering keeps app actions reachable from a tab and hides app-only ones from a page', () => {
