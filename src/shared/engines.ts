@@ -17,6 +17,13 @@ import { EFFORT_LEVELS } from './effort'
 
 export const PI_ENGINE = 'pi'
 export const DIRECT_ENGINE = 'direct'
+/**
+ * Coding agents installed on this computer, run as a subprocess with Aster's browser tools as an MCP
+ * server. They are absent from the catalog when their command is absent: an engine that cannot run is
+ * not a menu row, and there is no "install it from Aster" story to put in its place.
+ */
+export const CLAUDE_ENGINE = 'claude-code'
+export const CODEX_ENGINE = 'codex'
 
 /** The runner a new conversation starts on when it can run. */
 export const DEFAULT_ENGINE_ID = PI_ENGINE
@@ -37,6 +44,8 @@ export interface EngineInfo {
   state: EngineState
   /** Why it cannot run, in the user's language, when `state` is not ready. */
   reason?: string
+  /** The installed CLI's version, when the engine is one. Absent for engines that live in this app. */
+  version?: string
   models: readonly EngineModelInfo[]
 }
 
@@ -48,13 +57,31 @@ export interface EngineSelection {
   effort?: string
 }
 
+/** A coding agent CLI found on PATH, with the models its command accepts. */
+export interface CliEngineFact {
+  id: string
+  name: string
+  /** Found and answered `--version`; only an available CLI becomes a catalog entry. */
+  available: boolean
+  version?: string
+  reason?: string
+  models: readonly EngineModelInfo[]
+}
+
 export interface EngineFacts {
-  /** The configured model id; both runners currently expose exactly this one model. */
+  /** The configured model id; it is always offered, even when the provider lists something else. */
   model: string
   hasKey: boolean
   /** Whether the pi runtime loaded where the agent runs. */
   piAvailable: boolean
   piProblem?: string
+  /** Models the provider reported, per engine. Absent means only the configured model is offered. */
+  discovered?: {
+    readonly pi?: readonly EngineModelInfo[]
+    readonly direct?: readonly EngineModelInfo[]
+  }
+  /** Coding-agent CLIs probed on this computer; unavailable ones are not offered. */
+  cli?: readonly CliEngineFact[]
 }
 
 /**
@@ -68,9 +95,42 @@ export const DIRECT_EFFORT_LEVELS: readonly string[] = []
 const modelList = (model: string, effortLevels: readonly string[]): EngineModelInfo[] =>
   model.trim() === '' ? [] : [{ id: model, name: model, effortLevels }]
 
+/** The configured model first (if any), then discovered entries, one per id. */
+export const withConfiguredModel = (
+  configured: string,
+  discovered: readonly EngineModelInfo[] | undefined,
+  fallbackLevels: readonly string[]
+): EngineModelInfo[] => {
+  const seen = new Set<string>()
+  const models: EngineModelInfo[] = []
+  for (const entry of modelList(configured, fallbackLevels)) {
+    if (seen.has(entry.id)) continue
+    seen.add(entry.id)
+    models.push(entry)
+  }
+  for (const entry of discovered ?? []) {
+    if (entry.id.trim() === '' || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    models.push(entry)
+  }
+  return models
+}
+
 export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
-  const models = modelList(facts.model, [])
-  const configured = facts.hasKey && models.length > 0
+  const piModels = withConfiguredModel(facts.model, facts.discovered?.pi, PI_EFFORT_LEVELS)
+  const directModels = withConfiguredModel(facts.model, facts.discovered?.direct, DIRECT_EFFORT_LEVELS)
+  const configured = facts.hasKey && facts.model.trim() !== ''
+  const cli = (facts.cli ?? [])
+    .filter((entry) => entry.available && entry.models.length > 0)
+    .map(
+      (entry): EngineInfo => ({
+        id: entry.id,
+        name: entry.name,
+        state: 'ready',
+        ...(entry.version ? { version: entry.version } : {}),
+        models: entry.models
+      })
+    )
   return [
     {
       id: PI_ENGINE,
@@ -81,15 +141,16 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
         : configured
           ? {}
           : { reason: 'Connect a model and key first.' }),
-      models: modelList(facts.model, PI_EFFORT_LEVELS)
+      models: piModels
     },
     {
       id: DIRECT_ENGINE,
       name: 'Direct',
       state: configured ? 'ready' : 'needs-config',
       ...(configured ? {} : { reason: 'Connect a model and key first.' }),
-      models: modelList(facts.model, DIRECT_EFFORT_LEVELS)
-    }
+      models: directModels
+    },
+    ...cli
   ]
 }
 
@@ -129,6 +190,122 @@ export const modelInfoOf = (
   selection: Pick<EngineSelection, 'engineId' | 'model'>
 ): EngineModelInfo | undefined =>
   engineById(engines, selection.engineId)?.models.find((model) => model.id === selection.model)
+
+// ---------------------------------------------------------------- discovered models
+
+/** A model as a provider listed it: an id, and capabilities where the provider bothered to say. */
+export interface DiscoveredModel {
+  id: string
+  name?: string
+  /** Present (even empty) means the provider declared this model's levels; absent means "inherit". */
+  effortLevels?: readonly string[]
+  defaultEffort?: string
+}
+
+/**
+ * The family a model id belongs to: lowercase, provider prefix removed, and the snapshot suffix a
+ * dated release carries (`-2025-08-07`, `-20250807`) stripped. `gpt-6.1-sol-2025-08-07` and
+ * `gpt-6.1-terra` are the same family; `text-embedding-3` is not a reasoning model just because a
+ * GPT model is known.
+ */
+export const modelFamily = (id: string): readonly string[] =>
+  id
+    .trim()
+    .toLowerCase()
+    .replace(/^[^/]+\//, '')
+    .replace(/[:@].*$/, '')
+    .replace(/[-_](?:\d{4}-\d{2}-\d{2}|\d{8})$/, '')
+    .split(/[-_.\s]+/)
+    .filter((token) => token !== '')
+
+/** Levenshtein distance, cheap enough for the few dozen ids a provider lists. */
+const distance = (left: string, right: string): number => {
+  const rows = left.length + 1
+  const cols = right.length + 1
+  const previous = new Array<number>(cols)
+  const current = new Array<number>(cols)
+  for (let col = 0; col < cols; col += 1) previous[col] = col
+  for (let row = 1; row < rows; row += 1) {
+    current[0] = row
+    for (let col = 1; col < cols; col += 1) {
+      const cost = left[row - 1] === right[col - 1] ? 0 : 1
+      current[col] = Math.min(previous[col]! + 1, current[col - 1]! + 1, previous[col - 1]! + cost)
+    }
+    for (let col = 0; col < cols; col += 1) previous[col] = current[col]!
+  }
+  return previous[cols - 1]!
+}
+
+/**
+ * The known model whose id is the closest relative of `id` - the same first family token, then the
+ * longest shared prefix, then the smallest edit distance. A different first token is a different
+ * family: a vision or embedding model must not borrow the reasoning menu from a chat model.
+ */
+export const closestKnownModel = (
+  known: readonly EngineModelInfo[],
+  id: string
+): EngineModelInfo | undefined => {
+  const tokens = modelFamily(id)
+  if (tokens.length === 0) return undefined
+  let best: EngineModelInfo | undefined
+  let bestScore = Number.NEGATIVE_INFINITY
+  for (const candidate of known) {
+    const other = modelFamily(candidate.id)
+    if (other.length === 0 || other[0] !== tokens[0]) continue
+    let shared = 0
+    while (shared < other.length && shared < tokens.length && other[shared] === tokens[shared]) shared += 1
+    const score =
+      shared * 1000 - Math.abs(other.length - tokens.length) * 50 - distance(candidate.id.toLowerCase(), id.toLowerCase())
+    if (score > bestScore) {
+      best = candidate
+      bestScore = score
+    }
+  }
+  return best
+}
+
+/**
+ * Give each discovered model the capabilities of the closest known model, unless the provider
+ * declared them. This is what keeps a model released after this build from silently losing the
+ * effort menu or image input its family has: the picker offers what the model can actually do, not
+ * just what this version of Aster had heard about.
+ */
+export const inheritCapabilities = (
+  known: readonly EngineModelInfo[],
+  discovered: readonly DiscoveredModel[]
+): EngineModelInfo[] =>
+  discovered.map((model) => {
+    const relative = closestKnownModel(known, model.id)
+    const effortLevels = model.effortLevels ?? relative?.effortLevels ?? []
+    const defaultEffort = model.defaultEffort ?? relative?.defaultEffort
+    return {
+      id: model.id,
+      name: model.name?.trim() || model.id,
+      effortLevels,
+      ...(defaultEffort ? { defaultEffort } : {})
+    }
+  })
+
+// ---------------------------------------------------------------- non-conversation work
+
+/**
+ * The engine+model a job separate from the conversation runs on: its configured choice when that
+ * engine can still run and still offers that model, else the conversation's own pair. A model that
+ * disappeared must not become an error the user has to clear before saving a skill works again.
+ */
+export const resolveJobSelection = (
+  engines: readonly EngineInfo[],
+  conversation: EngineSelection | null,
+  choice: { engineId: string; model: string }
+): EngineSelection | null => {
+  if (!conversation) return null
+  if (choice.engineId === '' || choice.model === '') return conversation
+  const engine = engineById(engines, choice.engineId)
+  if (!engine || engine.state !== 'ready' || !engine.models.some((model) => model.id === choice.model)) {
+    return conversation
+  }
+  return { engineId: engine.id, model: choice.model }
+}
 
 /**
  * A reply in flight owns the conversation: switching runners mid-answer would either lose the

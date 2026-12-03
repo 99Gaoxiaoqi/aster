@@ -123,6 +123,14 @@ const api = {
       ipcRenderer.invoke('aster:agent:chatRename', id, name) as Promise<AgentState>,
     chatDelete: (id: string) => ipcRenderer.invoke('aster:agent:chatDelete', id) as Promise<AgentState>
   },
+  /** Composer attachments on disk; the draft keeps the path this returns. */
+  draftMedia: {
+    put: (input: { chatId: string; id: string; mediaType: string; data: string }) =>
+      ipcRenderer.invoke('aster:draft:put', input) as Promise<string>,
+    read: (path: string) =>
+      ipcRenderer.invoke('aster:draft:read', path) as Promise<{ mediaType: string; data: string } | null>,
+    clear: (chatId: string) => ipcRenderer.invoke('aster:draft:clear', chatId) as Promise<boolean>
+  },
   app: {
     version: () => ipcRenderer.invoke('aster:app:version'),
     checkUpdate: (feedUrl: string, current: string) => ipcRenderer.invoke('aster:update:check', feedUrl, current)

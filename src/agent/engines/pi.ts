@@ -10,7 +10,8 @@
  * lets the catalog say "not available here" instead of failing on the first send.
  */
 import type { ProviderConfig } from '../../shared/types'
-import { PI_EFFORT_LEVELS } from '../../shared/engines'
+import { PI_EFFORT_LEVELS, inheritCapabilities, withConfiguredModel } from '../../shared/engines'
+import { discoverProviderModels } from '../model-discovery'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
 import type { StoredWireMessage } from '../chat-store'
 import type { AgentEngine, EngineTurnRequest, EngineTurnResult, PendingToolCall } from '../engine'
@@ -190,6 +191,14 @@ const finalToolCalls = (message: PiEvent['message']): PendingToolCall[] =>
 
 export const createPiEngine = (provider: ProviderConfig): AgentEngine => ({
   id: 'pi',
+  listModels: async () => {
+    // The configured provider is the only one this runner can reach, so its models are the provider's
+    // list. Each unknown one inherits pi's thinking levels from its closest known relative: the family
+    // supports them even when the id is newer than this build.
+    const discovered = await discoverProviderModels(provider)
+    const known = withConfiguredModel(provider.model, undefined, PI_EFFORT_LEVELS)
+    return withConfiguredModel(provider.model, inheritCapabilities(known, discovered), PI_EFFORT_LEVELS)
+  },
   completeTurn: async (request: EngineTurnRequest): Promise<EngineTurnResult> => {
     const startedAt = Date.now()
     if (provider.apiKey.trim() === '' || provider.baseUrl.trim() === '') {

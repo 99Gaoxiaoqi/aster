@@ -11,12 +11,19 @@
  * not executed: execution and confirmation belong to the conversation, so a runner change cannot
  * change what a tool does.
  */
-import type { EngineInfo } from '../shared/engines'
-import { DIRECT_ENGINE, PI_ENGINE, engineCatalog } from '../shared/engines'
+import type { EngineInfo, EngineModelInfo } from '../shared/engines'
+import {
+  DIRECT_ENGINE,
+  PI_ENGINE,
+  engineCatalog,
+  type EngineFacts
+} from '../shared/engines'
 import type { ProviderConfig } from '../shared/types'
 import type { StoredWireMessage } from './chat-store'
+import type { CliLaunch } from './cli-detect'
 import { createDirectEngine } from './engines/direct'
 import { createPiEngine, probePiSupport } from './engines/pi'
+import { createCliEngine, type CliRuntime } from './engines/cli'
 
 export interface ToolFunctionSpec {
   name: string
@@ -40,6 +47,11 @@ export interface EngineTurnRequest {
   systemPrompt: string
   tools: readonly ToolFunctionSpec[]
   model: string
+  /**
+   * The conversation this turn belongs to. A runner that keeps state across turns (a CLI session)
+   * needs a stable key; the others ignore it.
+   */
+  conversationId: string
   /** Already negotiated against this model's declaration; null means no effort parameter. */
   effort: string | null
   budgetTokens: number
@@ -56,11 +68,42 @@ export interface EngineTurnResult {
 export interface AgentEngine {
   readonly id: string
   completeTurn(request: EngineTurnRequest): Promise<EngineTurnResult>
+  /**
+   * The models this runner can point at right now. Called after a conversation is configured; the
+   * configured model is always included, so a provider that cannot list models costs nothing.
+   */
+  listModels(): Promise<readonly EngineModelInfo[]>
 }
 
 export interface EngineSet {
   engines: Map<string, AgentEngine>
   catalog: EngineInfo[]
+  /** The static half the catalog is rebuilt from when discovery answers. */
+  facts: EngineFacts
+}
+
+/** The catalog with the models discovery returned, per engine. */
+export const catalogWithModels = (
+  facts: EngineFacts,
+  models: ReadonlyMap<string, readonly EngineModelInfo[]>
+): EngineInfo[] => {
+  const discovered: { pi?: readonly EngineModelInfo[]; direct?: readonly EngineModelInfo[] } = {}
+  const pi = models.get(PI_ENGINE)
+  const direct = models.get(DIRECT_ENGINE)
+  if (pi !== undefined && pi.length > 0) discovered.pi = pi
+  if (direct !== undefined && direct.length > 0) discovered.direct = direct
+  return engineCatalog({ ...facts, discovered })
+}
+
+/** What the CLI runners need from the agent process to expose its tools over MCP. */
+export interface CliHost {
+  tools: readonly ToolFunctionSpec[]
+  call(name: string, args: Record<string, unknown>): Promise<unknown>
+  /** Where the MCP config files and the bridge script live. */
+  runtimeDirectory: string
+  bridgePath: string
+  execPath: string
+  platform: NodeJS.Platform
 }
 
 /**
@@ -69,22 +112,36 @@ export interface EngineSet {
  * The pi runner is probed once per process: its modules are ESM-only, and whether they load in an
  * Electron utility process is not something a type check answers. A failed probe is a catalog entry
  * with a reason, and the direct runner keeps working - the app does not lose its agent because a
- * second runner could not load.
+ * second runner could not load. CLI engines are present only when their command answered.
  */
 export const buildEngineSet = async (
   provider: ProviderConfig,
-  piSupport: { available: boolean; problem?: string }
+  piSupport: { available: boolean; problem?: string },
+  options: { cli?: readonly CliLaunch[]; cliHost?: CliHost } = {}
 ): Promise<EngineSet> => {
   const engines = new Map<string, AgentEngine>()
   engines.set(DIRECT_ENGINE, createDirectEngine(provider))
   if (piSupport.available) engines.set(PI_ENGINE, createPiEngine(provider))
-  const catalog = engineCatalog({
+  const launches = options.cli ?? []
+  if (options.cliHost !== undefined) {
+    for (const launch of launches) {
+      if (!launch.fact.available || launch.command === undefined) continue
+      const runtime: CliRuntime = {
+        id: launch.fact.id,
+        command: launch.command,
+        models: launch.fact.models
+      }
+      engines.set(launch.fact.id, createCliEngine(runtime, options.cliHost))
+    }
+  }
+  const facts: EngineFacts = {
     model: provider.model,
     hasKey: provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== '',
     piAvailable: piSupport.available,
-    ...(piSupport.problem ? { piProblem: piSupport.problem } : {})
-  })
-  return { engines, catalog }
+    ...(piSupport.problem ? { piProblem: piSupport.problem } : {}),
+    ...(launches.length > 0 ? { cli: launches.map((launch) => launch.fact) } : {})
+  }
+  return { engines, catalog: engineCatalog(facts), facts }
 }
 
 export const probePiEngine = probePiSupport

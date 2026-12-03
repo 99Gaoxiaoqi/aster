@@ -10,6 +10,8 @@ export default defineConfig({
         input: {
           index: resolve('src/main/index.ts'),
           agent: resolve('src/agent/index.ts'),
+          // Spawned by a coding-agent CLI as its MCP server; runs as Node (ELECTRON_RUN_AS_NODE).
+          'mcp-bridge': resolve('src/agent/mcp-bridge.ts'),
           // Run by the subscription manager: compiling a filter list must not block the main thread.
           'adblock-worker': resolve('src/main/adblock-worker.ts')
         }

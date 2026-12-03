@@ -42,12 +42,26 @@ Shell renderer ── typed IPC ──▶ Main ── typed IPC/RPC ──▶ Ag
 
 A conversation can run on more than one runner. An engine owns one model turn - wire format,
 streaming, tool-call assembly, effort support - while the conversation owns the transcript, the tool
-loop, the stop button and the queue. Two ship here:
+loop, the stop button and the queue. Two ship in the app; coding-agent CLIs join only when found:
 
-| Engine | What it is | Effort |
-|---|---|---|
-| `pi` | `@earendil-works/pi-ai` streaming adapters | declared per model; negotiated down to a supported level |
-| `Direct` | Aster's own OpenAI Chat Completions / Anthropic Messages runner | none; the menu offers no effort it cannot send |
+| Engine | What it is | Models | Effort |
+|---|---|---|---|
+| `pi` | `@earendil-works/pi-ai` streaming adapters | the configured model plus what the provider's `/models` lists | declared per model; negotiated down to a supported level |
+| `Direct` | Aster's own OpenAI Chat Completions / Anthropic Messages runner | the same provider list | none; the menu offers no effort it cannot send |
+| `Claude Code` | the `claude` CLI as a subprocess | the aliases its `--model` accepts | none |
+| `Codex` | the `codex` CLI as a subprocess | the ids its `--model` accepts | none |
+
+A CLI engine is listed only when its command is on PATH and answers `--version`; otherwise it is
+absent rather than a row that fails on first send. Its turns run through `claude -p`/`codex exec`,
+one CLI session per conversation (`--session-id` then `--resume`, with a fresh session fed the full
+transcript when resume is refused). Aster's tools reach it over MCP: the agent process serves its
+browser tool list and executor on a loopback endpoint guarded by a per-process token, and
+`mcp-bridge.js` translates that endpoint to the stdio protocol the CLI speaks.
+
+Model discovery is a look, not a dependency. `listModels()` asks the provider's `/models` (five-minute
+cache, eight-second timeout); a failure leaves the configured model in place. A model the build does
+not know inherits its effort levels from the closest known relative (same first family token, then
+longest shared prefix), unless the provider declared them.
 
 Switching is refused while a reply is running. The new engine receives the same wire history (trimmed
 to its budget), so the chat record and the transcript stay single: the switch appears as a divider in
@@ -57,7 +71,13 @@ used last; the engine catalog, queue and negotiated-effort flag travel with ever
 Messages typed during a reply are queued in the agent process. "Send now" aborts the current reply,
 keeps what it already wrote, answers the promoted message, then drains the rest in order. The
 composer draft (text, images, quoted tabs, skill, scroll position) lives outside the panel component
-so hiding the panel is not a data-loss operation.
+so hiding the panel is not a data-loss operation. Draft image bytes live under
+`<userData>/draft-media/<chatId>/`; the draft stores their paths, and deleting the conversation
+deletes the folder.
+
+Settings › Agent › Models can point non-conversation work at its own engine+model. Save-as-skill
+uses the background choice (an empty or stale one follows the conversation); translation is not
+wired to it.
 
 ## Data flow
 

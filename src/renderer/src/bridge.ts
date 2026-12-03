@@ -108,6 +108,12 @@ export interface AsterApi {
       reload: () => Promise<McpState>
     }
   }
+  /** Composer attachments on disk; the draft keeps the path this returns. */
+  draftMedia: {
+    put: (input: { chatId: string; id: string; mediaType: string; data: string }) => Promise<string>
+    read: (path: string) => Promise<{ mediaType: string; data: string } | null>
+    clear: (chatId: string) => Promise<boolean>
+  }
   app: {
     version: () => Promise<string>
     checkUpdate: (

@@ -13,12 +13,17 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  CLAUDE_ENGINE,
+  CODEX_ENGINE,
   DIRECT_ENGINE,
   PI_ENGINE,
   canSwitchEngine,
+  closestKnownModel,
   engineCatalog,
+  inheritCapabilities,
   modelInfoOf,
   planEngineSwitch,
+  resolveJobSelection,
   resolveSelection,
   usableEngines
 } from '../src/shared/engines'
@@ -229,4 +234,99 @@ test('a half-written assignment falls back to follow instead of running an engin
     { engineId: 'pi', model: 'm' }
   )
   assert.deepEqual(sanitizeAgentModels(null), DEFAULT_AGENT_MODELS)
+})
+
+// ---------------------------------------------------------------- discovered models
+
+test('a model the build does not know inherits its closest relative, and a different family inherits nothing', () => {
+  const known = [
+    { id: 'gpt-6.1-sol', name: 'sol', effortLevels: ['low', 'high'], defaultEffort: 'high' },
+    { id: 'text-embedding-3-small', name: 'embed', effortLevels: [] }
+  ]
+  assert.equal(closestKnownModel(known, 'gpt-6.1-terra')?.id, 'gpt-6.1-sol')
+  assert.equal(closestKnownModel(known, 'text-embedding-4-large')?.id, 'text-embedding-3-small')
+  assert.equal(closestKnownModel(known, 'llama-9'), undefined, 'another family is not a relative')
+
+  const inherited = inheritCapabilities(known, [
+    { id: 'gpt-6.1-terra' },
+    { id: 'gpt-6.1-terra-2025-08-01' },
+    { id: 'llama-9' }
+  ])
+  assert.deepEqual(inherited[0]?.effortLevels, ['low', 'high'], 'the family keeps its effort menu')
+  assert.equal(inherited[0]?.defaultEffort, 'high')
+  assert.deepEqual(inherited[1]?.effortLevels, ['low', 'high'], 'a dated snapshot is the same family')
+  assert.deepEqual(inherited[2]?.effortLevels, [], 'nothing to inherit means nothing offered')
+})
+
+test('what the provider says about a model wins over what its relative says', () => {
+  const inherited = inheritCapabilities(
+    [{ id: 'gpt-6.1-sol', name: 'sol', effortLevels: ['low', 'high'] }],
+    [{ id: 'gpt-6.1-terra', effortLevels: [] }]
+  )
+  assert.deepEqual(inherited[0]?.effortLevels, [], 'a declared empty list is a declaration, not an absence')
+})
+
+test('discovered models appear after the configured model, per runner', () => {
+  const engines = engineCatalog({
+    model: 'gpt-4.1-mini',
+    hasKey: true,
+    piAvailable: true,
+    discovered: {
+      pi: [{ id: 'gpt-4.1', name: 'GPT-4.1', effortLevels: EFFORT_LEVELS }],
+      direct: [{ id: 'gpt-4.1', name: 'GPT-4.1', effortLevels: [] }]
+    }
+  })
+  assert.deepEqual(
+    engines.find((engine) => engine.id === PI_ENGINE)?.models.map((model) => model.id),
+    ['gpt-4.1-mini', 'gpt-4.1']
+  )
+  assert.deepEqual(engines.find((engine) => engine.id === DIRECT_ENGINE)?.models[1]?.effortLevels, [])
+})
+
+test('an available CLI joins the catalog; an unavailable one is not a row', () => {
+  const engines = engineCatalog({
+    model: 'gpt-4.1-mini',
+    hasKey: true,
+    piAvailable: true,
+    cli: [
+      {
+        id: CLAUDE_ENGINE,
+        name: 'Claude Code',
+        available: true,
+        version: '2.1.325',
+        models: [{ id: 'sonnet', name: 'Sonnet', effortLevels: [] }]
+      },
+      {
+        id: CODEX_ENGINE,
+        name: 'Codex',
+        available: false,
+        reason: 'not installed',
+        models: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex', effortLevels: [] }]
+      }
+    ]
+  })
+  assert.deepEqual(engines.map((engine) => engine.id), [PI_ENGINE, DIRECT_ENGINE, CLAUDE_ENGINE])
+  const claude = engines[2]
+  assert.equal(claude?.state, 'ready')
+  assert.equal(claude?.version, '2.1.325')
+})
+
+test('a job choice that still runs is used; a stale or empty one follows the conversation', () => {
+  const engines = catalog()
+  const conversation = { engineId: PI_ENGINE, model: 'gpt-4.1-mini' }
+  assert.deepEqual(resolveJobSelection(engines, conversation, { engineId: '', model: '' }), conversation)
+  assert.deepEqual(
+    resolveJobSelection(engines, conversation, { engineId: DIRECT_ENGINE, model: 'gpt-4.1-mini' }),
+    { engineId: DIRECT_ENGINE, model: 'gpt-4.1-mini' }
+  )
+  assert.deepEqual(
+    resolveJobSelection(engines, conversation, { engineId: 'gone', model: 'x' }),
+    conversation,
+    'a model that disappeared must not break saving a skill'
+  )
+  assert.deepEqual(
+    resolveJobSelection(engines, conversation, { engineId: DIRECT_ENGINE, model: 'gone' }),
+    conversation
+  )
+  assert.equal(resolveJobSelection(engines, null, { engineId: '', model: '' }), null)
 })

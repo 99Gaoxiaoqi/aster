@@ -1,8 +1,17 @@
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
-import type { AgentMessage, AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
-import type { EngineInfo, EngineSelection } from '../shared/engines'
-import { DEFAULT_ENGINE_ID, engineById, modelInfoOf, planEngineSwitch, resolveSelection } from '../shared/engines'
+import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
+import type { EngineInfo, EngineModelInfo, EngineSelection } from '../shared/engines'
+import {
+  DEFAULT_ENGINE_ID,
+  DIRECT_ENGINE,
+  PI_ENGINE,
+  engineById,
+  modelInfoOf,
+  planEngineSwitch,
+  resolveJobSelection,
+  resolveSelection
+} from '../shared/engines'
 import { negotiateEffort } from '../shared/effort'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
 import { decideScreenshot, shouldSendImage, type CaptureMeta } from './screenshot-policy'
@@ -12,7 +21,16 @@ import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
 import { buildSkillCatalog, summarizeSkill } from './skill-catalog'
 import { fitToBudget, type WireMessageLike } from './context-budget'
-import { buildEngineSet, probePiEngine, type AgentEngine, type ToolFunctionSpec } from './engine'
+import {
+  buildEngineSet,
+  catalogWithModels,
+  probePiEngine,
+  type AgentEngine,
+  type CliHost,
+  type ToolFunctionSpec
+} from './engine'
+import { probeCliEngines } from './cli-detect'
+import { forgetCliSession } from './engines/cli'
 import { enqueueMessage, summarizeQueue, takeMessage, takeNextMessage, type QueueItem } from './message-queue'
 import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
 import { suggestionSkillName } from '../shared/skill-suggestions'
@@ -78,6 +96,11 @@ interface AgentConfiguration {
   chatsDirectory: string
   /** Where `mcp.json` lives; absent means no external servers. */
   mcpConfigPath?: string
+  /** Which engine and model non-conversation jobs use; empty strings follow the conversation. */
+  agentModels?: AgentModelsSettings
+  cliRuntimeDirectory?: string
+  cliBridgePath?: string
+  cliExecPath?: string
 }
 
 const SYSTEM_PROMPT = `You are Aster, an agent inside the user's local browser.
@@ -264,6 +287,13 @@ let stateRevision = 0
 /** The runners this process can use. Rebuilt when the provider changes. */
 let engines = new Map<string, AgentEngine>()
 let engineCatalog: EngineInfo[] = []
+/** Bumped by every configure; a discovery answer from an older provider is dropped. */
+let engineGeneration = 0
+/** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
+let agentModels: AgentModelsSettings | null = null
+let cliHost: CliHost | null = null
+/** The pair the open chat asked for; re-resolved once CLI detection has answered. */
+let requestedSelection: Partial<EngineSelection> | null = null
 let selection: EngineSelection | null = null
 /** What the last send was negotiated to; shown only as "adjusted", never written back to the chat. */
 let effortAdjusted = false
@@ -370,16 +400,37 @@ async function configure(input: AgentConfiguration): Promise<void> {
     chats.save(chat)
   }
 
-  const built = await buildEngineSet(provider, await probePiEngine())
+  agentModels = input.agentModels ?? null
+  cliHost =
+    input.cliRuntimeDirectory !== undefined &&
+    input.cliBridgePath !== undefined &&
+    input.cliExecPath !== undefined
+      ? {
+          tools: TOOL_FUNCTIONS,
+          call: (name, args) => executeTool(name, args),
+          runtimeDirectory: input.cliRuntimeDirectory,
+          bridgePath: input.cliBridgePath,
+          execPath: input.cliExecPath,
+          platform: process.platform
+        }
+      : null
+
+  const piSupport = await probePiEngine()
+  const built = await buildEngineSet(provider, piSupport, cliHost === null ? {} : { cliHost })
   engines = built.engines
   engineCatalog = built.catalog
-  const restored = selectionFromChat()
+  const generation = ++engineGeneration
+  requestedSelection = chat
+    ? {
+        engineId: chat.engineId ?? '',
+        model: chat.model ?? provider.model,
+        ...(chat.effort ? { effort: chat.effort } : {})
+      }
+    : { engineId: DEFAULT_ENGINE_ID, model: provider.model }
+  const restored = resolveSelection(engineCatalog, requestedSelection)
   selection =
     restored ??
-    resolveSelection(engineCatalog, {
-      engineId: DEFAULT_ENGINE_ID,
-      model: provider.model
-    })
+    resolveSelection(engineCatalog, { engineId: DEFAULT_ENGINE_ID, model: provider.model })
   if (chat && selection) {
     chat = {
       ...chat,
@@ -399,6 +450,56 @@ async function configure(input: AgentConfiguration): Promise<void> {
   void syncMcp(input.mcpConfigPath)
   runtimeError = undefined
   status = 'idle'
+  emitState()
+  void refreshEngines(generation, piSupport)
+}
+
+/**
+ * The slow half of configuration: which CLIs are installed, and what each provider lists.
+ *
+ * Kept off the configure path because both are external processes/network calls; a menu that grows a
+ * few seconds after the panel opens is honest, while an app whose agent is unusable until `codex
+ * --version` returns is not. A generation guards the answer: a second configure (provider changed)
+ * means this one describes a runner set the user no longer has.
+ */
+async function refreshEngines(
+  generation: number,
+  piSupport: { available: boolean; problem?: string }
+): Promise<void> {
+  if (!provider) return
+  const [launches, directModels, piModels] = await Promise.all([
+    probeCliEngines().catch(() => []),
+    engines.get(DIRECT_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([]),
+    engines.get(PI_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([])
+  ])
+  if (generation !== engineGeneration || !provider) return
+  const rebuilt = await buildEngineSet(provider, piSupport, {
+    cli: launches,
+    ...(cliHost === null ? {} : { cliHost })
+  })
+  if (generation !== engineGeneration) return
+  const discovered = new Map<string, readonly EngineModelInfo[]>()
+  if (directModels.length > 0) discovered.set(DIRECT_ENGINE, directModels)
+  if (piModels.length > 0) discovered.set(PI_ENGINE, piModels)
+  engines = rebuilt.engines
+  engineCatalog = catalogWithModels(rebuilt.facts, discovered)
+  // A conversation that was on a CLI before this start asked for it in `requestedSelection`; the
+  // initial catalog could not offer it yet, so now that detection answered, go back to it. A pair
+  // that is still missing resolves to the nearest usable one, which is the same honest fallback.
+  const resolved =
+    requestedSelection === null ? null : resolveSelection(engineCatalog, requestedSelection)
+  if (resolved !== null) {
+    selection = resolved
+    if (chat) {
+      chat = {
+        ...chat,
+        engineId: resolved.engineId,
+        model: resolved.model,
+        ...(resolved.effort ? { effort: resolved.effort } : {})
+      }
+      chats?.save(chat)
+    }
+  }
   emitState()
 }
 
@@ -737,6 +838,7 @@ function deleteChat(id: string): AgentState {
   if (status === 'running' && chat?.id === id) throw new Error('Stop the current run before deleting this chat.')
   if (!chats) throw new Error('Chat storage is not configured.')
   chats.delete(id)
+  for (const engineId of engines.keys()) forgetCliSession(engineId, id)
   if (chat?.id === id) {
     const remaining = chats.list()
     const next = remaining[0] ? chats.load(remaining[0].id) : null
@@ -923,6 +1025,7 @@ async function streamCompletion(token: string): Promise<CompletionResult> {
     systemPrompt: systemPrompt(await skillCatalog()),
     tools: engineTools(),
     model: selection.model,
+    conversationId: chat?.id ?? 'new',
     effort: decision.effort,
     budgetTokens: contextBudgetTokens,
     signal: abortController?.signal ?? new AbortController().signal,
@@ -1116,10 +1219,18 @@ const conversationForSkill = (record: ChatRecord): string => {
  */
 async function skillWriterTurn(conversation: string, existing: string, answer?: string): Promise<unknown> {
   if (!provider || !selection || !chat) throw new Error('Configure a model provider first.')
-  const engine = engines.get(selection.engineId)
+  // Settings › Agent › Models points this job at its own runner; an empty choice - and any choice
+  // whose engine or model has since gone - follows the conversation, which is the upgrade default.
+  const job = resolveJobSelection(
+    engineCatalog,
+    selection,
+    agentModels?.background ?? { engineId: '', model: '' }
+  )
+  if (!job) throw new Error('The selected engine is not available.')
+  const engine = engines.get(job.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, selection)
-  const decision = negotiateEffort(selection.effort, modelInfo?.effortLevels ?? [])
+  const modelInfo = modelInfoOf(engineCatalog, job)
+  const decision = negotiateEffort(job.effort, modelInfo?.effortLevels ?? [])
   const request = [
     'You turn a finished conversation into one reusable skill. The skill is a Markdown instruction',
     'that a future run can follow without this conversation.',
@@ -1150,7 +1261,8 @@ async function skillWriterTurn(conversation: string, existing: string, answer?: 
     history: [{ role: 'user', content: request }],
     systemPrompt: 'You write concise, concrete operating instructions from conversations. Answer with JSON and nothing else.',
     tools: [],
-    model: selection.model,
+    model: job.model,
+    conversationId: `skill-${chat.id}`,
     effort: decision.effort,
     budgetTokens: contextBudgetTokens,
     signal: new AbortController().signal,

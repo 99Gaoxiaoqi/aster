@@ -45,6 +45,7 @@ import {
 } from '../shared/site-permissions'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
+import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
 import { AuditLog, AUDIT_LOG_FILE } from './audit-log'
 import { RemoteAccess } from './remote-access'
@@ -2632,7 +2633,21 @@ function registerIpc(): void {
   ipcMain.handle('aster:agent:chatNew', () => agent?.chatNew())
   ipcMain.handle('aster:agent:chatOpen', (_event, id: string) => agent?.chatOpen(id))
   ipcMain.handle('aster:agent:chatRename', (_event, id: string, name: string) => agent?.chatRename(id, name))
-  ipcMain.handle('aster:agent:chatDelete', (_event, id: string) => agent?.chatDelete(id))
+  ipcMain.handle('aster:agent:chatDelete', (_event, id: string) => {
+    // The folder belongs to the conversation: one delete, one cleanup. Kept synchronous before the
+    // agent's answer so a renderer that reloads immediately cannot re-read a half-deleted draft.
+    clearDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), id)
+    return agent?.chatDelete(id)
+  })
+  ipcMain.handle('aster:draft:put', (_event, input: { chatId: string; id: string; mediaType: string; data: string }) =>
+    saveDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), input.chatId, input)
+  )
+  ipcMain.handle('aster:draft:read', (_event, path: string) =>
+    readDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), path)
+  )
+  ipcMain.handle('aster:draft:clear', (_event, chatId: string) =>
+    clearDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), chatId)
+  )
   ipcMain.handle('aster:permission:respond', (_event, id: string, allowed: boolean, remember: boolean) =>
     browser?.respondPermission(id, allowed, remember) ?? false
   )
@@ -3380,9 +3395,13 @@ function registerIpc(): void {
     void agent?.configure(provider).catch(() => undefined)
     return settings?.publicPath()
   })
-  ipcMain.handle('aster:settings:agentModels', (_event, patch: Partial<AgentModelsSettings>) =>
-    settings?.setAgentModels(patch) ?? null
-  )
+  ipcMain.handle('aster:settings:agentModels', (_event, patch: Partial<AgentModelsSettings>) => {
+    const kept = settings?.setAgentModels(patch) ?? null
+    // The agent process holds the choices, so a save must reach it now rather than on the next
+    // provider change - the next skill save is exactly the turn the choice was made for.
+    if (kept !== null && settings) void agent?.configure(settings.get().provider).catch(() => undefined)
+    return kept
+  })
 
   ipcMain.handle('aster:scheduled:list', () => scheduled?.list() ?? [])
   ipcMain.handle('aster:scheduled:add', (_event, request: { spec: unknown }) =>

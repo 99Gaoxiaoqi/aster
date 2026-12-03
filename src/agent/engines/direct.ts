@@ -7,6 +7,8 @@
  * the negotiation therefore never hands it one.
  */
 import type { ProviderConfig } from '../../shared/types'
+import { DIRECT_EFFORT_LEVELS, inheritCapabilities, withConfiguredModel } from '../../shared/engines'
+import { discoverProviderModels } from '../model-discovery'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
 import type { StoredWireMessage } from '../chat-store'
 import type { AgentEngine, EngineTurnRequest, EngineTurnResult, PendingToolCall } from '../engine'
@@ -87,6 +89,15 @@ const fittedHistory = (request: EngineTurnRequest): StoredWireMessage[] => {
 
 export const createDirectEngine = (provider: ProviderConfig): AgentEngine => ({
   id: 'direct',
+  listModels: async () => {
+    const discovered = await discoverProviderModels(provider)
+    const known = withConfiguredModel(provider.model, undefined, DIRECT_EFFORT_LEVELS)
+    return withConfiguredModel(
+      provider.model,
+      inheritCapabilities(known, discovered),
+      DIRECT_EFFORT_LEVELS
+    )
+  },
   completeTurn: async (request: EngineTurnRequest): Promise<EngineTurnResult> => {
     const startedAt = Date.now()
     const history = fittedHistory(request)

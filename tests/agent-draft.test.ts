@@ -66,12 +66,29 @@ test('text, page references, skill and scroll position survive a reload', () => 
   assert.equal(restored.scrollTop, 420)
 })
 
-test('images live in memory and are deliberately not written to storage', () => {
+test('images keep their bytes in memory and their path in storage, so a reload can read them back', () => {
+  const store = storage()
+  const image = {
+    id: 'i1',
+    name: 'shot.png',
+    mediaType: 'image/png',
+    data: 'A'.repeat(64),
+    path: 'C:\\Users\\me\\AppData\\Roaming\\Aster\\draft-media\\chat-a\\i1.png'
+  }
+  saveDraft('chat-a', { ...emptyDraft(), images: [image] }, store)
+  assert.deepEqual(loadDraft('chat-a', store).images, [image], 'within one renderer the bytes are still there')
+  assert.equal(store.getItem(draftKey('chat-a'))?.includes('"data"'), false, 'bytes must not grow localStorage')
+  const restored = parseDraft(store.getItem(draftKey('chat-a'))).images
+  assert.equal(restored.length, 1, 'the attachment survives as a path')
+  assert.equal(restored[0]?.path, image.path)
+  assert.equal(restored[0]?.data, '', 'the bytes come back from disk when the panel hydrates them')
+})
+
+test('an image whose write failed has no path and is not offered as one that would return', () => {
   const store = storage()
   const image = { id: 'i1', name: 'shot.png', mediaType: 'image/png', data: 'A'.repeat(64) }
   saveDraft('chat-a', { ...emptyDraft(), images: [image] }, store)
-  assert.equal(loadDraft('chat-a', store).images.length, 1, 'within one renderer the attachment is still there')
-  assert.equal(store.getItem(draftKey('chat-a'))?.includes('"images"'), false, 'bytes must not grow localStorage')
+  assert.equal(loadDraft('chat-a', store).images.length, 1)
   assert.deepEqual(parseDraft(store.getItem(draftKey('chat-a'))).images, [])
 })
 

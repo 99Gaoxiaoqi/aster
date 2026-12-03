@@ -7,8 +7,8 @@
  * conversation it belongs to:
  *
  *   memory   holds the whole draft, image bytes included, for as long as the renderer runs;
- *   storage  holds everything except images, so a renderer reload keeps the text, page references,
- *            skill choice and scroll position without turning localStorage into an image store.
+ *   storage  holds text, references, skill, position and each image's on-disk path - not the bytes,
+ *            which live in `draft-media/<chatId>/` in the main process.
  *
  * Two conversations have two drafts. `'new'` is the key used before a chat record exists.
  */
@@ -22,8 +22,10 @@ export interface DraftImage {
   id: string
   name: string
   mediaType: string
-  /** Base64, without the `data:` prefix. */
+  /** Base64, without the `data:` prefix. Empty after a reload until the bytes come back from disk. */
   data: string
+  /** Where `aster:draft:put` wrote it; what survives a reload. */
+  path?: string
 }
 
 export interface ComposerDraft {
@@ -79,6 +81,27 @@ const referencesOf = (value: unknown): DraftReference[] => {
   return references
 }
 
+/** Image metadata that survives a reload; the bytes are read back from the path when needed. */
+const imagesOf = (value: unknown): DraftImage[] => {
+  if (!Array.isArray(value)) return []
+  const images: DraftImage[] = []
+  for (const entry of value) {
+    if (entry === null || typeof entry !== 'object') continue
+    const source = entry as Record<string, unknown>
+    if (typeof source.id !== 'string' || source.id === '') continue
+    if (typeof source.mediaType !== 'string' || source.mediaType === '') continue
+    if (typeof source.path !== 'string' || source.path === '') continue
+    images.push({
+      id: source.id,
+      name: typeof source.name === 'string' && source.name !== '' ? source.name : 'image',
+      mediaType: source.mediaType,
+      data: '',
+      path: source.path
+    })
+  }
+  return images
+}
+
 /** Parse what storage returned; a damaged draft is an empty one, never a crash on panel open. */
 export const parseDraft = (raw: string | null): ComposerDraft => {
   if (raw === null || raw.trim() === '') return emptyDraft()
@@ -86,7 +109,7 @@ export const parseDraft = (raw: string | null): ComposerDraft => {
     const parsed = JSON.parse(raw) as Record<string, unknown>
     return {
       text: textOf(parsed.text),
-      images: [],
+      images: imagesOf(parsed.images),
       references: referencesOf(parsed.references),
       skill: typeof parsed.skill === 'string' && parsed.skill !== '' ? parsed.skill : null,
       inputs: inputsOf(parsed.inputs),
@@ -114,12 +137,18 @@ export const loadDraft = (chatId: string | undefined, storage?: DraftStorage): C
 export const saveDraft = (chatId: string | undefined, draft: ComposerDraft, storage?: DraftStorage): void => {
   const key = draftKey(chatId)
   memory.set(key, structuredClone(draft))
-  // Images stay in memory on purpose: a pasted screenshot is megabytes, and localStorage is measured
-  // in a few of them. The text, references and position are small enough to survive a reload.
+  // Bytes stay in memory; the path is what makes the attachment survive a reload. An image whose
+  // write failed has no path, and is (honestly) not offered as one that would come back.
+  const images = draft.images.flatMap((image) =>
+    image.path === undefined
+      ? []
+      : [{ id: image.id, name: image.name, mediaType: image.mediaType, path: image.path }]
+  )
   storage?.setItem(
     key,
     JSON.stringify({
       text: draft.text,
+      images,
       references: draft.references,
       skill: draft.skill,
       inputs: draft.inputs,

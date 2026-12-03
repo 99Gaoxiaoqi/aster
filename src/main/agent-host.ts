@@ -4,7 +4,7 @@ import type { BrowserManager } from './browser-manager'
 import type { AgentEvent } from '../shared/agent-presence'
 import { tabIdOf } from './tool-tab'
 import type { SettingsStore } from './settings-store'
-import type { AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
+import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 
 export interface AgentConfig {
   provider: ProviderConfig
@@ -12,6 +12,14 @@ export interface AgentConfig {
   chatsDirectory: string
   /** The external-server config file; absent when the install has none. */
   mcpConfigPath: string
+  /** Which engine and model non-conversation jobs use; empty strings follow the conversation. */
+  agentModels: AgentModelsSettings
+  /** Where a CLI engine's generated MCP config lives. */
+  cliRuntimeDirectory: string
+  /** The compiled MCP bridge a CLI engine spawns. */
+  cliBridgePath: string
+  /** The binary that runs the bridge as Node (`ELECTRON_RUN_AS_NODE`). */
+  cliExecPath: string
 }
 
 type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: string }
@@ -101,8 +109,12 @@ export class AgentHost {
       provider,
       skillsDirectory: join(app.getPath('userData'), 'skills'),
       chatsDirectory: join(app.getPath('userData'), 'chats'),
-      mcpConfigPath: join(app.getPath('userData'), 'mcp.json')
-    })
+      mcpConfigPath: join(app.getPath('userData'), 'mcp.json'),
+      agentModels: this.settings.getAgentModels(),
+      cliRuntimeDirectory: join(app.getPath('userData'), 'cli'),
+      cliBridgePath: join(__dirname, 'mcp-bridge.js'),
+      cliExecPath: process.execPath
+    } satisfies AgentConfig)
   }
 
   /** What the external servers reported, for the settings page. */

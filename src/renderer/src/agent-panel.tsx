@@ -250,6 +250,36 @@ export function AgentPanel() {
     [storage]
   )
 
+  // Images in a draft that survived a reload keep their path but not their bytes; the composer needs
+  // the bytes to preview and to send. Loading them here (once per image) keeps `parseDraft` free of
+  // a main-process call and keeps a missing file from being an error on panel open.
+  useEffect(() => {
+    const missing = draftRef.current.images.filter((image) => image.data === '' && image.path !== undefined)
+    if (missing.length === 0) return
+    let cancelled = false
+    void Promise.all(
+      missing.map(async (image) => {
+        const path = image.path
+        if (path === undefined) return null
+        const file = await window.aster.draftMedia.read(path).catch(() => null)
+        return file === null ? null : { id: image.id, file }
+      })
+    ).then((loaded) => {
+      if (cancelled) return
+      const byId = new Map(loaded.flatMap((entry) => (entry === null ? [] : [[entry.id, entry.file] as const])))
+      if (byId.size === 0) return
+      commitDraft({
+        images: draftRef.current.images.map((image) => {
+          const file = byId.get(image.id)
+          return file === undefined ? image : { ...image, data: file.data, mediaType: file.mediaType }
+        })
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [draft.images, chatKey])
+
   // The reading position is part of the draft. Restored after the transcript has rendered, because a
   // scroll set before the content exists lands at 0 and looks like the position was never kept.
   useEffect(() => {
@@ -345,7 +375,20 @@ export function AgentPanel() {
       }
       const data = await readImage(file)
       if (data !== null) {
-        loaded.push({ id: crypto.randomUUID(), name: file.name, mediaType: file.type, data })
+        const id = crypto.randomUUID()
+        let path: string | undefined
+        try {
+          path = await window.aster.draftMedia.put({
+            chatId: chatKeyRef.current ?? 'new',
+            id,
+            mediaType: file.type,
+            data
+          })
+        } catch {
+          // The attachment is still usable in this renderer; it simply will not survive a reload.
+          path = undefined
+        }
+        loaded.push({ id, name: file.name, mediaType: file.type, data, ...(path === undefined ? {} : { path }) })
       }
     }
     if (loaded.length > 0) {
@@ -392,6 +435,8 @@ export function AgentPanel() {
         .prompt(request)
         .then((result) => {
           if (result?.accepted === false) return
+          const sentKey = chatKeyRef.current ?? 'new'
+          void window.aster.draftMedia.clear(sentKey).catch(() => undefined)
           const scrollTop = scrollRef.current?.scrollTop ?? 0
           const next = { ...emptyDraft(), scrollTop }
           saveDraft(chatKeyRef.current, next, storage)
@@ -692,7 +737,11 @@ export function AgentPanel() {
             <div className="composer-attachments">
               {draft.images.map((image) => (
                 <span className="attachment" key={image.id}>
-                  <img alt={image.name} src={`data:${image.mediaType};base64,${image.data}`} />
+                  {image.data === '' ? (
+                    <span className="attachment-name">{image.name}</span>
+                  ) : (
+                    <img alt={image.name} src={`data:${image.mediaType};base64,${image.data}`} />
+                  )}
                   <button
                     aria-label={t('agent.removeAttachment')}
                     onClick={() => commitDraft({ images: draftRef.current.images.filter((entry) => entry.id !== image.id) })}
