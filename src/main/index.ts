@@ -12,6 +12,7 @@ import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder }
 import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
 import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
+import { DEFAULT_WINDOW_STATE, parseWindowState, serializeWindowState, type WindowState } from './window-state'
 import { registerShortcuts, ACTION_EVENT } from './shortcuts'
 import { buildAppMenuTemplate } from './app-menu'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
@@ -188,9 +189,31 @@ let activity: ActivityStore | null = null
 let recorder: SkillRecorderSession | null = null
 
 function createWindow(): BrowserWindow {
+  const savedState = readWindowState()
+  // Kept at the last normal bounds, so maximizing and restoring within the session does not shrink the
+  // window each time; `getNormalBounds` is the source while maximized, and this is its last answer.
+  let normalBounds: { width: number; height: number; x?: number; y?: number } = {
+    width: savedState.width,
+    height: savedState.height,
+    ...(savedState.x === undefined || savedState.y === undefined ? {} : { x: savedState.x, y: savedState.y })
+  }
+  let stateReady = false
+  let stateTimer: NodeJS.Timeout | undefined
+  const rememberNow = (): void => {
+    clearTimeout(stateTimer)
+    stateTimer = undefined
+    if (!stateReady || win.isDestroyed()) return
+    const fullscreen = win.isFullScreen()
+    const maximized = !fullscreen && win.isMaximized()
+    if (!fullscreen && !maximized) normalBounds = win.getBounds()
+    writeWindowState({ ...normalBounds, maximized, fullscreen })
+  }
+  const rememberSoon = (): void => {
+    clearTimeout(stateTimer)
+    stateTimer = setTimeout(rememberNow, 400)
+  }
   const win = new BrowserWindow({
-    width: 1440,
-    height: 920,
+    ...normalBounds,
     minWidth: 1060,
     minHeight: 640,
     show: false,
@@ -208,19 +231,35 @@ function createWindow(): BrowserWindow {
 
   win.once('ready-to-show', () => {
     win.show()
+    // Full screen first: `maximize` on a full-screen window is a no-op at best, and the two flags are
+    // separate facts - a window left full screen must not come back merely maximized.
+    if (savedState.fullscreen) win.setFullScreen(true)
+    else if (savedState.maximized) win.maximize()
+    stateReady = true
     // After the first frame, not before: creating the database measures 138 ms, and on the startup path that is a
     // slower launch rather than a background job. The store's constructor opens nothing, so this is the first
     // moment any activity file is touched.
     activity?.startMigration()
   })
-  win.on('maximize', () => broadcast({ type: 'window', maximized: true }))
-  win.on('unmaximize', () => broadcast({ type: 'window', maximized: false }))
+  win.on('resize', rememberSoon)
+  win.on('move', rememberSoon)
+  win.on('maximize', () => {
+    rememberSoon()
+    broadcast({ type: 'window', maximized: true })
+  })
+  win.on('unmaximize', () => {
+    rememberSoon()
+    broadcast({ type: 'window', maximized: false })
+  })
+  win.on('enter-full-screen', rememberSoon)
+  win.on('leave-full-screen', rememberSoon)
   win.on('closed', () => {
     mainWindow = null
   })
   win.on('close', (event) => {
     if (!browser) return
     event.preventDefault()
+    rememberNow()
     browser.close()
     agent?.close()
     win.destroy()
@@ -514,6 +553,40 @@ function broadcast(event: unknown): void {
 function reloadInternalPage(prefix: string): void {
   for (const tab of browser?.listTabs() ?? []) {
     if (tab.url.startsWith(prefix)) browser?.reload(tab.id)
+  }
+}
+
+/**
+ * Where the window's shape lives, and the two operations the window needs.
+ *
+ * A separate file from `session.json` on purpose: the session is tabs and groups, and a window's size is
+ * not a reason to rewrite the tab list; a corrupt session file must not lose the window's place either.
+ */
+function windowStatePath(): string {
+  return join(app.getPath('userData'), 'window.json')
+}
+
+function readWindowState(): WindowState {
+  try {
+    const file = windowStatePath()
+    if (!existsSync(file)) return { ...DEFAULT_WINDOW_STATE }
+    return parseWindowState(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    return { ...DEFAULT_WINDOW_STATE }
+  }
+}
+
+function writeWindowState(state: WindowState): void {
+  try {
+    const file = windowStatePath()
+    mkdirSync(dirname(file), { recursive: true })
+    const temporary = `${file}.${process.pid}.tmp`
+    // 0600: where a person's window sat is not a secret, but the settings directory is private as a
+    // rule, and a second policy for one file is how a private directory grows a readable corner.
+    writeFileSync(temporary, JSON.stringify(serializeWindowState(state)), { mode: 0o600 })
+    renameSync(temporary, file)
+  } catch {
+    // A failed window-state write must not stop the app from closing.
   }
 }
 
