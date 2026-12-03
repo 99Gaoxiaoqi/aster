@@ -5,7 +5,6 @@ import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextM
 import { readableError } from './surface-error'
 import { Star } from 'lucide-react'
 import { Peek, type PeekTarget } from './peek'
-import { STAR_BAR_MS } from './star-model'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
 import { worthSuggesting } from '../../shared/search-suggest'
 import { Pins } from './pins'
@@ -808,6 +807,8 @@ export function Topbar() {
   const starNotice = useShell((state) => state.starNotice)
   const showStarNotice = useShell((state) => state.showStarNotice)
   const dismissStarNotice = useShell((state) => state.dismissStarNotice)
+  const holdStarNotice = useShell((state) => state.holdStarNotice)
+  const releaseStarNotice = useShell((state) => state.releaseStarNotice)
   const pageUrl = activeTab?.displayUrl ?? ''
   const bookmarkable = /^https?:\/\//i.test(pageUrl)
 
@@ -896,13 +897,35 @@ export function Topbar() {
       .catch(() => showStarNotice('failed', pageUrl, clean))
   }
 
-  // The bar is for the page it names. It leaves on its own after 2.5 seconds, and stops leaving while
-  // the title is being edited: a form that closes while someone is typing is worse than no cleanup.
+  // The 2.5s expiry belongs to the store, so it survives any re-render here. Editing pauses it; leaving
+  // the mode gives it back. Without the pause a title being typed would vanish mid-word.
   useEffect(() => {
-    if (starNotice === null || editTitle !== null) return
-    const timer = window.setTimeout(() => dismissStarNotice(starNotice.id), STAR_BAR_MS)
-    return () => window.clearTimeout(timer)
+    if (starNotice === null) return
+    if (editTitle !== null) holdStarNotice(starNotice.id)
+    else releaseStarNotice(starNotice.id)
   }, [starNotice?.id, editTitle])
+
+  // An edit that is never submitted would hold the bar forever. Fifteen seconds is long after the
+  // point someone would have typed a title, and short enough that the bar is not permanent furniture.
+  useEffect(() => {
+    if (editTitle === null) return
+    const timer = window.setTimeout(() => setEditTitle(null), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [editTitle])
+
+  // A press anywhere outside the bar puts it away. This is also what keeps a stale bar from sitting
+  // over the row it belongs to: the next press hits the control, not the notice.
+  useEffect(() => {
+    if (starNotice === null) return
+    const away = (event: PointerEvent): void => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      if (target.closest('.bookmark-bar') !== null || target.closest('.star') !== null) return
+      dismissStarNotice(starNotice.id)
+    }
+    document.addEventListener('pointerdown', away)
+    return () => document.removeEventListener('pointerdown', away)
+  }, [starNotice?.id])
 
   // A bar about page A must not survive the move to page B.
   useEffect(() => {
