@@ -55,6 +55,7 @@ export function SpacesBar(): ReactElement | null {
   const [activeId, setActiveId] = useState('')
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null)
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
   const [wired, setWired] = useState(true)
   const [busy, setBusy] = useState(false)
   const t = useTranslate()
@@ -80,6 +81,15 @@ export function SpacesBar(): ReactElement | null {
   if (!wired) return null
 
   const active = spaces.find((space) => space.id === activeId)
+
+  /**
+   * The factory name is data, not copy: `spaces-store` wrote "Space 1" into every profile before the
+   * catalog existed, and a stored name is otherwise the user's to keep. Translating exactly this one
+   * value (the default id with its factory name) fixes old and new profiles without renaming a space
+   * somebody chose to call "Space 1" - that one has a different id.
+   */
+  const nameOf = (space: Space): string =>
+    space.id === 'default' && space.name === 'Space 1' ? t('spaces.defaultName', { number: 1 }) : space.name
 
   /** The urls this window is showing, in order, and where the active one sits. */
   const currentTabs = (): { urls: string[]; index: number } => {
@@ -150,6 +160,7 @@ export function SpacesBar(): ReactElement | null {
     const api = bridge()
     if (api === undefined) return
     if (spaces.length <= 1) return
+    setConfirmRemoveId(null)
     setBusy(true)
     try {
       const removed = await api.remove(id)
@@ -184,7 +195,7 @@ export function SpacesBar(): ReactElement | null {
         onClick={() => setOpen(!open)}
       >
         <span className="space-dot" data-colour={active?.colour ?? 'sky'} aria-hidden="true" />
-        {active?.name ?? t('spaces.fallbackName')}
+        {active === undefined ? t('spaces.fallbackName') : nameOf(active)}
       </button>
 
       {open ? (
@@ -201,7 +212,7 @@ export function SpacesBar(): ReactElement | null {
                 >
                   <input
                     className="space-rename-input"
-                    aria-label={t('spaces.renameNamed', { name: space.name })}
+                    aria-label={t('spaces.renameNamed', { name: nameOf(space) })}
                     autoFocus
                     value={editing.value}
                     onChange={(event) => setEditing({ id: space.id, value: event.target.value })}
@@ -222,7 +233,7 @@ export function SpacesBar(): ReactElement | null {
                   onClick={() => void switchTo(space.id)}
                 >
                   <span className="space-dot" data-colour={space.colour} aria-hidden="true" />
-                  <span className="space-name">{space.name}</span>
+                  <span className="space-name">{nameOf(space)}</span>
                   <span className="space-count">{space.tabs.length}</span>
                 </button>
               )}
@@ -235,22 +246,41 @@ export function SpacesBar(): ReactElement | null {
               <button
                 type="button"
                 className="space-rename"
-                aria-label={t('spaces.renameNamed', { name: space.name })}
+                aria-label={t('spaces.renameNamed', { name: nameOf(space) })}
                 disabled={busy}
-                onClick={() => setEditing({ id: space.id, value: space.name })}
+                onClick={() => setEditing({ id: space.id, value: nameOf(space) })}
               >
                 {t('spaces.rename')}
               </button>
-              <button
-                type="button"
-                className="space-remove"
-                aria-label={t('spaces.deleteNamed', { name: space.name })}
-                disabled={busy || spaces.length <= 1}
-                title={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
-                onClick={() => void remove(space.id)}
-              >
-                {t('spaces.delete')}
-              </button>
+              {confirmRemoveId === space.id ? (
+                <>
+                  {/* Deleting a space throws away the tab list saved under it, so the second press is
+                      the one that does it and the first only asks. */}
+                  <button
+                    type="button"
+                    className="space-remove"
+                    aria-label={t('spaces.deleteNamed', { name: nameOf(space) })}
+                    disabled={busy}
+                    onClick={() => void remove(space.id)}
+                  >
+                    {t('spaces.confirmDelete')}
+                  </button>
+                  <button type="button" className="space-rename" disabled={busy} onClick={() => setConfirmRemoveId(null)}>
+                    {t('spaces.cancel')}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="space-remove"
+                  aria-label={t('spaces.deleteNamed', { name: nameOf(space) })}
+                  disabled={busy || spaces.length <= 1}
+                  title={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
+                  onClick={() => setConfirmRemoveId(space.id)}
+                >
+                  {t('spaces.delete')}
+                </button>
+              )}
             </div>
           ))}
           <button type="button" className="space-new" onClick={() => void create()}>
