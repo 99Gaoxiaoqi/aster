@@ -391,6 +391,10 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .tab:hover { background: var(--hover); color: var(--ink); }
 .tab.active { background: var(--hover-strong); color: var(--ink); }
+/* Picked with Ctrl/Shift: an inset bar rather than a second background, so the active row keeps its
+   own stronger fill and the two states stay tellable apart. */
+.tab.selected { background: var(--accent-wash); box-shadow: inset 2px 0 0 var(--accent); }
+.tab.active.selected { background: var(--hover-strong); }
 .tab-dot { width: 8px; height: 8px; border-radius: var(--radius); }
 .tab.agent .tab-dot { border-radius: var(--radius-lg); }
 /* Muted tabs say so. A menu item that changed nothing visible is a menu item nobody trusts twice. */
@@ -482,6 +486,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .pinned-tile:hover { color: var(--ink); background: var(--hover); }
 .pinned-tile.active { color: var(--ink); background: var(--hover-strong); border-color: var(--border-strong); }
+.pinned-tile.selected { background: var(--accent-wash); border-color: var(--accent-line); }
 .pinned-tile.dragging { opacity: .45; }
 .pinned-tile.drop-target { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .pinned-initial { line-height: 1; }

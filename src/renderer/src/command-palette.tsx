@@ -3,6 +3,7 @@ import { ACTIONS, matchActions, type ActionId } from '../../shared/actions'
 import { EMPTY_MENU_CONTEXT, actionsAvailableIn } from '../../shared/context-menu'
 import { HISTORY_ROWS, historyRows, worthAsking, type HistoryRow } from './palette-history'
 import { matchTabs, tabRowLabel } from './palette-tabs'
+import { tabsToClose } from './tab-selection'
 import { tabMenuContext } from './context-menu'
 import { useShell } from './store'
 import { readableError } from './surface-error'
@@ -55,6 +56,7 @@ const PALETTE_ACTIONS = ACTIONS.filter((action) => action.scope !== 'group')
  * the listener lives in `useActionRunner` and everyone else takes this.
  */
 export function useAction(): (id: ActionId, target?: ActionTarget) => void {
+  const t = useTranslate()
   return useCallback((id: ActionId, target?: ActionTarget) => {
     const state = useShell.getState()
     const activeId = target?.tabId ?? state.activeId
@@ -110,12 +112,26 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'tabs:newPrivate':
         void window.aster.tabs.createPrivate()
         return
-      case 'tabs:close':
-        if (!active) return
-        // Recorded before the close completes: after it, main no longer knows the tab existed.
-        state.pushClosedTab(active)
-        void window.aster.tabs.close(active.id)
+      case 'tabs:close': {
+        const targets = tabsToClose(state.selectedTabIds, activeId)
+          .map((id) => state.tabs.find((tab) => tab.id === id))
+          .filter((tab): tab is NonNullable<typeof tab> => tab !== undefined)
+        if (targets.length === 0) return
+        for (const tab of targets) state.pushClosedTab(tab)
+        for (const tab of targets) void window.aster.tabs.close(tab.id)
+        state.setSelection([], null)
+        if (targets.length === 1) return
+        // One Undo for the whole set: the closed-tab stack is the same one Ctrl+Shift+T walks, and the
+        // toast's action takes back exactly the entries this close added, in their original order.
+        const restore = async (): Promise<void> => {
+          const tabs = useShell.getState().popClosedTabs(targets.length)
+          for (const tab of tabs) {
+            await window.aster.tabs.create({ url: tab.url, active: tab.id === activeId })
+          }
+        }
+        state.showToast(t('toast.tabsClosed', { count: targets.length }), { label: t('toast.undo'), run: restore })
         return
+      }
       case 'tabs:closeOthers': {
         // The tabs main closed go onto the same closed-tab stack that `tabs:reopen` walks back, so undo is
         // one mechanism rather than a second one nobody remembers. Pushed oldest-first so reopening brings
@@ -280,7 +296,7 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         state.setSettingsOpen(true)
         return
     }
-  }, [])
+  }, [t])
 }
 
 /**

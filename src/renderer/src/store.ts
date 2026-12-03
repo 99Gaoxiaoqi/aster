@@ -97,6 +97,12 @@ interface ShellStore {
   closedTabs: TabInfo[]
   pushClosedTab: (tab: TabInfo) => void
   popClosedTab: () => TabInfo | undefined
+  /** The sidebar's Ctrl/Shift selection, in visible order. Renderer-local; main never needs it. */
+  selectedTabIds: number[]
+  selectionAnchor: number | null
+  setSelection: (ids: number[], anchor: number | null) => void
+  /** Take the newest `count` tabs off the closed stack, in the order they were pushed. */
+  popClosedTabs: (count: number) => TabInfo[]
   /** The one transient notice slot, with at most one undo action. */
   toast: Toast | null
   showToast: (text: string, action?: ToastAction) => void
@@ -167,6 +173,8 @@ export const useShell = create<ShellStore>((set, get) => ({
   paletteOpen: false,
   addressFocusSignal: 0,
   closedTabs: [],
+  selectedTabIds: [],
+  selectionAnchor: null,
   toast: null,
   starNotice: null,
   settings: null,
@@ -193,7 +201,13 @@ export const useShell = create<ShellStore>((set, get) => ({
       tabAccess: { ...state.tabAccess, [id]: { ...initialAccess(state.tabs, id, state.tabAccess), ...patch } }
     })),
   setTabs: (tabs, activeId, groups) =>
-    set((state) => ({ tabs, activeId, groups: groups ?? state.groups })),
+    set((state) => {
+      // A closed tab cannot stay selected: Ctrl+W would then count a row that is not on screen.
+      const alive = new Set(tabs.map((tab) => tab.id))
+      const selectedTabIds = state.selectedTabIds.filter((id) => alive.has(id))
+      const selectionAnchor = state.selectionAnchor !== null && alive.has(state.selectionAnchor) ? state.selectionAnchor : null
+      return { tabs, activeId, groups: groups ?? state.groups, selectedTabIds, selectionAnchor }
+    }),
   setGroupEdit: (groupEdit) => set({ groupEdit }),
   setMoveTabTarget: (moveTabTarget) => set({ moveTabTarget }),
   setRecolorGroupId: (recolorGroupId) => set({ recolorGroupId }),
@@ -216,6 +230,14 @@ export const useShell = create<ShellStore>((set, get) => ({
     const tab = stack.at(-1)
     if (tab) set({ closedTabs: stack.slice(0, -1) })
     return tab
+  },
+  setSelection: (selectedTabIds, selectionAnchor) => set({ selectedTabIds, selectionAnchor }),
+  popClosedTabs: (count: number): TabInfo[] => {
+    const stack = get().closedTabs
+    if (count <= 0) return []
+    const taken = stack.slice(-count)
+    set({ closedTabs: stack.slice(0, -count) })
+    return taken
   },
   showToast: (text, action) => set((state) => ({ toast: toastAfter(state.toast, text, action) })),
   dismissToast: (id) =>
