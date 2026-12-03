@@ -12,6 +12,7 @@ import { BrowserManager, privateSessionFor, setExtensionTabs, setSessionSaver, s
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
 import { DnrManager } from './extensions/dnr/manager'
+import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import { removeStorePackage, setupExtensionSupport } from './extensions/host'
 import {
   installPackageFile,
@@ -187,6 +188,8 @@ let permissions: PermissionStore | null = null
  * different facts and only one of them is the user's to fix by installing something.
  */
 let extensions: ExtensionManager | null = null
+/** The page session's partition name when the layout is split; null on the shared default session. */
+let webSessionPartition: string | null = null
 /**
  * chrome.declarativeNetRequest for the browsing session. `beforeRequest` is called from the
  * ad-blocker's hook: Electron allows one listener per webRequest event, so the two compose there
@@ -2060,6 +2063,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // would take its cookies with it into a place the shell can reach.
   const layout = planPartitions(settings?.getBehaviour().sessionLayout ?? 'shared')
   webSession = layout.layout === 'split' ? electronSession.fromPartition(layout.web) : electronSession.defaultSession
+  webSessionPartition = layout.layout === 'split' ? layout.web : null
   const violations = partitionViolations(layout)
   if (violations.length > 0) {
     // Refused rather than repaired: a plan that violates its own invariants would put page cookies where the
@@ -2084,6 +2088,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 
   mainWindow = createWindow()
   if (!mainWindow) throw new Error('The Aster window could not be created.')
+  // The shell draws the extension buttons, and their icons are crx:// urls on the *shell's* session;
+  // registering only the page session's left every icon a 404 in split layout.
+  ElectronChromeExtensions.handleCRXProtocol(mainWindow.webContents.session)
   history = new HistoryStore(join(app.getPath('userData'), 'history.jsonl'))
   siteSearch = new SiteSearchStore(join(app.getPath('userData'), 'site-search.json'))
   skills = new SkillsStore(join(app.getPath('userData'), 'skills'))
@@ -2827,6 +2834,19 @@ function registerIpc(): void {
   // Extensions: one state shape for every call, so the surface never reads a list from one moment and
   // an error from another. A mutation returns the state it produced, not void.
   ipcMain.handle('aster:extensions:state', () => extensionState())
+  // What the toolbar strip needs: the tab the buttons act on (a webContents id, which is what the
+  // library's <browser-action> element expects) and the pinned extensions in pin order.
+  ipcMain.handle('aster:extensions:toolbar', () => {
+    const active = browser?.activeTab() ?? null
+    const contents = active === null ? null : browser?.webContentsOf(active.id) ?? null
+    return {
+      tabId: contents === null || contents.isDestroyed() ? -1 : contents.id,
+      pinned: (extensions?.list() ?? []).filter((entry) => entry.pinned && entry.enabled).map((entry) => entry.id),
+      // Split layout: the shell's session holds no extension state, so the buttons must name the
+      // partition the pages live in or their crx:// icons and clicks resolve to nothing.
+      partition: pageSession() === electronSession.defaultSession ? null : webSessionPartition
+    }
+  })
   ipcMain.handle('aster:extensions:setEnabled', async (_event, id: string, enabled: boolean) => {
     try {
       await extensions?.setEnabled(id, enabled)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { createElement, useEffect, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { ACTIONS, actionById } from '../../shared/actions'
@@ -31,6 +31,11 @@ export function SidebarToolbar(): ReactElement {
   const [choosing, setChoosing] = useState(false)
   const [dragging, setDragging] = useState<number | null>(null)
   const known = useMemo(knownIds, [])
+  // Extension buttons come from main, not from the action list: what is pinned is a fact about the
+  // extension store, and the buttons are the library's `<browser-action>` elements.
+  const [extensionIds, setExtensionIds] = useState<string[]>([])
+  const [extensionTab, setExtensionTab] = useState(-1)
+  const [extensionPartition, setExtensionPartition] = useState<string | null>(null)
 
   useEffect(() => {
     let mounted = true
@@ -47,6 +52,31 @@ export function SidebarToolbar(): ReactElement {
       mounted = false
     }
   }, [known])
+
+  useEffect(() => {
+    let mounted = true
+    const refresh = (): void => {
+      void window.aster.extensions
+        ?.toolbar?.()
+        .then((state) => {
+          if (!mounted || state === undefined) return
+          setExtensionIds(state.pinned)
+          setExtensionTab(state.tabId)
+          setExtensionPartition(state.partition)
+        })
+        .catch(() => undefined)
+    }
+    refresh()
+    // Pinning happens on the settings page and the active tab changes constantly; both arrive as
+    // events, and the strip redraws from the same read the first render used.
+    const off = window.aster.onEvent?.((event) => {
+      if (event.type === 'extensions' || event.type === 'tabs') refresh()
+    })
+    return () => {
+      mounted = false
+      off?.()
+    }
+  }, [])
 
   const commit = (next: string[]): void => {
     setPinned(next)
@@ -105,6 +135,18 @@ export function SidebarToolbar(): ReactElement {
           </button>
         )
       })}
+
+      {extensionIds.length > 0 ? <span className="toolbar-divider" aria-hidden="true" /> : null}
+      {extensionIds.map((id) =>
+        createElement('button', {
+          key: `extension-${id}`,
+          is: 'browser-action',
+          id,
+          className: 'extension-action',
+          tab: String(extensionTab),
+          ...(extensionPartition === null ? {} : { partition: extensionPartition })
+        } as unknown as Record<string, unknown>)
+      )}
 
       <button
         type="button"

@@ -17,7 +17,9 @@ export default defineConfig({
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    // This package is bundled into the shell preload rather than required at runtime: the preload is
+    // sandboxed, where a node_modules require does not exist. Only its browser-action entry is needed.
+    plugins: [externalizeDepsPlugin({ exclude: ['electron-chrome-extensions'] })],
     build: {
       rollupOptions: {
         // One preload per trust boundary, named for the surface it is injected into. The shell's is the big one;

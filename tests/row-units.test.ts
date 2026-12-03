@@ -147,7 +147,9 @@ const INLINE_UNJUDGED_RULES = 0;
 // 44 now: `.toolbar-glyph` (16), the bookmark bar's title input (24), `.toolbar-icon` (16), and the
 // schedule switch with its knob (20 / 14) are sized controls outside any row unit; each is alone in
 // its row.
-const UNJUDGED_HEIGHT_RULES = 44;
+// 46 since the extension toolbar: `.extension-action` (30) is alone in its row, and its badge (12)
+// is positioned inside it - neither shares a baseline with another sized control.
+const UNJUDGED_HEIGHT_RULES = 46;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

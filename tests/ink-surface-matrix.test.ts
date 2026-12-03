@@ -433,7 +433,9 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // own, so each is text over an unknown parent - the definition of counted rather than judged.
 // 71 since Settings › Extensions: its Remove button paints `transparent` like the other row verbs
 // (permissions, adblock), so it is the same text-over-an-unknown-parent case as those.
-const TRANSLUCENT_PAIRS = 71;
+// 73 since the extension toolbar: `.extension-action` is transparent at rest and `--wash` on hover,
+// the same control-state pair as the action buttons beside it - counted, not judged.
+const TRANSLUCENT_PAIRS = 73;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

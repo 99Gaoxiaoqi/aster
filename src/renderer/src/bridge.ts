@@ -269,6 +269,8 @@ export interface AsterApi {
     answerPrompt: (id: string, allowed: boolean) => Promise<ExtensionState>
     /** Test-hook channel: main refuses it unless ASTER_TEST_HOOKS=1. */
     debugLoadFolder: (folder: string) => Promise<ExtensionState>
+    /** The toolbar strip's extension buttons: the tab they act on, and the pinned ids. */
+    toolbar: () => Promise<{ tabId: number; pinned: string[]; partition: string | null }>
   }
   adblock: {
     state: () => Promise<AdblockReport>

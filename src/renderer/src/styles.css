@@ -769,6 +769,15 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .icon-button:hover { color: var(--ink); background: var(--wash); }
 .icon-button svg { width: 14px; height: 14px; }
 
+/* Extension buttons: the library's <browser-action> element is a customized <button> and draws its
+   icon as a background image. Sized and bordered like the action buttons beside it, so the strip
+   reads as one row rather than two kinds of control. */
+.toolbar-divider { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--separator); }
+.extension-action { position: relative; width: 30px; height: 30px; padding: 0; border: 1px solid var(--separator); border-radius: var(--radius-md); background-color: transparent; background-position: center; background-repeat: no-repeat; background-size: 70%; color: var(--ink-muted); }
+.extension-action:hover { color: var(--ink); background-color: var(--wash); }
+.extension-action.no-icon::after { content: attr(data-letter); position: absolute; inset: 15%; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--ink-muted); color: var(--surface); font-size: calc(12px * var(--font-scale)); text-transform: uppercase; }
+.extension-action .badge { position: absolute; right: -3px; bottom: -3px; max-width: 100%; height: 12px; padding: 0 2px; border-radius: 2px; font-size: calc(12px * var(--font-scale)); line-height: 12px; overflow: hidden; white-space: nowrap; }
+
 .chat {
   flex: 1;
   min-height: 0;

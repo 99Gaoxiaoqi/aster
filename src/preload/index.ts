@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { injectBrowserAction } from 'electron-chrome-extensions/browser-action'
 import type { ActionId } from '../shared/actions'
 import type { AdblockReport } from '../main/adblock-store'
 import type { RankedVisit } from '../main/history-rank'
@@ -23,6 +24,10 @@ import type {
   Rect,
   ConfirmAction
 } from '../shared/types'
+
+// The shell draws extension buttons: this registers the `<browser-action>` custom element in the
+// page's world, its icon and dialog plumbing, before React mounts anything.
+injectBrowserAction()
 
 type EventMessage = AsterEvent
 
@@ -143,7 +148,13 @@ const api = {
      * how a runtime check drives the real install path (prompt included) from a script.
      */
     debugLoadFolder: (folder: string) =>
-      ipcRenderer.invoke('aster:extensions:testLoadFolder', folder) as Promise<ExtensionState>
+      ipcRenderer.invoke('aster:extensions:testLoadFolder', folder) as Promise<ExtensionState>,
+    toolbar: () =>
+      ipcRenderer.invoke('aster:extensions:toolbar') as Promise<{
+        tabId: number
+        pinned: string[]
+        partition: string | null
+      }>
   },
   adblock: {
     state: () => ipcRenderer.invoke('aster:adblock:state') as Promise<AdblockReport>,
