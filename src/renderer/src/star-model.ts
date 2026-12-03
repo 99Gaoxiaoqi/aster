@@ -7,7 +7,7 @@
  *
  * Same one-slot rule as the toast: a second press replaces the message rather than stacking another.
  */
-export type StarNoticeKind = 'saved' | 'exists' | 'failed'
+export type StarNoticeKind = 'saved' | 'failed' | 'remove-failed'
 
 export interface StarNotice {
   readonly id: number
