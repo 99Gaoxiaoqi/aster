@@ -10,6 +10,12 @@ export interface SkillRow {
   name: string
   file: string
   updatedAt: number
+  /** Frontmatter facts, when the file has them. Optional so a row without them still sorts and filters. */
+  description?: string
+  version?: string
+  sites?: string[]
+  inputs?: Array<{ name: string; label?: string; placeholder?: string; example?: string; required?: boolean }>
+  icon?: string
 }
 
 /** Most recently changed first: the skill someone just edited is the one they opened the panel for. */

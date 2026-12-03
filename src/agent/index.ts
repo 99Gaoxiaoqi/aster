@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import type { AgentMessage, AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 import type { EngineInfo, EngineSelection } from '../shared/engines'
@@ -14,6 +14,8 @@ import { buildSkillCatalog, summarizeSkill } from './skill-catalog'
 import { fitToBudget, type WireMessageLike } from './context-budget'
 import { buildEngineSet, probePiEngine, type AgentEngine, type ToolFunctionSpec } from './engine'
 import { enqueueMessage, summarizeQueue, takeMessage, takeNextMessage, type QueueItem } from './message-queue'
+import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
+import { suggestionSkillName } from '../shared/skill-suggestions'
 
 interface UtilityPort {
   on(event: 'message', listener: (event: { data: unknown }) => void): void
@@ -34,6 +36,10 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
   | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
+  | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string } }
+  | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
+  | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
+  | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
   | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
   | { type: 'browserResult'; id: number; outcome: RpcOutcome }
@@ -309,6 +315,14 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'mcpReload') {
       await syncMcp(mcpConfigPath)
       result = { states: mcp.states(), problem: mcpProblem }
+    } else if (message.method === 'writeSkill') {
+      result = await writeSkillFromChat(message.params.chatId)
+    } else if (message.method === 'answerSkill') {
+      result = await answerSkillQuestion(message.params.messageId, message.params.answer)
+    } else if (message.method === 'editSkill') {
+      result = await editSavedSkill(message.params.messageId, message.params.content)
+    } else if (message.method === 'undoSkill') {
+      result = await undoSavedSkill(message.params.messageId)
     } else if (message.method === 'state') {
       result = currentState()
     } else if (message.method === 'chats') {
@@ -470,7 +484,8 @@ function startPrompt(request: PromptRequest): void {
       startedAt: Date.now(),
       ...(request.images && request.images.length > 0 ? { images: request.images } : {}),
       ...(request.references && request.references.length > 0 ? { references: request.references } : {}),
-      ...(request.skill ? { skill: request.skill } : {})
+      ...(request.skill ? { skill: request.skill } : {}),
+      ...(request.site ? { site: normaliseSite(request.site) } : {})
     }
   ]
   wireHistory.push({
@@ -1021,6 +1036,316 @@ async function syncMcp(configPath: string | undefined): Promise<void> {
     mcpProblem = code === 'ENOENT' ? null : `读取 mcp.json 失败：${(error as Error).message}`
     mcp.stopAll()
   }
+}
+
+// ── Writing a skill from a whole conversation ────────────────────────────────────────────────
+
+/** One card's payload: what was written, and enough to undo or edit it without another store. */
+interface SkillSavedCard {
+  action: 'created' | 'updated'
+  name: string
+  content: string
+  previous: string | null
+  explanation?: string
+  undone?: boolean
+  edited?: boolean
+}
+
+interface SkillQuestionCard {
+  question: string
+  suggested: string
+}
+
+/** The first JSON object in a model answer. Models like to fence it, so fences are skipped rather than refused. */
+const firstJsonObject = (text: string): unknown => {
+  const start = text.indexOf('{')
+  if (start < 0) return null
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+      continue
+    }
+    if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) {
+        try {
+          return JSON.parse(text.slice(start, index + 1))
+        } catch {
+          return null
+        }
+      }
+    }
+  }
+  return null
+}
+
+/** The conversation as prose for the skill writer: goals, corrections and what the person actually accepted. */
+const conversationForSkill = (record: ChatRecord): string => {
+  const lines: string[] = []
+  for (const message of record.messages) {
+    if (message.kind !== undefined) continue
+    if (message.role === 'user') {
+      lines.push(`USER: ${message.text}`)
+      if (message.references !== undefined && message.references.length > 0) {
+        lines.push(`  (pages: ${message.references.map((reference) => reference.url).join(', ')})`)
+      }
+    } else if (message.role === 'assistant' && message.text.trim() !== '') {
+      lines.push(`ASSISTANT: ${message.text}`)
+    }
+  }
+  const joined = lines.join('\n')
+  return joined.length > 16_000 ? `${joined.slice(0, 16_000)}\n…（后略）` : joined
+}
+
+/**
+ * Asks the model for one skill, or one question.
+ *
+ * One question is a deliberate limit, not a display choice: a form of three blanks gets filled with
+ * guesses, while one question with the assistant's own suggested answer can be accepted with one click.
+ */
+async function skillWriterTurn(conversation: string, existing: string, answer?: string): Promise<unknown> {
+  if (!provider || !selection || !chat) throw new Error('Configure a model provider first.')
+  const engine = engines.get(selection.engineId)
+  if (!engine) throw new Error('The selected engine is not available.')
+  const modelInfo = modelInfoOf(engineCatalog, selection)
+  const decision = negotiateEffort(selection.effort, modelInfo?.effortLevels ?? [])
+  const request = [
+    'You turn a finished conversation into one reusable skill. The skill is a Markdown instruction',
+    'that a future run can follow without this conversation.',
+    '',
+    'Write it for the whole conversation, not the last message: the goal, what a good result looks',
+    'like, the traps that were hit, what actually worked, and every requirement and correction the',
+    'user gave along the way.',
+    '',
+    'If one ambiguity only the user can settle remains (what changes each run, or how broad the skill',
+    'should be), ask ONE question instead of writing the skill. Attach the answer you would suggest.',
+    '',
+    'If an existing skill below already covers this task, update that one: put its exact name in',
+    '"replaces". Otherwise "replaces" is empty.',
+    '',
+    `Existing skills:\n${existing === '' ? '(none)' : existing}`,
+    '',
+    answer === undefined ? '' : `The user answered the earlier question: ${answer}`,
+    '',
+    'Answer as JSON only, in one of these two shapes:',
+    '{"question":{"text":"…","suggested":"…"}}',
+    '{"skill":{"name":"…","description":"…","sites":["host"],"instructions":"# …","replaces":"","explanation":"…"}}',
+    '',
+    'The instructions must be the complete SKILL.md body: steps, checks and the result to aim for.',
+    '',
+    `Conversation:\n${conversation}`
+  ].filter((line) => line !== '').join('\n')
+  const result = await engine.completeTurn({
+    history: [{ role: 'user', content: request }],
+    systemPrompt: 'You write concise, concrete operating instructions from conversations. Answer with JSON and nothing else.',
+    tools: [],
+    model: selection.model,
+    effort: decision.effort,
+    budgetTokens: contextBudgetTokens,
+    signal: new AbortController().signal,
+    onText: () => undefined
+  })
+  return firstJsonObject(result.content)
+}
+
+/** Existing skills, one line each, so the writer can choose to update rather than duplicate. */
+async function describeExistingSkills(): Promise<{ text: string; names: string[] }> {
+  const entries = await listSkills().catch(() => [])
+  const lines: string[] = []
+  for (const entry of entries) {
+    const content = await readSkill(entry.name).catch(() => '')
+    const description = parseSkillFile(content).meta.description ?? summarizeSkill(content, 100)
+    lines.push(`- ${entry.name}${description === '' ? '' : `: ${description}`}`)
+  }
+  return { text: lines.join('\n'), names: entries.map((entry) => entry.name) }
+}
+
+/**
+ * Writes the skill for the open conversation. Reads the record from disk, so a conversation that was
+ * answered by the other engine is written from the same transcript the person sees.
+ */
+async function writeSkillFromChat(chatId: string, answer?: string): Promise<AgentState> {
+  if (!chats) throw new Error('Chat storage is not configured.')
+  const record = chats.load(chatId)
+  if (record === null) throw new Error('找不到这段对话。')
+  status = 'running'
+  runtimeError = undefined
+  emitState()
+  try {
+    const existing = await describeExistingSkills()
+    const response = await skillWriterTurn(conversationForSkill(record), existing.text, answer)
+    const card = response !== null && typeof response === 'object' && !Array.isArray(response)
+      ? (response as Record<string, unknown>)
+      : null
+    const question = card?.question
+    if (question !== null && typeof question === 'object' && !Array.isArray(question)) {
+      const fields = question as Record<string, unknown>
+      const text = typeof fields.text === 'string' ? fields.text.trim() : ''
+      if (text === '') throw new Error('模型没有写出问题，请重试。')
+      const suggested = typeof fields.suggested === 'string' ? fields.suggested.trim() : ''
+      if (chat?.id !== record.id) openChat(record.id)
+      transcript = [...transcript, {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        text: '',
+        kind: 'skill-question',
+        result: { question: text, suggested } satisfies SkillQuestionCard,
+        status: 'done',
+        startedAt: Date.now(),
+        endedAt: Date.now()
+      }]
+      status = 'idle'
+      persistChat()
+      emitState()
+      return currentState()
+    }
+
+    const skill = card?.skill
+    if (skill === null || typeof skill !== 'object' || Array.isArray(skill)) {
+      throw new Error('模型没有返回可保存的技能，请重试。')
+    }
+    const fields = skill as Record<string, unknown>
+    const instructions = typeof fields.instructions === 'string' ? fields.instructions.trim() : ''
+    const name = typeof fields.name === 'string' && fields.name.trim() !== '' ? fields.name.trim() : ''
+    if (name === '' || instructions === '') throw new Error('模型返回的技能不完整，请重试。')
+    const replaces = typeof fields.replaces === 'string' && existing.names.includes(fields.replaces.trim())
+      ? fields.replaces.trim()
+      : existing.names.find((entry) => entry.toLowerCase() === name.toLowerCase())
+    if (chat?.id !== record.id) openChat(record.id)
+    const folder = replaces ?? suggestionSkillName(name)
+    const previous = replaces === undefined ? null : await readSkill(replaces).catch(() => null)
+    const previousMeta = previous === null ? null : parseSkillFile(previous).meta
+    const sites = Array.isArray(fields.sites)
+      ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
+      : previousMeta?.sites ?? []
+    const content = renderSkillFile(
+      {
+        name,
+        description: typeof fields.description === 'string' ? fields.description : previousMeta?.description ?? '',
+        version: previousMeta?.version ?? '1',
+        ...(previousMeta?.source === undefined ? {} : { source: previousMeta.source }),
+        sites,
+        ...(previousMeta?.icon === undefined ? {} : { icon: previousMeta.icon }),
+        inputs: previousMeta?.inputs ?? parseSkillFile(instructions).meta.inputs
+      },
+      parseSkillFile(instructions).body
+    )
+    await saveSkillFile(folder, content)
+    transcript = [...transcript, {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      text: '',
+      kind: 'skill-saved',
+      result: {
+        action: replaces === undefined ? 'created' : 'updated',
+        name: folder,
+        content,
+        previous,
+        ...(typeof fields.explanation === 'string' && fields.explanation.trim() !== ''
+          ? { explanation: fields.explanation.trim() }
+          : {})
+      } satisfies SkillSavedCard,
+      status: 'done',
+      startedAt: Date.now(),
+      endedAt: Date.now()
+    }]
+    status = 'idle'
+    runtimeError = undefined
+    persistChat()
+    emitState()
+    return currentState()
+  } catch (error) {
+    status = 'error'
+    runtimeError = error instanceof Error ? error.message : String(error)
+    persistChat()
+    emitState()
+    throw error
+  }
+}
+
+/** Writes one skill file, creating the folder if this is the first one. */
+async function saveSkillFile(name: string, content: string): Promise<void> {
+  if (!skillsDirectory) throw new Error('Local skills are not configured.')
+  const safe = basename(name.trim()).replace(/\.md$/i, '')
+  if (safe === '' || /[<>:"|?*\0]/.test(safe)) throw new Error('技能名不能作为文件名。')
+  await mkdir(skillsDirectory, { recursive: true })
+  await writeFile(join(skillsDirectory, `${safe}.md`), content.endsWith('\n') ? content : `${content}\n`, 'utf8')
+}
+
+async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
+  const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
+  if (message === undefined) throw new Error('这个问题已经不在对话里了。')
+  const text = answer.trim()
+  if (text === '') throw new Error('先填一个答案。')
+  if (!chat) throw new Error('Chat storage is not configured.')
+  transcript = [...transcript, {
+    id: crypto.randomUUID(),
+    role: 'user',
+    text,
+    startedAt: Date.now()
+  }]
+  persistChat()
+  emitState()
+  return writeSkillFromChat(chat.id, text)
+}
+
+/** Edit a saved skill from its card. The transcript keeps the new content so Undo can tell it changed. */
+async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {
+  const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
+  if (message === undefined || typeof message.result !== 'object' || message.result === null) {
+    throw new Error('这张卡片已经不在对话里了。')
+  }
+  const card = message.result as Partial<SkillSavedCard>
+  if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可编辑的技能。')
+  if (content.trim() === '') throw new Error('技能不能是空的。')
+  await saveSkillFile(card.name, content)
+  transcript = transcript.map((entry) =>
+    entry.id === messageId ? { ...entry, result: { ...card, content, edited: true } } : entry
+  )
+  persistChat()
+  emitState()
+  return currentState()
+}
+
+/**
+ * Undo a save: restore what was there, or remove what was created. A skill edited after the save is
+ * left alone and said so - silently discarding the person's later edit is the failure Undo must not have.
+ */
+async function undoSavedSkill(messageId: string): Promise<AgentState> {
+  const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
+  if (message === undefined || typeof message.result !== 'object' || message.result === null) {
+    throw new Error('这张卡片已经不在对话里了。')
+  }
+  const card = message.result as Partial<SkillSavedCard>
+  if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可撤销的技能。')
+  if (card.undone === true) return currentState()
+  const current = await readSkill(card.name).catch(() => null)
+  if (current === null) throw new Error('这个技能已经不在了。')
+  if (current !== card.content && current !== `${card.content}\n`) {
+    throw new Error('这个技能在保存后又改过，先别撤销。')
+  }
+  if (card.previous === null || card.previous === undefined) {
+    await unlink(join(skillsDirectory, `${basename(card.name)}.md`)).catch(() => undefined)
+  } else {
+    await saveSkillFile(card.name, card.previous)
+  }
+  transcript = transcript.map((entry) =>
+    entry.id === messageId ? { ...entry, result: { ...card, undone: true } } : entry
+  )
+  persistChat()
+  emitState()
+  return currentState()
 }
 
 async function executeTool(name: string, args: Record<string, unknown>): Promise<unknown> {

@@ -81,6 +81,10 @@ import {
 import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES, type ActivityEntry } from './activity-log'
 import { megabytes, sanitizeSelection } from '../shared/clear-data'
 import { SkillsStore } from './skills-store'
+import { SkillMarket } from './skill-market'
+import { SkillSuggestions } from './skill-suggestions'
+import type { MarketView } from '../shared/skill-market'
+import { parseSkillFile } from '../shared/skill-file'
 import { PermissionStore } from './permission-store'
 import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
@@ -182,6 +186,8 @@ let siteSearch: SiteSearchStore | null = null
 let webSession: Electron.Session | null = null
 const pageSession = (): Electron.Session => webSession ?? electronSession.defaultSession
 let skills: SkillsStore | null = null
+let market: SkillMarket | null = null
+let suggestions: SkillSuggestions | null = null
 let permissions: PermissionStore | null = null
 /**
  * Extension support. `extensionError` is non-null when the library could not start: the settings page
@@ -1781,7 +1787,22 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     if (tabId === null) return refuse(browser === null ? 'browser-not-ready' : 'tab-not-found')
     const message = selectionEventOf(payload)
     if (message === null) return refuse('payload-rejected')
+    const pageHost = (() => {
+      try {
+        return new URL(browser?.webContentsOf(tabId)?.getURL() ?? '').hostname.replace(/^www\./, '')
+      } catch {
+        return ''
+      }
+    })()
     if (message.kind === "action") {
+      if (message.action === 'hide-site') {
+        if (pageHost !== '') {
+          settings?.hideSelectionSite(pageHost)
+          broadcast({ type: 'settings', settings: settings?.publicPath() })
+        }
+        if (!event.sender.isDestroyed()) event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
+        return
+      }
       browser?.selectionAction(tabId, message.action, message.text)
       return
     }
@@ -1789,10 +1810,24 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
       return
     }
+    // A site where the eye button was used has no bar, before any geometry is computed.
+    if (pageHost !== '' && settings?.getSkillsSettings().hiddenSelectionSites.includes(pageHost)) {
+      event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
+      return
+    }
     const viewport = browser?.viewportOf(tabId) ?? null
     if (viewport === null) return refuse('tab-went-away')
     const placement = placeSelectionBar(message.rect, viewport, SELECTION_BAR_SIZE)
-    event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "place", x: placement.left, y: placement.top })
+    const english = settings?.getLanguage() === 'en'
+    event.sender.send(SELECTION_PLACE_CHANNEL, {
+      kind: "place",
+      x: placement.left,
+      y: placement.top,
+      actions: [
+        { id: 'copy', label: english ? 'Copy' : '复制' },
+        { id: 'hide-site', label: '👁', title: english ? 'Hide the selection bar on this site' : '在本站隐藏选择工具条' }
+      ]
+    })
   })
 
   protocol.handle('aster', async (request: Request) => {
@@ -2100,6 +2135,35 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   history = new HistoryStore(join(app.getPath('userData'), 'history.jsonl'))
   siteSearch = new SiteSearchStore(join(app.getPath('userData'), 'site-search.json'))
   skills = new SkillsStore(join(app.getPath('userData'), 'skills'))
+  market = new SkillMarket({
+    file: join(app.getPath('userData'), 'skill-market.json'),
+    skills
+  })
+  const importedHistoryPath = join(app.getPath('userData'), 'history-imported.jsonl')
+  suggestions = new SkillSuggestions({
+    file: join(app.getPath('userData'), 'skill-suggestions.json'),
+    chatsDirectory: join(app.getPath('userData'), 'chats'),
+    visits: () => [
+      ...(history?.list({ limit: 1_000 }) ?? []).map((visit) => ({ url: visit.url, visitedAt: visit.visitedAt })),
+      // Imported visits are evidence too, and they arrive in one batch: learning from them immediately is
+      // what makes "after an import, learn" true rather than "after the next idle hour".
+      ...loadImportedHistory(importedHistoryPath).records.map((record) => ({
+        url: record.url,
+        visitedAt: record.visitedAt
+      }))
+    ],
+    onChange: (view) => broadcast({ type: 'suggestions', state: view })
+  })
+  // Within the first minute, once: the ledger reads chat files, and doing it on the first frame would
+  // compete with the window opening for a fact nobody is looking at yet.
+  setTimeout(() => void suggestions?.learn(), 1_500).unref()
+  const bootSkillsSettings = settings.getSkillsSettings()
+  if (bootSkillsSettings.skillsMarketUrl !== '') {
+    void market.refresh(bootSkillsSettings.skillsMarketUrl).then((view) => {
+      market?.autoUpdate(bootSkillsSettings.skillsMarketUrl)
+      broadcast({ type: 'market', view })
+    })
+  }
   permissions = new PermissionStore(join(app.getPath('userData'), 'permissions.json'))
   browser = new BrowserManager(
     mainWindow,
@@ -2165,7 +2229,15 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // The idle sweep. One timer for the whole app, and it does nothing when the setting is 0 - which
   // is the default, so an untouched install never pays for the feature.
   setInterval(() => browser?.suspendIdleTabs(), 60_000).unref()
-  agent = new AgentHost(browser, settings, broadcast)
+  agent = new AgentHost(browser, settings, (event) => {
+    broadcast(event)
+    // A finished reply is the moment a second occurrence becomes visible: re-read the chat files then,
+    // rather than polling them while somebody is typing.
+    const typed = event as { type?: unknown; state?: { status?: unknown } }
+    if (typed.type === 'agent' && typed.state?.status === 'idle') {
+      setTimeout(() => void suggestions?.learn(), 250).unref()
+    }
+  })
   // The host announces what the agent is doing to a tab; the manager owns the state and the push. Neither
   // knows the other's job, and no third place computes a state.
   agent.presence = (tabId, event) => browser?.applyPresence(tabId, event)
@@ -2224,7 +2296,20 @@ function registerIpc(): void {
   ipcMain.handle('aster:layout:setContentBounds', (_event, bounds) => browser?.setContentBounds(bounds))
   ipcMain.handle('aster:layout:setPageHidden', (_event, hidden: boolean) => browser?.setPageHidden(hidden))
 
-  ipcMain.handle('aster:agent:prompt', (_event, request: PromptRequest) => agent?.prompt(request))
+  ipcMain.handle('aster:agent:prompt', (_event, request: PromptRequest) => {
+    // The site is filled here, not by the renderer: main knows which page the tab has actually loaded,
+    // and the suggestion ledger counts requests per site from the record rather than from the message.
+    let site: string | undefined
+    if (request?.activeTabId != null && browser !== null) {
+      try {
+        const url = browser.webContentsOf(request.activeTabId)?.getURL() ?? ''
+        site = new URL(url).hostname.replace(/^www\./, '') || undefined
+      } catch {
+        site = undefined
+      }
+    }
+    return agent?.prompt(site === undefined ? request : { ...request, site })
+  })
   ipcMain.handle('aster:agent:stop', () => agent?.stop())
   ipcMain.handle('aster:agent:switchEngine', (_event, input: { engineId: string; model: string; effort?: string | null }) =>
     agent?.switchEngine(input)
@@ -2294,6 +2379,9 @@ function registerIpc(): void {
       return { status: result.status, added: 0, skipped: 0, problems: [], message: describeHistoryResult(result) }
     }
     const appended = appendImportedHistory(historyPath, toImportedRecords(result.rows))
+    // Learning starts now rather than on the next idle pass: the import button promised a result, and
+    // suggestions for a site the person just imported are part of that result.
+    void suggestions?.learn()
     return {
       status: 'ok',
       added: appended.added,
@@ -2988,7 +3076,25 @@ function registerIpc(): void {
   ipcMain.handle('aster:history:suggest', (_event, options: { query?: string; limit?: number } = {}) => {
     return history?.suggest(options) ?? []
   })
-  ipcMain.handle('aster:skills:list', () => skills?.list() ?? [])
+  const skillRows = () =>
+    (skills?.list() ?? []).map((row) => {
+      let content = ''
+      try {
+        content = skills?.read(row.name) ?? ''
+      } catch {
+        content = ''
+      }
+      const parsed = parseSkillFile(content)
+      return {
+        ...row,
+        description: parsed.meta.description ?? '',
+        version: parsed.meta.version ?? '',
+        sites: parsed.meta.sites,
+        inputs: parsed.meta.inputs,
+        ...(parsed.meta.icon === undefined ? {} : { icon: parsed.meta.icon })
+      }
+    })
+  ipcMain.handle('aster:skills:list', () => skillRows())
   ipcMain.handle('aster:skills:read', (_event, name: string) => skills?.read(name) ?? '')
   ipcMain.handle('aster:skill:record', (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
     recorder?.handle(request?.op) ?? { recording: false, steps: [] }
@@ -2996,6 +3102,68 @@ function registerIpc(): void {
   ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) =>
     skills?.save(input.name, input.content)
   )
+
+  // ── The market ──────────────────────────────────────────────────────────────────────────────
+  const marketUrl = (): string => settings?.getSkillsSettings().skillsMarketUrl ?? ''
+  const marketView = (): MarketView =>
+    market?.view(marketUrl()) ?? { enabled: false, url: '', fetchedAt: null, error: null, entries: [], problems: [] }
+  ipcMain.handle('aster:skills:market', () => marketView())
+  ipcMain.handle('aster:skills:marketRefresh', async () => {
+    if (market === null) return marketView()
+    await market.refresh(marketUrl())
+    market.autoUpdate(marketUrl())
+    const view = market.view(marketUrl())
+    broadcast({ type: 'market', view })
+    return view
+  })
+  ipcMain.handle('aster:skills:marketAdd', (_event, id: string) => {
+    const result = market?.add(id) ?? { ok: false, state: 'missing', reason: '市场还没准备好' }
+    const view = marketView()
+    broadcast({ type: 'market', view })
+    return { result, view }
+  })
+  ipcMain.handle('aster:skills:marketUpdate', (_event, id: string, force: boolean) => {
+    const result = market?.update(id, force === true) ?? { ok: false, state: 'missing', reason: '市场还没准备好' }
+    const view = marketView()
+    broadcast({ type: 'market', view })
+    return { result, view }
+  })
+
+  // ── Suggestions and skills written from a conversation ─────────────────────────────────────
+  ipcMain.handle('aster:skills:suggestions', () => suggestions?.view() ?? { offers: [], pending: 0, learnedAt: 0, declined: 0 })
+  ipcMain.handle('aster:skills:suggestionDismiss', (_event, id: string) => suggestions?.dismiss(id) ?? null)
+  ipcMain.handle('aster:skills:suggestionOffered', (_event, id: string) => suggestions?.markOffered(id) ?? null)
+  ipcMain.handle('aster:skills:saveFromChat', async (_event, input: { offerId?: string; chatId: string }) => {
+    const state = await agent?.writeSkill(input.chatId)
+    const saved = state?.messages.filter((message) => message.kind === 'skill-saved').at(-1)
+    if (saved !== undefined && input.offerId !== undefined) {
+      const result = saved.result as { name?: unknown } | undefined
+      if (typeof result?.name === 'string') suggestions?.accept(input.offerId, result.name)
+    }
+    return state
+  })
+  ipcMain.handle('aster:skills:answer', (_event, input: { messageId: string; answer: string }) =>
+    agent?.answerSkill(input.messageId, input.answer)
+  )
+  ipcMain.handle('aster:skills:edit', (_event, input: { messageId: string; content: string }) =>
+    agent?.editSkill(input.messageId, input.content)
+  )
+  ipcMain.handle('aster:skills:undo', (_event, messageId: string) => agent?.undoSkill(messageId))
+
+  // ── The two settings this batch adds ────────────────────────────────────────────────────────
+  ipcMain.handle('aster:settings:skills', () => settings?.getSkillsSettings() ?? { skillsMarketUrl: '', hiddenSelectionSites: [] })
+  ipcMain.handle('aster:settings:skillsWrite', (_event, patch: { skillsMarketUrl?: string; hiddenSelectionSites?: string[] }) => {
+      const previous = settings?.getSkillsSettings().skillsMarketUrl ?? ''
+      const saved = settings?.setSkillsSettings(patch) ?? { skillsMarketUrl: '', hiddenSelectionSites: [] }
+      broadcast({ type: 'settings', settings: settings?.publicPath() })
+      if (saved.skillsMarketUrl !== '' && saved.skillsMarketUrl !== previous) {
+        void market?.refresh(saved.skillsMarketUrl).then((view) => {
+          market?.autoUpdate(saved.skillsMarketUrl)
+          broadcast({ type: 'market', view })
+        })
+      }
+      return saved
+  })
 }
 
 app.whenReady().then(() => {

@@ -5,6 +5,7 @@ import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
+import { SelectionSettings } from './selection-settings'
 import { ClearDataSettings } from './clear-data-settings'
 import { ImportSettings } from './import-settings'
 import { KeybindingSettings } from './keybinding-settings'
@@ -309,6 +310,8 @@ export function AppearanceSettingsView() {
           mount point while somebody else owns the block keeps both files editable without a merge.
         */}
         <BehaviourSettings />
+
+        <SelectionSettings />
 
         <AdblockSettings />
 

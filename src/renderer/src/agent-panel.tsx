@@ -7,8 +7,10 @@ import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
-import type { AgentState } from '../../shared/types'
+import type { AgentMessage, AgentState } from '../../shared/types'
 import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
+import { coversHost, type SkillInputSpec } from '../../shared/skill-file'
+import { offerForReply, welcomeModel, type SkillSuggestionsView, type SuggestionOffer } from '../../shared/skill-suggestions'
 import { effortLabelKey } from '../../shared/effort'
 import { PersistedToolRow } from './tool-row'
 import {
@@ -213,9 +215,11 @@ export function AgentPanel() {
   const [draft, setDraft] = useState<ComposerDraft>(() => loadDraft(chatKey, storage))
   const draftRef = useRef(draft)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
-  const [skills, setSkills] = useState<Array<{ name: string }>>([])
+  const [skills, setSkills] = useState<Array<{ name: string; description?: string; sites?: string[]; inputs?: SkillInputSpec[]; icon?: string }>>([])
   const [composerError, setComposerError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const suggestions = useShell((state) => state.suggestions)
+  const setSuggestions = useShell((state) => state.setSuggestions)
 
   const applyDraft = (next: ComposerDraft): void => {
     draftRef.current = next
@@ -273,7 +277,7 @@ export function AgentPanel() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [agent.messages.length])
 
   const onScroll = (): void => {
     const element = scrollRef.current
@@ -288,6 +292,26 @@ export function AgentPanel() {
   }
 
   const activeTab = tabs.find((tab) => tab.id === activeId)
+  const activeHost = (() => {
+    try {
+      return new URL(activeTab?.url ?? '').hostname.replace(/^www\./, '')
+    } catch {
+      return ''
+    }
+  })()
+  const selectedSkillRow = draft.skill === null ? undefined : skills.find((entry) => entry.name === draft.skill)
+  const missingRequired = (selectedSkillRow?.inputs ?? []).some((input) => input.required === true && (draft.inputs[input.name] ?? '').trim() === '')
+  const welcome = welcomeModel({
+    host: activeHost,
+    skills: skills.map((entry) => ({
+      name: entry.name,
+      description: entry.description ?? '',
+      sites: entry.sites ?? [],
+      ...(entry.icon === undefined ? {} : { icon: entry.icon })
+    })),
+    offers: suggestions.offers,
+    covers: coversHost
+  })
 
   const addReference = (): void => {
     if (!activeTab) return
@@ -343,8 +367,17 @@ export function AgentPanel() {
 
   const submit = (): void => {
     const current = draftRef.current
-    const text = current.text.trim()
-    if (!text) return
+    const typed = current.text.trim()
+    if (!typed) return
+    const skillRow = current.skill === null ? undefined : skills.find((entry) => entry.name === current.skill)
+    const supplied = current.skill === null
+      ? []
+      : (skillRow?.inputs ?? [])
+          .map((input) => ({ name: input.name, value: current.inputs[input.name]?.trim() ?? '' }))
+          .filter((entry) => entry.value !== '')
+    const text = supplied.length === 0
+      ? typed
+      : `${typed}\n\n${t('agent.skillInputsHeader')}\n${supplied.map((entry) => `- ${entry.name}: ${entry.value}`).join('\n')}`
     const request = {
       text,
       ...(activeId == null ? {} : { activeTabId: activeId }),
@@ -507,6 +540,54 @@ export function AgentPanel() {
           <div className="empty-chat">
             <div className="empty-mark"><SparkIcon /></div>
             {t('agent.emptyIntro')}
+            {welcome.skills.length > 0 ? (
+              <div className="welcome-block">
+                <span className="welcome-title">{t('welcome.skillsTitle')}</span>
+                <div className="welcome-chips">
+                  {welcome.skills.map((skill) => (
+                    <button
+                      className="welcome-chip"
+                      key={skill.name}
+                      onClick={() => commitDraft({ skill: skill.name, inputs: {} })}
+                      title={skill.description}
+                      type="button"
+                    >
+                      {skill.icon !== undefined ? <img alt="" className="welcome-icon" src={skill.icon} /> : null}
+                      {skill.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {welcome.suggestions.length > 0 ? (
+              <div className="welcome-block">
+                <span className="welcome-title">{t('welcome.frequentTitle')}</span>
+                <div className="welcome-chips">
+                  {welcome.suggestions.map((suggestion) => (
+                    <button
+                      className="welcome-chip"
+                      key={`${suggestion.skillName}:${suggestion.text}`}
+                      onClick={() => commitDraft({ text: suggestion.text, skill: null })}
+                      type="button"
+                    >
+                      {suggestion.text}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <div className="welcome-chips welcome-starters">
+              {welcome.starters.map((starter) => (
+                <button
+                  className="welcome-chip"
+                  key={starter.id}
+                  onClick={() => commitDraft({ text: t(starter.key), skill: null })}
+                  type="button"
+                >
+                  {t(starter.key)}
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
           agent.messages.map((message) => {
@@ -518,11 +599,37 @@ export function AgentPanel() {
                 </div>
               )
             }
+            if (message.kind === 'skill-question') {
+              return <SkillQuestionCard
+                key={message.id}
+                message={message}
+                onState={(state) => { if (state) setAgent(state) }}
+                onError={setActionError}
+              />
+            }
+            if (message.kind === 'skill-saved') {
+              return <SkillSavedCard
+                key={message.id}
+                message={message}
+                onState={(state) => { if (state) setAgent(state) }}
+                onError={setActionError}
+              />
+            }
             if (message.role === 'tool') return <PersistedToolRow key={message.id} message={message} />
+            const replyOffer = message.role === 'assistant' ? offerForReply(suggestions, agent.chatId, message.id) : undefined
             return (
               <article className={`message ${message.role}`} key={message.id}>
                 <div className="message-body">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown>
+                  {replyOffer !== undefined && agent.chatId !== undefined ? (
+                    <ReplyOfferCard
+                      chatId={agent.chatId}
+                      offer={replyOffer}
+                      onState={(state) => { if (state) setAgent(state) }}
+                      onDismiss={(view) => { if (view) setSuggestions(view) }}
+                      onError={setActionError}
+                    />
+                  ) : null}
                   {message.skill ? <span className="message-chip">{t('agent.skillChip', { name: message.skill })}</span> : null}
                   {message.references && message.references.length > 0 ? (
                     <div className="message-chips">
@@ -626,6 +733,20 @@ export function AgentPanel() {
             placeholder={agent.configured ? t('agent.composer') : t('agent.composerFirst')}
             value={draft.text}
           />
+          {selectedSkillRow !== undefined && (selectedSkillRow.inputs ?? []).length > 0 ? (
+            <div className="composer-inputs">
+              {(selectedSkillRow.inputs ?? []).map((input) => (
+                <label className="composer-input" key={input.name}>
+                  <span>{input.label ?? input.name}{input.required === true ? ' *' : ''}</span>
+                  <input
+                    onChange={(event) => commitDraft({ inputs: { ...draftRef.current.inputs, [input.name]: event.target.value } })}
+                    placeholder={input.placeholder ?? input.example ?? ''}
+                    value={draft.inputs[input.name] ?? ''}
+                  />
+                </label>
+              ))}
+            </div>
+          ) : null}
           <div className="composer-tools">
             <button className="tool-button" onClick={() => fileRef.current?.click()} type="button">{t('agent.attachImage')}</button>
             <button className="tool-button" disabled={activeTab === undefined} onClick={addReference} type="button">{t('agent.referenceTab')}</button>
@@ -667,9 +788,11 @@ export function AgentPanel() {
                   ? t('agent.connectFirst')
                   : !draft.text.trim()
                     ? t('agent.typeFirst')
-                    : undefined
+                    : missingRequired
+                      ? t('agent.skillInputsMissing')
+                      : undefined
               }
-              disabled={!draft.text.trim() || !agent.configured || sending}
+              disabled={!draft.text.trim() || !agent.configured || sending || missingRequired}
               onClick={submit}
               type="button"
             >{agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}</button>
@@ -679,5 +802,205 @@ export function AgentPanel() {
       </div>
       <ChatListDialog />
     </aside>
+  )
+}
+
+/** A skill-save question: one point only the person can settle, with the answer the assistant suggests. */
+function SkillQuestionCard({
+  message,
+  onState,
+  onError
+}: {
+  message: AgentMessage
+  onState: (state: AgentState | null) => void
+  onError: (text: string) => void
+}) {
+  const t = useTranslate()
+  const raw = message.result
+  const fields = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const question = typeof fields.question === 'string' ? fields.question : ''
+  const suggested = typeof fields.suggested === 'string' ? fields.suggested : ''
+  const [answer, setAnswer] = useState(suggested)
+  const [busy, setBusy] = useState(false)
+  return (
+    <article className="message assistant skill-card">
+      <div className="message-body">
+        <p className="skill-card-title">{t('suggestions.questionIntro')}</p>
+        <p>{question}</p>
+        {suggested !== '' ? (
+          <button className="welcome-chip" onClick={() => setAnswer(suggested)} type="button">
+            {t('suggestions.useSuggested')}: {suggested}
+          </button>
+        ) : null}
+        <div className="skill-card-answer">
+          <input
+            onChange={(event) => setAnswer(event.target.value)}
+            placeholder={t('suggestions.answerPlaceholder')}
+            value={answer}
+          />
+          <button
+            className="skills-button"
+            disabled={busy || answer.trim() === ''}
+            onClick={() => {
+              setBusy(true)
+              void window.aster.skills
+                .answerSkill({ messageId: message.id, answer: answer.trim() })
+                .then((state) => {
+                  if (state) onState(state)
+                })
+                .catch((caught: unknown) => onError(readableError(caught)))
+                .finally(() => setBusy(false))
+            }}
+            type="button"
+          >
+            {t('skills.save')}
+          </button>
+        </div>
+      </div>
+    </article>
+  )
+}
+
+/** A saved skill, in the conversation: what was written, with Edit and Undo. */
+function SkillSavedCard({
+  message,
+  onState,
+  onError
+}: {
+  message: AgentMessage
+  onState: (state: AgentState | null) => void
+  onError: (text: string) => void
+}) {
+  const t = useTranslate()
+  const raw = message.result
+  const fields = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const name = typeof fields.name === 'string' ? fields.name : ''
+  const content = typeof fields.content === 'string' ? fields.content : ''
+  const previous = typeof fields.previous === 'string' ? fields.previous : null
+  const action = fields.action === 'updated' ? 'updated' : 'created'
+  const explanation = typeof fields.explanation === 'string' ? fields.explanation : ''
+  const undone = fields.undone === true
+  const edited = fields.edited === true
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(content)
+  const [busy, setBusy] = useState(false)
+  return (
+    <article className="message assistant skill-card">
+      <div className="message-body">
+        <p className="skill-card-title">
+          {action === 'updated' ? t('suggestions.skillUpdated') : t('suggestions.skillSaved')} · <strong>{name}</strong>
+          {undone ? <span className="skills-status"> · {t('suggestions.undone')}</span> : null}
+        </p>
+        {explanation !== '' ? <p>{explanation}</p> : null}
+        {editing ? (
+          <>
+            <textarea
+              className="skills-textarea"
+              onChange={(event) => setDraft(event.target.value)}
+              spellCheck={false}
+              value={draft}
+            />
+            <div className="skill-card-answer">
+              <button
+                className="skills-button"
+                disabled={busy || draft.trim() === ''}
+                onClick={() => {
+                  setBusy(true)
+                  void window.aster.skills
+                    .editSkill({ messageId: message.id, content: draft })
+                    .then((state) => {
+                      if (state) onState(state)
+                      setEditing(false)
+                    })
+                    .catch((caught: unknown) => onError(readableError(caught)))
+                    .finally(() => setBusy(false))
+                }}
+                type="button"
+              >
+                {t('skills.save')}
+              </button>
+              <button className="skills-button" onClick={() => { setDraft(content); setEditing(false) }} type="button">
+                {t('skills.market.cancel')}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="skill-card-actions">
+            <button className="skills-button" disabled={undone} onClick={() => setEditing(true)} type="button">
+              {t('suggestions.edit')}
+            </button>
+            <button
+              className="skills-button"
+              disabled={busy || undone}
+              onClick={() => {
+                setBusy(true)
+                void window.aster.skills
+                  .undoSkill(message.id)
+                  .then((state) => {
+                    if (state) onState(state)
+                  })
+                  .catch((caught: unknown) => onError(readableError(caught)))
+                  .finally(() => setBusy(false))
+              }}
+              type="button"
+            >
+              {t('suggestions.undo')}
+            </button>
+            {edited ? <span className="skills-status">{t('suggestions.editSaved')}</span> : null}
+          </div>
+        )}
+        {previous === null && !undone ? <span className="skills-status">{t('skills.market.addedLabel')}</span> : null}
+      </div>
+    </article>
+  )
+}
+
+/** The offer under a reply: what was noticed, save it, or not. */
+function ReplyOfferCard({
+  offer,
+  chatId,
+  onState,
+  onDismiss,
+  onError
+}: {
+  offer: SuggestionOffer
+  chatId: string
+  onState: (state: AgentState | null) => void
+  onDismiss: (view: SkillSuggestionsView | null) => void
+  onError: (text: string) => void
+}) {
+  const t = useTranslate()
+  const [busy, setBusy] = useState(false)
+  return (
+    <div className="reply-offer">
+      <span className="reply-offer-why">{t('suggestions.whyReply', { count: offer.count })}</span>
+      <button
+        className="skills-button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true)
+          void window.aster.skills
+            .saveFromChat({ offerId: offer.id, chatId })
+            .then((state) => {
+              if (state) onState(state)
+            })
+            .catch((caught: unknown) => onError(readableError(caught)))
+            .finally(() => setBusy(false))
+        }}
+        type="button"
+      >
+        {t('suggestions.save')}
+      </button>
+      <button
+        className="reply-offer-dismiss"
+        onClick={() => {
+          void window.aster.skills.dismissSuggestion(offer.id).then((view) => onDismiss(view)).catch(() => undefined)
+        }}
+        title={t('suggestions.dismiss')}
+        type="button"
+      >
+        ×
+      </button>
+    </div>
   )
 }

@@ -52,6 +52,7 @@ test('text, page references, skill and scroll position survive a reload', () => 
       images: [],
       references: [{ tabId: 3, title: 'Example', url: 'https://example.com' }],
       skill: 'summarise',
+      inputs: { topic: 'asteroids' },
       scrollTop: 420
     },
     store

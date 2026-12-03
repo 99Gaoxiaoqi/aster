@@ -5,6 +5,7 @@ import { describeAge } from './relative-time'
 import { useTranslate } from './use-i18n'
 import { filterSkills, saveState, sortSkills } from './skills-list'
 import { usePendingAction } from './pending-action'
+import { SkillMarketView } from './skill-market-view'
 import type { SkillRow } from './skills-list'
 
 /**
@@ -23,6 +24,8 @@ export function SkillsView(): ReactElement {
   const [saved, setSaved] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const [read, setRead] = useState(false)
+  const [tab, setTab] = useState<'mine' | 'market'>('mine')
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     let mounted = true
@@ -40,7 +43,7 @@ export function SkillsView(): ReactElement {
     return () => {
       mounted = false
     }
-  }, [])
+  }, [reloadKey])
 
   useEffect(() => {
     if (selected === null) return
@@ -86,6 +89,30 @@ export function SkillsView(): ReactElement {
 
   return (
     <section className="skills-view" aria-label={t('skills.section')}>
+      <div className="skills-tabs" role="tablist">
+        <button
+          aria-selected={tab === 'mine'}
+          className={`skills-tab${tab === 'mine' ? ' active' : ''}`}
+          onClick={() => setTab('mine')}
+          role="tab"
+          type="button"
+        >
+          {t('skills.tabMine')}
+        </button>
+        <button
+          aria-selected={tab === 'market'}
+          className={`skills-tab${tab === 'market' ? ' active' : ''}`}
+          onClick={() => setTab('market')}
+          role="tab"
+          type="button"
+        >
+          {t('skills.tabMarket')}
+        </button>
+      </div>
+
+      {tab === 'market' ? <SkillMarketView onLocalChange={() => setReloadKey((key) => key + 1)} /> : null}
+
+      {tab === 'mine' ? <>
       <div className="skills-row">
         <input
           className="skills-input"
@@ -141,6 +168,7 @@ export function SkillsView(): ReactElement {
       ) : null}
 
       {notice !== '' ? <p className="skills-status">{notice}</p> : null}
+      </> : null}
     </section>
   )
 }

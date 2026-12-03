@@ -27,7 +27,9 @@ const DEFAULTS: Settings = {
   appearance: APPEARANCE_DEFAULTS,
   behaviour: BEHAVIOUR_DEFAULTS,
   proxy: PROXY_DEFAULTS,
-  agentModels: DEFAULT_AGENT_MODELS
+  agentModels: DEFAULT_AGENT_MODELS,
+  skillsMarketUrl: '',
+  hiddenSelectionSites: []
 }
 
 /**
@@ -220,6 +222,53 @@ export class SettingsStore {
     this.data = { ...this.data, language: next }
     this.write()
     return next
+  }
+
+  /** The skills market URL and the list of sites whose selection bar is off. */
+  getSkillsSettings(): { skillsMarketUrl: string; hiddenSelectionSites: string[] } {
+    return {
+      skillsMarketUrl: this.data.skillsMarketUrl,
+      hiddenSelectionSites: [...this.data.hiddenSelectionSites]
+    }
+  }
+
+  /**
+   * Sanitised on write rather than trusted from the renderer: a URL must be http(s) or empty (empty
+   * means "no market"), and a host list keeps lower-case host names only, without duplicates.
+   */
+  setSkillsSettings(patch: { skillsMarketUrl?: string; hiddenSelectionSites?: string[] }): {
+    skillsMarketUrl: string
+    hiddenSelectionSites: string[]
+  } {
+    let url = this.data.skillsMarketUrl
+    if (patch.skillsMarketUrl !== undefined) {
+      const trimmed = patch.skillsMarketUrl.trim()
+      try {
+        const parsed = new URL(trimmed)
+        url = parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : ''
+      } catch {
+        url = ''
+      }
+    }
+    let hidden = this.data.hiddenSelectionSites
+    if (patch.hiddenSelectionSites !== undefined) {
+      const seen = new Set<string>()
+      hidden = patch.hiddenSelectionSites
+        .filter((site): site is string => typeof site === 'string')
+        .map((site) => site.trim().toLowerCase().replace(/^www\./, ''))
+        .filter((site) => site !== '' && !seen.has(site) && seen.add(site) !== undefined)
+        .slice(0, 500)
+    }
+    this.data = { ...this.data, skillsMarketUrl: url, hiddenSelectionSites: hidden }
+    this.write()
+    return this.getSkillsSettings()
+  }
+
+  hideSelectionSite(host: string): string[] {
+    const site = host.trim().toLowerCase().replace(/^www\./, '')
+    if (site === '') return this.getSkillsSettings().hiddenSelectionSites
+    if (this.data.hiddenSelectionSites.includes(site)) return this.getSkillsSettings().hiddenSelectionSites
+    return this.setSkillsSettings({ hiddenSelectionSites: [...this.data.hiddenSelectionSites, site] }).hiddenSelectionSites
   }
 
   markFirstRunDone(): boolean {

@@ -63,7 +63,9 @@ const COMPLETE: Settings = {
     subagent: { engineId: '', model: '' },
     background: { engineId: 'pi', model: 'gpt-4.1-mini' },
     translate: { engineId: '', model: '' }
-  }
+  },
+  skillsMarketUrl: 'https://example.com/skills/index.json',
+  hiddenSelectionSites: ['news.example.com']
 }
 
 test('the schema declares exactly the fields the interface has', () => {

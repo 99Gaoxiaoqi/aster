@@ -100,6 +100,7 @@ export default function App() {
       setLanguageSetting(publicSettings.language ?? 'system')
     }).catch(() => undefined)
     void window.aster.agent.chats().then(setChats).catch(() => undefined)
+    void window.aster.skills.suggestions().then((view) => useShell.getState().setSuggestions(view)).catch(() => undefined)
     void window.aster.permission.list().catch(() => undefined)
     void window.aster.window.isMaximized().then(setMaximized).catch(() => undefined)
 
@@ -110,6 +111,12 @@ export default function App() {
       else if (event.type === 'window') setMaximized(event.maximized)
       else if (event.type === 'quit') useShell.getState().setQuitWarning(event.warning)
       else if (event.type === 'presence') setPresence(event.seq, event.tabs)
+      else if (event.type === 'suggestions') useShell.getState().setSuggestions(event.state)
+      else if (event.type === 'market') useShell.getState().setMarket(event.view)
+      else if (event.type === 'settings') {
+        setSettings(event.settings)
+        setLanguageSetting(event.settings.language ?? 'system')
+      }
       else if (event.type === 'ux') {
         // A generated page (bookmarks, downloads, activity) cannot show a toast: it has no bridge.
         // Main says what it did and the shell says it in the interface language, with the same undo

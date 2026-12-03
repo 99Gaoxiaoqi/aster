@@ -115,6 +115,19 @@ export const selectionBarInstallScript = (): string => `(() => {
   window.addEventListener('scroll', report, true);
   window.addEventListener('resize', report, true);
 
+  // Main hands back a position and the buttons it wants. The relay in the preload forwards these
+  // messages into this world; a message from the page itself is not ours and is ignored.
+  window.addEventListener('message', (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== 'aster-selection') return;
+    if (data.kind === 'clear') { clear(); return; }
+    if (data.kind !== 'place') return;
+    if (typeof data.x !== 'number' || typeof data.y !== 'number') return;
+    const barApi = window['${SELECTION_BAR_GLOBAL}'];
+    if (barApi) barApi.show({ left: data.x, top: data.y }, Array.isArray(data.actions) ? data.actions : []);
+  });
+
   window['${SELECTION_BAR_GLOBAL}'] = {
     /** Show the bar at a position main already computed. Unknown labels are skipped rather than drawn blank. */
     show(position, actions) {
@@ -125,6 +138,7 @@ export const selectionBarInstallScript = (): string => `(() => {
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = action.label;
+          if (typeof action.title === 'string' && action.title !== '') button.title = action.title;
           button.style.cssText = 'all:unset;cursor:pointer;padding:4px 8px;border-radius:6px;';
           button.addEventListener('click', (event) => {
             event.preventDefault();

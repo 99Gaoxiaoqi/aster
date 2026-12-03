@@ -42,6 +42,9 @@ export const RADIUS_STEPS = ['2px', '4px', '6px', '8px', '10px', '12px']
 export const PILL_SELECTORS = [
   '.agent-toggle',
   '.space-chip',
+  // The agent's welcome suggestions are chips in the same sense: a word-shaped control that sits
+  // among other chips. Registered here because a pill is a design decision, not a number.
+  '.welcome-chip',
 ]
 
 /** Words that name a colour role rather than a colour value. */
