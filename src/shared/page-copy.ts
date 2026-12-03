@@ -111,6 +111,15 @@ export interface PageCopy {
     readonly cleared: string
     readonly pending: string
   }
+  readonly recall: {
+    readonly title: string
+    readonly summary: string
+    readonly model: string
+    readonly local: string
+    readonly empty: string
+    readonly newTab: string
+    readonly openHistory: string
+  }
 }
 
 const zh: PageCopy = {
@@ -232,6 +241,15 @@ const zh: PageCopy = {
     notFound: '没有找到这条记录。',
     cleared: '本地历史已清空。',
     pending: '要清空全部历史吗？'
+  },
+  recall: {
+    title: '在看过中找',
+    summary: '在你看过的记录中找到 {shown} 条，查询是「{query}」。',
+    model: '已把查询换成更可能出现在标题里的词。',
+    local: '模型没有及时回答，先按原词找到这些；结果一样是你看过的页面。',
+    empty: '没有找到你看过的相关页面。',
+    newTab: '打开新标签页',
+    openHistory: '查看全部历史'
   }
 }
 
@@ -354,6 +372,15 @@ const en: PageCopy = {
     notFound: 'That visit was not found.',
     cleared: 'Local history was cleared.',
     pending: 'Clear all history?'
+  },
+  recall: {
+    title: 'Find in what you’ve seen',
+    summary: 'Found {shown} pages you have visited for “{query}”.',
+    model: 'The query was widened with words likely to appear in a title.',
+    local: 'The model did not answer in time, so these are matches for your words; every one is a page you visited.',
+    empty: 'Nothing you have visited matches.',
+    newTab: 'Open a new tab',
+    openHistory: 'View all history'
   }
 }
 

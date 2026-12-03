@@ -372,13 +372,27 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
     }
   }, [open, query])
 
+  const recallRow = useMemo(
+    () =>
+      worthAsking(query)
+        ? {
+            kind: 'recall' as const,
+            id: 'recall',
+            label: t('palette.recall', { query: query.trim() }),
+            detail: t('palette.recallDetail')
+          }
+        : null,
+    [query, t]
+  )
+
   const results = useMemo(
     () => [
       ...tabHits.map((tab) => ({ kind: 'tab' as const, id: `tab-${tab.id}`, tab })),
       ...historyHits.map((row) => ({ kind: 'history' as const, id: row.id, row })),
+      ...(recallRow === null ? [] : [recallRow]),
       ...actions.map((action) => ({ kind: 'action' as const, id: action.id, action }))
     ],
-    [tabHits, historyHits, actions]
+    [tabHits, historyHits, recallRow, actions]
   )
 
   // Opening resets the query, so the palette never reopens showing last time's search - which
@@ -411,6 +425,12 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
       // The active tab, not a new one: the palette is how people get to a page, and a search that leaves
       // seven tabs behind is a search people stop using.
       void window.aster.tabs.navigate(undefined, row.row.url)
+      return
+    }
+    if (row.kind === 'recall') {
+      // Its own tab, so the model's few seconds block nothing: this palette is already closed, and a
+      // later new tab is an ordinary new tab.
+      void window.aster.tabs.create({ url: `aster://recall?q=${encodeURIComponent(query.trim())}` })
       return
     }
     onRun(row.action.id)
@@ -491,6 +511,11 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
                 <>
                   <span className="palette-label">{row.row.label}</span>
                   <span className="palette-detail">{row.row.detail}</span>
+                </>
+              ) : row.kind === 'recall' ? (
+                <>
+                  <span className="palette-label">{row.label}</span>
+                  <span className="palette-detail">{row.detail}</span>
                 </>
               ) : (
                 <>

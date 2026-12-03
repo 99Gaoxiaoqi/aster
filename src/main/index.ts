@@ -31,6 +31,7 @@ import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
+import type { RankedVisit } from './history-rank'
 import {
   builtinSqliteDriver,
   describeHistoryResult,
@@ -77,6 +78,8 @@ import { ScheduledStore } from './scheduled-store'
 import { SkillRecorderSession } from './skill-record-session'
 import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
+import { RECALL_CSS, renderRecallPage } from './recall-page'
+import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
 import { ACTIVITY_WINDOW, filterActivity } from './activity-filter'
@@ -909,7 +912,67 @@ async function translatePage(url: URL): Promise<string> {
   }
 }
 
-/** Where the import wizard writes visits; the display list reads the same file the import wrote. */
+/**
+ * "Find in what you've seen", as a page.
+ *
+ * History answers immediately; the model may add words, never delay the answer past a few seconds. The
+ * wait is bounded here rather than in the page because a `WebContentsView` has no renderer of its own
+ * for this document: the response is already the page. On timeout or any failure the local matches are
+ * drawn with a note saying the model did not answer - a blank page would look like "you have seen
+ * nothing", which is a different and false statement.
+ */
+async function recallPage(url: URL): Promise<string> {
+  const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
+  const base = query === '' ? [] : history?.suggest({ query, limit: 30 }) ?? []
+  const widenedVisits: RankedVisit[] = []
+  let widened = false
+
+  const provider = settings?.get().provider
+  if (query !== '' && provider !== undefined && provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== '') {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), RECALL_TIMEOUT_MS)
+    try {
+      const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'content-type': 'application/json',
+          ...(provider.protocol === 'anthropic-messages'
+            ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
+            : { authorization: `Bearer ${provider.apiKey}` })
+        },
+        body: JSON.stringify(recallBody(provider.protocol, provider.model, query))
+      })
+      const answer = response.ok ? translateResult(provider.protocol, await response.json()) : null
+      const terms = recallTerms(answer ?? '').filter((term) => term.toLowerCase() !== query.toLowerCase())
+      for (const term of terms) {
+        for (const visit of history?.suggest({ query: term, limit: 20 }) ?? []) widenedVisits.push(visit)
+        if (widenedVisits.length > 0) widened = true
+      }
+    } catch {
+      // Timeout or network trouble: the page is still drawn from what history alone found.
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const seen = new Set<string>()
+  const visits: RankedVisit[] = []
+  for (const visit of [...base, ...widenedVisits]) {
+    if (seen.has(visit.url)) continue
+    seen.add(visit.url)
+    visits.push(visit)
+    if (visits.length >= 30) break
+  }
+  return renderRecallPage({
+    query,
+    visits,
+    widened,
+    escape: esc,
+    style: PAGE_TOKENS + RECALL_CSS,
+    lang: pageLanguage()
+  })
+}
 const importedHistoryFile = (): string => join(app.getPath('userData'), 'history-imported.jsonl')
 
 /**
@@ -1425,6 +1488,10 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
       }
       const html = await translatePage(url)
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+    }
+    if (url.hostname === 'recall' || url.pathname === '/recall') {
+      const html = await recallPage(url)
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
     if (url.hostname === 'activity' || url.pathname === '/activity') {
