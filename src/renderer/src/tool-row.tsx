@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { AgentMessage } from '../../shared/types';
 import { rowOf } from './tool-row-model';
 import { browserStorage, expandedFor, setExpandedFor, type StorageLike } from './tool-row-state';
+import { useTranslate } from './use-i18n';
 
 /**
  * One tool call, as a line.
@@ -23,7 +24,8 @@ export const ToolRow = ({
   readonly expanded: boolean;
   readonly onToggle: (open: boolean) => void;
 }): React.ReactElement => {
-  const row = rowOf(message);
+  const t = useTranslate();
+  const row = rowOf(message, t);
   return (
     <article className={`message tool ${message.status ?? 'done'}`}>
       <details
@@ -43,7 +45,7 @@ export const ToolRow = ({
         {row.detail.text === null ? null : <div className="tool-body">{row.detail.text}</div>}
         {row.detail.result === null ? null : <div className="tool-body">{row.detail.result}</div>}
         {row.detail.screenshot === null ? null : (
-          <img alt="Tab screenshot" className="tool-screenshot" src={row.detail.screenshot} />
+          <img alt={t('tool.screenshotAlt')} className="tool-screenshot" src={row.detail.screenshot} />
         )}
       </details>
     </article>

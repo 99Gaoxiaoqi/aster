@@ -8,7 +8,7 @@ import { FirstRunWizard } from './first-run'
 import { CpuBanner } from './cpu-banner'
 import { PageHangPrompt } from './page-hang-prompt'
 import { applyAppearance } from './apply-appearance'
-import { setLanguageSetting } from './use-i18n'
+import { setLanguageSetting, useTranslate } from './use-i18n'
 import { MODAL_FLAGS, useShell } from './store'
 
 /** Whether the operating system is in dark mode right now. */
@@ -42,6 +42,7 @@ function useApplyAppearance(): void {
 
 export default function App() {
   useApplyAppearance()
+  const t = useTranslate()
 
   const pageRef = useRef<HTMLDivElement>(null)
   const setTabs = useShell((state) => state.setTabs)
@@ -142,7 +143,7 @@ export default function App() {
       <Topbar />
       <main className="workspace">
         <Sidebar />
-        <section aria-label="Browser content" className="page-wrap">
+        <section aria-label={t('chrome.pageContent')} className="page-wrap">
           {/* Above the page on purpose: the page is a native view above the DOM, so a bar layered
             over it would be invisible. Here the page yields the row instead. */}
         <CpuBanner />

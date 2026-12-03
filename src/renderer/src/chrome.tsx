@@ -124,9 +124,9 @@ function TabRow({ tab, active, access, presence, onActivate, onClose, onToggleOw
     >
       <span className="tab-dot" style={{ backgroundColor: tab.color }} />
       <span className="tab-title">
-        {tab.loading ? tab.title || 'Loading…' : tab.title || tab.displayUrl}
+        {tab.loading ? tab.title || t('chrome.loading') : tab.title || tab.displayUrl}
         {presence === undefined || presence.state === 'idle' ? null : (
-          <span className={`tab-presence ${presence.state}`} title={presence.label}>
+          <span className={`tab-presence ${presence.state}`}>
             {presenceText(presence.state)}
           </span>
         )}
@@ -143,8 +143,8 @@ function TabRow({ tab, active, access, presence, onActivate, onClose, onToggleOw
       ) : null}
       {access ? (
         <>
-          <span className={`tab-owner ${access.ownership}`} title={access.ownership === 'user' ? 'This page is yours: the agent cannot drive it' : 'The agent opened this page and is driving it'}>
-            {access.ownership === 'user' ? '\u6211\u7684' : 'Agent'}
+          <span className={`tab-owner ${access.ownership}`} title={access.ownership === 'user' ? t('chrome.ownerMineHint') : t('chrome.ownerAgentHint')}>
+            {access.ownership === 'user' ? t('chrome.ownerMine') : t('chrome.ownerAgent')}
           </span>
           <span
             className="tab-access"
@@ -154,14 +154,15 @@ function TabRow({ tab, active, access, presence, onActivate, onClose, onToggleOw
             }}
             role="button"
             tabIndex={-1}
-            title={access.ownership === 'user' ? 'Hand this page back to the agent' : 'Take this page over and drive it yourself'}
+            title={access.ownership === 'user' ? t('chrome.handBackHint') : t('chrome.takeOverHint')}
           >
-            {access.busy ? '\u2026' : access.ownership === 'user' ? '\u4ea4\u8fd8' : '\u63a5\u7ba1'}
+            {access.busy ? '\u2026' : access.ownership === 'user' ? t('chrome.handBack') : t('chrome.takeOver')}
           </span>
         </>
       ) : null}
       <span
         className="tab-close"
+        aria-label={t('chrome.closeTab')}
         onClick={(event) => {
           event.stopPropagation()
           onClose()
@@ -200,7 +201,8 @@ function PinnedTile({ tab, active, onActivate, onClose, onMenu, onDragStart, onD
   dragging: boolean
   dropTarget: boolean
 }) {
-  const label = tab.title || tab.displayUrl || 'Tab'
+  const t = useTranslate()
+  const label = tab.title || tab.displayUrl || t('chrome.tabFallback')
   const initial = Array.from(label.trim())[0] ?? '?'
   return (
     <button
@@ -582,7 +584,7 @@ export function Sidebar() {
           onDragOver={dragHover('ungrouped')}
           onDrop={dragDrop({ pinned: false, groupId: null, beforeId: null })}
         >
-          <span>Your tabs</span>
+          <span>{t('chrome.yourTabs')}</span>
           <button
             type="button"
             className="group-new"
@@ -680,7 +682,7 @@ export function Sidebar() {
 
         <button className="new-tab" onClick={() => void window.aster.tabs.create({})} type="button">
           <PlusIcon />
-          New tab
+          {t('chrome.newTab')}
         </button>
       </div>
 
@@ -719,13 +721,13 @@ export function Sidebar() {
           }}
           type="button"
         >
-          <span className="foot-label">History</span>
-          <span className="model-chip">Local visits</span>
+          <span className="foot-label">{t('chrome.history')}</span>
+          <span className="model-chip">{t('chrome.localVisits')}</span>
         </button>
         <button className="foot-row" onClick={() => setProviderOpen(true)} type="button">
-          <span className="foot-label">Agent model</span>
+          <span className="foot-label">{t('chrome.agentModel')}</span>
           <span className="model-chip">
-            {settings?.provider.model || 'Not connected'}
+            {settings?.provider.model || t('chrome.notConnected')}
           </span>
         </button>
       </footer>
@@ -951,7 +953,7 @@ export function Topbar() {
 
         <div className="navbar">
           <button
-            aria-label="Back"
+            aria-label={t('chrome.back')}
             className="nav-button"
             disabled={!activeTab?.canGoBack}
             onClick={() => void window.aster.tabs.back(activeId ?? undefined)}
@@ -960,7 +962,7 @@ export function Topbar() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
           </button>
           <button
-            aria-label="Forward"
+            aria-label={t('chrome.forward')}
             className="nav-button"
             disabled={!activeTab?.canGoForward}
             onClick={() => void window.aster.tabs.forward(activeId ?? undefined)}
@@ -969,7 +971,7 @@ export function Topbar() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
           </button>
           <button
-            aria-label={activeTab?.loading ? 'Stop' : 'Reload'}
+            aria-label={activeTab?.loading ? t('chrome.stopLoading') : t('chrome.reload')}
             className="nav-button"
             onClick={() => (activeTab?.loading ? void window.aster.tabs.stop(activeId ?? undefined) : void window.aster.tabs.reload(activeId ?? undefined))}
             type="button"
@@ -1038,7 +1040,7 @@ export function Topbar() {
                     else navigate()
                   }
                 }}
-                placeholder="Search the web or enter an address"
+                placeholder={t('chrome.addressPlaceholder')}
                 ref={inputRef}
                 spellCheck={false}
                 value={address}
@@ -1048,7 +1050,7 @@ export function Topbar() {
                 moves the address field under the cursor, and the address field is the one thing on this
                 row that must not move. */}
             <button
-              aria-label={bookmarked === pageUrl && bookmarkable ? 'Remove bookmark' : 'Bookmark this page'}
+              aria-label={bookmarked === pageUrl && bookmarkable ? t('bookmark.remove') : t('bookmark.save')}
               aria-pressed={bookmarked === pageUrl && bookmarkable}
               className={`nav-button star${bookmarked === pageUrl && bookmarkable ? ' on' : ''}`}
               disabled={!bookmarkable}
@@ -1086,7 +1088,7 @@ export function Topbar() {
                       type="button"
                     >
                       <span className="palette-label">{row.text}</span>
-                      {row.kind === 'search' ? <span className="palette-detail">search</span> : null}
+                      {row.kind === 'search' ? <span className="palette-detail">{t('chrome.searchKind')}</span> : null}
                     </button>
                   </li>
                 ))}
@@ -1100,23 +1102,23 @@ export function Topbar() {
       <Pins />
 
       <div className="top-actions">
-        <button className={`agent-toggle${agentOpen ? ' on' : ''}`} onClick={() => setAgentOpen(!agentOpen)} type="button">
+        <button className={`agent-toggle${agentOpen ? ' on' : ''}`} aria-label={t('chrome.agentPanelToggle')} onClick={() => setAgentOpen(!agentOpen)} type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7z" /></svg>
           Agent
         </button>
 
         <div className="window-controls">
-          <button aria-label="Minimize" className="window-button" onClick={() => void window.aster.window.minimize()} type="button">
+          <button aria-label={t('chrome.minimize')} className="window-button" onClick={() => void window.aster.window.minimize()} type="button">
             <svg viewBox="0 0 24 24"><path d="M4 12h16" stroke="currentColor" strokeWidth="1.8" /></svg>
           </button>
-          <button aria-label={maximized ? 'Restore' : 'Maximize'} className="window-button" onClick={() => void window.aster.window.maximize()} type="button">
+          <button aria-label={maximized ? t('chrome.restore') : t('chrome.maximize')} className="window-button" onClick={() => void window.aster.window.maximize()} type="button">
             {maximized ? (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="8" y="4" width="12" height="12" rx="2" /><path d="M16 20H4V8" /></svg>
             ) : (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
             )}
           </button>
-          <button aria-label="Close" className="window-button close" onClick={() => void window.aster.window.close()} type="button">
+          <button aria-label={t('chrome.closeWindow')} className="window-button close" onClick={() => void window.aster.window.close()} type="button">
             <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
           </button>
         </div>
@@ -1126,6 +1128,7 @@ export function Topbar() {
 }
 
 export function SettingsDialog() {
+  const t = useTranslate()
   const settings = useShell((state) => state.settings)
   const open = useShell((state) => state.providerOpen)
   const setSettingsOpen = useShell((state) => state.setProviderOpen)
@@ -1179,22 +1182,22 @@ export function SettingsDialog() {
   return (
     <div className="overlay">
       <form
-        aria-label="Agent settings"
+        aria-label={t('provider.formLabel')}
         className="dialog"
         onSubmit={(event) => {
           event.preventDefault()
           void save()
         }}
       >
-        <h2>Connect your model</h2>
-        <p>Aster supports OpenAI Chat Completions and Anthropic Messages. Your key stays in this machine’s Aster settings.</p>
+        <h2>{t('provider.title')}</h2>
+        <p>{t('provider.intro')}</p>
 
         <label className="field">
-          <span>Base URL</span>
+          <span>{t('provider.baseUrl')}</span>
           <input onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" value={baseUrl} />
         </label>
         <label className="field">
-          <span>Protocol</span>
+          <span>{t('provider.protocol')}</span>
           <select
             className="protocol-select"
             onChange={(event) => setProtocol(event.target.value as 'openai-chat' | 'anthropic-messages')}
@@ -1205,24 +1208,24 @@ export function SettingsDialog() {
           </select>
         </label>
         <label className="field">
-          <span>Model</span>
+          <span>{t('provider.model')}</span>
           <input onChange={(event) => setModel(event.target.value)} placeholder="gpt-4.1-mini" value={model} />
         </label>
         <label className="field">
-          <span>API key</span>
+          <span>{t('provider.apiKey')}</span>
           <input
             onChange={(event) => setApiKey(event.target.value)}
-            placeholder={settings?.provider.hasKey ? 'Saved — leave blank to keep it' : 'Required'}
+            placeholder={settings?.provider.hasKey ? t('provider.keySaved') : t('provider.keyRequired')}
             type="password"
             value={apiKey}
           />
-          <small>Use a key that supports tool calling.</small>
+          <small>{t('provider.keyHint')}</small>
         </label>
 
-        <section aria-label="Remembered site actions" className="grant-section">
-          <h3>Remembered site actions</h3>
+        <section aria-label={t('provider.grants')} className="grant-section">
+          <h3>{t('provider.grants')}</h3>
           {grants.length === 0 ? (
-            <p>No low-risk agent actions are remembered for any site.</p>
+            <p>{t('provider.grantsEmpty')}</p>
           ) : grants.map((grant) => (
             <article key={`${grant.origin}-${grant.action}`}>
               <div>
@@ -1230,7 +1233,7 @@ export function SettingsDialog() {
                 <span>{grant.action} · {new Date(grant.updatedAt).toLocaleString()}</span>
               </div>
               <button className="ghost" onClick={() => void forget(grant.origin, grant.action)} type="button">
-                Forget
+                {t('provider.forget')}
               </button>
             </article>
           ))}
@@ -1239,8 +1242,8 @@ export function SettingsDialog() {
         {error ? <p style={{ color: 'var(--danger)', marginBottom: 0 }}>{error}</p> : null}
 
         <div className="dialog-actions">
-          <button className="ghost" onClick={() => setSettingsOpen(false)} type="button">Cancel</button>
-          <button className="primary" disabled={saving} type="submit">{saving ? 'Saving…' : 'Connect'}</button>
+          <button className="ghost" onClick={() => setSettingsOpen(false)} type="button">{t('provider.cancel')}</button>
+          <button className="primary" disabled={saving} type="submit">{saving ? t('provider.saving') : t('provider.save')}</button>
         </div>
       </form>
     </div>

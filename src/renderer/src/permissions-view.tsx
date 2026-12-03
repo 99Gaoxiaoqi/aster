@@ -4,6 +4,7 @@ import type { ReactElement } from 'react'
 import type { ConfirmAction } from '../../shared/types'
 import { describeAge } from './relative-time'
 import { useTranslate } from './use-i18n'
+import { ACTION_KEY } from './permission-actions'
 import { groupByOrigin } from './permissions-list'
 import type { PermissionRow } from './permissions-list'
 
@@ -16,16 +17,6 @@ import type { PermissionRow } from './permissions-list'
  */
 
 /** Action id → catalog key. The words live in the catalogs, next to every other word a person reads. */
-const ACTION_KEY: Record<ConfirmAction, string> = {
-  send: 'permission.action.send',
-  post: 'permission.action.post',
-  submit: 'permission.action.submit',
-  pay: 'permission.action.pay',
-  delete: 'permission.action.delete',
-  upload: 'permission.action.upload'
-}
-
-
 export function PermissionsView(): ReactElement {
   const t = useTranslate()
   const [rows, setRows] = useState<PermissionRow[]>([])

@@ -12,21 +12,31 @@
 //   an empty result is not an empty line. "no output" is a fact; a blank row reads as "still running".
 
 import type { AgentMessage } from '../../shared/types';
+import { catalogs } from './messages';
+import { translatorFor } from './i18n';
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/**
+ * The words when no translator is passed: the English catalog. Tests and non-UI callers get the
+ * same sentences the panel used before the catalog existed, and the panel passes the live one.
+ */
+const english = translatorFor(catalogs.en);
 
 export type ToolRowStatus = 'running' | 'failed' | 'done';
 
 /** The prose label the panel shows for a tool. Moved here so the row and the model agree by construction. */
-export const toolLabel = (name: string): string => {
-  if (name === 'list_tabs') return 'Looking at tabs';
-  if (name === 'read_tab') return 'Reading page';
-  if (name === 'screenshot_tab') return 'Looking at layout';
-  if (name === 'open_tab') return 'Opening a tab';
-  if (name === 'navigate_tab') return 'Navigating';
-  if (name === 'close_tab') return 'Closing a tab';
-  if (name === 'confirm_action') return 'Asking permission';
-  if (name === 'fetch_page') return 'Fetching page text';
-  if (name === 'list_skills') return 'Checking saved procedures';
-  if (name === 'read_skill') return 'Reading a saved procedure';
+export const toolLabel = (name: string, t: Translate = english): string => {
+  if (name === 'list_tabs') return t('tool.list_tabs');
+  if (name === 'read_tab') return t('tool.read_tab');
+  if (name === 'screenshot_tab') return t('tool.screenshot_tab');
+  if (name === 'open_tab') return t('tool.open_tab');
+  if (name === 'navigate_tab') return t('tool.navigate_tab');
+  if (name === 'close_tab') return t('tool.close_tab');
+  if (name === 'confirm_action') return t('tool.confirm_action');
+  if (name === 'fetch_page') return t('tool.fetch_page');
+  if (name === 'list_skills') return t('tool.list_skills');
+  if (name === 'read_skill') return t('tool.read_skill');
   return name;
 };
 
@@ -82,13 +92,13 @@ const hasKeys = (value: unknown): boolean =>
  * reason is the message's own text when there is one, and an explicit sentence when there is not - an
  * empty failure is the case where somebody most needs to know that nothing was reported.
  */
-export const rowOf = (message: AgentMessage): ToolRowView => {
+export const rowOf = (message: AgentMessage, t: Translate = english): ToolRowView => {
   const name = message.toolName ?? 'tool';
   const status: ToolRowStatus =
     message.status === 'running' ? 'running' : message.status === 'error' ? 'failed' : 'done';
   const screenshot = screenshotUrl(message.result);
   const text = message.text.trim() === '' ? null : message.text;
-  const failureLine = status === 'failed' ? text ?? 'No reason was reported' : null;
+  const failureLine = status === 'failed' ? text ?? t('tool.noReason') : null;
 
   const detail: ToolRowDetail = {
     args: hasKeys(message.args) ? compactJson(message.args) : null,
@@ -102,16 +112,16 @@ export const rowOf = (message: AgentMessage): ToolRowView => {
   return {
     id: message.id,
     name,
-    heading: toolLabel(name),
+    heading: toolLabel(name, t),
     status,
     statusLine:
       status === 'failed'
-        ? `failed - ${failureLine ?? ''}`
+        ? t('tool.failedWith', { reason: failureLine ?? '' })
         : status === 'running'
-          ? 'running'
+          ? t('tool.running')
           : emptyNote === true
-            ? 'done - no output'
-            : 'done',
+            ? t('tool.doneEmpty')
+            : t('tool.done'),
     failureLine,
     durationMs: message.endedAt !== undefined && message.startedAt > 0 ? message.endedAt - message.startedAt : null,
     detail,
