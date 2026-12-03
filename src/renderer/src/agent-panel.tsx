@@ -6,6 +6,7 @@ import { useTranslate } from './use-i18n'
 import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
+import { usePendingAction } from './pending-action'
 import type { AgentState } from '../../shared/types'
 import { PersistedToolRow } from './tool-row'
 
@@ -175,6 +176,7 @@ export function AgentPanel() {
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const setChatListOpen = useShell((state) => state.setChatListOpen)
   const [input, setInput] = useState('')
+  const [sending, runSend] = usePendingAction()
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -183,12 +185,14 @@ export function AgentPanel() {
 
   const submit = () => {
     const text = input.trim()
-    if (!text || agent.status === 'running') return
+    if (!text || agent.status === 'running' || sending) return
     setInput('')
     const request = activeId == null
       ? { text }
       : { text, activeTabId: activeId }
-    void window.aster.agent.prompt(request)
+    // The send button is disabled for the frame the request is in flight: the composer has already
+    // cleared, so a second press would otherwise send an empty prompt while the first is starting.
+    runSend(() => window.aster.agent.prompt(request).then(() => undefined, () => undefined))
   }
 
   const statusText = agent.status === 'running'
@@ -298,7 +302,7 @@ export function AgentPanel() {
                       ? t('agent.typeFirst')
                       : undefined
                 }
-                disabled={!input.trim() || !agent.configured}
+                disabled={!input.trim() || !agent.configured || sending}
                 onClick={submit}
                 type="button"
               >{t('agent.send')}</button>
