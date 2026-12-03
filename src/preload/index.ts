@@ -30,7 +30,8 @@ const api = {
     minimize: () => ipcRenderer.invoke('aster:window:minimize'),
     maximize: () => ipcRenderer.invoke('aster:window:maximize') as Promise<boolean>,
     close: () => ipcRenderer.invoke('aster:window:close'),
-    isMaximized: () => ipcRenderer.invoke('aster:window:isMaximized') as Promise<boolean>
+    isMaximized: () => ipcRenderer.invoke('aster:window:isMaximized') as Promise<boolean>,
+    quit: () => ipcRenderer.invoke('aster:app:quit') as Promise<void>
   },
   tabs: {
     list: () => ipcRenderer.invoke('aster:tabs:list') as Promise<TabInfo[]>,

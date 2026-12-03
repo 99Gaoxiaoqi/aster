@@ -4,6 +4,7 @@ import type { ReactElement } from 'react'
 import { describeAge } from './relative-time'
 import { useTranslate } from './use-i18n'
 import { filterSkills, saveState, sortSkills } from './skills-list'
+import { usePendingAction } from './pending-action'
 import type { SkillRow } from './skills-list'
 
 /**
@@ -64,20 +65,23 @@ export function SkillsView(): ReactElement {
   const state = saveState(selected, draft, saved)
   const now = Date.now()
 
+  const [saving, runSave] = usePendingAction()
   const save = (): void => {
     if (selected === null || !state.canSave) return
     setNotice('')
-    void window.aster.skills
-      .save(selected.name, draft)
-      .then((next) => {
-        setSaved(draft)
-        // The store tells us what it actually wrote; using its timestamp keeps the list honest.
-        setRows((current) =>
-          sortSkills(current.map((row) => (row.name === next.name ? { ...row, updatedAt: next.updatedAt, file: next.file } : row)))
-        )
-        setNotice(t('skills.saved'))
-      })
-      .catch(() => setNotice(t('skills.saveFailed')))
+    runSave(async () => {
+      await window.aster.skills
+        .save(selected.name, draft)
+        .then((next) => {
+          setSaved(draft)
+          // The store tells us what it actually wrote; using its timestamp keeps the list honest.
+          setRows((current) =>
+            sortSkills(current.map((row) => (row.name === next.name ? { ...row, updatedAt: next.updatedAt, file: next.file } : row)))
+          )
+          setNotice(t('skills.saved'))
+        })
+        .catch(() => setNotice(t('skills.saveFailed')))
+    })
   }
 
   return (
@@ -120,7 +124,7 @@ export function SkillsView(): ReactElement {
             spellCheck={false}
           />
           <div className="skills-row">
-            <button type="button" className="skills-button" disabled={!state.canSave} onClick={save}>
+            <button type="button" className="skills-button" disabled={!state.canSave || saving} onClick={save}>
               {t('skills.save')}
             </button>
             <span className="skills-status">

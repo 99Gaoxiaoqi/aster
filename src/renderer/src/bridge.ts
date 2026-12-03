@@ -37,6 +37,8 @@ export interface AsterApi {
     maximize: () => Promise<boolean>
     close: () => Promise<void>
     isMaximized: () => Promise<boolean>
+    /** Quit from a deliberate choice (the palette's row): no hold, as the menu's Quit is. */
+    quit: () => Promise<void>
   }
   tabs: {
     list: () => Promise<TabInfo[]>

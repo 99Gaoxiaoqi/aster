@@ -14,12 +14,36 @@ import test from 'node:test'
 import {
   MAX_SELECTION_CHARS,
   chunkForTranslation,
+  isTranslatablePage,
   selectionProblem,
   translateBody,
   translateEndpoint,
   translatePrompt,
   translateResult
 } from '../src/main/translate.js'
+
+test('only real web pages are translated; internal, extension and DevTools pages are not', () => {
+  for (const url of [
+    'https://example.test/article',
+    'http://localhost:3000/',
+    'HTTPS://EXAMPLE.TEST/'
+  ]) {
+    assert.equal(isTranslatablePage(url), true, url)
+  }
+  for (const url of [
+    '',
+    'aster://history',
+    'aster://newtab/',
+    'chrome-extension://abcdef/popup.html',
+    'devtools://devtools/bundled/inspector.html',
+    'view-source:https://example.test/',
+    'file:///C:/notes.html',
+    'about:blank',
+    'data:text/html,hi'
+  ]) {
+    assert.equal(isTranslatablePage(url), false, url)
+  }
+})
 
 test('an empty selection is refused with a sentence a person can act on', () => {
   assert.equal(selectionProblem(''), '先选中一段文字')

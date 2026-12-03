@@ -6,6 +6,7 @@ import { useTranslate } from './use-i18n'
 import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
+import { usePendingAction } from './pending-action'
 import type { AgentState } from '../../shared/types'
 import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import { effortLabelKey } from '../../shared/effort'
@@ -203,6 +204,7 @@ export function AgentPanel() {
   const setChatListOpen = useShell((state) => state.setChatListOpen)
   const storage = typeof localStorage === 'undefined' ? undefined : localStorage
   const chatKey = agent.chatId
+  const [sending, runSend] = usePendingAction()
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const stickRef = useRef(true)
@@ -352,17 +354,20 @@ export function AgentPanel() {
       ...(current.references.length === 0 ? {} : { references: current.references }),
       ...(current.skill ? { skill: current.skill } : {})
     }
-    void window.aster.agent.prompt(request)
-      .then((result) => {
-        if (result?.accepted === false) return
-        const scrollTop = scrollRef.current?.scrollTop ?? 0
-        const next = { ...emptyDraft(), scrollTop }
-        saveDraft(chatKeyRef.current, next, storage)
-        applyDraft(next)
-        stickRef.current = true
-        setComposerError(null)
-      })
-      .catch((caught: unknown) => setComposerError(readableError(caught)))
+    runSend(() =>
+      window.aster.agent
+        .prompt(request)
+        .then((result) => {
+          if (result?.accepted === false) return
+          const scrollTop = scrollRef.current?.scrollTop ?? 0
+          const next = { ...emptyDraft(), scrollTop }
+          saveDraft(chatKeyRef.current, next, storage)
+          applyDraft(next)
+          stickRef.current = true
+          setComposerError(null)
+        })
+        .catch((caught: unknown) => setComposerError(readableError(caught)))
+    )
   }
 
   const labelForEffort = (value: string): string => {
@@ -664,7 +669,7 @@ export function AgentPanel() {
                     ? t('agent.typeFirst')
                     : undefined
               }
-              disabled={!draft.text.trim() || !agent.configured}
+              disabled={!draft.text.trim() || !agent.configured || sending}
               onClick={submit}
               type="button"
             >{agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}</button>

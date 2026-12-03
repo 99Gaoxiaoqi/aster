@@ -48,6 +48,7 @@ const COMPLETE: Settings = {
     sessionLayout: 'split',
     tidyTabTitles: true,
     tidyDownloadNames: false,
+    warnBeforeQuit: false,
     cleanAfterMinutes: 30,
     routes: [{ pattern: 'mail.example', kind: 'external' as const }]
   },

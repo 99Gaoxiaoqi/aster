@@ -391,6 +391,10 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .tab:hover { background: var(--hover); color: var(--ink); }
 .tab.active { background: var(--hover-strong); color: var(--ink); }
+/* Picked with Ctrl/Shift: an inset bar rather than a second background, so the active row keeps its
+   own stronger fill and the two states stay tellable apart. */
+.tab.selected { background: var(--accent-wash); box-shadow: inset 2px 0 0 var(--accent); }
+.tab.active.selected { background: var(--hover-strong); }
 .tab-dot { width: 8px; height: 8px; border-radius: var(--radius); }
 .tab.agent .tab-dot { border-radius: var(--radius-lg); }
 /* Muted tabs say so. A menu item that changed nothing visible is a menu item nobody trusts twice. */
@@ -482,6 +486,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .pinned-tile:hover { color: var(--ink); background: var(--hover); }
 .pinned-tile.active { color: var(--ink); background: var(--hover-strong); border-color: var(--border-strong); }
+.pinned-tile.selected { background: var(--accent-wash); border-color: var(--accent-line); }
 .pinned-tile.dragging { opacity: .45; }
 .pinned-tile.drop-target { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .pinned-initial { line-height: 1; }
@@ -1708,7 +1713,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   box-shadow: 0 8px 24px var(--shadow-deep);
   font-size: calc(12px * var(--font-scale));
 }
-.toast-text { flex: 1; min-width: 0; }
+.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .toast-action {
   flex: none;
   border: 0;
@@ -1730,6 +1735,36 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border-radius: var(--radius-sm);
 }
 .toast-close:hover { background: var(--hover); color: var(--ink); }
+
+/* "Hold Ctrl+Q to quit": above the toast slot, in the sidebar because that is the DOM the shell draws.
+   The fill is the second the key must stay down; the prompt takes neither pointer nor keyboard. */
+.quit-warning {
+  position: fixed;
+  left: 10px;
+  bottom: 62px;
+  z-index: 61;
+  width: calc(var(--sidebar-width) - 20px);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 8px 24px var(--shadow-deep);
+  font-size: calc(12px * var(--font-scale));
+  pointer-events: none;
+}
+.quit-warning-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent-wash);
+  transform-origin: left;
+  animation: quit-hold 1s linear forwards;
+}
+.quit-warning-text { position: relative; color: var(--ink); font-weight: 600; }
+@keyframes quit-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
 /* The sidebar toolbar's icon slot: one size for real icons and for the text placeholder, so a
    missing icon does not change the row's height. */
@@ -1803,7 +1838,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .reason-tip {
   position: fixed;
   z-index: 70;
-  max-width: 260px;
+  max-width: min(260px, calc(100vw - 12px));
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1811,6 +1846,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   color: var(--ink);
   box-shadow: 0 6px 18px var(--shadow-soft);
   font-size: calc(12px * var(--font-scale));
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 .toolbar-icon { width: 16px; height: 16px; }

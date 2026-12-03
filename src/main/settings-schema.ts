@@ -77,6 +77,8 @@ function sanitizeBehaviour(raw: unknown): BehaviourSettings {
     tidyTabTitles: typeof source.tidyTabTitles === 'boolean' ? source.tidyTabTitles : BEHAVIOUR_DEFAULTS.tidyTabTitles,
     tidyDownloadNames:
       typeof source.tidyDownloadNames === 'boolean' ? source.tidyDownloadNames : BEHAVIOUR_DEFAULTS.tidyDownloadNames,
+    warnBeforeQuit:
+      typeof source.warnBeforeQuit === 'boolean' ? source.warnBeforeQuit : BEHAVIOUR_DEFAULTS.warnBeforeQuit,
     cleanAfterMinutes:
       typeof minutes === 'number' && Number.isFinite(minutes) && minutes >= 0
         ? Math.round(minutes)

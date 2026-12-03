@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { applySkillEvent, canSave, controlsFor, IDLE, renderSteps, type RecordingState } from './skill-recording'
+import { usePendingAction } from './pending-action'
 import { useTranslate } from './use-i18n'
 
 export function SkillRecorderPanel({ available }: { available: boolean }): ReactElement | null {
@@ -51,6 +52,7 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
   }, [])
 
   const controls = controlsFor(state)
+  const [pending, runPending] = usePendingAction()
 
   // Recording is offered after there is a run worth repeating. Before the first message there is
   // nothing to record, so the control is not on screen - but the feature is not invisible either: one
@@ -61,36 +63,41 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
     return <p className="hint skills-idle-hint">{t('skill.idleHint')}</p>
   }
 
-  const send = async (op: 'start' | 'stop' | 'cancel'): Promise<void> => {
-    try {
-      const answer = await window.aster.skill.record({ op })
-      setSteps(answer.steps)
-      setState(
-        op === 'cancel'
-          ? IDLE
-          : answer.recording
-            ? { status: 'recording', count: answer.steps.length }
-            : { status: 'review', count: answer.steps.length }
-      )
-      if (op === 'start') setNotice('')
-    } catch {
-      setNotice(t('skill.failed'))
-    }
+  const send = (op: 'start' | 'stop' | 'cancel'): void => {
+    runPending(async () => {
+      try {
+        const answer = await window.aster.skill.record({ op })
+        setSteps(answer.steps)
+        setState(
+          op === 'cancel'
+            ? IDLE
+            : answer.recording
+              ? { status: 'recording', count: answer.steps.length }
+              : { status: 'review', count: answer.steps.length }
+        )
+        if (op === 'start') setNotice('')
+      } catch {
+        setNotice(t('skill.failed'))
+      }
+    })
   }
 
-  const save = async (): Promise<void> => {
+  const save = (): void => {
     if (!canSave(state)) return
-    setState({ status: 'saving', count: state.count })
-    try {
-      const rendered = renderSteps(name, steps)
-      await window.aster.skills.save(name.trim() || t('skill.namePrompt'), rendered)
-      setNotice(t('skill.saved'))
-      setState(IDLE)
-      setSteps([])
-    } catch {
-      setNotice(t('skill.failed'))
-      setState({ status: 'review', count: state.count })
-    }
+    const count = state.count
+    setState({ status: 'saving', count })
+    runPending(async () => {
+      try {
+        const rendered = renderSteps(name, steps)
+        await window.aster.skills.save(name.trim() || t('skill.namePrompt'), rendered)
+        setNotice(t('skill.saved'))
+        setState(IDLE)
+        setSteps([])
+      } catch {
+        setNotice(t('skill.failed'))
+        setState({ status: 'review', count })
+      }
+    })
   }
 
   return (
@@ -98,21 +105,21 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
       <div className="skills-row">
         <span className="skills-status">{t(controls.status.key, controls.status.params)}</span>
         {controls.primary.op === 'start' && state.status === 'review' ? (
-          <button type="button" className="skills-input" onClick={() => void save()}>
+          <button type="button" className="skills-input" disabled={pending} onClick={save}>
             {t('skill.save')}
           </button>
         ) : (
           <button
             type="button"
             className="skills-input"
-            disabled={state.status === 'saving'}
-            onClick={() => void send(controls.primary.op)}
+            disabled={pending || state.status === 'saving'}
+            onClick={() => send(controls.primary.op)}
           >
             {t(controls.primary.key)}
           </button>
         )}
         {controls.secondary ? (
-          <button type="button" className="skills-input" onClick={() => void send('cancel')}>
+          <button type="button" className="skills-input" disabled={pending} onClick={() => send('cancel')}>
             {t(controls.secondary.key)}
           </button>
         ) : null}

@@ -21,6 +21,7 @@ import {
 } from '../../shared/user-groups'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { TabInfo, TabGroupInfo } from '../../shared/types'
+import { pickTab } from './tab-selection'
 
 // Chromium resolves 'aster://newtab' to 'aster://newtab/' on load, so any comparison against the
 // slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
@@ -41,15 +42,17 @@ const DEBUG_TAB_ID = -1
 
 
 
-function TabRow({ tab, active, access, presence, onActivate, onClose, onToggleOwnership, onMenu, onPeek, onDragStart, onDragOver, onDrop, onDragEnd, dragging, dropTarget }: {
+function TabRow({ tab, active, selected, access, presence, onActivate, onClose, onToggleOwnership, onMenu, onPeek, onDragStart, onDragOver, onDrop, onDragEnd, dragging, dropTarget }: {
   tab: TabInfo
   active: boolean
+  /** Picked with Ctrl/Shift for a multi-tab close. */
+  selected: boolean
   /** null for a tab the agent never opened: those get no badge and no button, so
    *  ordinary user tabs stay visually unchanged. */
   access: TabAccess | null
   /** What the agent is doing with this tab right now, or undefined when main has said nothing about it. */
   presence: TabPresence | undefined
-  onActivate: () => void
+  onActivate: (event: React.MouseEvent) => void
   onClose: () => void
   onToggleOwnership: () => void
   /** Right-click opens the shared tab menu; the row only reports where and which tab. */
@@ -82,7 +85,7 @@ function TabRow({ tab, active, access, presence, onActivate, onClose, onToggleOw
   }
   return (
     <button
-      className={`tab${active ? ' active' : ''}${tab.agent ? ' agent' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
+      className={`tab${active ? ' active' : ''}${selected ? ' selected' : ''}${tab.agent ? ' agent' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
       onClick={onActivate}
       draggable={!tab.agent && onDragStart !== undefined}
       onDragStart={(event) => {
@@ -190,10 +193,11 @@ function TabRow({ tab, active, access, presence, onActivate, onClose, onToggleOw
  * tab; the initial is the only identity small enough to fit, and the tooltip carries the full title so a
  * guess is never the last word. The colour dot is the tab's own owner colour.
  */
-function PinnedTile({ tab, active, onActivate, onClose, onMenu, onDragStart, onDragOver, onDrop, onDragEnd, dragging, dropTarget }: {
+function PinnedTile({ tab, active, selected, onActivate, onClose, onMenu, onDragStart, onDragOver, onDrop, onDragEnd, dragging, dropTarget }: {
   tab: TabInfo
   active: boolean
-  onActivate: () => void
+  selected: boolean
+  onActivate: (event: React.MouseEvent) => void
   onClose: () => void
   onMenu: (event: React.MouseEvent, tab: TabInfo) => void
   onDragStart: () => void
@@ -209,7 +213,7 @@ function PinnedTile({ tab, active, onActivate, onClose, onMenu, onDragStart, onD
   return (
     <button
       type="button"
-      className={`pinned-tile${active ? ' active' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
+      className={`pinned-tile${active ? ' active' : ''}${selected ? ' selected' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
       title={`${label}\n${tab.displayUrl}`}
       aria-label={label}
       draggable
@@ -426,6 +430,9 @@ export function Sidebar() {
   const tabAccess = useShell((state) => state.tabAccess)
   const presence = useShell((state) => state.presence)
   const setTabAccess = useShell((state) => state.setTabAccess)
+  const selectedTabIds = useShell((state) => state.selectedTabIds)
+  const selectionAnchor = useShell((state) => state.selectionAnchor)
+  const setSelection = useShell((state) => state.setSelection)
   /** Set by the preload bridge only when the app started with `ASTER_TEST_HOOKS=1`. Without
    *  it the debug row below does not exist at all - not hidden by CSS, not rendered. */
   // One menu instance for the whole sidebar: two rows each rendering their own would let two
@@ -505,7 +512,22 @@ export function Sidebar() {
     tabs: unpinned.filter((tab) => tab.groupId === group.id)
   }))
   const agentGroups = [...new Set(tabs.filter((tab) => tab.agent).map((tab) => tab.group))]
+  /** What "range" means for Shift: the rows the sidebar draws, in reading order. Agent rows are not
+   *  closable by Ctrl+W, so they are not part of a multi-tab close and are not counted here. */
+  const visibleOrder = [...pinnedTabs, ...ungrouped, ...sections.flatMap((section) => section.tabs)].map((tab) => tab.id)
   const activate = (id: number) => void window.aster.tabs.activate(id)
+  const pick = (id: number, event: React.MouseEvent): void => {
+    const mode = event.metaKey || event.ctrlKey ? 'toggle' : event.shiftKey ? 'range' : 'replace'
+    if (mode === 'replace') {
+      // Clearing before activating: the pick is an explicit "just this one", and a stale selection
+      // would make the next Ctrl+W close tabs nobody meant to pick.
+      if (selectedTabIds.length > 0) setSelection([], null)
+      activate(id)
+      return
+    }
+    const next = pickTab({ ids: selectedTabIds, anchor: selectionAnchor }, id, visibleOrder, mode)
+    setSelection([...next.ids], next.anchor)
+  }
   const close = (id: number) => {
     // Remembered before the close lands: afterwards main no longer knows the tab existed, and
     // tabs:reopen would have nothing to restore.
@@ -572,9 +594,10 @@ export function Sidebar() {
                 key={tab.id}
                 tab={tab}
                 active={tab.id === activeId}
+                selected={selectedTabIds.includes(tab.id)}
                 dragging={draggingId === tab.id}
                 dropTarget={dragOver === 'pinned:' + tab.id}
-                onActivate={() => activate(tab.id)}
+                onActivate={(event) => pick(tab.id, event)}
                 onClose={() => close(tab.id)}
                 onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
                 onDragStart={() => beginDrag(tab.id)}
@@ -608,11 +631,12 @@ export function Sidebar() {
               key={tab.id}
               tab={tab}
               active={tab.id === activeId}
+              selected={selectedTabIds.includes(tab.id)}
               access={accessFor(tab)}
               presence={presence[tab.id]}
               dragging={draggingId === tab.id}
               dropTarget={dragOver === 'tab:' + tab.id}
-              onActivate={() => activate(tab.id)}
+              onActivate={(event) => pick(tab.id, event)}
               onClose={() => close(tab.id)}
               onToggleOwnership={() => void toggleOwnership(tab)}
               onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
@@ -643,11 +667,12 @@ export function Sidebar() {
                     key={tab.id}
                     tab={tab}
                     active={tab.id === activeId}
+                    selected={selectedTabIds.includes(tab.id)}
                     access={accessFor(tab)}
                     presence={presence[tab.id]}
                     dragging={draggingId === tab.id}
                     dropTarget={dragOver === 'tab:' + tab.id}
-                    onActivate={() => activate(tab.id)}
+                    onActivate={(event) => pick(tab.id, event)}
                     onClose={() => close(tab.id)}
                     onToggleOwnership={() => void toggleOwnership(tab)}
                     onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
@@ -674,6 +699,7 @@ export function Sidebar() {
                   key={tab.id}
                   tab={tab}
                   active={tab.id === activeId}
+                  selected={selectedTabIds.includes(tab.id)}
                   access={accessFor(tab)}
                   presence={presence[tab.id]}
                   onActivate={() => activate(tab.id)}
@@ -710,6 +736,7 @@ export function Sidebar() {
               crashed: false
             }}
             active={false}
+            selected={false}
             access={tabAccess[DEBUG_TAB_ID] ?? null}
             presence={undefined}
             onActivate={triggerDebugFailure}

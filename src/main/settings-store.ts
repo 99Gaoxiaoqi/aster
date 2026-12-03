@@ -163,6 +163,8 @@ export class SettingsStore {
       tidyTabTitles: typeof patch.tidyTabTitles === 'boolean' ? patch.tidyTabTitles : current.tidyTabTitles,
       tidyDownloadNames:
         typeof patch.tidyDownloadNames === 'boolean' ? patch.tidyDownloadNames : current.tidyDownloadNames,
+      warnBeforeQuit:
+        typeof patch.warnBeforeQuit === 'boolean' ? patch.warnBeforeQuit : current.warnBeforeQuit,
       cleanAfterMinutes:
         typeof patch.cleanAfterMinutes === 'number' && Number.isFinite(patch.cleanAfterMinutes)
           ? Math.max(0, Math.min(1440, Math.round(patch.cleanAfterMinutes)))

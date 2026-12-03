@@ -21,6 +21,16 @@
 
 export const MAX_SELECTION_CHARS = 4000
 
+/**
+ * Whether a page is one the translator may read at all.
+ *
+ * The translator reads and rewrites page text, so it belongs to real web documents: http and https
+ * tabs. It has no business in an internal `aster://` page, a DevTools front end, an extension's page,
+ * a `view-source:` document or a local file - asking those for their text produces an error every
+ * time it is asked, and an error logged per page is the log that hides the real one.
+ */
+export const isTranslatablePage = (url: string): boolean => /^https?:\/\//i.test(url.trim())
+
 export type TranslateProtocol = 'openai-chat' | 'anthropic-messages'
 
 export interface TranslateTarget {

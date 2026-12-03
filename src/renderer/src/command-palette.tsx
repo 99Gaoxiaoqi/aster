@@ -3,6 +3,7 @@ import { ACTIONS, matchActions, type ActionId } from '../../shared/actions'
 import { EMPTY_MENU_CONTEXT, actionsAvailableIn } from '../../shared/context-menu'
 import { HISTORY_ROWS, historyRows, worthAsking, type HistoryRow } from './palette-history'
 import { matchTabs, tabRowLabel } from './palette-tabs'
+import { tabsToClose } from './tab-selection'
 import { tabMenuContext } from './context-menu'
 import { useShell } from './store'
 import { readableError } from './surface-error'
@@ -55,6 +56,7 @@ const PALETTE_ACTIONS = ACTIONS.filter((action) => action.scope !== 'group')
  * the listener lives in `useActionRunner` and everyone else takes this.
  */
 export function useAction(): (id: ActionId, target?: ActionTarget) => void {
+  const t = useTranslate()
   return useCallback((id: ActionId, target?: ActionTarget) => {
     const state = useShell.getState()
     const activeId = target?.tabId ?? state.activeId
@@ -91,6 +93,11 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'window:close':
         void window.aster.window.close()
         return
+      case 'app:quit':
+        // A row chosen with the keyboard or the mouse is a decision, like the menu's Quit; only the
+        // Ctrl+Q key itself is held, and that path never reaches this handler.
+        void window.aster.window.quit()
+        return
 
       case 'tabs:create':
         void window.aster.tabs.create()
@@ -110,12 +117,26 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'tabs:newPrivate':
         void window.aster.tabs.createPrivate()
         return
-      case 'tabs:close':
-        if (!active) return
-        // Recorded before the close completes: after it, main no longer knows the tab existed.
-        state.pushClosedTab(active)
-        void window.aster.tabs.close(active.id)
+      case 'tabs:close': {
+        const targets = tabsToClose(state.selectedTabIds, activeId)
+          .map((id) => state.tabs.find((tab) => tab.id === id))
+          .filter((tab): tab is NonNullable<typeof tab> => tab !== undefined)
+        if (targets.length === 0) return
+        for (const tab of targets) state.pushClosedTab(tab)
+        for (const tab of targets) void window.aster.tabs.close(tab.id)
+        state.setSelection([], null)
+        if (targets.length === 1) return
+        // One Undo for the whole set: the closed-tab stack is the same one Ctrl+Shift+T walks, and the
+        // toast's action takes back exactly the entries this close added, in their original order.
+        const restore = async (): Promise<void> => {
+          const tabs = useShell.getState().popClosedTabs(targets.length)
+          for (const tab of tabs) {
+            await window.aster.tabs.create({ url: tab.url, active: tab.id === activeId })
+          }
+        }
+        state.showToast(t('toast.tabsClosed', { count: targets.length }), { label: t('toast.undo'), run: restore })
         return
+      }
       case 'tabs:closeOthers': {
         // The tabs main closed go onto the same closed-tab stack that `tabs:reopen` walks back, so undo is
         // one mechanism rather than a second one nobody remembers. Pushed oldest-first so reopening brings
@@ -280,7 +301,7 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         state.setSettingsOpen(true)
         return
     }
-  }, [])
+  }, [t])
 }
 
 /**
@@ -356,13 +377,27 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
     }
   }, [open, query])
 
+  const recallRow = useMemo(
+    () =>
+      worthAsking(query)
+        ? {
+            kind: 'recall' as const,
+            id: 'recall',
+            label: t('palette.recall', { query: query.trim() }),
+            detail: t('palette.recallDetail')
+          }
+        : null,
+    [query, t]
+  )
+
   const results = useMemo(
     () => [
       ...tabHits.map((tab) => ({ kind: 'tab' as const, id: `tab-${tab.id}`, tab })),
       ...historyHits.map((row) => ({ kind: 'history' as const, id: row.id, row })),
+      ...(recallRow === null ? [] : [recallRow]),
       ...actions.map((action) => ({ kind: 'action' as const, id: action.id, action }))
     ],
-    [tabHits, historyHits, actions]
+    [tabHits, historyHits, recallRow, actions]
   )
 
   // Opening resets the query, so the palette never reopens showing last time's search - which
@@ -395,6 +430,12 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
       // The active tab, not a new one: the palette is how people get to a page, and a search that leaves
       // seven tabs behind is a search people stop using.
       void window.aster.tabs.navigate(undefined, row.row.url)
+      return
+    }
+    if (row.kind === 'recall') {
+      // Its own tab, so the model's few seconds block nothing: this palette is already closed, and a
+      // later new tab is an ordinary new tab.
+      void window.aster.tabs.create({ url: `aster://recall?q=${encodeURIComponent(query.trim())}` })
       return
     }
     onRun(row.action.id)
@@ -475,6 +516,11 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
                 <>
                   <span className="palette-label">{row.row.label}</span>
                   <span className="palette-detail">{row.row.detail}</span>
+                </>
+              ) : row.kind === 'recall' ? (
+                <>
+                  <span className="palette-label">{row.label}</span>
+                  <span className="palette-detail">{row.detail}</span>
                 </>
               ) : (
                 <>

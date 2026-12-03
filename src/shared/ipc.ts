@@ -223,6 +223,7 @@ export interface IpcContract {
   'aster:mcp:states': () => Promise<McpState>
   'aster:mcp:reload': () => Promise<McpState>
   'aster:app:version': () => Promise<string>
+  'aster:app:quit': () => Promise<void>
   // Batch three: the tab channels, all eighteen. Two are worth reading twice. `activate` answers with the tab it
   // switched to (`TabInfo | null`), not with `void`, so a caller can repaint from the answer instead of guessing.
   // And `closeOthers` reports what it closed *and what could be reopened* - the pinned tabs it deliberately keeps

@@ -25,6 +25,7 @@ export type ActionId =
   | 'window:minimize'
   | 'window:maximize'
   | 'window:close'
+  | 'app:quit'
   | 'tabs:create'
   | 'tabs:newPrivate'
   | 'tabs:close'
@@ -88,6 +89,13 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'window:minimize', label: '最小化', accelerator: null, scope: 'app' },
   { id: 'window:maximize', label: '最大化 / 还原', accelerator: null, scope: 'app' },
   { id: 'window:close', label: '关闭窗口', accelerator: 'Alt+F4', scope: 'app' },
+  {
+    id: 'app:quit',
+    label: '退出 Aster',
+    accelerator: 'CmdOrCtrl+Q',
+    scope: 'app',
+    keywords: ['quit', 'exit', '退出']
+  },
 
   // --- tabs ---------------------------------------------------------------------------------
   { id: 'tabs:create', label: '新标签页', accelerator: 'CmdOrCtrl+T', scope: 'app', keywords: ['new', 'tab'] },

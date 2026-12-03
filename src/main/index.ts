@@ -12,7 +12,9 @@ import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder }
 import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
 import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
+import { DEFAULT_WINDOW_STATE, parseWindowState, serializeWindowState, type WindowState } from './window-state'
 import { registerShortcuts, ACTION_EVENT } from './shortcuts'
+import { QuitHold } from './quit-hold'
 import { buildAppMenuTemplate } from './app-menu'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
@@ -30,6 +32,7 @@ import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
 import { HistoryStore } from './history-store'
+import type { RankedVisit } from './history-rank'
 import {
   builtinSqliteDriver,
   describeHistoryResult,
@@ -76,6 +79,8 @@ import { ScheduledStore } from './scheduled-store'
 import { SkillRecorderSession } from './skill-record-session'
 import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
+import { RECALL_CSS, renderRecallPage } from './recall-page'
+import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
 import { ACTIVITY_WINDOW, filterActivity } from './activity-filter'
@@ -189,9 +194,31 @@ let activity: ActivityStore | null = null
 let recorder: SkillRecorderSession | null = null
 
 function createWindow(): BrowserWindow {
+  const savedState = readWindowState()
+  // Kept at the last normal bounds, so maximizing and restoring within the session does not shrink the
+  // window each time; `getNormalBounds` is the source while maximized, and this is its last answer.
+  let normalBounds: { width: number; height: number; x?: number; y?: number } = {
+    width: savedState.width,
+    height: savedState.height,
+    ...(savedState.x === undefined || savedState.y === undefined ? {} : { x: savedState.x, y: savedState.y })
+  }
+  let stateReady = false
+  let stateTimer: NodeJS.Timeout | undefined
+  const rememberNow = (): void => {
+    clearTimeout(stateTimer)
+    stateTimer = undefined
+    if (!stateReady || win.isDestroyed()) return
+    const fullscreen = win.isFullScreen()
+    const maximized = !fullscreen && win.isMaximized()
+    if (!fullscreen && !maximized) normalBounds = win.getBounds()
+    writeWindowState({ ...normalBounds, maximized, fullscreen })
+  }
+  const rememberSoon = (): void => {
+    clearTimeout(stateTimer)
+    stateTimer = setTimeout(rememberNow, 400)
+  }
   const win = new BrowserWindow({
-    width: 1440,
-    height: 920,
+    ...normalBounds,
     minWidth: 1060,
     minHeight: 640,
     show: false,
@@ -209,19 +236,35 @@ function createWindow(): BrowserWindow {
 
   win.once('ready-to-show', () => {
     win.show()
+    // Full screen first: `maximize` on a full-screen window is a no-op at best, and the two flags are
+    // separate facts - a window left full screen must not come back merely maximized.
+    if (savedState.fullscreen) win.setFullScreen(true)
+    else if (savedState.maximized) win.maximize()
+    stateReady = true
     // After the first frame, not before: creating the database measures 138 ms, and on the startup path that is a
     // slower launch rather than a background job. The store's constructor opens nothing, so this is the first
     // moment any activity file is touched.
     activity?.startMigration()
   })
-  win.on('maximize', () => broadcast({ type: 'window', maximized: true }))
-  win.on('unmaximize', () => broadcast({ type: 'window', maximized: false }))
+  win.on('resize', rememberSoon)
+  win.on('move', rememberSoon)
+  win.on('maximize', () => {
+    rememberSoon()
+    broadcast({ type: 'window', maximized: true })
+  })
+  win.on('unmaximize', () => {
+    rememberSoon()
+    broadcast({ type: 'window', maximized: false })
+  })
+  win.on('enter-full-screen', rememberSoon)
+  win.on('leave-full-screen', rememberSoon)
   win.on('closed', () => {
     mainWindow = null
   })
   win.on('close', (event) => {
     if (!browser) return
     event.preventDefault()
+    rememberNow()
     browser.close()
     agent?.close()
     win.destroy()
@@ -241,7 +284,29 @@ function createWindow(): BrowserWindow {
   }
 
   win.on('closed', () => shortcutBinding?.dispose())
-  shortcutBinding = registerShortcuts(win, ACTIONS, keyOverrides)
+  const quitHold = new QuitHold({
+    warn: (shown) => {
+      if (!win.isDestroyed()) broadcast({ type: 'quit', warning: shown })
+    },
+    quit: () => app.quit(),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as NodeJS.Timeout)
+  })
+  // A window that loses the keyboard cannot hear the key come up; treating that as a release is what
+  // stops the warning outliving the gesture and the timer quitting after the user looked away.
+  win.on('blur', () => quitHold.release())
+  shortcutBinding = registerShortcuts(win, ACTIONS, keyOverrides, (id, phase) => {
+    if (id !== 'app:quit') return false
+    // The menu's Quit and the palette's row quit at once; this branch is only the key. With the warning
+    // switched off, the key is that same deliberate choice.
+    if (settings?.getBehaviour().warnBeforeQuit !== true) {
+      if (phase === 'down') app.quit()
+      return true
+    }
+    if (phase === 'down') quitHold.press()
+    else quitHold.release()
+    return true
+  })
   // Tabs are WebContentsViews: each has its own webContents, and only the focused one sees the key.
   setShortcutBinder({ attach: shortcutBinding.attach })
 
@@ -515,6 +580,40 @@ function broadcast(event: unknown): void {
 function reloadInternalPage(prefix: string): void {
   for (const tab of browser?.listTabs() ?? []) {
     if (tab.url.startsWith(prefix)) browser?.reload(tab.id)
+  }
+}
+
+/**
+ * Where the window's shape lives, and the two operations the window needs.
+ *
+ * A separate file from `session.json` on purpose: the session is tabs and groups, and a window's size is
+ * not a reason to rewrite the tab list; a corrupt session file must not lose the window's place either.
+ */
+function windowStatePath(): string {
+  return join(app.getPath('userData'), 'window.json')
+}
+
+function readWindowState(): WindowState {
+  try {
+    const file = windowStatePath()
+    if (!existsSync(file)) return { ...DEFAULT_WINDOW_STATE }
+    return parseWindowState(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    return { ...DEFAULT_WINDOW_STATE }
+  }
+}
+
+function writeWindowState(state: WindowState): void {
+  try {
+    const file = windowStatePath()
+    mkdirSync(dirname(file), { recursive: true })
+    const temporary = `${file}.${process.pid}.tmp`
+    // 0600: where a person's window sat is not a secret, but the settings directory is private as a
+    // rule, and a second policy for one file is how a private directory grows a readable corner.
+    writeFileSync(temporary, JSON.stringify(serializeWindowState(state)), { mode: 0o600 })
+    renameSync(temporary, file)
+  } catch {
+    // A failed window-state write must not stop the app from closing.
   }
 }
 
@@ -847,7 +946,67 @@ async function translatePage(url: URL): Promise<string> {
   }
 }
 
-/** Where the import wizard writes visits; the display list reads the same file the import wrote. */
+/**
+ * "Find in what you've seen", as a page.
+ *
+ * History answers immediately; the model may add words, never delay the answer past a few seconds. The
+ * wait is bounded here rather than in the page because a `WebContentsView` has no renderer of its own
+ * for this document: the response is already the page. On timeout or any failure the local matches are
+ * drawn with a note saying the model did not answer - a blank page would look like "you have seen
+ * nothing", which is a different and false statement.
+ */
+async function recallPage(url: URL): Promise<string> {
+  const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
+  const base = query === '' ? [] : history?.suggest({ query, limit: 30 }) ?? []
+  const widenedVisits: RankedVisit[] = []
+  let widened = false
+
+  const provider = settings?.get().provider
+  if (query !== '' && provider !== undefined && provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== '') {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), RECALL_TIMEOUT_MS)
+    try {
+      const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'content-type': 'application/json',
+          ...(provider.protocol === 'anthropic-messages'
+            ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
+            : { authorization: `Bearer ${provider.apiKey}` })
+        },
+        body: JSON.stringify(recallBody(provider.protocol, provider.model, query))
+      })
+      const answer = response.ok ? translateResult(provider.protocol, await response.json()) : null
+      const terms = recallTerms(answer ?? '').filter((term) => term.toLowerCase() !== query.toLowerCase())
+      for (const term of terms) {
+        for (const visit of history?.suggest({ query: term, limit: 20 }) ?? []) widenedVisits.push(visit)
+        if (widenedVisits.length > 0) widened = true
+      }
+    } catch {
+      // Timeout or network trouble: the page is still drawn from what history alone found.
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const seen = new Set<string>()
+  const visits: RankedVisit[] = []
+  for (const visit of [...base, ...widenedVisits]) {
+    if (seen.has(visit.url)) continue
+    seen.add(visit.url)
+    visits.push(visit)
+    if (visits.length >= 30) break
+  }
+  return renderRecallPage({
+    query,
+    visits,
+    widened,
+    escape: esc,
+    style: PAGE_TOKENS + RECALL_CSS,
+    lang: pageLanguage()
+  })
+}
 const importedHistoryFile = (): string => join(app.getPath('userData'), 'history-imported.jsonl')
 
 /**
@@ -1122,6 +1281,9 @@ async function bootstrap(): Promise<void> {
         path: state === 'completed' ? item.getSavePath() : ''
       })
       cancelledByUser.delete(id)
+      // One toast per arrival, not a row update nobody is looking at: a download belongs to the
+      // browser, and the person who started it is usually reading another page by the time it lands.
+      if (final === 'done') broadcast({ type: 'ux', notice: { kind: 'download-done', name: row.filename } })
     })
   })
 /**
@@ -1362,6 +1524,10 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       const html = await translatePage(url)
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
+    if (url.hostname === 'recall' || url.pathname === '/recall') {
+      const html = await recallPage(url)
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+    }
     if (url.hostname === 'activity' || url.pathname === '/activity') {
       let notice = ''
       if (url.searchParams.get('action') === 'clear') {
@@ -1587,6 +1753,7 @@ function registerIpc(): void {
     return mainWindow?.isMaximized() ?? false
   })
   ipcMain.handle('aster:window:close', () => mainWindow?.close())
+  ipcMain.handle('aster:app:quit', () => app.quit())
   ipcMain.handle('aster:window:isMaximized', () => mainWindow?.isMaximized() ?? false)
 
   ipcMain.handle('aster:tabs:list', () => browser?.listTabs() ?? [])

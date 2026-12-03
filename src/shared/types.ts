@@ -79,6 +79,11 @@ export interface BehaviourSettings {
   tidyTabTitles: boolean
   /** Clean up the filename a server proposes for a download. */
   tidyDownloadNames: boolean
+  /**
+   * Quitting from the keyboard warns first: Ctrl+Q must be held for about a second, and letting go
+   * cancels. On by default, as Chrome does; a quit from the menu quits at once.
+   */
+  warnBeforeQuit: boolean
   /** Minutes of inactivity after which a tab may be discarded. 0 disables it. */
   cleanAfterMinutes: number
   /** `external` hands the url to the system browser; `rewrite` loads the replacement instead. */
@@ -291,6 +296,7 @@ export type UxNotice =
   | { readonly kind: 'bookmark-added'; readonly url: string; readonly title: string; readonly addedAt: number }
   | { readonly kind: 'bookmark-removed'; readonly url: string; readonly title: string; readonly addedAt: number; readonly index: number }
   | { readonly kind: 'downloads-cleared'; readonly count: number }
+  | { readonly kind: 'download-done'; readonly name: string }
   | { readonly kind: 'activity-cleared'; readonly count: number }
 
 export type AsterEvent =
@@ -298,6 +304,7 @@ export type AsterEvent =
   | { type: 'agent'; state: AgentState }
   | { type: 'permission'; card: PermissionCard | null }
   | { type: 'window'; maximized: boolean }
+  | { type: 'quit'; warning: boolean }
   | {
       type: 'presence'
       seq: number
