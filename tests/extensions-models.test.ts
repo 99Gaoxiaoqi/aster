@@ -209,10 +209,18 @@ test('management sees the same rows as settings, and reports only real changes',
 test('every shim method family names the permission it needs, and every warnable permission has words', () => {
   assert.deepEqual(Object.keys(METHOD_PERMISSION).sort(), [
     'bookmarks.',
+    'debugger.',
     'dnr.',
+    'downloads.',
     'history.',
+    'identity.',
     'management.',
+    'offscreen.',
+    'proxy.',
     'sessions.',
+    'sidePanel.',
+    'tabGroups.',
+    'tabs.',
     'topSites.'
   ])
   assert.deepEqual(METHOD_PERMISSION['dnr.'], ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess'])

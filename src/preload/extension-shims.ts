@@ -250,6 +250,171 @@ function install(): void {
       onDisabled: event('management.onDisabled')
     })
   }
+
+  if (permissions.includes('tabGroups')) {
+    define('tabGroups', {
+      get: call('tabGroups.get'),
+      query: call('tabGroups.query'),
+      update: call('tabGroups.update'),
+      onCreated: event('tabGroups.onCreated'),
+      onUpdated: event('tabGroups.onUpdated'),
+      onRemoved: event('tabGroups.onRemoved'),
+      onMoved: event('tabGroups.onMoved'),
+      TAB_GROUP_ID_NONE: -1,
+      // Chrome's enum: the key is the constant, the value is Chrome's string. Built from the value
+      // list so the two spellings cannot drift apart in this file.
+      Color: Object.fromEntries(
+        [
+          ['grey', 'GREY'], // colour-literal:ok grey a protocol value, not a surface
+          ['blue', 'BLUE'], // colour-literal:ok blue a protocol value, not a surface
+          ['red', 'RED'], // colour-literal:ok red a protocol value, not a surface
+          ['yellow', 'YELLOW'], // colour-literal:ok yellow a protocol value, not a surface
+          ['green', 'GREEN'], // colour-literal:ok green a protocol value, not a surface
+          ['pink', 'PINK'], // colour-literal:ok pink a protocol value, not a surface
+          ['purple', 'PURPLE'], // colour-literal:ok purple a protocol value, not a surface
+          ['cyan', 'CYAN'],
+          ['orange', 'ORANGE'] // colour-literal:ok orange a protocol value, not a surface
+        ].map(([value, key]) => [key, value])
+      )
+    })
+    // electron-chrome-extensions builds chrome.tabs by spreading what is there, so these additions
+    // survive its definition. Grouping is gated on tabGroups, as in Chrome.
+    const tabs = (chrome.tabs ?? {}) as Record<string, unknown>
+    define('tabs', {
+      ...tabs,
+      group: call('tabs.group'),
+      ungroup: call('tabs.ungroup'),
+      TAB_ID_NONE: -1
+    })
+  }
+
+  if (permissions.includes('proxy')) {
+    define('proxy', {
+      settings: {
+        get: call('proxy.settings.get'),
+        set: call('proxy.settings.set'),
+        clear: call('proxy.settings.clear'),
+        onChange: event('proxy.settings.onChange')
+      },
+      // No PAC-error source exists in this browser; the event exists so a listener can be added,
+      // and it never fires rather than firing with an invented error.
+      onProxyError: event('proxy.onProxyError')
+    })
+  }
+
+  if (permissions.includes('downloads')) {
+    define('downloads', {
+      download: call('downloads.download'),
+      search: call('downloads.search'),
+      pause: call('downloads.pause'),
+      resume: call('downloads.resume'),
+      cancel: call('downloads.cancel'),
+      erase: call('downloads.erase'),
+      open: call('downloads.open'),
+      show: call('downloads.show'),
+      showDefaultFolder: call('downloads.showDefaultFolder'),
+      onCreated: event('downloads.onCreated'),
+      onChanged: event('downloads.onChanged'),
+      onErased: event('downloads.onErased'),
+      onDeterminingFilename: event('downloads.onDeterminingFilename')
+    })
+  }
+
+  if (permissions.includes('identity')) {
+    define('identity', {
+      getRedirectURL: (path = '') =>
+        `https://${chrome.runtime?.id ?? ''}.chromiumapp.org/${String(path).replace(/^\/+/, '')}`,
+      launchWebAuthFlow: call('identity.launchWebAuthFlow'),
+      getAuthToken: call('identity.getAuthToken'),
+      getProfileUserInfo: call('identity.getProfileUserInfo'),
+      onSignInChanged: event('identity.onSignInChanged')
+    })
+  }
+
+  if (permissions.includes('offscreen')) {
+    define('offscreen', {
+      createDocument: call('offscreen.createDocument'),
+      closeDocument: call('offscreen.closeDocument'),
+      hasDocument: call('offscreen.hasDocument'),
+      Reason: {
+        TESTING: 'TESTING',
+        AUDIO_PLAYBACK: 'AUDIO_PLAYBACK',
+        IFRAME_SCRIPTING: 'IFRAME_SCRIPTING',
+        DOM_SCRAPING: 'DOM_SCRAPING',
+        BLOBS: 'BLOBS',
+        DOM_PARSER: 'DOM_PARSER',
+        USER_MEDIA: 'USER_MEDIA',
+        DISPLAY_MEDIA: 'DISPLAY_MEDIA',
+        WEB_RTC: 'WEB_RTC',
+        CLIPBOARD: 'CLIPBOARD',
+        LOCAL_STORAGE: 'LOCAL_STORAGE',
+        WORKERS: 'WORKERS',
+        BATTERY_STATUS: 'BATTERY_STATUS',
+        MATCH_MEDIA: 'MATCH_MEDIA',
+        GEOLOCATION: 'GEOLOCATION'
+      }
+    })
+  }
+
+  if (permissions.includes('sidePanel')) {
+    // Present, and every call rejects with the reason: an extension checking `chrome.sidePanel` gets
+    // something it can await, and learns that this browser has no panel instead of timing out.
+    define('sidePanel', {
+      setOptions: call('sidePanel.setOptions'),
+      getOptions: call('sidePanel.getOptions'),
+      setPanelBehavior: call('sidePanel.setPanelBehavior'),
+      getPanelBehavior: call('sidePanel.getPanelBehavior'),
+      open: call('sidePanel.open'),
+      close: call('sidePanel.close')
+    })
+  }
+
+  if (permissions.includes('debugger')) {
+    define('debugger', {
+      attach: call('debugger.attach'),
+      detach: call('debugger.detach'),
+      sendCommand: call('debugger.sendCommand'),
+      getTargets: call('debugger.getTargets'),
+      onEvent: event('debugger.onEvent'),
+      onDetach: event('debugger.onDetach')
+    })
+  }
+
+  // chrome.runtime.getContexts (Chrome 116+) is mostly used to find offscreen documents. Electron's
+  // own version cannot see the ones this browser creates, so the two lists are merged.
+  const runtime = chrome.runtime as Record<string, unknown>
+  const native =
+    typeof runtime['getContexts'] === 'function'
+      ? (runtime['getContexts'] as (filter: unknown) => Promise<Array<{ contextType: string }>>).bind(runtime)
+      : null
+  const ours = call('runtime.getContexts') as (filter: unknown) => Promise<Array<{ contextType: string }>>
+  try {
+    Object.defineProperty(runtime, 'getContexts', {
+      configurable: true,
+      writable: true,
+      value: async (filter: unknown = {}, callback?: (contexts: unknown[]) => void) => {
+        const base = native === null ? [] : await native(filter).catch(() => [])
+        const result = [
+          ...base.filter((context) => context.contextType !== 'OFFSCREEN_DOCUMENT'),
+          ...(await ours(filter))
+        ]
+        callback?.(result)
+        return result
+      }
+    })
+    if (runtime['ContextType'] === undefined) {
+      runtime['ContextType'] = {
+        TAB: 'TAB',
+        POPUP: 'POPUP',
+        BACKGROUND: 'BACKGROUND',
+        OFFSCREEN_DOCUMENT: 'OFFSCREEN_DOCUMENT',
+        SIDE_PANEL: 'SIDE_PANEL',
+        DEVELOPER_TOOLS: 'DEVELOPER_TOOLS'
+      }
+    }
+  } catch {
+    // runtime is frozen in this context; the native getContexts still works.
+  }
 }
 
 // Sandboxed preloads say so through process.contextIsolated; a service worker runs without isolation.

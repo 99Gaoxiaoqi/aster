@@ -537,6 +537,51 @@ export class BrowserManager {
     return null
   }
 
+  /** The tab whose view is this webContents, for extension APIs that name tabs by webContents id. */
+  tabForWebContents(contentsId: number): TabInfo | null {
+    const id = this.tabIdOfWebContents(contentsId)
+    if (id === null) return null
+    const record = this.tabs.get(id)
+    // Private pages are not the extension system's: ECE never registers them, and a lookup here is
+    // what an extension API uses to decide whether a tab id is real.
+    return record === undefined || record.private ? null : this.info(record)
+  }
+
+  /**
+   * Put tabs into a group (`groupId`) or take them out of one (`null`).
+   *
+   * Pinned tabs are skipped: they live in the fixed strip, which is outside every group, so moving one
+   * into a group would be a state the tab strip cannot draw. A private tab is skipped too: extensions
+   * never see it, so they cannot name it.
+   */
+  assignGroup(contentsIds: readonly number[], groupId: string | null): boolean {
+    if (groupId !== null && !this.groups.some((group) => group.id === groupId)) return false
+    const wanted = new Set(contentsIds)
+    let changed = false
+    for (const tab of this.tabs.values()) {
+      if (tab.private || tab.pinned || tab.view.webContents.isDestroyed()) continue
+      if (!wanted.has(tab.view.webContents.id)) continue
+      const next = groupId ?? ''
+      if (tab.groupId !== next) {
+        tab.groupId = next
+        changed = true
+      }
+    }
+    if (changed) {
+      this.publish()
+      this.scheduleSave()
+    }
+    return changed
+  }
+
+  /** Whether a group holds a tab extensions can see (a private-only group is not theirs). */
+  groupVisible(groupId: string): boolean {
+    for (const tab of this.tabs.values()) {
+      if (tab.groupId === groupId && !tab.private && !tab.view.webContents.isDestroyed()) return true
+    }
+    return false
+  }
+
   /** A tab's viewport in CSS pixels, for placing something over the page. Null when there is no tab. */
   viewportOf(id: number): { width: number; height: number } | null {
     const record = this.tabs.get(id)

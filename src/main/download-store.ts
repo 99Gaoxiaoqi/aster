@@ -319,6 +319,18 @@ export class DownloadStore {
     return { ...next }
   }
 
+  /**
+   * Forget a row. The file stays where it is: `chrome.downloads.erase` removes history, not the user's
+   * bytes, and a browser that deleted a downloaded file because an extension asked is not a browser.
+   */
+  remove(id: string): boolean {
+    const next = this.rows.filter((row) => row.id !== id)
+    if (next.length === this.rows.length) return false
+    this.rows = next
+    this.write()
+    return true
+  }
+
   clear(): void {
     this.rows = []
     this.write()

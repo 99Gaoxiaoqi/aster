@@ -216,6 +216,26 @@ let downloads: DownloadStore | null = null
  * and the page is an `aster://` document with no other way to reach it.
  */
 const liveDownloads = new Map<string, DownloadItem>()
+/** The row the next `will-download` belongs to, when an extension started it (see startExtensionDownload). */
+let pendingDownloadId: string | null = null
+
+/**
+ * Start a download an extension asked for, as the browser's own session, and name the row in advance.
+ * The `will-download` handler otherwise generates an id it would have no way to report back: the
+ * event carries no correlation id, so the row id is created here and consumed there.
+ */
+function startExtensionDownload(url: string): string | null {
+  if (!/^https?:/i.test(url)) return null
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  pendingDownloadId = id
+  try {
+    pageSession().downloadURL(url)
+  } catch {
+    pendingDownloadId = null
+    return null
+  }
+  return id
+}
 /** Paths chosen in this session but not yet on disk, so two parallel downloads cannot pick the same name. */
 const reservedDownloadPaths = new Set<string>()
 /** Ids the user cancelled. `cancelled` and "the server dropped it" both arrive as `cancelled`. */
@@ -774,10 +794,64 @@ async function setUpExtensions(): Promise<void> {
     restoreClosed: (url) => {
       browser?.createTab({ url, active: true })
       browser?.forgetClosed(url)
+    },
+    tabs: {
+      forWebContents: (id) => browser?.tabForWebContents(id) ?? null,
+      list: () => browser?.listTabs() ?? [],
+      groups: () => browser?.listGroups() ?? [],
+      visible: (id) => browser?.groupVisible(id) ?? false,
+      createGroup: (name, color) => browser?.createGroup(name, color) ?? null,
+      assignGroup: (ids, groupId) => browser?.assignGroup(ids, groupId) ?? false,
+      renameGroup: (id, name) => browser?.renameGroup(id, name) ?? [],
+      setGroupColor: (id, color) => browser?.setGroupColor(id, color) ?? [],
+      setGroupCollapsed: (id, collapsed) => browser?.setGroupCollapsed(id, collapsed) ?? []
+    },
+    windowId: () => mainWindow?.id ?? 0,
+    ...(settings === null
+      ? {}
+      : {
+          proxy: {
+            get: () => settings!.getProxy(),
+            set: (next) => {
+              const saved = settings!.setProxy(next)
+              // Applying on this path too: an extension's choice that only reached the file would
+              // look saved and change nothing until the next restart.
+              applyProxyToSessions(saved)
+              return saved
+            }
+          }
+        }),
+    downloads: {
+      list: () => downloads?.list() ?? [],
+      get: (id) => downloads?.get(id),
+      start: (url) => startExtensionDownload(url),
+      pause: (id) => {
+        const item = liveDownloads.get(id)
+        if (item === undefined) return false
+        item.pause()
+        return true
+      },
+      resume: (id) => {
+        const item = liveDownloads.get(id)
+        if (item === undefined) return false
+        item.resume()
+        return true
+      },
+      cancel: (id) => {
+        const item = liveDownloads.get(id)
+        if (item === undefined) return false
+        item.cancel()
+        return true
+      },
+      remove: (id) => downloads?.remove(id) ?? false
     }
   })
   extensions = manager
   extensionShims = shims
+  // Snapshot before any extension loads, so the first real change is the first event they hear:
+  // groups and downloads that already existed are not news to an extension that just started.
+  shims.groupsChanged(browser.listGroups(), true)
+  shims.downloadsChanged(true)
   if (process.env.ASTER_TEST_HOOKS === '1') {
     // A service worker's console is otherwise invisible in main. Off by default, like every other
     // test hook in this build: it exists so a runtime check can read what an extension printed.
@@ -1546,7 +1620,10 @@ async function bootstrap(): Promise<void> {
   // One listener for the whole session: a download belongs to the browser, not to the tab that
   // started it, and the tab is usually gone before the bytes are.
   electronSession.defaultSession.on('will-download', (_event, item) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    // An extension's `downloads.download` names the row before the item exists; anything else gets a
+    // fresh id. One pending id, consumed once, is enough because the call is synchronous with the event.
+    const id = pendingDownloadId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    pendingDownloadId = null
     // The system Downloads folder, and no save-as dialog: the event handler is the only place
     // `setSavePath` can be called before Electron asks, and asking is the thing being avoided.
     // `safeSavePath` is what stops the server's filename from choosing a directory.
@@ -1568,12 +1645,14 @@ async function bootstrap(): Promise<void> {
     }
     liveDownloads.set(id, item)
     downloads?.upsert(row)
+    extensionShims?.downloadsChanged()
     item.on('updated', (_event, state) => {
       downloads?.update(id, {
         receivedBytes: item.getReceivedBytes(),
         totalBytes: item.getTotalBytes(),
         state: stateFor(state)
       })
+      extensionShims?.downloadsChanged()
     })
     item.once('done', (_event, state) => {
       liveDownloads.delete(id)
@@ -1589,6 +1668,7 @@ async function bootstrap(): Promise<void> {
         path: state === 'completed' ? item.getSavePath() : ''
       })
       cancelledByUser.delete(id)
+      extensionShims?.downloadsChanged()
       // One toast per arrival, not a row update nobody is looking at: a download belongs to the
       // browser, and the person who started it is usually reading another page by the time it lands.
       if (final === 'done') broadcast({ type: 'ux', notice: { kind: 'download-done', name: row.filename } })
@@ -2010,7 +2090,12 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   permissions = new PermissionStore(join(app.getPath('userData'), 'permissions.json'))
   browser = new BrowserManager(
     mainWindow,
-    broadcast,
+    // The renderer sees tab state; extensions see the group difference. One wrapper because there is
+    // one publisher: a second listener would be a second place that can forget to fire.
+    (event) => {
+      broadcast(event)
+      if (event.type === 'tabs') extensionShims?.groupsChanged(event.groups ?? [])
+    },
     settings.get().agentTabLimit,
     (visit) => {
       history?.append(visit)

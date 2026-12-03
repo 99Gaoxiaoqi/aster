@@ -173,5 +173,13 @@ export const METHOD_PERMISSION: Record<string, string | readonly string[]> = {
   'topSites.': 'topSites',
   'sessions.': 'sessions',
   'management.': 'management',
+  'tabs.': 'tabGroups',
+  'tabGroups.': 'tabGroups',
+  'proxy.': 'proxy',
+  'downloads.': 'downloads',
+  'identity.': 'identity',
+  'offscreen.': 'offscreen',
+  'sidePanel.': 'sidePanel',
+  'debugger.': 'debugger',
   'dnr.': ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess']
 }

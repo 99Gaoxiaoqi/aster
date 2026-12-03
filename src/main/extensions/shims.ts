@@ -17,11 +17,23 @@
  * first: a bookmark event nobody receives is the same as no event, and an extension that syncs on
  * `onCreated` depends on the wake-up.
  */
-import { ipcMain, webContents as allWebContents, type IpcMainInvokeEvent, type Session } from 'electron'
+import {
+  app,
+  ipcMain,
+  shell,
+  webContents as allWebContents,
+  type IpcMainInvokeEvent,
+  type Session,
+  type WebContents
+} from 'electron'
 
 import { CRX_EVENT, CRX_INVOKE, METHOD_PERMISSION, type CrxEvent } from '../../shared/extensions'
 import type { Bookmark } from '../bookmark-store'
+import type { DownloadRecord } from '../download-store'
 import type { Visit } from '../history-store'
+import type { TabGroupInfo, TabInfo } from '../../shared/types'
+import { DEFAULT_GROUP_COLOR } from '../../shared/user-groups'
+import type { ProxySettings } from '../../shared/types'
 
 import {
   bookmarkEvents,
@@ -40,6 +52,10 @@ import { extensionInfo, managementEvents, type ManagedRow } from './management'
 import type { ExtensionManager } from './manager'
 import type { LocalManifest } from './manifest'
 import { recentlyClosed, closedTabOf, type ClosedTab } from './sessions'
+import { OffscreenDocuments } from './offscreen'
+import { PROXY_DEFAULTS } from '../proxy'
+import { proxyConfigOf, proxySettingsOf } from './chrome-proxy'
+import { launchWebAuthFlow } from './web-auth'
 
 /** What the shim needs of the app: the stores, and the two things only the window layer can do. */
 export interface ShimsHost {
@@ -57,6 +73,33 @@ export interface ShimsHost {
   clearHistory: () => void
   closedTabs: () => readonly ClosedTab[]
   restoreClosed: (url: string) => void
+  /** The tab strip. Absent in a session that never sees browser tabs. */
+  tabs?: {
+    forWebContents: (webContentsId: number) => TabInfo | null
+    list: () => readonly TabInfo[]
+    groups: () => TabGroupInfo[]
+    visible: (groupId: string) => boolean
+    createGroup: (name: string, color: string) => TabGroupInfo | null
+    assignGroup: (webContentsIds: readonly number[], groupId: string | null) => boolean
+    renameGroup: (id: string, name: string) => TabGroupInfo[]
+    setGroupColor: (id: string, color: string) => TabGroupInfo[]
+    setGroupCollapsed: (id: string, collapsed: boolean) => TabGroupInfo[]
+  }
+  proxy?: {
+    get: () => ProxySettings
+    set: (next: ProxySettings) => ProxySettings | null
+  }
+  downloads?: {
+    list: () => readonly DownloadRecord[]
+    get: (id: string) => DownloadRecord | undefined
+    start: (url: string) => string | null
+    pause: (id: string) => boolean
+    resume: (id: string) => boolean
+    cancel: (id: string) => boolean
+    remove: (id: string) => boolean
+  }
+  /** The browser window's id, for chrome.windows references in query results. */
+  windowId?: () => number
 }
 
 interface Caller {
@@ -69,13 +112,90 @@ const CALLER_PATTERN = /^chrome-extension:\/\/([a-p]{32})\//
 const belongsTo = (url: string, extensionId: string): boolean =>
   url.startsWith(`chrome-extension://${extensionId}/`)
 
+/** One or many Chrome tab ids, deduplicated: the API accepts both spellings. */
+const uniqueIds = (value: number | number[] | undefined): number[] => {
+  const list = value === undefined ? [] : Array.isArray(value) ? value : [value]
+  const out: number[] = []
+  for (const id of list) {
+    if (Number.isInteger(id) && !out.includes(id)) out.push(id)
+  }
+  return out
+}
+
+/**
+ * Chrome's tab-group ids are numbers; Aster's are `g<n>` strings that the tab strip persists.
+ * The numeric form is what extensions store and pass back, so it has to be stable across a restart;
+ * a restored group keeps `g<n>`, and the fallback hash is only for a hand-edited session file.
+ */
+const apiGroupId = (id: string): number => {
+  const numbered = /^g(\d+)$/.exec(id)
+  if (numbered !== null) return Number(numbered[1])
+  let hash = 0
+  for (let index = 0; index < id.length; index += 1) {
+    hash = (hash * 31 + id.charCodeAt(index)) >>> 0
+  }
+  return (hash % 2_000_000_000) + 1
+}
+
+/** Chrome's palette to Aster's: same intent, different names. */
+const ASTER_COLOR_OF: Record<string, string> = Object.fromEntries([
+  ['grey', 'slate'], // colour-literal:ok grey Chrome's group colour name, translated to an Aster palette id
+  ['blue', 'sky'], // colour-literal:ok blue Chrome's group colour name, translated to an Aster palette id
+  ['cyan', 'mint'],
+  ['green', 'leaf'], // colour-literal:ok green Chrome's group colour name, translated to an Aster palette id
+  ['yellow', 'amber'], // colour-literal:ok yellow Chrome's group colour name, translated to an Aster palette id
+  ['red', 'rose'], // colour-literal:ok red Chrome's group colour name, translated to an Aster palette id
+  ['pink', 'rose'], // colour-literal:ok pink Chrome's group colour name, translated to an Aster palette id
+  ['purple', 'iris'], // colour-literal:ok purple Chrome's group colour name, translated to an Aster palette id
+  ['orange', 'amber'] // colour-literal:ok orange Chrome's group colour name, translated to an Aster palette id
+])
+
+const CHROME_COLOR_OF: Record<string, string> = Object.fromEntries([
+  ['sky', 'blue'], // colour-literal:ok blue the reverse translation, back to Chrome's name
+  ['mint', 'cyan'],
+  ['leaf', 'green'], // colour-literal:ok green the reverse translation, back to Chrome's name
+  ['amber', 'yellow'], // colour-literal:ok yellow the reverse translation, back to Chrome's name
+  ['rose', 'red'], // colour-literal:ok red the reverse translation, back to Chrome's name
+  ['iris', 'purple'], // colour-literal:ok purple the reverse translation, back to Chrome's name
+  ['slate', 'grey'] // colour-literal:ok grey the reverse translation, back to Chrome's name
+])
+
+const asterColorOf = (color: unknown): string => ASTER_COLOR_OF[String(color)] ?? DEFAULT_GROUP_COLOR
+
+const chromeGroup = (group: TabGroupInfo, windowId: number): Record<string, unknown> => ({
+  id: apiGroupId(group.id),
+  collapsed: group.collapsed,
+  color: CHROME_COLOR_OF[group.color] ?? 'grey', // colour-literal:ok grey Chrome's unknown-colour fallback
+  title: group.name,
+  windowId
+})
+
+/** Chrome's download filters are regular expressions; a literal that is not one is matched literally. */
+const matchesFilter = (pattern: string, value: string): boolean => {
+  try {
+    return new RegExp(pattern).test(value)
+  } catch {
+    return value.includes(pattern)
+  }
+}
+
 export class ExtensionShims {
   private readonly host: ShimsHost
   /** The management list as last broadcast, so the next change can say what changed. */
   private managed: ManagedRow[] = []
+  /** Chrome download ids are numbers; the store keys rows by string ids. One registry per run. */
+  private readonly downloadIds = new Map<string, number>()
+  private readonly downloadRows = new Map<number, string>()
+  private nextDownloadId = 1
+  private downloadSnapshot = new Map<string, DownloadRecord>()
+  private groupSnapshot = new Map<number, TabGroupInfo>()
+  /** Which extension attached Electron's debugger to a tab, by tab webContents id. */
+  private readonly debuggerOwners = new Map<number, string>()
+  private readonly offscreen: OffscreenDocuments
 
   constructor(host: ShimsHost) {
     this.host = host
+    this.offscreen = new OffscreenDocuments(host.session)
   }
 
   /**
@@ -141,6 +261,9 @@ export class ExtensionShims {
   ): Promise<unknown> {
     const caller = callerOf()
     const family = method.split('.')[0] ?? ''
+    // runtime.getContexts is part of the runtime API, not a permission of its own: it reports the
+    // offscreen documents this browser owns, which is exactly what an extension with offscreen needs.
+    if (family === 'runtime') return this.runtime(caller, method, args)
     const required = METHOD_PERMISSION[`${family}.`]
     if (required === undefined) throw new Error(`Unknown method ${method}`)
     const declared = caller.manifest.permissions ?? []
@@ -165,6 +288,22 @@ export class ExtensionShims {
       case 'dnr':
         if (this.host.dnr === undefined) throw new Error('declarativeNetRequest is not available in this session')
         return this.host.dnr.call(caller.extensionId, method, args)
+      case 'tabs':
+        return this.tabs(caller, method, args)
+      case 'tabGroups':
+        return this.tabGroups(caller, method, args)
+      case 'proxy':
+        return this.proxy(method, args)
+      case 'downloads':
+        return this.downloads(caller, method, args)
+      case 'identity':
+        return this.identity(caller, method, args)
+      case 'offscreen':
+        return this.offscreenApi(caller, method, args)
+      case 'sidePanel':
+        throw new Error('chrome.sidePanel is not supported: Aster has no side panel')
+      case 'debugger':
+        return this.debugger(caller, method, args)
       default:
         throw new Error(`Unknown method ${method}`)
     }
@@ -289,6 +428,453 @@ export class ExtensionShims {
         this.host.clearHistory()
         this.broadcast('history.onVisitRemoved', [{ allHistory: true }], 'history')
         return undefined
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+
+  // --- tabs and tab groups ------------------------------------------------
+
+  private tabStrip(): NonNullable<ShimsHost['tabs']> {
+    const tabs = this.host.tabs
+    if (tabs === undefined) throw new Error('Tabs are not available in this session')
+    return tabs
+  }
+
+  private groupOfId(apiId: number): TabGroupInfo | null {
+    return this.tabStrip().groups().find((group) => apiGroupId(group.id) === apiId) ?? null
+  }
+
+  private visibleGroup(apiId: number): TabGroupInfo {
+    const group = this.groupOfId(apiId)
+    if (group === null || !this.tabStrip().visible(group.id)) {
+      throw new Error(`No group with id: ${apiId}.`)
+    }
+    return group
+  }
+
+  private tabs(caller: Caller, method: string, args: unknown[]): unknown {
+    const tabs = this.tabStrip()
+    switch (method) {
+      case 'tabs.group': {
+        const options = (args[0] ?? {}) as {
+          tabIds?: number | number[]
+          groupId?: number
+          createProperties?: { windowId?: number }
+        }
+        const ids = uniqueIds(options.tabIds)
+        if (ids.length === 0) throw new Error('No tabs to group.')
+        for (const id of ids) {
+          if (tabs.forWebContents(id) === null) throw new Error(`No tab with id: ${id}.`)
+        }
+        let group: TabGroupInfo
+        if (options.groupId !== undefined) {
+          group = this.visibleGroup(options.groupId)
+        } else {
+          // Chrome lets an unnamed group exist; Aster's tab strip draws a name, so the default is
+          // "Group" rather than an empty label the user cannot see or select.
+          const created = tabs.createGroup('Group', DEFAULT_GROUP_COLOR)
+          if (created === null) throw new Error('The group could not be created.')
+          group = created
+        }
+        tabs.assignGroup(ids, group.id)
+        return apiGroupId(group.id)
+      }
+      case 'tabs.ungroup': {
+        const ids = uniqueIds(args[0] as number | number[] | undefined)
+        for (const id of ids) {
+          if (tabs.forWebContents(id) === null) throw new Error(`No tab with id: ${id}.`)
+        }
+        if (ids.length > 0) tabs.assignGroup(ids, null)
+        return undefined
+      }
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+  private tabGroups(caller: Caller, method: string, args: unknown[]): unknown {
+    const tabs = this.tabStrip()
+    switch (method) {
+      case 'tabGroups.get':
+        return chromeGroup(this.visibleGroup(Number(args[0])), this.windowId())
+      case 'tabGroups.query': {
+        const query = (args[0] ?? {}) as Partial<{ title: string; color: string; collapsed: boolean; windowId: number }>
+        return tabs
+          .groups()
+          .filter((group) => tabs.visible(group.id))
+          .map((group) => chromeGroup(group, this.windowId()))
+          .filter((group) => {
+            if (query.windowId !== undefined && group['windowId'] !== query.windowId) return false
+            if (query.collapsed !== undefined && group['collapsed'] !== query.collapsed) return false
+            if (query.color !== undefined && group['color'] !== query.color) return false
+            if (query.title !== undefined) {
+              // Chrome treats the title as a regular expression; a literal that is not one matches nothing.
+              try {
+                if (!new RegExp(query.title).test(String(group['title']))) return false
+              } catch {
+                return false
+              }
+            }
+            return true
+          })
+      }
+      case 'tabGroups.update': {
+        const group = this.visibleGroup(Number(args[0]))
+        const changes = (args[1] ?? {}) as { title?: string; color?: string; collapsed?: boolean }
+        if (changes.title !== undefined) tabs.renameGroup(group.id, changes.title)
+        if (changes.color !== undefined) tabs.setGroupColor(group.id, asterColorOf(changes.color))
+        if (changes.collapsed !== undefined) tabs.setGroupCollapsed(group.id, changes.collapsed === true)
+        return chromeGroup(this.groupOfId(Number(args[0])) ?? group, this.windowId())
+      }
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+  private windowId(): number {
+    return this.host.windowId?.() ?? 0
+  }
+
+  /**
+   * Groups changed - by an extension, or by the user in the tab strip. The difference is what the
+   * events say, because Chrome's listeners are told about changes, not about the whole list.
+   */
+  groupsChanged(groups: readonly TabGroupInfo[], quiet = false): void {
+    const after = new Map<number, TabGroupInfo>()
+    for (const group of groups) after.set(apiGroupId(group.id), group)
+    for (const [id, group] of after) {
+      const before = this.groupSnapshot.get(id)
+      if (before === undefined) {
+        if (!quiet) this.broadcast('tabGroups.onCreated', [chromeGroup(group, this.windowId())], 'tabGroups')
+      } else if (
+        !quiet &&
+        (before.name !== group.name ||
+          before.color !== group.color ||
+          before.collapsed !== group.collapsed)
+      ) {
+        this.broadcast('tabGroups.onUpdated', [chromeGroup(group, this.windowId())], 'tabGroups')
+      }
+    }
+    if (!quiet) {
+      for (const id of this.groupSnapshot.keys()) {
+        if (!after.has(id)) this.broadcast('tabGroups.onRemoved', [id], 'tabGroups')
+      }
+    }
+    this.groupSnapshot = after
+  }
+
+  // --- proxy ---------------------------------------------------------------
+
+  private proxy(method: string, args: unknown[]): unknown {
+    const proxy = this.host.proxy
+    if (proxy === undefined) throw new Error('Proxy settings are not available in this session')
+    switch (method) {
+      case 'proxy.settings.get':
+        return {
+          value: proxyConfigOf(proxy.get()),
+          levelOfControl: 'controlled_by_this_extension',
+          incognitoSpecific: false
+        }
+      case 'proxy.settings.set': {
+        const value = (args[0] as { value?: unknown } | undefined)?.value
+        const next = proxySettingsOf(value)
+        if (next === null) throw new Error('Invalid proxy configuration.')
+        if (proxy.set(next) === null) throw new Error('The proxy configuration was refused.')
+        return undefined
+      }
+      case 'proxy.settings.clear':
+        proxy.set(PROXY_DEFAULTS)
+        return undefined
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+  // --- downloads -----------------------------------------------------------
+
+  private numericDownloadId(rowId: string): number {
+    const known = this.downloadIds.get(rowId)
+    if (known !== undefined) return known
+    const id = this.nextDownloadId++
+    this.downloadIds.set(rowId, id)
+    this.downloadRows.set(id, rowId)
+    return id
+  }
+
+  private rowIdOfDownload(id: unknown): string {
+    const row = this.downloadRows.get(Number(id))
+    if (row === undefined || this.host.downloads?.get(row) === undefined) {
+      throw new Error(`Invalid download id ${String(id)}`)
+    }
+    return row
+  }
+
+  private chromeDownload(row: DownloadRecord): Record<string, unknown> {
+    const state =
+      row.state === 'done' ? 'complete' : row.state === 'running' ? 'in_progress' : 'interrupted'
+    return {
+      id: this.numericDownloadId(row.id),
+      url: row.url,
+      filename: row.path || row.filename,
+      state,
+      paused: false,
+      canResume: state === 'interrupted',
+      bytesReceived: row.receivedBytes,
+      totalBytes: row.totalBytes,
+      fileSize: row.state === 'done' ? row.receivedBytes : 0,
+      startTime: new Date(row.startedAt).toISOString(),
+      exists: row.path !== '',
+      incognito: false,
+      danger: 'safe',
+      byExtensionId: undefined
+    }
+  }
+
+  private downloads(caller: Caller, method: string, args: unknown[]): unknown {
+    const downloads = this.host.downloads
+    if (downloads === undefined) throw new Error('Downloads are not available in this session')
+    if (method === 'downloads.open' && !(caller.manifest.permissions ?? []).includes('downloads.open')) {
+      throw new Error(`${caller.extensionId} has no "downloads.open" permission`)
+    }
+    switch (method) {
+      case 'downloads.download': {
+        const options = (args[0] ?? {}) as { url?: string }
+        const url = String(options.url ?? '')
+        if (!/^https?:/i.test(url)) throw new Error('Invalid URL')
+        const id = downloads.start(url)
+        if (id === null) throw new Error('The download could not be started.')
+        const row = downloads.get(id)
+        return row === undefined ? this.numericDownloadId(id) : this.chromeDownload(row).id
+      }
+      case 'downloads.search': {
+        const query = (args[0] ?? {}) as {
+          id?: number
+          url?: string
+          filename?: string
+          state?: string
+          limit?: number
+        }
+        const match = (row: DownloadRecord): boolean => {
+          if (query.id !== undefined && this.downloadIds.get(row.id) !== query.id) return false
+          const item = this.chromeDownload(row)
+          if (query.state !== undefined && item['state'] !== query.state) return false
+          if (query.url !== undefined && !matchesFilter(query.url, row.url)) return false
+          if (query.filename !== undefined && !matchesFilter(query.filename, item['filename'] as string)) {
+            return false
+          }
+          return true
+        }
+        const rows = downloads.list().filter(match)
+        const limited = query.limit !== undefined ? rows.slice(-Math.max(0, query.limit)) : rows
+        return limited.map((row) => this.chromeDownload(row))
+      }
+      case 'downloads.pause':
+      case 'downloads.resume':
+      case 'downloads.cancel':
+        return this.downloadAction(
+          method.slice('downloads.'.length),
+          this.rowIdOfDownload(args[0]),
+          downloads
+        )
+      case 'downloads.erase': {
+        const query = (args[0] ?? {}) as { id?: number }
+        const matched = downloads.list().filter(
+          (row) => query.id === undefined || this.downloadIds.get(row.id) === query.id
+        )
+        const erased: number[] = []
+        for (const row of matched) {
+          if (downloads.remove(row.id)) erased.push(this.numericDownloadId(row.id))
+        }
+        this.downloadsChanged()
+        return erased
+      }
+      case 'downloads.open':
+      case 'downloads.show': {
+        const row = downloads.get(this.rowIdOfDownload(args[0]))
+        if (row === undefined) throw new Error(`Invalid download id ${String(args[0])}`)
+        if (row.path === '') throw new Error('The download has not finished.')
+        if (method === 'downloads.show') {
+          shell.showItemInFolder(row.path)
+          return undefined
+        }
+        // An extension may open a file it downloaded, which is a Chrome permission of its own; it is
+        // still not allowed to launch an arbitrary executable without the user's Downloads folder.
+        void shell.openPath(row.path)
+        return undefined
+      }
+      case 'downloads.showDefaultFolder':
+        void shell.openPath(app.getPath('downloads'))
+        return undefined
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+  private downloadAction(
+    action: string,
+    rowId: string,
+    downloads: NonNullable<ShimsHost['downloads']>
+  ): unknown {
+    const ok =
+      action === 'pause'
+        ? downloads.pause(rowId)
+        : action === 'resume'
+          ? downloads.resume(rowId)
+          : downloads.cancel(rowId)
+    if (!ok) throw new Error(`The download cannot be ${action}d.`)
+    return undefined
+  }
+
+  /** Download rows changed: `onCreated` for new ones, `onChanged` for progress or state. */
+  downloadsChanged(quiet = false): void {
+    const rows = this.host.downloads?.list() ?? []
+    const after = new Map(rows.map((row) => [row.id, row]))
+    for (const [id, row] of after) {
+      const before = this.downloadSnapshot.get(id)
+      const numeric = this.numericDownloadId(id)
+      if (before === undefined) {
+        if (!quiet) this.broadcast('downloads.onCreated', [this.chromeDownload(row)], 'downloads')
+        continue
+      }
+      if (quiet) continue
+      const delta: Record<string, unknown> = {}
+      if (before.state !== row.state) {
+        delta['state'] = this.chromeDownload(row)['state']
+      }
+      if (before.receivedBytes !== row.receivedBytes) delta['bytesReceived'] = row.receivedBytes
+      if (before.path !== row.path) delta['filename'] = row.path === '' ? row.filename : row.path
+      if (Object.keys(delta).length > 0) {
+        this.broadcast('downloads.onChanged', [numeric, delta], 'downloads')
+      }
+    }
+    if (!quiet) {
+      for (const id of this.downloadSnapshot.keys()) {
+        if (!after.has(id)) {
+          this.broadcast('downloads.onErased', [this.downloadIds.get(id) ?? -1], 'downloads')
+        }
+      }
+    }
+    this.downloadSnapshot = after
+  }
+
+  // --- identity, offscreen, debugger --------------------------------------
+
+  private async identity(caller: Caller, method: string, args: unknown[]): Promise<unknown> {
+    switch (method) {
+      case 'identity.launchWebAuthFlow':
+        return launchWebAuthFlow(
+          this.host.session,
+          caller.extensionId,
+          (args[0] ?? {}) as { url?: string; interactive?: boolean }
+        )
+      case 'identity.getAuthToken':
+        // Chrome's token comes from its own Google OAuth client; this browser has none, and pretending
+        // to mint one would hand the extension a value no Google service accepts.
+        throw new Error('getAuthToken needs Chrome’s own sign-in; use launchWebAuthFlow instead')
+      case 'identity.getProfileUserInfo':
+        return { id: '', email: '' }
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+  private offscreenApi(caller: Caller, method: string, args: unknown[]): unknown {
+    switch (method) {
+      case 'offscreen.createDocument': {
+        const options = (args[0] ?? {}) as { url?: string }
+        this.offscreen.create(caller.extensionId, String(options.url ?? ''))
+        return undefined
+      }
+      case 'offscreen.closeDocument':
+        this.offscreen.close(caller.extensionId)
+        return undefined
+      case 'offscreen.hasDocument':
+        return this.offscreen.has(caller.extensionId)
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+  private runtime(caller: Caller, method: string, args: unknown[]): unknown {
+    switch (method) {
+      case 'runtime.getContexts':
+        return this.offscreen.contexts(caller.extensionId)
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+  private debuggerContents(tabId: unknown): WebContents {
+    const id = Number(tabId)
+    const tab = this.tabStrip().forWebContents(id)
+    if (tab === null) throw new Error(`No tab with id: ${id}.`)
+    const contents = allWebContents.fromId(id)
+    if (contents == null || contents.isDestroyed()) throw new Error(`No tab with id: ${id}.`)
+    return contents
+  }
+
+  private async debugger(caller: Caller, method: string, args: unknown[]): Promise<unknown> {
+    switch (method) {
+      case 'debugger.getTargets': {
+        const targets: Array<Record<string, unknown>> = []
+        for (const contents of allWebContents.getAllWebContents()) {
+          if (contents.isDestroyed() || contents.session !== this.host.session) continue
+          if (this.host.tabs?.forWebContents(contents.id) == null) continue
+          targets.push({
+            id: contents.id,
+            tabId: contents.id,
+            type: 'page',
+            title: contents.getTitle(),
+            url: contents.getURL(),
+            attached: contents.debugger.isAttached()
+          })
+        }
+        return targets
+      }
+      case 'debugger.attach': {
+        const target = (args[0] ?? {}) as { tabId?: number }
+        const contents = this.debuggerContents(target.tabId)
+        if (contents.debugger.isAttached()) {
+          throw new Error(`Another debugger is already attached to the tab with id: ${contents.id}.`)
+        }
+        const version = typeof args[1] === 'string' ? args[1] : '1.3'
+        contents.debugger.attach(version)
+        this.debuggerOwners.set(contents.id, caller.extensionId)
+        contents.debugger.on('message', (_event, methodName, params) => {
+          this.sendToExtension(caller.extensionId, {
+            name: 'debugger.onEvent',
+            args: [{ tabId: contents.id, method: methodName, params }]
+          })
+        })
+        contents.debugger.once('detach', (_event, reason) => {
+          this.debuggerOwners.delete(contents.id)
+          this.sendToExtension(caller.extensionId, {
+            name: 'debugger.onDetach',
+            args: [{ tabId: contents.id, reason }]
+          })
+        })
+        return undefined
+      }
+      case 'debugger.detach': {
+        const target = (args[0] ?? {}) as { tabId?: number }
+        const contents = this.debuggerContents(target.tabId)
+        const owner = this.debuggerOwners.get(contents.id)
+        if (owner !== caller.extensionId) {
+          throw new Error(`Debugger is not attached to the tab with id: ${contents.id}.`)
+        }
+        contents.debugger.detach()
+        return undefined
+      }
+      case 'debugger.sendCommand': {
+        const target = (args[0] ?? {}) as { tabId?: number }
+        const contents = this.debuggerContents(target.tabId)
+        if (this.debuggerOwners.get(contents.id) !== caller.extensionId) {
+          throw new Error(`Debugger is not attached to the tab with id: ${contents.id}.`)
+        }
+        return contents.debugger.sendCommand(String(args[1]), (args[2] ?? {}) as Record<string, unknown>)
+      }
       default:
         throw new Error(`Unknown method ${method}`)
     }
