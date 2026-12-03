@@ -39,6 +39,8 @@ export interface AsterApi {
   window: {
     minimize: () => Promise<void>
     maximize: () => Promise<boolean>
+    /** Toggles full screen; resolves to the state it asked for. */
+    fullscreen: () => Promise<boolean>
     close: () => Promise<void>
     isMaximized: () => Promise<boolean>
     /** Quit from a deliberate choice (the palette's row): no hold, as the menu's Quit is. */

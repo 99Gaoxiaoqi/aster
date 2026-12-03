@@ -63,7 +63,9 @@ export const buildAppMenuTemplate = (deps: AppMenuDeps): AppMenuItem[] => [
       { label: '恢复页面缩放', click: () => deps.run('zoom:reset') },
       { type: 'separator' },
       { label: '阅读模式', click: () => deps.run('page:reader') },
-      { label: '开发者工具', click: () => deps.run('page:devTools') }
+      { label: '开发者工具', click: () => deps.run('page:devTools') },
+      { type: 'separator' },
+      { label: '全屏 / 退出全屏', click: () => deps.run('window:fullscreen') }
     ]
   },
   {

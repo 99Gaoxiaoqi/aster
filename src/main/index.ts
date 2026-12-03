@@ -2566,6 +2566,12 @@ function registerIpc(): void {
     return mainWindow?.isMaximized() ?? false
   })
   ipcMain.handle('aster:window:close', () => mainWindow?.close())
+  ipcMain.handle('aster:window:fullscreen', () => {
+    if (!mainWindow) return false
+    const next = !mainWindow.isFullScreen()
+    mainWindow.setFullScreen(next)
+    return next
+  })
   ipcMain.handle('aster:app:quit', () => app.quit())
   ipcMain.handle('aster:window:isMaximized', () => mainWindow?.isMaximized() ?? false)
 

@@ -24,6 +24,7 @@ export type ActionScope = 'app' | 'tab' | 'page' | 'group'
 export type ActionId =
   | 'window:minimize'
   | 'window:maximize'
+  | 'window:fullscreen'
   | 'window:close'
   | 'app:quit'
   | 'tabs:create'
@@ -88,6 +89,13 @@ export const ACTIONS: readonly AppAction[] = [
   // --- window ------------------------------------------------------------------------------
   { id: 'window:minimize', label: '最小化', accelerator: null, scope: 'app' },
   { id: 'window:maximize', label: '最大化 / 还原', accelerator: null, scope: 'app' },
+  {
+    id: 'window:fullscreen',
+    label: '全屏 / 退出全屏',
+    accelerator: 'F11',
+    scope: 'app',
+    keywords: ['fullscreen', 'full screen', '全屏']
+  },
   { id: 'window:close', label: '关闭窗口', accelerator: 'Alt+F4', scope: 'app' },
   {
     id: 'app:quit',

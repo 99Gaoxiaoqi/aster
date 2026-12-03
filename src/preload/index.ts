@@ -38,6 +38,7 @@ const api = {
   window: {
     minimize: () => ipcRenderer.invoke('aster:window:minimize'),
     maximize: () => ipcRenderer.invoke('aster:window:maximize') as Promise<boolean>,
+    fullscreen: () => ipcRenderer.invoke('aster:window:fullscreen') as Promise<boolean>,
     close: () => ipcRenderer.invoke('aster:window:close'),
     isMaximized: () => ipcRenderer.invoke('aster:window:isMaximized') as Promise<boolean>,
     quit: () => ipcRenderer.invoke('aster:app:quit') as Promise<void>
