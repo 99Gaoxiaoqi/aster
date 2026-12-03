@@ -25,6 +25,7 @@ import {
 import type { SessionSnapshot, SessionTab } from '../shared/tab-session'
 import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
+import { LinkStatusView } from './link-status-view'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { join } from 'node:path'
@@ -172,6 +173,8 @@ export class BrowserManager {
   }) | null = null
   private saveTimer: NodeJS.Timeout | undefined
   private restored = false
+  /** The link-address pill over the page's foot; created with the window, empty until a link is hovered. */
+  private readonly linkStatus: LinkStatusView
 
   constructor(
     private readonly win: BrowserWindow,
@@ -192,7 +195,23 @@ export class BrowserManager {
     private readonly onActivity?: (input: ActivityInput) => void,
     /** Which urls are pinned. Last in the list so the positional callers written before it still line up. */
     private readonly pinnedUrls?: () => readonly string[]
-  ) {}
+  ) {
+    this.linkStatus = new LinkStatusView(
+      win,
+      (contents) => this.boundsOfPage(contents),
+      () => this.activePageContents()?.focus()
+    )
+  }
+
+  /** The box of a page that is on screen, or null. Split panes are already separate views. */
+  private boundsOfPage(contents: Electron.WebContents): Rect | null {
+    for (const record of this.tabs.values()) {
+      if (record.view.webContents === contents) {
+        return record.view.getVisible() ? record.view.getBounds() : null
+      }
+    }
+    return null
+  }
 
   /**
    * Bring back a saved session. Ownership is part of the saved state, not a detail the caller may
@@ -562,6 +581,8 @@ export class BrowserManager {
     this.reviveSuspended(record)
     if (this.contentBounds) this.applyBounds(record.view)
     record.view.webContents.focus()
+    this.linkStatus.pageChanged()
+    this.linkStatus.raise()
     this.publish()
     this.scheduleSave()
     return this.info(record)
@@ -642,6 +663,7 @@ export class BrowserManager {
     this.tabs.delete(id)
     this.win.contentView.removeChildView(record.view)
     if (!record.view.webContents.isDestroyed()) record.view.webContents.close()
+    this.linkStatus.pageChanged()
 
     if (this.activeId === id) {
       const next = remaining.findLast((tab) => !tab.agent) ?? remaining.at(-1)
@@ -1166,6 +1188,7 @@ export class BrowserManager {
     this.contentBounds = bounds
     const active = this.activeId == null ? null : this.tabs.get(this.activeId)
     if (active) this.applyBounds(active.view)
+    this.linkStatus.relayout()
   }
 
   async readTab(id?: number, maxChars = 24_000): Promise<{
@@ -1471,6 +1494,7 @@ export class BrowserManager {
 
   close(): void {
     this.saveNow()
+    this.linkStatus.destroy()
     for (const id of [...this.activeCards.keys()]) this.resolvePermission(id, { allowed: false })
     for (const tab of this.tabs.values()) {
       this.win.contentView.removeChildView(tab.view)
@@ -1507,6 +1531,7 @@ export class BrowserManager {
 
   private bindTab(record: TabRecord): void {
     const wc = record.view.webContents
+    this.linkStatus.watch(wc)
 
     const refresh = () => {
       if (wc.isDestroyed()) return
@@ -1698,6 +1723,7 @@ export class BrowserManager {
     if (id !== null && (id === this.activeId || !this.tabs.has(id))) return this.splitId
     this.splitId = id
     for (const record of this.tabs.values()) this.applyBounds(record.view)
+    this.linkStatus.relayout()
     this.publish()
     return this.splitId
   }
@@ -1717,6 +1743,7 @@ export class BrowserManager {
   setPageHidden(hidden: boolean): void {
     this.pageHidden = hidden
     for (const record of this.tabs.values()) record.view.setVisible(!hidden)
+    this.linkStatus.setCovered(hidden)
   }
 
   /**
