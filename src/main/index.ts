@@ -1496,15 +1496,15 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     settings.get().agentTabLimit,
     (visit) => {
       history?.append(visit)
-      // Two logs, on purpose: history is "pages I visited" and the activity log is "what the browser
-      // did". They overlap today and mean different things the moment the agent acts on its own.
-      activity?.append({ kind: 'navigate', label: visit.title || visit.url, detail: visit.url, ok: true })
     },
     permissions,
+    // The permission card and the activity log are two different sinks and used to be swapped here:
+    // every navigation arrived as a "permission" event with no action, and real cards never rendered.
+    (card) => broadcast({ type: 'permission', card }),
+    (entry) => activity?.append(entry),
     // Read at call time, not copied: a pin added in the settings page has to protect its tab immediately,
     // and a snapshot taken at startup would keep protecting the tabs that used to be pinned.
-    () => spaces?.state().pins.map((pin) => pin.url) ?? [],
-    (card) => broadcast({ type: 'permission', card })
+    () => spaces?.state().pins.map((pin) => pin.url) ?? []
   )
   // Read through the settings store rather than copied: a toggle changed while a tab is open has
   // to take effect on the next title, not on the next launch.
