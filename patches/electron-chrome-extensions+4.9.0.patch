@@ -1,5 +1,5 @@
 diff --git a/node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js b/node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js
-index 67d3be4..4ee48c0 100644
+index 67d3be4..961abee 100644
 --- a/node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js
 +++ b/node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js
 @@ -118,17 +118,21 @@
@@ -34,7 +34,22 @@ index 67d3be4..4ee48c0 100644
          }
        }
        class ChromeSetting {
-@@ -492,13 +496,23 @@
+@@ -452,9 +456,11 @@
+             const local = base && base.local;
+             return {
+               ...base,
+-              // TODO: provide a backend for browsers to opt-in to
+-              managed: local,
+-              sync: local
++              // Aster: each area keeps the backend Electron gave it. `local` was spread over all
++              // three, so storage.sync wrote into the local store - two namespaces that Chrome keeps
++              // apart, and an extension's synced settings landed in the wrong one.
++              managed: (base && base.managed) || local,
++              sync: (base && base.sync) || local
+             };
+           }
+         },
+@@ -492,13 +498,23 @@
                onRemoved: new ExtensionEvent("tabs.onRemoved"),
                onUpdated: new ExtensionEvent("tabs.onUpdated"),
                onActivated: new ExtensionEvent("tabs.onActivated"),
@@ -60,3 +75,132 @@ index 67d3be4..4ee48c0 100644
              return {
                get: invokeExtension2("topSites.get", { noop: true, defaultResponse: [] })
              };
+diff --git a/node_modules/electron-chrome-extensions/dist/cjs/index.js b/node_modules/electron-chrome-extensions/dist/cjs/index.js
+index b4242b0..64002ec 100644
+--- a/node_modules/electron-chrome-extensions/dist/cjs/index.js
++++ b/node_modules/electron-chrome-extensions/dist/cjs/index.js
+@@ -1738,12 +1738,32 @@ var import_debug7 = __toESM(require("debug"));
+ var import_child_process = require("child_process");
+ var import_debug6 = __toESM(require("debug"));
+ var d6 = (0, import_debug6.default)("electron-chrome-extensions:winreg");
++function expandRegistryValue(value) {
++  return value.replace(/%([^%]+)%/g, (match, name) => process.env[name] ?? match);
++}
++// Aster: reg.exe localizes the value name ("(Default)", "(默认)", "(Standard)") and prints it in the
++// console code page, which is not the encoding Node reads. So the default value is requested with
++// /ve and taken as the first data row - no localized word is ever matched. The row is split by its
++// four-space columns instead of by whitespace, because a path may contain spaces, and Chinese
++// characters are not a delimiter either.
++function registryValueOf(output, key) {
++  const wanted = key === void 0 ? null : key.toLowerCase();
++  for (const line of output.replace(/^\uFEFF/, "").split(/\r?\n/)) {
++    const match = /^\s{4}(.+?)\s{4}(REG_[A-Z_]+)(?:\s{4}([\s\S]*))?$/.exec(line);
++    if (!match) continue;
++    if (wanted !== null && match[1].trim().toLowerCase() !== wanted) continue;
++    const value = (match[3] || "").trim();
++    return match[2] === "REG_EXPAND_SZ" ? expandRegistryValue(value) : value;
++  }
++  return null;
++}
+ function readRegistryKey(hive, path5, key) {
+   if (process.platform !== "win32") {
+     return Promise.reject("Unsupported platform");
+   }
+   return new Promise((resolve, reject) => {
+-    const args = ["query", `${hive}\\${path5}`, ...key ? ["/v", key] : []];
++    // /ve names the default value explicitly; the localized name in the output is never parsed.
++    const args = ["query", `${hive}\\${path5}`, ...key ? ["/v", key] : ["/ve"]];
+     d6("reg %s", args.join(" "));
+     const child = (0, import_child_process.spawn)("reg", args);
+     let output = "";
+@@ -1758,16 +1778,7 @@ function readRegistryKey(hive, path5, key) {
+       if (code !== 0 || error) {
+         return reject(new Error(`Failed to read registry: ${error}`));
+       }
+-      const lines = output.trim().split("\n");
+-      const resultLine = lines.find(
+-        (line) => key ? line.includes(key) : line.includes("(Default)")
+-      );
+-      if (resultLine) {
+-        const parts = resultLine.trim().split(/\s{2,}/);
+-        resolve(parts.pop() || null);
+-      } else {
+-        resolve(null);
+-      }
++      resolve(registryValueOf(output, key));
+     });
+   });
+ }
+@@ -1775,7 +1786,10 @@ function readRegistryKey(hive, path5, key) {
+ // src/browser/api/lib/native-messaging-host.ts
+ var d7 = (0, import_debug7.default)("electron-chrome-extensions:nativeMessaging");
+ function isValidConfig(config) {
+-  return typeof config === "object" && config !== null && typeof config.name === "string" && typeof config.description === "string" && typeof config.path === "string" && config.type === "stdio" && Array.isArray(config.allowed_origins);
++  // Aster: a manifest is only usable if it names an absolute executable and at least one exact
++  // extension origin; a relative path would be resolved against the browser's directory, which is
++  // not where the installer put the host.
++  return typeof config === "object" && config !== null && typeof config.name === "string" && config.name !== "" && typeof config.description === "string" && typeof config.path === "string" && path2.isAbsolute(config.path) && config.type === "stdio" && Array.isArray(config.allowed_origins) && config.allowed_origins.length > 0 && config.allowed_origins.every((origin) => typeof origin === "string" && /^chrome-extension:\/\/[a-p]{32}\/$/.test(origin));
+ }
+ async function getConfigSearchPaths(application) {
+   const appJson = `${application}.json`;
+@@ -1804,9 +1818,12 @@ async function getConfigSearchPaths(application) {
+       ];
+       break;
+     case "win32": {
++      // Aster: HKCU first (a per-user install is the common one), then the machine keys, including
++      // the 32-bit view a 32-bit installer writes into even on 64-bit Windows.
+       searchPaths = (await Promise.allSettled([
++        readRegistryKey("HKCU", `Software\\Google\\Chrome\\NativeMessagingHosts\\${application}`),
+         readRegistryKey("HKLM", `Software\\Google\\Chrome\\NativeMessagingHosts\\${application}`),
+-        readRegistryKey("HKCU", `Software\\Google\\Chrome\\NativeMessagingHosts\\${application}`)
++        readRegistryKey("HKLM", `Software\\WOW6432Node\\Google\\Chrome\\NativeMessagingHosts\\${application}`)
+       ])).map((result) => result.status === "fulfilled" ? result.value : void 0).filter(Boolean);
+       break;
+     }
+@@ -1821,12 +1838,14 @@ async function readNativeMessagingHostConfig(application) {
+   for (const filePath of searchPaths) {
+     try {
+       const data = await import_node_fs2.promises.readFile(filePath);
+-      const config = JSON.parse(data.toString());
++      // Aster: a manifest saved with a BOM is still the manifest; Windows installers write one.
++      const config = JSON.parse(data.toString().replace(/^\uFEFF/, ""));
+       if (isValidConfig(config)) {
+         d7("read config in %s", filePath, config);
+         return config;
+       } else {
+         d7("%s contained invalid config", filePath, config);
++        console.warn(`[extensions:native] invalid host manifest: ${filePath}`);
+       }
+     } catch (error) {
+       if (error?.code === "ENOENT") {
+@@ -1878,12 +1897,14 @@ var NativeMessagingHost = class {
+     const config = await readNativeMessagingHostConfig(application);
+     if (!config) {
+       d7("launch: unable to find %s for %s", application, extensionId);
++      console.warn(`[extensions:native] no host manifest for ${application} (extension ${extensionId})`);
+       this.destroy();
+       return;
+     }
+     const extensionUrl = `chrome-extension://${extensionId}/`;
+     if (!config.allowed_origins?.includes(extensionUrl)) {
+       d7("launch: %s not in allowed origins", extensionId);
++      console.warn(`[extensions:native] ${application} does not allow ${extensionId}`);
+       this.destroy();
+       return;
+     }
+@@ -1895,6 +1916,7 @@ var NativeMessagingHost = class {
+       d7("launch: unable to find %s", config.path, error);
+     }
+     if (!isFile) {
++      console.warn(`[extensions:native] ${application}: host is not a file: ${config.path}`);
+       this.destroy();
+       return;
+     }
+@@ -1908,6 +1930,7 @@ var NativeMessagingHost = class {
+     });
+     this.process.on("error", (err) => {
+       d7("error: %s", err);
++      console.warn(`[extensions:native] ${application}: ${err.message}`);
+       this.destroy();
+     });
+     this.process.on("exit", (code) => {
