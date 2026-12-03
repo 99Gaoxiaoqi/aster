@@ -85,11 +85,10 @@ The two packages are pinned to exactly `4.9.0` / `0.13.0` and patched with `patc
   re-enabled from disk, and Remove deleted its folder.
 - Private: a private tab created through the app did not appear in `chrome.tabs.query({})` from the
   extension, and the private session has no extension preload or library at all.
-- **Not re-observed after the final build:** a second store install attempt on already-visited store
-  pages did not trigger `beginInstall` (the page's click handler produced no IPC), even though
-  `chrome.webstorePrivate.getExtensionStatus` answered `installable` from the same page. The first
-  install was complete through the same code path; the repeat attempt is recorded as unexplained
-  rather than claimed working.
+- ~~**Not re-observed after the final build:** a second store install attempt on already-visited store
+  pages did not trigger `beginInstall`~~ — explained and fixed in phase 2: the store page's own
+  resources were blocked by the just-installed content blocker, so its Add button looked fine and did
+  nothing. See `docs/extensions-phase2.md`.
 
 ## Known limitations (phase 2 and later)
 
