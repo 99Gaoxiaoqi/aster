@@ -433,7 +433,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border: 0; border-radius: var(--radius);
   color: transparent; background: transparent;
 }
-.tab:hover .tab-close, .tab.active .tab-close { color: var(--ink-muted); }
+.tab:hover .tab-close, .tab.active .tab-close { color: var(--ink); }
 .tab-close:hover { color: var(--ink) !important; background: var(--hover); }
 .tab-close svg { width: 11px; height: 11px; }
 .new-tab {
