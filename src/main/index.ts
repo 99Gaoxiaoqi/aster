@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameS
 import { dirname, extname, join, resolve, sep } from 'node:path'
 
 import { placeSelectionBar } from '../shared/selection-bar-model'
+import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
@@ -128,6 +129,9 @@ let mainWindow: BrowserWindow | null = null
 let browser: BrowserManager | null = null
 let agent: AgentHost | null = null
 let settings: SettingsStore | null = null
+/** The language every generated page is drawn in: the same setting the renderer uses. */
+const pageLanguage = (): PageLanguage =>
+  resolvePageLanguage(settings?.getLanguage() ?? 'system', app.getLocale())
 let history: HistoryStore | null = null
 /**
  * The rows a clear removed, kept for one undo.
@@ -849,6 +853,8 @@ function historyListRows(options: { query?: string; limit?: number } = {}): {
 }
 
 function historyPage(url: URL): string {
+  const lang = pageLanguage()
+  const { htmlLang, locale, history: copy } = pageCopy(lang)
   const query = url.searchParams.get('q') ?? ''
   const action = url.searchParams.get('action')
   let notice = ''
@@ -856,17 +862,17 @@ function historyPage(url: URL): string {
   if (action === 'delete') {
     const id = url.searchParams.get('id') ?? ''
     if (url.searchParams.get('confirm') === 'yes') {
-      notice = history?.delete(id) ? '已移除这条记录。' : '没有找到这条记录。'
+      notice = history?.delete(id) ? copy.deleted : copy.notFound
     } else {
       // One press asks, the second one removes: a visit is the only record that this page was ever
       // read, and the row is a single link away from a mis-click.
       const target = (history?.list({ limit: 1_000 }) ?? []).find((visit) => visit.id === id)
-      if (target === undefined) notice = '没有找到这条记录。'
+      if (target === undefined) notice = copy.notFound
       else pendingDelete = { id: target.id, title: target.title || target.url }
     }
   } else if (action === 'clear' && url.searchParams.get('confirm') === 'yes') {
     history?.clear()
-    notice = '本地历史已清空。'
+    notice = copy.cleared
   }
 
   const display = historyListRows({ query, limit: 500 })
@@ -875,13 +881,13 @@ function historyPage(url: URL): string {
   if (notice === '' && display.problems.length > 0) notice = display.problems[0] ?? ''
   const showClearConfirm = action === 'clear'
   const groups = new Map<string, typeof visits>()
-  const dayFormat = new Intl.DateTimeFormat('zh-CN', {
+  const dayFormat = new Intl.DateTimeFormat(locale, {
     weekday: 'long',
     year: 'numeric',
     month: 'long',
     day: 'numeric'
   })
-  const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: 'numeric', minute: '2-digit' })
+  const timeFormat = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
   for (const visit of visits) {
     const key = dayFormat.format(new Date(visit.visitedAt))
     const group = groups.get(key) ?? []
@@ -903,8 +909,8 @@ function historyPage(url: URL): string {
             <div class="visit-side">
               <time>${escapeHtml(timeFormat.format(new Date(visit.visitedAt)))}</time>
               ${visit.id === null
-                ? '<span class="count">导入</span>'
-                : `<a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">移除</a>`}
+                ? `<span class="count">${escapeHtml(copy.imported)}</span>`
+                : `<a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">${escapeHtml(copy.remove)}</a>`}
             </div>
           </article>
         `).join('')}
@@ -912,12 +918,18 @@ function historyPage(url: URL): string {
     </section>
   `).join('')
 
+  const summary = escapeHtml(fill(copy.summary, {
+    notice: notice === '' ? '' : escapeHtml(notice) + ' ',
+    total,
+    shown: visits.length
+  }))
+
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${htmlLang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>历史记录</title>
+<title>${escapeHtml(copy.title)}</title>
 <style>
   :root {
     color-scheme: light;
@@ -1007,28 +1019,28 @@ function historyPage(url: URL): string {
 </head>
 <body>
 <header>
-  <mark>Aster 资料库</mark>
-  <h1>历史记录</h1>
+  <mark>${escapeHtml(copy.library)}</mark>
+  <h1>${escapeHtml(copy.title)}</h1>
   <div class="row">
     <form action="aster://history" class="search" method="GET">
-      <input autocomplete="off" name="q" placeholder="搜索标题和地址" value="${escapeHtml(query)}">
-      <button type="submit">搜索</button>
+      <input autocomplete="off" name="q" placeholder="${escapeHtml(copy.searchPlaceholder)}" value="${escapeHtml(query)}">
+      <button type="submit">${escapeHtml(copy.search)}</button>
     </form>
     ${showClearConfirm
-      ? `<a class="danger" href="aster://history?action=clear&confirm=yes${preservedQuery}">确认清空全部</a>`
-      : `<a class="danger" href="aster://history?action=clear${preservedQuery}">清空</a>`}
-    <a class="quiet" href="aster://newtab">新标签页</a>
+      ? `<a class="danger" href="aster://history?action=clear&confirm=yes${preservedQuery}">${escapeHtml(copy.confirmClear)}</a>`
+      : `<a class="danger" href="aster://history?action=clear${preservedQuery}">${escapeHtml(copy.clear)}</a>`}
+    <a class="quiet" href="aster://newtab">${escapeHtml(copy.newTab)}</a>
   </div>
-  <p class="notice">${escapeHtml(notice)} 本机保存了 ${total} 条记录，当前显示 ${visits.length} 条。</p>
+  <p class="notice">${summary}</p>
 </header>
 ${pendingDelete === undefined ? '' : `<div class="confirm" role="alert">
-  <span>移除「${escapeHtml(pendingDelete.title)}」？</span>
-  <a class="danger" href="aster://history?action=delete&id=${encodeURIComponent(pendingDelete.id)}&confirm=yes${preservedQuery}">确认移除</a>
-  <a class="quiet" href="aster://history?q=${encodeURIComponent(query)}">取消</a>
+  <span>${escapeHtml(fill(copy.removeQuestion, { title: pendingDelete.title }))}</span>
+  <a class="danger" href="aster://history?action=delete&id=${encodeURIComponent(pendingDelete.id)}&confirm=yes${preservedQuery}">${escapeHtml(copy.confirmRemove)}</a>
+  <a class="quiet" href="aster://history?q=${encodeURIComponent(query)}">${escapeHtml(copy.cancel)}</a>
 </div>`}
 <main>
   ${visits.length === 0
-    ? '<div class="empty">还没有本地记录，或者没有匹配的记录。</div>'
+    ? `<div class="empty">${escapeHtml(copy.empty)}</div>`
     : groupHtml}
 </main>
 </body>
@@ -1214,6 +1226,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         code: Number.isFinite(rawCode) ? rawCode : 0,
         description: url.searchParams.get('desc') ?? '',
         escape: escapeHtml,
+        lang: pageLanguage(),
         style: PAGE_TOKENS + ERROR_CSS
       })
       return new Response(html, {
@@ -1243,7 +1256,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         const target = url.searchParams.get('url') ?? ''
         const existing = bookmarks?.list().find((entry) => entry.url === target)
         const removed = bookmarks?.remove(target) ?? false
-        notice = removed ? '已移除这条书签。' : '没有找到这条书签。'
+        notice = removed ? pageCopy(pageLanguage()).bookmarks.noticeRemoved : pageCopy(pageLanguage()).bookmarks.noticeNotFound
         // The page cannot show an undo: it is a generated document with no bridge. Main tells the
         // shell, which owns the one toast slot and re-adds the bookmark when it is pressed.
         if (removed && existing !== undefined) {
@@ -1266,7 +1279,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
             }
             return map[char] ?? char
           }),
-        style: PAGE_TOKENS + BOOKMARKS_CSS
+        style: PAGE_TOKENS + BOOKMARKS_CSS,
+        lang: pageLanguage()
       })
       return new Response(html, {
         headers: {
@@ -1324,7 +1338,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       if (url.searchParams.get('action') === 'clear') {
         clearedActivity = activity?.list(MAX_ACTIVITY_ENTRIES) ?? []
         activity?.clear()
-        notice = '记录已清空'
+        notice = pageCopy(pageLanguage()).activity.noticeCleared
         broadcast({ type: 'ux', notice: { kind: 'activity-cleared', count: clearedActivity.length } })
       }
       // The filters come from the url, so the page stays a static document: a link is a filter, and
@@ -1347,7 +1361,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
             return map[char] ?? char
           }),
-        style: PAGE_TOKENS + ACTIVITY_CSS
+        style: PAGE_TOKENS + ACTIVITY_CSS,
+        lang: pageLanguage()
       })
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
@@ -1356,7 +1371,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       let notice = ''
       if (action === 'forget') {
         const id = url.searchParams.get('id') ?? ''
-        notice = downloads?.get(id) === undefined ? '那条记录已经不在了' : '已从列表移除'
+        const downloadsCopy = pageCopy(pageLanguage()).downloads
+        notice = downloads?.get(id) === undefined ? downloadsCopy.noticeGone : downloadsCopy.noticeForgotten
         if (downloads?.get(id) !== undefined) {
           downloads.update(id, { state: 'interrupted', path: '' })
           const kept = (downloads?.list() ?? []).filter((entry) => entry.id !== id)
@@ -1366,25 +1382,26 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       } else if (action === 'clear') {
         clearedDownloads = downloads?.list() ?? []
         downloads?.clear()
-        notice = '列表已清空'
+        notice = pageCopy(pageLanguage()).downloads.noticeCleared
         broadcast({ type: 'ux', notice: { kind: 'downloads-cleared', count: clearedDownloads.length } })
       } else if (action === 'reveal') {
         const id = url.searchParams.get('id') ?? ''
         const row = downloads?.get(id)
         if (row !== undefined && row.path !== '') {
           shell.showItemInFolder(row.path)
-          notice = '已在文件夹中定位'
+          notice = pageCopy(pageLanguage()).downloads.noticeRevealed
         } else {
-          notice = '这个文件已经不在那个位置了'
+          notice = pageCopy(pageLanguage()).downloads.noticeMissing
         }
       } else if (action === 'open') {
         const id = url.searchParams.get('id') ?? ''
         const row = downloads?.get(id)
         if (row !== undefined && row.path !== '') {
           const problem = await shell.openPath(row.path)
-          notice = problem === '' ? '已打开文件' : `打不开这个文件：${problem}`
+          const downloadsCopy = pageCopy(pageLanguage()).downloads
+          notice = problem === '' ? downloadsCopy.noticeOpened : fill(downloadsCopy.noticeOpenFailed, { detail: problem })
         } else {
-          notice = '这个文件已经不在那个位置了'
+          notice = pageCopy(pageLanguage()).downloads.noticeMissing
         }
       } else if (action === 'cancel') {
         const id = url.searchParams.get('id') ?? ''
@@ -1394,9 +1411,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
           // difference between a user's cancel and a dropped connection is no longer visible.
           cancelledByUser.add(id)
           item.cancel()
-          notice = '已取消下载'
+          notice = pageCopy(pageLanguage()).downloads.noticeCancelled
         } else {
-          notice = '这个下载已经结束了'
+          notice = pageCopy(pageLanguage()).downloads.noticeEnded
         }
       }
       const html = renderDownloadsPage({
@@ -1407,7 +1424,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
             return map[char] ?? char
           }),
-        style: PAGE_TOKENS + DOWNLOADS_CSS
+        style: PAGE_TOKENS + DOWNLOADS_CSS,
+        lang: pageLanguage()
       })
       return new Response(html, {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }

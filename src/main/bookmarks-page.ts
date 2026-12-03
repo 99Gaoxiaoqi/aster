@@ -22,6 +22,7 @@
  * system can do for them. No script, so nothing runs in a page that also renders user-supplied text.
  */
 import type { Bookmark } from './bookmark-store'
+import { fill, pageCopy, type PageCopy, type PageLanguage } from '../shared/page-copy'
 
 export type Escape = (value: string) => string
 
@@ -34,6 +35,7 @@ export interface BookmarksPageOptions {
   escape: Escape
   /** The shared `:root { ... }` block plus any page-agnostic rules, injected by the caller. */
   style: string
+  lang?: PageLanguage
 }
 
 /**
@@ -41,42 +43,43 @@ export interface BookmarksPageOptions {
  * and html-escaped for the attribute - two different encodings for two different readers, and
  * skipping either one is how a url with `&` silently deletes the wrong row.
  */
-const row = (bookmark: Bookmark, escape: Escape): string => `
+const row = (bookmark: Bookmark, escape: Escape, copy: PageCopy['bookmarks']): string => `
       <li class="row">
         <a class="open" href="${escape(bookmark.url)}">
           <strong>${escape(bookmark.title)}</strong>
           <span>${escape(bookmark.url)}</span>
         </a>
-        <a class="remove" href="?action=remove&url=${escape(encodeURIComponent(bookmark.url))}&confirm=yes" aria-label="移除书签">移除</a>
+        <a class="remove" href="?action=remove&url=${escape(encodeURIComponent(bookmark.url))}&confirm=yes" aria-label="${escape(copy.removeLabel)}">${escape(copy.remove)}</a>
       </li>`
 
-export const renderBookmarksPage = ({ bookmarks, notice, query = '', escape, style }: BookmarksPageOptions): string => {
-  const rows = bookmarks.map((bookmark) => row(bookmark, escape)).join('')
+export const renderBookmarksPage = ({ bookmarks, notice, query = '', escape, style, lang = 'zh-CN' }: BookmarksPageOptions): string => {
+  const { htmlLang, bookmarks: copy } = pageCopy(lang)
+  const rows = bookmarks.map((bookmark) => row(bookmark, escape, copy)).join('')
   const filtered = query.trim() !== ''
 
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${htmlLang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>书签</title>
+<title>${escape(copy.title)}</title>
 <style>${style}</style>
 </head>
 <body>
   <main>
     <header>
-      <h1>书签</h1>
+      <h1>${escape(copy.title)}</h1>
       <form class="search" method="get">
-        <input aria-label="搜索书签" name="q" placeholder="搜索书签" type="search" value="${escape(query)}">
-        <button type="submit">搜索</button>
+        <input aria-label="${escape(copy.searchLabel)}" name="q" placeholder="${escape(copy.searchLabel)}" type="search" value="${escape(query)}">
+        <button type="submit">${escape(copy.search)}</button>
       </form>
-      <p class="summary">${bookmarks.length} 条书签${notice === '' ? '' : ' · ' + escape(notice)}</p>
+      <p class="summary">${escape(fill(copy.count, { count: bookmarks.length }))}${notice === '' ? '' : ' · ' + escape(notice)}</p>
     </header>
     ${
       bookmarks.length === 0
         ? filtered
-          ? '<p class="empty">没有匹配的书签。<a href="aster://bookmarks">看全部</a></p>'
-          : '<p class="empty">还没有书签。在网页上按 Ctrl+D 就会保存在这里。</p>'
+          ? `<p class="empty">${escape(copy.emptyMatch)} <a href="aster://bookmarks">${escape(copy.seeAll)}</a></p>`
+          : `<p class="empty">${escape(copy.emptyNone)}</p>`
         : `<ul class="items">${rows}
     </ul>`
     }

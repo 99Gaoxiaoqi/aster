@@ -13,6 +13,7 @@
  */
 import type { ActivityEntry } from './activity-log'
 import { ACTIVITY_KINDS, normaliseFilter } from './activity-filter'
+import { fill, pageCopy, type PageCopy, type PageLanguage } from '../shared/page-copy'
 
 export type Escape = (value: string) => string
 
@@ -31,13 +32,14 @@ export interface ActivityPageOptions {
   total?: number
   /** How many of them the page was given to show. */
   window?: number
+  lang?: PageLanguage
 }
 
-const kindLabel = (kind: ActivityEntry['kind']): string => {
-  if (kind === 'tool') return '工具'
-  if (kind === 'navigate') return '导航'
-  if (kind === 'permission') return '权限'
-  return '下载'
+const kindLabel = (kind: ActivityEntry['kind'], copy: PageCopy['activity']): string => {
+  if (kind === 'tool') return copy.tool
+  if (kind === 'navigate') return copy.navigate
+  if (kind === 'permission') return copy.permission
+  return copy.download
 }
 
 /** Seconds-granularity time, local, without a locale dependency: `HH:MM`. */
@@ -49,22 +51,23 @@ export const clockOf = (at: number): string => {
 }
 
 /** `今天 / 昨天 / 10月16日`, so a long list does not repeat one date on every row. */
-export const dayOf = (at: number, now: number): string => {
+export const dayOf = (at: number, now: number, lang: PageLanguage = 'zh-CN'): string => {
+  const copy = pageCopy(lang).activity
   const date = new Date(at)
   const today = new Date(now)
   const sameDay = (a: Date, b: Date): boolean =>
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 
-  if (sameDay(date, today)) return '今天'
+  if (sameDay(date, today)) return copy.today
   const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000)
-  if (sameDay(date, yesterday)) return '昨天'
-  return `${date.getMonth() + 1}月${date.getDate()}日`
+  if (sameDay(date, yesterday)) return copy.yesterday
+  return fill(copy.monthDay, { month: date.getMonth() + 1, day: date.getDate() })
 }
 
-const row = (entry: ActivityEntry, escape: Escape, now: number): string => `
+const row = (entry: ActivityEntry, escape: Escape, now: number, copy: PageCopy['activity']): string => `
       <li class="row" data-kind="${escape(entry.kind)}" data-ok="${entry.ok ? 'yes' : 'no'}">
         <span class="when">${escape(clockOf(entry.at))}</span>
-        <span class="kind">${escape(kindLabel(entry.kind))}</span>
+        <span class="kind">${escape(kindLabel(entry.kind, copy))}</span>
         <span class="label" title="${escape(entry.label)}">${escape(entry.label)}</span>
         <span class="mark">${entry.ok ? '✓' : '✕'}</span>
         ${entry.detail === undefined ? '' : `<span class="detail">${escape(entry.detail)}</span>`}
@@ -82,8 +85,10 @@ export const renderActivityPage = ({
   now = Date.now(),
   filter = { kind: '', query: '' },
   total,
-  window: windowSize
+  window: windowSize,
+  lang = 'zh-CN'
 }: ActivityPageOptions): string => {
+  const { htmlLang, activity: copy } = pageCopy(lang)
   const active = normaliseFilter(filter)
   const narrowed = active.kind !== null || active.query !== ''
   // A filter row rather than a javascript control: the page is a static document, so a filter is a link
@@ -91,21 +96,21 @@ export const renderActivityPage = ({
   const chips = ACTIVITY_KINDS.map((kind) => {
     const on = active.kind === kind
     const href = on ? '?' : `?kind=${kind}`
-    return `<a class="chip" data-on="${on ? 'yes' : 'no'}" href="${href}">${escape(kindLabel(kind))}</a>`
+    return `<a class="chip" data-on="${on ? 'yes' : 'no'}" href="${href}">${escape(kindLabel(kind, copy))}</a>`
   }).join(' ')
   const groups: Array<{ day: string; rows: string[] }> = []
   for (const entry of entries) {
-    const day = dayOf(entry.at, now)
+    const day = dayOf(entry.at, now, lang)
     const last = groups[groups.length - 1]
-    if (last !== undefined && last.day === day) last.rows.push(row(entry, escape, now))
-    else groups.push({ day, rows: [row(entry, escape, now)] })
+    if (last !== undefined && last.day === day) last.rows.push(row(entry, escape, now, copy))
+    else groups.push({ day, rows: [row(entry, escape, now, copy)] })
   }
 
   const body =
     entries.length === 0
       ? narrowed
-        ? '<p class="empty">没有符合条件的记录。<a href="?">看全部</a></p>'
-        : '<p class="empty">还没有活动记录。打开页面或让 Agent 干活之后，这里会开始记事。</p>'
+        ? `<p class="empty">${escape(copy.emptyMatch)} <a href="?">${escape(copy.seeAll)}</a></p>`
+        : `<p class="empty">${escape(copy.emptyNone)}</p>`
       : groups
           .map(
             (group) => `
@@ -117,26 +122,32 @@ export const renderActivityPage = ({
           )
           .join('')
 
+  const summary = `${escape(fill(copy.count, { count: entries.length }))}${narrowed ? escape(copy.filtered) : ''}${
+    windowSize !== undefined && total !== undefined && total > windowSize
+      ? ' · ' + escape(fill(copy.hidden, { count: total - windowSize }))
+      : ''
+  }${notice === '' ? '' : ' · ' + escape(notice)}`
+
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${htmlLang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>活动记录</title>
+<title>${escape(copy.title)}</title>
 <style>${style}</style>
 </head>
 <body>
   <main>
     <header>
-      <h1>活动记录</h1>
-      <p class="summary">${entries.length} 条${narrowed ? '（筛选后）' : ''}${windowSize !== undefined && total !== undefined && total > windowSize ? ` · 记录里还有 ${total - windowSize} 条没显示` : ''}${notice === '' ? '' : ' · ' + escape(notice)}</p>
+      <h1>${escape(copy.title)}</h1>
+      <p class="summary">${summary}</p>
       <form class="filters" method="get">
-        <a class="chip" data-on="${active.kind === null && active.query === '' ? 'yes' : 'no'}" href="?">全部</a>
+        <a class="chip" data-on="${active.kind === null && active.query === '' ? 'yes' : 'no'}" href="?">${escape(copy.all)}</a>
         ${chips}
-        <input class="query" name="q" placeholder="搜标签或地址" type="search" value="${escape(active.query)}">
+        <input class="query" name="q" placeholder="${escape(copy.queryPlaceholder)}" type="search" value="${escape(active.query)}">
         ${active.kind === null ? '' : `<input name="kind" type="hidden" value="${escape(active.kind)}">`}
       </form>
-      ${entries.length === 0 ? '' : '<a class="danger" href="?action=clear">清空记录</a>'}
+      ${entries.length === 0 ? '' : `<a class="danger" href="?action=clear">${escape(copy.clear)}</a>`}
     </header>
     ${body}
   </main>

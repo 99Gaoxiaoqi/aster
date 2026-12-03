@@ -18,6 +18,7 @@
  *              what that check exists to prevent.
  */
 import { formatBytes, formatWhen, percentOf, type DownloadRecord } from './download-store'
+import { fill, pageCopy, type PageCopy, type PageLanguage } from '../shared/page-copy'
 
 export type Escape = (value: string) => string
 
@@ -28,13 +29,14 @@ export interface DownloadsPageOptions {
   escape: Escape
   /** The shared `:root { ... }` block plus any page-agnostic rules, injected by the caller. */
   style: string
+  lang?: PageLanguage
 }
 
-const stateLabel = (state: DownloadRecord['state']): string => {
-  if (state === 'done') return '已完成'
-  if (state === 'failed') return '失败'
-  if (state === 'interrupted') return '已中断'
-  return '进行中'
+const stateLabel = (state: DownloadRecord['state'], copy: PageCopy['downloads']): string => {
+  if (state === 'done') return copy.done
+  if (state === 'failed') return copy.failed
+  if (state === 'interrupted') return copy.interrupted
+  return copy.running
 }
 
 /**
@@ -54,49 +56,50 @@ const size = (download: DownloadRecord): string => {
   return download.totalBytes > 0 ? formatBytes(download.totalBytes) : formatBytes(download.receivedBytes)
 }
 
-const row = (download: DownloadRecord, escape: Escape): string => `
+const row = (download: DownloadRecord, escape: Escape, copy: PageCopy['downloads']): string => `
       <li class="row" data-state="${escape(download.state)}">
         <span class="name" title="${escape(download.filename)}">${escape(download.filename)}</span>
         <span class="size">${escape(size(download))}</span>
-        <span class="state">${escape(stateLabel(download.state))}</span>
+        <span class="state">${escape(stateLabel(download.state, copy))}</span>
         <span class="when">${escape(formatWhen(download.startedAt))}</span>
         <span class="actions">
         ${
           download.state === 'done' && download.path !== ''
-            ? `<a class="quiet" href="?action=open&id=${escape(encodeURIComponent(download.id))}">打开文件</a>
-        <a class="quiet" href="?action=reveal&id=${escape(encodeURIComponent(download.id))}">打开所在文件夹</a>`
+            ? `<a class="quiet" href="?action=open&id=${escape(encodeURIComponent(download.id))}">${escape(copy.openFile)}</a>
+        <a class="quiet" href="?action=reveal&id=${escape(encodeURIComponent(download.id))}">${escape(copy.reveal)}</a>`
             : ''
         }
         ${
           download.state === 'running'
-            ? `<a class="quiet" href="?action=cancel&id=${escape(encodeURIComponent(download.id))}">取消</a>`
+            ? `<a class="quiet" href="?action=cancel&id=${escape(encodeURIComponent(download.id))}">${escape(copy.cancel)}</a>`
             : ''
         }
-        <a class="remove" href="${forgetHref(download.id, escape)}" aria-label="从列表移除">从列表移除</a>
+        <a class="remove" href="${forgetHref(download.id, escape)}" aria-label="${escape(copy.removeLabel)}">${escape(copy.remove)}</a>
         </span>
       </li>`
 
-export const renderDownloadsPage = ({ downloads, notice, escape, style }: DownloadsPageOptions): string => {
-  const rows = downloads.map((download) => row(download, escape)).join('')
+export const renderDownloadsPage = ({ downloads, notice, escape, style, lang = 'zh-CN' }: DownloadsPageOptions): string => {
+  const { htmlLang, downloads: copy } = pageCopy(lang)
+  const rows = downloads.map((download) => row(download, escape, copy)).join('')
 
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${htmlLang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>下载</title>
+<title>${escape(copy.title)}</title>
 <style>${style}</style>
 </head>
 <body>
   <main>
     <header>
-      <h1>下载</h1>
-      <p class="summary">${downloads.length} 条${notice === '' ? '' : ' · ' + escape(notice)}</p>
-      ${downloads.length === 0 ? '' : '<a class="danger" href="?action=clear">清空列表</a>'}
+      <h1>${escape(copy.title)}</h1>
+      <p class="summary">${escape(fill(copy.count, { count: downloads.length }))}${notice === '' ? '' : ' · ' + escape(notice)}</p>
+      ${downloads.length === 0 ? '' : `<a class="danger" href="?action=clear">${escape(copy.clear)}</a>`}
     </header>
     ${
       downloads.length === 0
-        ? '<p class="empty">还没有下载。打开一个文件的链接就会出现在这里。</p>'
+        ? `<p class="empty">${escape(copy.empty)}</p>`
         : `<ul class="items">${rows}
     </ul>`
     }
