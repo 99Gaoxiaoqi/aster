@@ -123,7 +123,14 @@ export function SkillsView(): ReactElement {
       </div>
 
       {!read ? <p className="skills-status">{t('skills.reading')}</p> : null}
-      {read && rows.length === 0 ? <p className="skills-empty">{t('skills.empty')}</p> : null}
+      {read && rows.length === 0 ? (
+        <div className="skills-empty">
+          <p>{t('skills.empty')}</p>
+          <button className="skills-button" onClick={() => setTab('market')} type="button">
+            {t('skills.browseMarket')}
+          </button>
+        </div>
+      ) : null}
       {read && rows.length > 0 && visible.length === 0 ? <p className="skills-empty">{t('skills.noMatch')}</p> : null}
 
       <ul className="skills-list">
