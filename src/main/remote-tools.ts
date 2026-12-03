@@ -1,0 +1,141 @@
+/**
+ * The remote session's tool surface, confined to one Profile.
+ *
+ * Every call is answered from the tabs of the Profile the session was opened for. A tab id is
+ * checked against that Profile on every call rather than trusted from `list_tabs`: ids are
+ * sequential and guessable, and "it was not in the list I showed you" is not a boundary - the check
+ * is. Private tabs have no Profile, so they are outside every session by construction.
+ *
+ * The tool list itself lives in shared/remote.ts, where the allowlist is reviewed and the refusal
+ * is tested; this file only executes what that list allows.
+ */
+
+import type { TabInfo } from '../shared/types'
+import { REMOTE_TOOL_SPECS, isRemoteWebAddress, remoteRefusal, type RemoteToolSpec } from '../shared/remote'
+
+/** What a remote session needs from the browser. */
+export interface RemoteBrowser {
+  listTabs(): TabInfo[]
+  readTab(id?: number, maxChars?: number): Promise<unknown>
+  screenshotTab(id?: number): Promise<unknown>
+  openAgentTab(url: string, group?: string, profileId?: string): Promise<TabInfo>
+  navigateAgentTab(id: number, url: string): Promise<TabInfo>
+  closeAgentTab(id: number): Promise<{ closed: boolean }>
+}
+
+export interface RemoteToolSession {
+  listTools(): readonly RemoteToolSpec[]
+  callTool(name: string, args: Record<string, unknown>): Promise<unknown>
+  close(): Promise<void>
+}
+
+export interface RemoteToolsOptions {
+  /** The Profile this session may drive, and the only one its tabs come from. */
+  profileId: string
+  browser: RemoteBrowser
+  /** A line for the audit log: tool name, outcome. Never an argument. */
+  log?(event: { tool: string; ok: boolean; reason?: string }): void
+  /** The session ended (by the client, the key, the Profile, or Stop). */
+  onClose?(): void
+}
+
+/** A tab as the remote agent sees it: enough to choose and drive, nothing about who else is browsing. */
+export interface RemoteTab {
+  id: number
+  title: string
+  url: string
+  agent: boolean
+}
+
+const numberArg = (value: unknown, name: string): number => {
+  if (typeof value !== 'number' || !Number.isInteger(value)) throw new Error(`${name} must be a tab id.`)
+  return value
+}
+
+const textArg = (value: unknown, name: string): string => {
+  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${name} must be a non-empty string.`)
+  return value
+}
+
+export function createRemoteTools(options: RemoteToolsOptions): RemoteToolSession {
+  const { profileId, browser } = options
+  let closed = false
+
+  /** The tab, only if it belongs to this session's Profile and is a web page. */
+  const tabInProfile = (tabId: unknown): TabInfo => {
+    const id = numberArg(tabId, 'tabId')
+    const tab = browser.listTabs().find((candidate) => candidate.id === id)
+    if (tab === undefined) throw new Error(`There is no tab ${id}.`)
+    if (tab.private === true || tab.profileId !== profileId) {
+      throw new Error(`Tab ${id} is not in this remote session’s Profile.`)
+    }
+    // A tab showing a local file or the browser's own pages is not a web page: reading it would hand
+    // the remote agent this computer's disk or Aster's internals, which remote access never exposes.
+    if (tab.url !== '' && !isRemoteWebAddress(tab.url)) {
+      throw new Error(`Tab ${id} is not a web page, so it cannot be used over remote access.`)
+    }
+    return tab
+  }
+
+  const execute = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
+    if (name === 'list_tabs') {
+      return browser
+        .listTabs()
+        .filter(
+          (tab) =>
+            tab.private !== true &&
+            tab.profileId === profileId &&
+            (tab.url === '' || isRemoteWebAddress(tab.url))
+        )
+        .map((tab): RemoteTab => ({ id: tab.id, title: tab.title, url: tab.url, agent: tab.agent }))
+    }
+    if (name === 'read_tab') {
+      tabInProfile(args.tabId)
+      const maxChars = typeof args.maxChars === 'number' ? args.maxChars : undefined
+      return browser.readTab(numberArg(args.tabId, 'tabId'), maxChars)
+    }
+    if (name === 'screenshot_tab') {
+      tabInProfile(args.tabId)
+      return browser.screenshotTab(numberArg(args.tabId, 'tabId'))
+    }
+    if (name === 'open_tab') {
+      const url = textArg(args.url, 'url')
+      const group = typeof args.group === 'string' && args.group.trim() !== '' ? args.group.trim() : 'Remote'
+      return browser.openAgentTab(url, group, profileId)
+    }
+    if (name === 'navigate_tab') {
+      tabInProfile(args.tabId)
+      return browser.navigateAgentTab(numberArg(args.tabId, 'tabId'), textArg(args.url, 'url'))
+    }
+    if (name === 'close_tab') {
+      tabInProfile(args.tabId)
+      return browser.closeAgentTab(numberArg(args.tabId, 'tabId'))
+    }
+    throw new Error(`${name} isn’t available over remote access.`)
+  }
+
+  return {
+    listTools: () => REMOTE_TOOL_SPECS,
+    async callTool(name, args) {
+      if (closed) throw new Error('This remote session has ended.')
+      const refusal = remoteRefusal(name, args)
+      if (refusal !== null) {
+        options.log?.({ tool: name, ok: false, reason: refusal })
+        throw new Error(refusal)
+      }
+      try {
+        const value = await execute(name, args)
+        options.log?.({ tool: name, ok: true })
+        return value
+      } catch (error) {
+        options.log?.({ tool: name, ok: false, reason: error instanceof Error ? error.message : String(error) })
+        throw error
+      }
+    },
+    async close() {
+      if (closed) return
+      closed = true
+      options.onClose?.()
+    }
+  }
+}

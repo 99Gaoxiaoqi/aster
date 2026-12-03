@@ -1,0 +1,556 @@
+/**
+ * Remote access (Settings › Remote access): an agent on another computer drives this browser
+ * through a Cloudflare tunnel and a secret key.
+ *
+ * Off until Settings turns it on, and then only in the one Profile chosen for it: the remote session
+ * sees and drives that Profile's tabs and nothing else, and only web pages (remote-tools.ts). Who
+ * connects, what they call, what is refused and what went wrong go to the audit log; the key never
+ * does.
+ *
+ *   agent ──https──▶ Cloudflare ──▶ cloudflared ──▶ 127.0.0.1:<port>/mcp ──▶ remote-tools
+ *
+ * Three lifetimes are owned here rather than by the UI, because each one must end even when the
+ * settings surface is closed:
+ *
+ *   The cloudflared child. Aster starts it and kills it on Stop, on quit, and when the tunnel
+ *   settings change. A tunnel left running after the window closes is a hole with nobody watching.
+ *
+ *   The MCP server. Its port is kept from one start to the next so a saved local address keeps
+ *   working, and a taken port falls back to any free one.
+ *
+ *   The unused timer. 24 hours without an authenticated request turns remote access off, which also
+ *   stops the tunnel; a session that was open when that happens is ended with it.
+ */
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import type { Profile } from '../shared/profiles'
+import {
+  DEFAULT_REMOTE_AUTO_OFF,
+  NEW_REMOTE_PROFILE,
+  REMOTE_AUTO_OFF,
+  REMOTE_TUNNELS,
+  cleanHostname,
+  type RemoteState,
+  type RemoteTunnel,
+  tunnelTokenFrom
+} from '../shared/remote'
+import type { Settings } from '../shared/types'
+import type { RemoteAuditEvent, RemoteAuditInput } from './audit-log'
+import { CloudflaredError, Tunnel, installCloudflared, type TunnelPlan } from './cloudflared'
+import { RemoteServer } from './remote-server'
+import { createRemoteTools, type RemoteBrowser, type RemoteToolSession } from './remote-tools'
+import type { RemoteSecretStore } from './remote-secrets'
+
+/** The settings enough of the store that remote access controls. */
+export interface RemoteSettingsHost {
+  get(): Settings
+  update(patch: RemoteSettingsPatch): void
+}
+
+/** The settings keys remote access owns; the store's general patch type is wider than this. */
+export interface RemoteSettingsPatch {
+  remoteAccess?: boolean
+  remoteProfileId?: string
+  remoteOwnProfileId?: string
+  remoteTunnel?: RemoteTunnel
+  remoteHostname?: string
+  remoteAutoOffHours?: number
+}
+
+export interface RemoteAccessHost {
+  /** Where the tunnel binary, the sealed secrets and the kept port live. */
+  dir: string
+  settings: RemoteSettingsHost
+  profiles: {
+    has(id: string): boolean
+    create(name: string): Profile | null
+  }
+  browser: RemoteBrowser
+  secrets: RemoteSecretStore
+  fetch: (url: string, init?: RequestInit) => Promise<Response>
+  platform: NodeJS.Platform
+  arch: string
+  audit(input: RemoteAuditInput): void
+  /** The settings changed; Settings re-reads them. */
+  settingsChanged?(): void
+  clock?: () => number
+  log?(line: string): void
+}
+
+interface Kept {
+  port: number
+  lastUsed: number
+}
+
+interface LiveState {
+  status: RemoteState['status']
+  step: RemoteState['step']
+  progress: number | null
+  error: string | null
+  publicUrl: string | null
+}
+
+/** How often the unused timer looks. */
+const IDLE_CHECK_MS = 60_000
+/** The tunnel's longest wait to connect. */
+const CONNECT_MS = 60_000
+/** `lastUsed` is written at most this often. */
+const USED_WRITE_MS = 60_000
+
+/** Whether remote access has been unused for `hours` (0: never). Pure, so the clock can be moved. */
+export function idleExpired(lastUsed: number, now: number, hours: number): boolean {
+  return hours > 0 && now - lastUsed >= hours * 3_600_000
+}
+
+/** The stored automatic-off interval, or the default when a hand-edited file names one we do not offer. */
+const autoOffHoursOf = (settings: Settings): number =>
+  (REMOTE_AUTO_OFF as readonly number[]).includes(settings.remoteAutoOffHours)
+    ? settings.remoteAutoOffHours
+    : DEFAULT_REMOTE_AUTO_OFF
+
+export class RemoteAccess {
+  private readonly host: RemoteAccessHost
+  private readonly keptPath: string
+  private readonly clock: () => number
+  private kept: Kept
+  private server: RemoteServer | null = null
+  private tunnel: Tunnel | null = null
+  private connectTimer: NodeJS.Timeout | null = null
+  private idleTimer: NodeJS.Timeout | null = null
+  /** Each start's number: what an earlier one finds after waiting is no longer its to do. */
+  private run = 0
+  private ready = false
+  private live: LiveState = {
+    status: 'off',
+    step: null,
+    progress: null,
+    error: null,
+    publicUrl: null
+  }
+  private lastWritten = 0
+
+  constructor(host: RemoteAccessHost) {
+    this.host = host
+    this.clock = host.clock ?? Date.now
+    mkdirSync(host.dir, { recursive: true })
+    this.keptPath = join(host.dir, 'state.json')
+    this.kept = this.readKept()
+  }
+
+  private get settings(): Settings {
+    return this.host.settings.get()
+  }
+
+  private log(event: RemoteAuditInput, line: string): void {
+    this.host.audit(event)
+    this.host.log?.(line)
+  }
+
+  state(): RemoteState {
+    const settings = this.settings
+    const port = this.server?.port ?? null
+    return {
+      enabled: settings.remoteAccess,
+      ...this.live,
+      profileId: this.existing(settings.remoteProfileId),
+      ownProfileId: this.existing(settings.remoteOwnProfileId),
+      tunnel: settings.remoteTunnel,
+      hostname: settings.remoteHostname,
+      hasTunnelToken: this.host.secrets.tunnelToken() !== null,
+      localUrl: port === null ? null : `http://127.0.0.1:${port}`,
+      autoOffHours: autoOffHoursOf(settings),
+      sessions: this.server?.size ?? 0,
+      canEncrypt: this.host.secrets.canEncrypt()
+    }
+  }
+
+  /** A profile id kept in the settings, if that Profile is still there. */
+  private existing(id: string): string | null {
+    return id !== '' && this.host.profiles.has(id) ? id : null
+  }
+
+  /** The key, for Settings' Show and Copy (only while remote access is on). */
+  token(): string | null {
+    return this.settings.remoteAccess ? this.host.secrets.token() : null
+  }
+
+  /** Remote access starts if it was on, unless it was left unused too long. */
+  start(): void {
+    this.ready = true
+    this.idleTimer = setInterval(() => this.enforceIdle(), IDLE_CHECK_MS)
+    this.idleTimer.unref()
+    void this.resume().catch((error: unknown) => {
+      this.host.log?.(`remote access could not resume: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
+
+  /** On again as it was, unless its Profile or key is gone or it was unused too long. */
+  private async resume(): Promise<void> {
+    if (!this.settings.remoteAccess) return
+    if (this.state().profileId === null || this.host.secrets.token() === null) {
+      await this.turnOff('turned off: its Profile or key is gone')
+      return
+    }
+    if (this.enforceIdle()) return
+    await this.begin()
+  }
+
+  /** Turn it on in a Profile (NEW_REMOTE_PROFILE: one made for it). */
+  async turnOn(choice: string): Promise<RemoteState> {
+    if (this.settings.remoteAccess) return this.setProfile(choice)
+    if (!this.host.secrets.canEncrypt()) {
+      throw new Error('这台电脑无法安全保存密钥，远程访问不能开启。')
+    }
+    const profileId = this.profileFor(choice)
+    this.host.secrets.ensureToken()
+    this.markUsed(true)
+    this.update({ remoteAccess: true, remoteProfileId: profileId })
+    this.log({ event: 'enabled', detail: `Profile ${profileId}` }, `remote access turned on (Profile ${profileId})`)
+    await this.begin()
+    return this.state()
+  }
+
+  async turnOff(why = 'turned off'): Promise<RemoteState> {
+    const was = this.settings.remoteAccess
+    this.update({ remoteAccess: false })
+    await this.end()
+    if (was) this.log({ event: 'disabled', detail: why }, `remote access ${why}`)
+    return this.state()
+  }
+
+  /** Another Profile: every remote session ends, because it was driving the other one. */
+  async setProfile(choice: string): Promise<RemoteState> {
+    const profileId = this.profileFor(choice)
+    if (profileId === this.settings.remoteProfileId) return this.state()
+    this.update({ remoteProfileId: profileId })
+    await this.server?.closeSessions()
+    this.log({ event: 'profile-changed', detail: `Profile ${profileId}` }, `remote access Profile changed to ${profileId}: remote sessions ended`)
+    this.changed()
+    return this.state()
+  }
+
+  /** A new key: the old one stops working, and everyone connected with it is let go. */
+  async rotateKey(): Promise<RemoteState> {
+    if (this.settings.remoteAccess && !this.host.secrets.canEncrypt()) {
+      throw new Error('这台电脑无法安全保存密钥，密钥没有更换。')
+    }
+    this.host.secrets.rotateToken()
+    await this.server?.closeSessions()
+    this.log({ event: 'key-rotated' }, 'new remote key made: remote sessions ended')
+    this.changed()
+    return this.state()
+  }
+
+  async disconnectAll(): Promise<RemoteState> {
+    await this.server?.closeSessions()
+    this.log({ event: 'session-closed', detail: 'every remote session' }, 'every remote session disconnected')
+    this.changed()
+    return this.state()
+  }
+
+  /** How the link reaches this computer; a token given is saved sealed ('' forgets it). */
+  async setTunnel(patch: { tunnel?: unknown; hostname?: unknown; token?: unknown }): Promise<RemoteState> {
+    const next: RemoteSettingsPatch = {}
+    if (typeof patch.tunnel === 'string' && (REMOTE_TUNNELS as readonly string[]).includes(patch.tunnel)) {
+      next.remoteTunnel = patch.tunnel as RemoteTunnel
+    }
+    if (typeof patch.hostname === 'string') next.remoteHostname = cleanHostname(patch.hostname)
+    if (typeof patch.token === 'string') {
+      const token = tunnelTokenFrom(patch.token)
+      if (token === null) throw new Error('这不是一个隧道 token。')
+      this.host.secrets.setTunnelToken(token)
+    }
+    this.update(next)
+    if (this.settings.remoteAccess && this.server !== null) {
+      this.stopTunnel()
+      void this.connect(++this.run).catch((error: unknown) => {
+        this.host.log?.(`remote link could not restart: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }
+    this.changed()
+    return this.state()
+  }
+
+  setAutoOff(hours: unknown): RemoteState {
+    const value = (REMOTE_AUTO_OFF as readonly unknown[]).includes(hours) ? (hours as number) : DEFAULT_REMOTE_AUTO_OFF
+    this.update({ remoteAutoOffHours: value })
+    this.markUsed(true)
+    this.changed()
+    return this.state()
+  }
+
+  /** Try the link again after it failed. */
+  async retry(): Promise<RemoteState> {
+    if (this.settings.remoteAccess) await this.begin()
+    return this.state()
+  }
+
+  /** The profiles changed: its Profile removed turns it off. */
+  profilesChanged(): void {
+    const id = this.settings.remoteProfileId
+    if (this.settings.remoteAccess && id !== '' && !this.host.profiles.has(id)) {
+      void this.turnOff('turned off: its Profile was removed').catch((error: unknown) => {
+        this.host.log?.(`could not turn remote access off: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    } else {
+      this.changed()
+    }
+  }
+
+  /** Quitting: the sessions end, cloudflared and the server stop. */
+  async close(): Promise<void> {
+    if (this.idleTimer !== null) clearInterval(this.idleTimer)
+    this.idleTimer = null
+    this.ready = false
+    await this.end()
+  }
+
+  /** Unused too long (Settings' Turn off after): off. True if it turned off. */
+  enforceIdle(): boolean {
+    const hours = autoOffHoursOf(this.settings)
+    if (!this.settings.remoteAccess || !idleExpired(this.kept.lastUsed, this.clock(), hours)) return false
+    this.log({ event: 'idle-timeout', detail: `${hours} h unused` }, `remote access turned off after ${hours} h unused`)
+    void this.turnOff(`turned off after ${hours} h unused`).catch((error: unknown) => {
+      this.host.log?.(`could not turn remote access off: ${error instanceof Error ? error.message : String(error)}`)
+    })
+    return true
+  }
+
+  /** A request with the key came (or the clock starts again): written now and then. */
+  private markUsed(now: boolean): void {
+    this.kept.lastUsed = this.clock()
+    if (now || this.kept.lastUsed - this.lastWritten > USED_WRITE_MS) this.writeKept(this.kept)
+  }
+
+  /** The server up (if it is not), then the tunnel. */
+  private async begin(): Promise<void> {
+    // Before `start()` there is no BrowserMCP equivalent yet; remember the request so resume follows.
+    if (!this.ready) {
+      this.set({ status: 'starting', step: 'connect', error: null })
+      return
+    }
+    const run = ++this.run
+    this.stopTunnel()
+    this.set({ status: 'starting', step: 'connect', progress: null, error: null, publicUrl: null })
+    try {
+      if (this.server === null) {
+        const server = new RemoteServer({
+          token: () => (this.settings.remoteAccess ? this.host.secrets.token() : null),
+          // A browser page is never an agent. Empty by default: only MCP clients reach the port.
+          allowedOrigins: () => [],
+          open: (client) => this.openSession(client),
+          log: (text) => this.serverLog(text),
+          used: () => this.markUsed(false),
+          changed: () => this.changed(),
+          ...(this.host.clock === undefined ? {} : { clock: this.host.clock })
+        })
+        const port = await server.listen(this.kept.port)
+        if (run !== this.run || !this.settings.remoteAccess) {
+          await server.close()
+          return
+        }
+        this.server = server
+        if (port !== this.kept.port) this.writeKept({ ...this.kept, port })
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      this.log({ event: 'error', detail: `server: ${detail}`, ok: false }, `could not start the remote server: ${detail}`)
+      if (run === this.run) {
+        this.set({ status: 'error', step: null, error: `无法启动远程访问：${detail}` })
+      }
+      return
+    }
+    void this.connect(run).catch((error: unknown) => {
+      this.log(
+        { event: 'error', detail: `link: ${error instanceof Error ? error.message : String(error)}`, ok: false },
+        `remote link could not start: ${error instanceof Error ? error.message : String(error)}`
+      )
+    })
+  }
+
+  /** cloudflared fetched if need be, then started for the link chosen. */
+  private async connect(run: number): Promise<void> {
+    const port = this.server?.port
+    if (port === null || port === undefined) return
+    const settings = this.settings
+    const tunnelToken = this.host.secrets.tunnelToken()
+    if (settings.remoteTunnel === 'named' && (tunnelToken === null || settings.remoteHostname === '')) {
+      this.set({ status: 'error', step: null, error: '请填入你自己隧道的 token 和公网主机名。' })
+      return
+    }
+    this.set({ status: 'starting', step: 'download', progress: null, error: null, publicUrl: null })
+    let program: string
+    try {
+      program = await installCloudflared({
+        dir: this.host.dir,
+        platform: this.host.platform,
+        arch: this.host.arch,
+        fetch: this.host.fetch,
+        progress: (share) => {
+          if (run === this.run) this.set({ progress: share })
+        },
+        log: (line) => this.host.log?.(line)
+      })
+    } catch (error) {
+      if (run !== this.run) return
+      const detail = error instanceof Error ? error.message : String(error)
+      this.log({ event: 'error', detail: `cloudflared: ${detail}`, ok: false }, `cloudflared: ${detail}`)
+      this.set({ status: 'error', step: null, progress: null, error: downloadProblem(error) })
+      return
+    }
+    if (run !== this.run || !this.settings.remoteAccess) return
+    this.set({ step: 'connect', progress: null })
+
+    const tunnel = new Tunnel()
+    this.tunnel = tunnel
+    const named = settings.remoteTunnel === 'named'
+    let publicUrl: string | null = named ? `https://${settings.remoteHostname}` : null
+    let connected = false
+    const settle = (): void => {
+      if (this.tunnel !== tunnel || publicUrl === null || !connected || this.live.publicUrl === publicUrl) return
+      this.clearConnectTimer()
+      this.log({ event: 'tunnel-started', detail: publicUrl }, `remote link up: ${publicUrl}`)
+      this.set({ status: 'on', step: null, publicUrl })
+    }
+    tunnel.on('url', (url) => {
+      publicUrl = url
+      settle()
+    })
+    tunnel.on('connected', () => {
+      connected = true
+      settle()
+    })
+    tunnel.on('exit', (why) => {
+      if (this.tunnel !== tunnel) return
+      this.tunnel = null
+      this.clearConnectTimer()
+      this.log({ event: 'tunnel-stopped', detail: why, ok: false }, `cloudflared stopped: ${why}`)
+      this.set({ status: 'error', step: null, publicUrl: null, error: `链接已断开：${why}` })
+    })
+    const plan: TunnelPlan = named ? { kind: 'named', token: tunnelToken ?? '' } : { kind: 'quick', port }
+    tunnel.start(program, plan, (line) => this.host.log?.(line))
+    this.connectTimer = setTimeout(() => {
+      if (this.tunnel !== tunnel || this.live.status === 'on') return
+      this.stopTunnel()
+      this.log({ event: 'error', detail: 'tunnel connect timeout', ok: false }, 'the remote link did not connect within a minute')
+      this.set({ status: 'error', step: null, error: '链接一分钟内没有连上。检查网络后重试。' })
+    }, CONNECT_MS)
+    this.connectTimer.unref()
+  }
+
+  /** Off: the tunnel stopped, every session ended, the server closed. */
+  private async end(): Promise<void> {
+    this.run += 1
+    this.stopTunnel()
+    const server = this.server
+    this.server = null
+    this.set({ status: 'off', step: null, progress: null, error: null, publicUrl: null })
+    await server?.close()
+    this.changed()
+  }
+
+  /** A remote session: the chosen Profile's tabs, through the allowlist. */
+  private openSession(client: string): RemoteToolSession {
+    const profileId = this.state().profileId
+    if (profileId === null) throw new Error('remote access has no Profile')
+    return createRemoteTools({
+      profileId,
+      browser: this.host.browser,
+      log: ({ tool, ok, reason }) =>
+        this.host.audit({
+          event: ok ? 'tool-call' : 'tool-refused',
+          detail: reason === undefined ? tool : `${tool}: ${reason}`,
+          client,
+          ok
+        })
+    })
+  }
+
+  /** The server's own lines, classified so the audit log reads as events rather than prose. */
+  private serverLog(text: string): void {
+    const event: RemoteAuditEvent =
+      text.startsWith('a request without the right key')
+        ? 'auth-failed'
+        : text.startsWith('refused a request from a web page')
+          ? 'origin-refused'
+          : text.startsWith('refused ')
+            ? 'tool-refused'
+            : text.includes('connected (session')
+              ? 'session-opened'
+              : text.includes('disconnected')
+                ? 'session-closed'
+                : 'error'
+    this.host.audit({ event, detail: text, ok: event === 'session-opened' || event === 'session-closed' })
+    this.host.log?.(text)
+  }
+
+  /** NEW_REMOTE_PROFILE made (empty, signed in nowhere), or a Profile that is there. */
+  private profileFor(choice: string): string {
+    if (choice === NEW_REMOTE_PROFILE) {
+      const profile = this.host.profiles.create('远程访问')
+      if (profile === null) throw new Error('配置文件数量已满，无法为远程访问新建配置文件。')
+      this.update({ remoteOwnProfileId: profile.id })
+      return profile.id
+    }
+    if (!this.host.profiles.has(choice)) throw new Error('请为远程访问选择一个配置文件。')
+    return choice
+  }
+
+  private stopTunnel(): void {
+    this.clearConnectTimer()
+    this.tunnel?.stop()
+    this.tunnel = null
+  }
+
+  private clearConnectTimer(): void {
+    if (this.connectTimer !== null) clearTimeout(this.connectTimer)
+    this.connectTimer = null
+  }
+
+  private set(patch: Partial<LiveState>): void {
+    this.live = { ...this.live, ...patch }
+    this.changed()
+  }
+
+  private changed(): void {
+    this.host.settingsChanged?.()
+  }
+
+  private update(patch: RemoteSettingsPatch): void {
+    if (Object.keys(patch).length === 0) return
+    this.host.settings.update(patch)
+    this.host.settingsChanged?.()
+  }
+
+  private readKept(): Kept {
+    try {
+      const kept = JSON.parse(readFileSync(this.keptPath, 'utf8')) as Partial<Kept>
+      return {
+        port: typeof kept.port === 'number' && Number.isInteger(kept.port) ? kept.port : 0,
+        lastUsed: typeof kept.lastUsed === 'number' ? kept.lastUsed : this.clock()
+      }
+    } catch {
+      return { port: 0, lastUsed: this.clock() }
+    }
+  }
+
+  private writeKept(next: Kept): void {
+    this.kept = next
+    this.lastWritten = this.clock()
+    try {
+      writeFileSync(this.keptPath, JSON.stringify(next))
+    } catch (error) {
+      this.host.log?.(`could not save remote access state: ${(error as Error).message}`)
+    }
+  }
+}
+
+/** Why cloudflared could not be had, in the UI's language. */
+function downloadProblem(error: unknown): string {
+  const failure = error instanceof CloudflaredError ? error.failure : 'network'
+  if (failure === 'unsupported') return '这台电脑没有可用的 Cloudflare 隧道程序。'
+  if (failure === 'unverified' || failure === 'mismatch') return 'Cloudflare 隧道下载没有通过校验，已拒绝使用。'
+  return `无法下载 Cloudflare 隧道：${error instanceof Error ? error.message : String(error)}`
+}

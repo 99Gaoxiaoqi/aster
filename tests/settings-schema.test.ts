@@ -65,7 +65,13 @@ const COMPLETE: Settings = {
     translate: { engineId: '', model: '' }
   },
   skillsMarketUrl: 'https://example.com/skills/index.json',
-  hiddenSelectionSites: ['news.example.com']
+  hiddenSelectionSites: ['news.example.com'],
+  remoteAccess: false,
+  remoteProfileId: '',
+  remoteOwnProfileId: '',
+  remoteTunnel: 'quick',
+  remoteHostname: '',
+  remoteAutoOffHours: 24
 }
 
 test('the schema declares exactly the fields the interface has', () => {

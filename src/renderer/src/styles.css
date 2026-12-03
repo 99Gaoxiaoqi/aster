@@ -1643,6 +1643,11 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .profiles-danger { max-width: 70%; padding: 4px 8px; border: 1px solid var(--danger-surface); border-radius: var(--radius-sm); background: transparent; color: var(--danger-text); font-size: calc(12px * var(--font-scale)); cursor: pointer; text-align: left; white-space: normal; }
 .profiles-button:disabled, .profiles-danger:disabled { opacity: .55; cursor: default; }
 
+/* Remote access: the key row, its three actions, and the setup to paste. */
+.remote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.remote-key { flex: 1; min-width: 180px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: calc(12px * var(--font-scale)); }
+.remote-code { margin: 6px 0 0; padding: 8px; overflow-x: auto; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface-secondary); color: var(--ink-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: calc(12px * var(--font-scale)); white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* Hover preview for a tab. Positioned by the component; the card only styles itself. */
 .peek {
   position: fixed;

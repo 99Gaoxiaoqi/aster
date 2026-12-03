@@ -21,6 +21,7 @@
  * each side, because a schema's sin is always silence.
  */
 import type { BehaviourSettings, Settings } from '../shared/types'
+import { DEFAULT_REMOTE_AUTO_OFF, REMOTE_TUNNELS } from '../shared/remote'
 import { APPEARANCE_DEFAULTS, BEHAVIOUR_DEFAULTS, sanitizeAppearance } from './settings-rules'
 import { parseLayout } from './session-partition'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
@@ -55,7 +56,16 @@ export const SETTINGS_SCHEMA: Schema = {
   proxy: { kind: 'custom', default: PROXY_DEFAULTS, parse: sanitizeProxy },
   agentModels: { kind: 'custom', default: DEFAULT_AGENT_MODELS, parse: sanitizeAgentModels },
   skillsMarketUrl: { kind: 'string', default: '' },
-  hiddenSelectionSites: { kind: 'stringArray', default: [], limit: 500 }
+  hiddenSelectionSites: { kind: 'stringArray', default: [], limit: 500 },
+  // Remote access is off until Settings › Remote access turns it on. The Profile is stored here
+  // rather than in the secrets file because it is a choice, not a secret; the key and tunnel token
+  // are encrypted separately (main/remote-secrets.ts) and never appear in settings.json.
+  remoteAccess: { kind: 'boolean', default: false },
+  remoteProfileId: { kind: 'string', default: '' },
+  remoteOwnProfileId: { kind: 'string', default: '' },
+  remoteTunnel: { kind: 'enum', values: REMOTE_TUNNELS, default: 'quick' },
+  remoteHostname: { kind: 'string', default: '' },
+  remoteAutoOffHours: { kind: 'integer', default: DEFAULT_REMOTE_AUTO_OFF, min: 0, max: 720 }
 }
 
 /**

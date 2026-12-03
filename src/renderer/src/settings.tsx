@@ -15,6 +15,7 @@ import { McpSettings } from './mcp-settings'
 import { AgentModelsSettingsView } from './agent-models-settings'
 import { PermissionsView } from './permissions-view'
 import { ProfilesSettings } from './profiles-settings'
+import { RemoteSettings } from './remote-settings'
 import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
@@ -315,6 +316,13 @@ export function AppearanceSettingsView() {
         {/* Profiles: the sessions sign-ins and lists live in. Next to the permission list because
             both answer "who may see this", one for sites and one for browsing data. */}
         <ProfilesSettings />
+
+        {/*
+          Remote access sits under the Profiles list because it is a decision about who may see which
+          Profile. The block owns its own state (remote:*) and its own lifecycle; mounting it here
+          keeps "which Profile is exposed" one screen away from "which Profiles exist".
+        */}
+        <RemoteSettings />
 
         <SelectionSettings />
 

@@ -22,6 +22,7 @@ import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
 import type { ExtensionState } from '../../shared/extensions'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { SiteTrust } from '../../shared/site-info'
+import type { RemoteState } from '../../shared/remote'
 
 /**
  * The renderer's settings shape now comes from the IPC contract, which is also what preload is meant to use.
@@ -211,6 +212,19 @@ export interface AsterApi {
     create: (name: string) => Promise<{ id: string; name: string; createdAt: number } | null>
     rename: (id: string, name: string) => Promise<{ id: string; name: string; createdAt: number } | null>
     remove: (id: string) => Promise<{ ok: boolean; reason?: string }>
+  }
+  /** Remote access (Settings › Remote access). The key is fetched only on Show and Copy. */
+  remote: {
+    state: () => Promise<RemoteState | null>
+    token: () => Promise<string | null>
+    turnOn: (profileId: string) => Promise<RemoteState | null>
+    turnOff: () => Promise<RemoteState | null>
+    setProfile: (profileId: string) => Promise<RemoteState | null>
+    rotateKey: () => Promise<RemoteState | null>
+    disconnectAll: () => Promise<RemoteState | null>
+    setTunnel: (patch: { tunnel?: unknown; hostname?: unknown; token?: unknown }) => Promise<RemoteState | null>
+    setAutoOff: (hours: number) => Promise<RemoteState | null>
+    retry: () => Promise<RemoteState | null>
   }
   pins: {
     add: (url: string, title: string) => Promise<unknown>

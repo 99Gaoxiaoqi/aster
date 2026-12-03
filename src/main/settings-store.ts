@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { AgentModelsSettings, AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
+import { DEFAULT_REMOTE_AUTO_OFF } from '../shared/remote'
 
 // Re-exported so every existing importer keeps its path; the definitions moved to break a cycle with
 // settings-schema.ts, which reads the same defaults.
@@ -29,7 +30,13 @@ const DEFAULTS: Settings = {
   proxy: PROXY_DEFAULTS,
   agentModels: DEFAULT_AGENT_MODELS,
   skillsMarketUrl: '',
-  hiddenSelectionSites: []
+  hiddenSelectionSites: [],
+  remoteAccess: false,
+  remoteProfileId: '',
+  remoteOwnProfileId: '',
+  remoteTunnel: 'quick',
+  remoteHostname: '',
+  remoteAutoOffHours: DEFAULT_REMOTE_AUTO_OFF
 }
 
 /**

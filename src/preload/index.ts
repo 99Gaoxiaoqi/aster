@@ -9,6 +9,7 @@ import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, Publ
 import type { ExtensionState } from '../shared/extensions'
 import type { MarketView } from '../shared/skill-market'
 import type { SkillSuggestionsView } from '../shared/skill-suggestions'
+import type { RemoteState } from '../shared/remote'
 import type { DropTarget } from '../shared/tab-drag'
 import type {
   AgentModelsSettings,
@@ -334,6 +335,25 @@ const api = {
     create: (name: string) => ipcRenderer.invoke('aster:profiles:create', name),
     rename: (id: string, name: string) => ipcRenderer.invoke('aster:profiles:rename', id, name),
     remove: (id: string) => ipcRenderer.invoke('aster:profiles:remove', id)
+  },
+  /**
+   * Remote access (Settings › Remote access). The key is fetched only by Show and Copy; the state
+   * carries whether one exists, never the value, so a renderer that reads the state by accident
+   * does not put the key on screen.
+   */
+  remote: {
+    state: () => ipcRenderer.invoke('aster:remote:state') as Promise<RemoteState | null>,
+    token: () => ipcRenderer.invoke('aster:remote:token') as Promise<string | null>,
+    turnOn: (profileId: string) => ipcRenderer.invoke('aster:remote:turnOn', profileId) as Promise<RemoteState | null>,
+    turnOff: () => ipcRenderer.invoke('aster:remote:turnOff') as Promise<RemoteState | null>,
+    setProfile: (profileId: string) =>
+      ipcRenderer.invoke('aster:remote:setProfile', profileId) as Promise<RemoteState | null>,
+    rotateKey: () => ipcRenderer.invoke('aster:remote:rotateKey') as Promise<RemoteState | null>,
+    disconnectAll: () => ipcRenderer.invoke('aster:remote:disconnectAll') as Promise<RemoteState | null>,
+    setTunnel: (patch: { tunnel?: unknown; hostname?: unknown; token?: unknown }) =>
+      ipcRenderer.invoke('aster:remote:setTunnel', patch) as Promise<RemoteState | null>,
+    setAutoOff: (hours: number) => ipcRenderer.invoke('aster:remote:setAutoOff', hours) as Promise<RemoteState | null>,
+    retry: () => ipcRenderer.invoke('aster:remote:retry') as Promise<RemoteState | null>
   },
   pins: {
     list: () => ipcRenderer.invoke('aster:pins:list') as Promise<Array<{ id: string; url: string; title: string }>>,

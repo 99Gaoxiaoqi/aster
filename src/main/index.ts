@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, protocol, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
@@ -46,6 +46,10 @@ import {
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
+import { AuditLog, AUDIT_LOG_FILE } from './audit-log'
+import { RemoteAccess } from './remote-access'
+import { RemoteSecretStore } from './remote-secrets'
+import type { RemoteState } from '../shared/remote'
 import { HistoryStore } from './history-store'
 import type { RankedVisit } from './history-rank'
 import {
@@ -326,6 +330,9 @@ function installDownloadListener(browsingSession: Electron.Session): void {
 const cancelledByUser = new Set<string>()
 let spaces: SpacesStore | null = null
 let profiles: ProfileStore | null = null
+/** Remote access (Settings › Remote access): the MCP server, the tunnel, and the key. */
+let remote: RemoteAccess | null = null
+let auditLog: AuditLog | null = null
 /**
  * Each non-Default profile's browsing session, made on first use.
  *
@@ -2507,6 +2514,46 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   browser.restore(session.tabs, session.activeIndex, session.groups)
   agent.start()
 
+  // Remote access is set up before the IPC layer so Settings' first read finds it ready, and it is
+  // never started by a page: only the settings handlers below turn it on.
+  if (settings === null || profiles === null) throw new Error('the settings and profiles stores are not ready')
+  const remoteSettings = settings
+  const remoteProfiles = profiles
+  auditLog = new AuditLog(join(app.getPath('userData'), AUDIT_LOG_FILE))
+  const secrets = new RemoteSecretStore(join(app.getPath('userData'), 'remote', 'secrets'), {
+    available: () => safeStorage.isEncryptionAvailable(),
+    seal: (text) => safeStorage.encryptString(text),
+    unseal: (sealed) => safeStorage.decryptString(sealed)
+  })
+  remote = new RemoteAccess({
+    dir: join(app.getPath('userData'), 'remote'),
+    settings: {
+      get: () => remoteSettings.get(),
+      update: (patch) => remoteSettings.patch(patch)
+    },
+    profiles: {
+      has: (id) => remoteProfiles.has(id),
+      create: (name) => remoteProfiles.create(name)
+    },
+    browser: {
+      listTabs: () => browser?.listTabs() ?? [],
+      readTab: (id, maxChars) => browser?.readTab(id, maxChars) ?? Promise.reject(new Error('no browser')),
+      screenshotTab: (id) => browser?.screenshotTab(id) ?? Promise.reject(new Error('no browser')),
+      openAgentTab: (url, group, profileId) =>
+        browser?.openAgentTab(url, group, profileId) ?? Promise.reject(new Error('no browser')),
+      navigateAgentTab: (id, url) => browser?.navigateAgentTab(id, url) ?? Promise.reject(new Error('no browser')),
+      closeAgentTab: (id) => browser?.closeAgentTab(id) ?? Promise.reject(new Error('no browser'))
+    },
+    secrets,
+    fetch: (url, init) => net.fetch(url, init),
+    platform: process.platform,
+    arch: process.arch,
+    audit: (input) => auditLog?.append(input),
+    log: (line) => console.log(`[remote] ${line}`),
+    settingsChanged: () => broadcast({ type: 'settings', settings: remoteSettings.publicPath() })
+  })
+  remote.start()
+
   registerIpc()
 }
 
@@ -2748,7 +2795,11 @@ function registerIpc(): void {
   ipcMain.handle('aster:profiles:state', () => profileState())
   ipcMain.handle('aster:profiles:create', (_event, name: string) => {
     const made = profiles?.create(name) ?? null
-    if (made !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
+    if (made !== null) {
+      broadcast({ type: 'profiles', profiles: profileState().profiles })
+      // A Profile made while remote access is on is a candidate for it; the surface re-reads.
+      remote?.profilesChanged()
+    }
     return made
   })
   ipcMain.handle('aster:profiles:rename', (_event, id: string, name: string) => {
@@ -2756,7 +2807,12 @@ function registerIpc(): void {
     if (renamed !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
     return renamed
   })
-  ipcMain.handle('aster:profiles:remove', (_event, id: string) => removeProfile(id))
+  ipcMain.handle('aster:profiles:remove', async (_event, id: string) => {
+    const result = await removeProfile(id)
+    // Removing the Profile remote access uses turns it off; a removed Profile is not a session's to keep.
+    remote?.profilesChanged()
+    return result
+  })
   ipcMain.handle('aster:pins:list', () => spaces?.state().pins ?? [])
   ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
   ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
@@ -3463,6 +3519,37 @@ function registerIpc(): void {
       }
       return saved
   })
+
+  // ── Remote access ───────────────────────────────────────────────────────────────────────────
+  // The only way it is turned on, its Profile chosen, its key changed or its link retried. Every
+  // handler answers null before bootstrap has made the instance, which the surface reports as
+  // "not ready" rather than guessing a state.
+  ipcMain.handle('aster:remote:state', (): RemoteState | null => remote?.state() ?? null)
+  ipcMain.handle('aster:remote:token', (): string | null => remote?.token() ?? null)
+  ipcMain.handle('aster:remote:turnOn', async (_event, profileId: unknown): Promise<RemoteState | null> =>
+    remote === null ? null : remote.turnOn(String(profileId ?? ''))
+  )
+  ipcMain.handle('aster:remote:turnOff', async (): Promise<RemoteState | null> =>
+    remote === null ? null : remote.turnOff()
+  )
+  ipcMain.handle('aster:remote:setProfile', async (_event, profileId: unknown): Promise<RemoteState | null> =>
+    remote === null ? null : remote.setProfile(String(profileId ?? ''))
+  )
+  ipcMain.handle('aster:remote:rotateKey', async (): Promise<RemoteState | null> =>
+    remote === null ? null : remote.rotateKey()
+  )
+  ipcMain.handle('aster:remote:disconnectAll', async (): Promise<RemoteState | null> =>
+    remote === null ? null : remote.disconnectAll()
+  )
+  ipcMain.handle('aster:remote:setTunnel', async (_event, patch: { tunnel?: unknown; hostname?: unknown; token?: unknown } | undefined): Promise<RemoteState | null> =>
+    remote === null ? null : remote.setTunnel(patch ?? {})
+  )
+  ipcMain.handle('aster:remote:setAutoOff', (_event, hours: unknown): RemoteState | null =>
+    remote?.setAutoOff(hours) ?? null
+  )
+  ipcMain.handle('aster:remote:retry', async (): Promise<RemoteState | null> =>
+    remote === null ? null : remote.retry()
+  )
 }
 
 app.whenReady().then(() => {
@@ -3480,6 +3567,8 @@ app.on('will-quit', () => {
   // Without this the -wal and -shm files stay behind: no data is lost (the next open recovers them), but a user
   // or a cleanup script sees two files that look like leftovers.
   activity?.close()
+  // A tunnel and its MCP server must not outlive the window that owns them.
+  void remote?.close()
 })
 
 app.on('window-all-closed', () => {

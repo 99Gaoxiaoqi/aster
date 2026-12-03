@@ -2,6 +2,7 @@ import type { EngineInfo } from './engines'
 import type { ExtensionResult, ExtensionState } from './extensions'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { MarketView } from './skill-market'
+import type { RemoteTunnel } from './remote'
 
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
 
@@ -47,6 +48,18 @@ export interface Settings {
   skillsMarketUrl: string
   /** Sites where the person turned the selection bar off with its eye button. Lower-case hosts. */
   hiddenSelectionSites: string[]
+  /** Remote access (shared/remote.ts) is on. Off until Settings turns it on. */
+  remoteAccess: boolean
+  /** The Profile remote agents may drive; '' until one is chosen. */
+  remoteProfileId: string
+  /** The Profile this app made for remote use, if it made one: choosing it needs no warning. */
+  remoteOwnProfileId: string
+  /** How the link reaches this computer. */
+  remoteTunnel: RemoteTunnel
+  /** Your own tunnel's public hostname (named tunnel only). */
+  remoteHostname: string
+  /** Turn remote access off after this many hours unused; 0 means never. */
+  remoteAutoOffHours: number
 }
 
 /**
