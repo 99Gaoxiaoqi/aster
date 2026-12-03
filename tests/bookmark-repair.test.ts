@@ -5,88 +5,130 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { BookmarkStore } from '../src/main/bookmark-store.js'
-import { parseBookmarks } from '../src/main/browser-import.js'
-import { repairGarbledText } from '../src/main/text-repair.js'
 
 /**
  * @kind regression
  *
- * Two silent successes, one each side of the store.
- *
- * A bookmark whose title was UTF-8 read as GBK is repairable exactly, because the mojibake still
- * carries the original bytes. A bookmark write that fails must not return the row: the star must stay
- * hollow and the bar must say so, instead of the library quietly not containing what the UI claimed.
+ * A loader may not rewrite a title it merely suspects. The heuristic cannot distinguish "UTF-8 read
+ * as GBK" from a valid title that happens to contain a marker character, and an overwrite is
+ * unrecoverable - so the only permitted effect is an advisory `suspectEncoding` flag for the UI.
  */
 
-const scratch = (): string => mkdtempSync(path.join(tmpdir(), 'aster-bookmark-repair-'))
+const scratch = (): string => mkdtempSync(path.join(tmpdir(), 'aster-bookmark-preserve-'))
 
-const mojibake = (text: string): string => new TextDecoder('gbk').decode(Buffer.from(text, 'utf8'))
+const row = (title: string, url = 'https://example.test/') => ({ url, title, addedAt: 1_700_000_000_000 })
 
-test('a UTF-8 title read as GBK is repaired back to the original', () => {
-  // Even byte length and no replacement characters: the round trip through GBK is exact.
-  const original = '百度知道'
-  const garbled = mojibake(original)
-  assert.notEqual(garbled, original)
-  assert.equal(repairGarbledText(garbled), original)
-})
+const writeRows = (file: string, rows: unknown[]): string => {
+  const text = JSON.stringify(rows, null, 2) + '\n'
+  writeFileSync(file, text)
+  return text
+}
 
-test('a mojibake prefix with a readable suffix is repaired and the suffix kept', () => {
-  // The exact shape found in the owner's bookmarks: the corrupted field was concatenated with a
-  // normally decoded title.
-  assert.equal(repairGarbledText('鏂板缓鏂囦欢澶是什么?_百度知道'), '新建文件是什么?_百度知道')
-  assert.equal(repairGarbledText('鏂板缓 at DuckDuckGo'), '新建 at DuckDuckGo')
-})
-
-test('ordinary Chinese and already-corrupt text are left alone', () => {
-  assert.equal(repairGarbledText('新增文件夹'), null)
-  assert.equal(repairGarbledText('Aster bookmarks'), null)
-  assert.equal(repairGarbledText('锟斤拷'), null)
-})
-
-test('loading a file repairs a recoverable title and writes the repaired file', () => {
+test('a garbled title is preserved byte for byte and only flagged', () => {
   const dir = scratch()
   try {
     const file = path.join(dir, 'bookmarks.json')
-    const original = '百度知道'
-    writeFileSync(file, JSON.stringify([{ url: 'https://example.test/', title: mojibake(original), addedAt: 1 }]))
+    const garbled = '鏂板缓鏂囦欢澶是什么?_百度知道'
+    const before = writeRows(file, [row(garbled)])
     const store = new BookmarkStore(file)
-    assert.equal(store.list()[0]?.title, original)
-    const written = JSON.parse(readFileSync(file, 'utf8')) as Array<{ title: string }>
-    assert.equal(written[0]?.title, original)
+    assert.equal(store.list()[0]?.title, garbled)
+    assert.equal(store.list()[0]?.suspectEncoding, true)
+    assert.equal(readFileSync(file, 'utf8'), before, 'startup must not rewrite the file')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('a title whose bytes were lost is marked instead of shown as mojibake', () => {
+test('a normal title containing marker characters is never rewritten', () => {
   const dir = scratch()
   try {
     const file = path.join(dir, 'bookmarks.json')
-    const lost = mojibake('新增文件夹')
-    assert.match(lost, /\ufffd/, 'this fixture is the lossy kind')
-    writeFileSync(file, JSON.stringify([{ url: 'https://example.test/', title: lost, addedAt: 1 }]))
+    const title = '关于涓浜的讨论'
+    const before = writeRows(file, [row(title)])
     const store = new BookmarkStore(file)
-    const title = store.list()[0]?.title ?? ''
-    assert.match(title, /^\[encoding damaged\] https:\/\/example\.test\/$/)
+    assert.equal(store.list()[0]?.title, title)
+    assert.equal(readFileSync(file, 'utf8'), before)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('a fresh import from a UTF-8 Bookmarks file keeps its Chinese title', () => {
+test('a title with replacement characters is preserved, not replaced by its url', () => {
   const dir = scratch()
   try {
     const file = path.join(dir, 'bookmarks.json')
-    const parsed = parseBookmarks(JSON.stringify({
-      roots: {
-        bookmark_bar: {
-          children: [{ type: 'url', name: '新增文件夹', url: 'https://example.test/' }]
-        }
-      }
-    }))
+    const title = '新增文件夹\ufffd'
+    const before = writeRows(file, [row(title)])
     const store = new BookmarkStore(file)
-    for (const bookmark of parsed.bookmarks) store.add(bookmark.url, bookmark.title)
-    assert.equal(store.list()[0]?.title, '新增文件夹')
+    assert.equal(store.list()[0]?.title, title)
+    assert.equal(readFileSync(file, 'utf8'), before)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('reopening the store is idempotent and never writes by itself', () => {
+  const dir = scratch()
+  try {
+    const file = path.join(dir, 'bookmarks.json')
+    const garbled = '鏂板缓 at DuckDuckGo'
+    const before = writeRows(file, [row(garbled)])
+    new BookmarkStore(file)
+    new BookmarkStore(file)
+    assert.equal(readFileSync(file, 'utf8'), before)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a new save keeps the title it was given, even when it looks garbled', () => {
+  const dir = scratch()
+  try {
+    const file = path.join(dir, 'bookmarks.json')
+    const title = '鏂板缓'
+    const store = new BookmarkStore(file)
+    assert.equal(store.add('https://new.test/', title)?.title, title)
+    assert.equal(JSON.parse(readFileSync(file, 'utf8'))[0].title, title)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('restore keeps addedAt and the original position', () => {
+  const dir = scratch()
+  try {
+    const file = path.join(dir, 'bookmarks.json')
+    const store = new BookmarkStore(file)
+    store.add('https://a.test/', 'A', 1)
+    store.add('https://b.test/', 'B', 2)
+    store.add('https://c.test/', 'C', 3)
+    // List order is C, B, A. Remove B, then restore it at index 1.
+    assert.equal(store.remove('https://b.test/'), true)
+    const restored = store.restore({ url: 'https://b.test/', title: 'B', addedAt: 2 }, 1)
+    assert.equal(restored?.addedAt, 2)
+    assert.deepEqual(store.list().map((entry) => entry.url), [
+      'https://c.test/',
+      'https://b.test/',
+      'https://a.test/'
+    ])
+    assert.equal(JSON.parse(readFileSync(file, 'utf8'))[1].addedAt, 2)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a failed restore leaves the list unchanged and returns null', () => {
+  const dir = scratch()
+  try {
+    const file = path.join(dir, 'bookmarks.json')
+    let fail = false
+    const store = new BookmarkStore(file, () => {
+      if (fail) throw new Error('disk full')
+    })
+    store.add('https://a.test/', 'A', 1)
+    fail = true
+    assert.equal(store.restore({ url: 'https://b.test/', title: 'B', addedAt: 2 }, 0), null)
+    assert.deepEqual(store.list().map((entry) => entry.url), ['https://a.test/'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

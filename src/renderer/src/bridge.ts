@@ -214,6 +214,7 @@ export interface AsterApi {
     list: () => Promise<BookmarkEntry[]>
     query: (text: string) => Promise<BookmarkEntry[]>
     add: (url: string, title: string) => Promise<BookmarkEntry | null>
+    restore: (bookmark: BookmarkEntry, index: number) => Promise<BookmarkEntry | null>
     remove: (url: string) => Promise<boolean>
     open: () => Promise<unknown>
   }

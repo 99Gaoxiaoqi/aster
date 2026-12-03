@@ -224,7 +224,10 @@ export class DownloadStore {
   private rows: DownloadRecord[] = []
   private readonly file: string | null
 
-  constructor(file: string | null = null) {
+  constructor(
+    file: string | null = null,
+    private readonly writeFile: typeof writeJsonFileAtomic = writeJsonFileAtomic
+  ) {
     this.file = file
     if (file !== null) this.rows = this.load(file)
   }
@@ -243,12 +246,15 @@ export class DownloadStore {
     return read.value.map((row) => (row.state === 'running' ? { ...row, state: 'interrupted' as const } : row))
   }
 
-  private write(): void {
-    if (this.file === null) return
+  private write(): boolean {
+    if (this.file === null) return true
     try {
-      writeJsonFileAtomic(this.file, this.rows)
+      this.writeFile(this.file, this.rows)
+      return true
     } catch {
-      // A list that cannot be saved must not take the download with it.
+      // A list that cannot be saved must not take the download with it; callers that need to report
+      // failure (undo) read this answer.
+      return false
     }
   }
 
@@ -271,14 +277,21 @@ export class DownloadStore {
   /**
    * Put rows back after an undo.
    *
-   * Merged rather than replaced: a download that finished during the five seconds the toast was up
-   * must not disappear because somebody undid a clear that happened before it. Restored rows go back
-   * in their old order; anything newer stays in front of them.
+   * Merged rather than replaced: a download that arrived or progressed during the five seconds the
+   * toast was up must not be rolled back because somebody undid a clear that happened before it. The
+   * rows already in the list are the newer truth, so they stay in front and win for the same id;
+   * restored rows go behind them in their old order.
    */
   restore(rows: readonly DownloadRecord[]): number {
-    const restored = new Set(rows.map((row) => row.id))
-    this.rows = [...rows, ...this.rows.filter((row) => !restored.has(row.id))].slice(0, MAX_DOWNLOADS)
-    this.write()
+    const present = new Set(this.rows.map((row) => row.id))
+    const missing = rows.filter((row) => !present.has(row.id))
+    if (missing.length === 0) return rows.length
+    const before = this.rows
+    this.rows = [...before, ...missing].slice(0, MAX_DOWNLOADS)
+    if (!this.write()) {
+      this.rows = before
+      return 0
+    }
     return rows.length
   }
 

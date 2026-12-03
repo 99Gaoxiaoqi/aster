@@ -257,8 +257,6 @@ export class ActivityStore {
         insert.run(entry.at, entry.kind, entry.label, entry.detail ?? null, entry.ok ? 1 : 0)
       }
       database.exec('COMMIT')
-      this.prune(database)
-      return entries.length
     } catch (error) {
       this.runtimeError = `恢复失败：${messageOf(error)}`
       try {
@@ -268,6 +266,15 @@ export class ActivityStore {
       }
       return 0
     }
+    // Pruning is housekeeping after the commit: a failure here means the log is a little over its cap,
+    // not that the restore failed. Reporting it as failure would make the caller clear a snapshot that
+    // is already on disk and tell the person their undo did not work.
+    try {
+      this.prune(database)
+    } catch {
+      /* the restored rows are committed; the next append prunes again */
+    }
+    return entries.length
   }
 
   /** Newest first, which is the order the panel reads them in. Same cap and same default as the JSONL log. */
