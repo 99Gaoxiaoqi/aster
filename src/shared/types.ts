@@ -147,6 +147,12 @@ export interface TabInfo {
    * 用户点了之后不知道成功了没有。
    */
   muted?: boolean
+  /**
+   * 这一页浏览在哪个配置文件里；隐私标签页没有配置文件，省略。
+   *
+   * 侧栏不需要它来决定画法，但扩展的标签列表需要它把别的配置文件的页面挡在外面。
+   */
+  profileId?: string
 }
 
 export interface TabGroupInfo {
@@ -314,6 +320,10 @@ export type AsterEvent =
   | { type: 'ux'; notice: UxNotice }
   | { type: 'extensions'; state: ExtensionState }
   | { type: 'extensionResult'; result: ExtensionResult }
+  | {
+      type: 'profiles'
+      profiles: Array<{ id: string; name: string; createdAt: number; spaceCount: number }>
+    }
   | { type: 'settings'; settings: Omit<Settings, 'provider'> & { provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean } } }
 
 export type BrowserApiMethodName =

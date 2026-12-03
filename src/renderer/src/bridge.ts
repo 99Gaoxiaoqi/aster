@@ -46,6 +46,8 @@ export interface AsterApi {
     create: (options?: CreateTabOptions) => Promise<TabInfo>
     activate: (id: number) => Promise<unknown>
     close: (id: number) => Promise<unknown>
+    /** Replace the window's user tabs with these urls, in the profile now on screen. */
+    reopen: (urls: string[], activeIndex: number) => Promise<unknown>
     navigate: (id: number | undefined, input: string) => Promise<unknown>
     back: (id?: number) => Promise<unknown>
     forward: (id?: number) => Promise<unknown>
@@ -195,6 +197,16 @@ export interface AsterApi {
     remove: (id: string) => Promise<boolean>
     activate: (id: string) => Promise<unknown>
     remember: (id: string, urls: string[], activeIndex: number) => Promise<unknown>
+    setProfile: (id: string, profileId: string) => Promise<unknown>
+  }
+  profiles: {
+    state: () => Promise<{
+      profiles: Array<{ id: string; name: string; createdAt: number; spaceCount: number }>
+      defaultProfileId: string
+    }>
+    create: (name: string) => Promise<{ id: string; name: string; createdAt: number } | null>
+    rename: (id: string, name: string) => Promise<{ id: string; name: string; createdAt: number } | null>
+    remove: (id: string) => Promise<{ ok: boolean; reason?: string }>
   }
   pins: {
     add: (url: string, title: string) => Promise<unknown>

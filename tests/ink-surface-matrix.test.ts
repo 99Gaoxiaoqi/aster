@@ -435,7 +435,10 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // (permissions, adblock), so it is the same text-over-an-unknown-parent case as those.
 // 73 since the extension toolbar: `.extension-action` is transparent at rest and `--wash` on hover,
 // the same control-state pair as the action buttons beside it - counted, not judged.
-const TRANSLUCENT_PAIRS = 73;
+// 78 since profiles: the space menu's profile line and choices paint no background (or a wash on hover /
+// the active accent wash), and Settings › Profiles' rename/create/delete buttons paint `transparent` over
+// the settings panel. Each is text on an unknown parent, which is what this count is for.
+const TRANSLUCENT_PAIRS = 78;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

@@ -1572,6 +1572,77 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   color: var(--ink-faint);
 }
 
+/* A space's row and the profile picker under it. The entry is a column so the picker does not stretch
+   the row's controls sideways; the picker itself sits in the same menu, indented by its border. */
+.space-entry { display: flex; flex-direction: column; }
+.space-profile {
+  align-self: flex-start;
+  margin: 0 0 2px 16px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: calc(12px * var(--font-scale));
+  cursor: pointer;
+}
+.space-profile:hover { color: var(--ink); }
+.space-profile-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 4px 6px 16px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-secondary);
+}
+.space-profile-choice {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+  text-align: left;
+  cursor: pointer;
+}
+.space-profile-choice:hover { background: var(--wash); }
+.space-profile-choice-active { background: var(--accent-wash); color: var(--ink); font-weight: 600; }
+.space-profile-new { display: flex; align-items: center; gap: 4px; }
+.space-profile-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale));
+}
+.space-profile-cost {
+  margin: 2px 0 0;
+  color: var(--ink-faint);
+  font-size: calc(12px * var(--font-scale));
+}
+
+/* Settings › Profiles. Rows reuse the settings page's borders and type sizes; the deletion button is the
+   only place the danger colour appears, because that is the only row that destroys anything. */
+.profiles-settings { display: flex; flex-direction: column; gap: var(--row-gap); padding: 12px 0; }
+.profiles-title { color: var(--ink); font-size: calc(13px * var(--font-scale)); font-weight: 700; }
+.profiles-hint { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.profiles-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.profiles-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.profiles-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--row-gap); padding: 6px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
+.profiles-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.profiles-default { padding: 0 6px; border-radius: 6px; background: var(--surface-secondary); color: var(--ink-muted); }
+.profiles-count { color: var(--ink-muted); }
+.profiles-edit, .profiles-new { display: flex; align-items: center; gap: 6px; }
+.profiles-new { margin-top: 4px; }
+.profiles-input { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
+.profiles-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.profiles-danger { max-width: 70%; padding: 4px 8px; border: 1px solid var(--danger-surface); border-radius: var(--radius-sm); background: transparent; color: var(--danger-text); font-size: calc(12px * var(--font-scale)); cursor: pointer; text-align: left; white-space: normal; }
+.profiles-button:disabled, .profiles-danger:disabled { opacity: .55; cursor: default; }
+
 /* Hover preview for a tab. Positioned by the component; the card only styles itself. */
 .peek {
   position: fixed;

@@ -11,6 +11,7 @@ import type {
 } from '../shared/types'
 import { HIGH_RISK_ACTIONS, REMEMBERABLE_ACTIONS } from '../shared/types'
 import { normalizeDropTarget, planTabDrop, type DropTarget } from '../shared/tab-drag'
+import { DEFAULT_PROFILE_ID } from '../shared/profiles'
 import {
   DEFAULT_GROUP_COLOR,
   copyGroups,
@@ -71,6 +72,8 @@ interface TabRecord {
   crashed: boolean
   muted: boolean
   private: boolean
+  /** The profile whose session this tab browses in; null for a private tab, which has no profile. */
+  profileId: string | null
   /** Fixed to the sidebar's tile strip. Independent of ownership: it changes where a tab is drawn. */
   pinned: boolean
   /** A user group id, or '' for ungrouped. Separate from `group`, which is the agent's own label. */
@@ -132,6 +135,8 @@ const TOTAL_AGENT_TAB_LIMIT = 24
 
 export class BrowserManager {
   private readonly tabs = new Map<number, TabRecord>()
+  /** True while a caller is replacing the window's tabs; closing the last one must not make a new tab. */
+  private replacingTabs = false
   private readonly permissions = new Map<string, (result: ConfirmActionResult) => void>()
   private readonly activeCards = new Map<string, PermissionCard>()
   private readonly permissionTimers = new Map<string, NodeJS.Timeout>()
@@ -166,6 +171,52 @@ export class BrowserManager {
     return this.webSessionSource?.() ?? session.defaultSession
   }
 
+  /**
+   * Where a profile's tabs browse.
+   *
+   * Default's session is the one the layout plan chose (the default session, or `persist:aster-web` in
+   * split layout), so an install that never made a profile behaves exactly as before. Another profile's
+   * session is made by index.ts on first use and kept there, because Chromium does not have a way to hand
+   * one back.
+   */
+  private profileSessionSource: ((profileId: string) => Electron.Session) | null = null
+
+  setProfileSession(source: (profileId: string) => Electron.Session): void {
+    this.profileSessionSource = source
+  }
+
+  private profileSession(profileId: string): Electron.Session {
+    return this.profileSessionSource?.(profileId) ?? this.webSession()
+  }
+
+  /**
+   * The profile the space on screen browses in.
+   *
+   * A tab is created in this profile, never in a profile a tab chose: a renderer-supplied id would let
+   * one space's page open another profile's session, which is the boundary profiles exist to draw.
+   */
+  private currentProfileSource: (() => string) | null = null
+
+  setCurrentProfile(source: () => string): void {
+    this.currentProfileSource = source
+  }
+
+  currentProfileId(): string {
+    const id = this.currentProfileSource?.()
+    return typeof id === 'string' && id !== '' ? id : DEFAULT_PROFILE_ID
+  }
+
+  /** The per-profile permission store; index.ts owns the map, this only asks for the tab's entry. */
+  private permissionStoreSource: ((profileId: string) => PermissionStore | undefined) | null = null
+
+  setPermissionStoreSource(source: (profileId: string) => PermissionStore | undefined): void {
+    this.permissionStoreSource = source
+  }
+
+  private permissionStoreFor(profileId: string | null): PermissionStore | undefined {
+    return this.permissionStoreSource?.(profileId ?? DEFAULT_PROFILE_ID) ?? this.permissionStore
+  }
+
   private behaviourSource: (() => {
     tidyTabTitles: boolean
     cleanAfterMinutes: number
@@ -185,7 +236,12 @@ export class BrowserManager {
       groups?: TabGroupInfo[]
     }) => void,
     private readonly agentTabLimit = 20,
-    private readonly onVisit?: (visit: { title: string; url: string; owner: 'user' | 'agent' }) => void,
+    private readonly onVisit?: (visit: {
+      title: string
+      url: string
+      owner: 'user' | 'agent'
+      profileId: string
+    }) => void,
     private readonly permissionStore?: PermissionStore,
     private readonly onPermission?: (card: PermissionCard | null) => void,
     /**
@@ -257,7 +313,7 @@ export class BrowserManager {
     this.nextGroupId = highest + 1
   }
 
-  createTab(options: CreateTabOptions = {}): TabInfo {
+  createTab(options: CreateTabOptions = {}, profileIdOverride?: string): TabInfo {
     const id = this.nextTabId++
     const url = options.url || NEW_TAB_URL
     const agent = options.agent === true
@@ -267,6 +323,10 @@ export class BrowserManager {
     // disk, and nothing to inherit from the normal session. `cache: false` on top of that is what
     // makes the in-memory claim true for the page cache as well.
     const privateSession = isPrivate ? privateSessionFor() : undefined
+    // A private tab belongs to no profile. Every other tab belongs to the space on screen's profile, or
+    // to the profile an agent's run was started in (index.ts captures that when the prompt arrives).
+    const profileId = isPrivate ? null : profileIdOverride ?? this.currentProfileId()
+    const tabSession = privateSession ?? this.profileSession(profileId ?? DEFAULT_PROFILE_ID)
     const group = options.group ?? (agent ? 'Agent work' : 'Workspace')
     // A pinned tab has no user group: the fixed strip is its own place, and a group header that counted
     // tabs it does not draw would be a lie in the only number the header carries.
@@ -279,10 +339,10 @@ export class BrowserManager {
         nodeIntegration: false,
         spellcheck: true,
         autoplayPolicy: 'user-gesture-required',
-        // Private tabs get their own in-memory session; everything else gets the one index.ts chose from
-        // the layout plan. Passing it explicitly is what makes `split` reachable at all - a view without a
-        // session silently uses the default one, which is the thing the split exists to stop.
-        ...(privateSession === undefined ? { session: this.webSession() } : { session: privateSession }),
+        // Private tabs get their own in-memory session; everything else gets the session of the space's
+        // profile. Passing it explicitly is what makes `split` reachable at all - a view without a
+        // session silently uses the default one, which is the thing both the split and profiles exist to stop.
+        session: tabSession,
         // The page-side entry: one frozen name on internal pages and a selection relay, nothing at all on a real site. The
         // whitelist is in the preload itself, so this line cannot widen the surface by being wrong.
         preload: join(__dirname, '../preload/page.js')
@@ -309,6 +369,7 @@ export class BrowserManager {
       crashed: false,
       muted: false,
       private: isPrivate,
+      profileId,
       pinned,
       groupId,
       suspendedUrl: null,
@@ -316,9 +377,9 @@ export class BrowserManager {
     }
     this.tabs.set(id, record)
     this.bindTab(record)
-    // Chrome extension bookkeeping, for the browsing session only: a private tab is never one of the
-    // extension library's tabs, so no extension can name it, let alone read it.
-    if (!isPrivate) extensionTabs?.addTab(view.webContents, this.win)
+    // Chrome extension bookkeeping, for the Default profile only: extensions live in that profile's
+    // session and must not be able to name (or read) a page that is signed in somewhere else.
+    if (!isPrivate && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
 
     // The contents are captured before loading: a tab or window closed mid-load leaves `view.webContents`
     // gone by the time this catch runs, and asking it whether it is destroyed throws instead of answering.
@@ -626,7 +687,7 @@ export class BrowserManager {
     record.view.setBackgroundColor('#ffffff') // colour-literal:ok #ffffff --surface: arbitrary sites are mostly white, so a blue wait behind a white page would flash twice
     this.activeId = id
     record.lastActiveAt = Date.now()
-    if (!record.private) extensionTabs?.selectTab(record.view.webContents)
+    if (!record.private && record.profileId === DEFAULT_PROFILE_ID) extensionTabs?.selectTab(record.view.webContents)
     this.reviveSuspended(record)
     if (this.contentBounds) this.applyBounds(record.view)
     record.view.webContents.focus()
@@ -698,7 +759,7 @@ export class BrowserManager {
     const record = this.tabs.get(id)
     if (!record) return
     this.rememberClosed(record)
-    if (!record.private) {
+    if (!record.private && record.profileId === DEFAULT_PROFILE_ID) {
       extensionTabs?.removeTab(record.view.webContents)
       extensionTabs?.tabClosed()
     }
@@ -722,7 +783,7 @@ export class BrowserManager {
       const next = remaining.findLast((tab) => !tab.agent) ?? remaining.at(-1)
       this.activeId = null
       if (next) this.activate(next.id)
-      else this.createTab({ active: true })
+      else if (!this.replacingTabs) this.createTab({ active: true })
     }
     this.publish()
     this.scheduleSave()
@@ -740,12 +801,19 @@ export class BrowserManager {
     title: string
     suspendedUrl: string | null
     private: boolean
+    profileId: string | null
   }): void {
     const url = record.suspendedUrl ?? record.url
     if (url === '' || url.startsWith('aster://') || url === 'about:blank') return
     // The flag travels with the entry so extension-facing readers can leave a private page out: the
     // stack is the one place a closed private url outlives its tab.
-    const entry = { url, title: record.title || url, closedAt: Date.now(), private: record.private }
+    const entry = {
+      url,
+      title: record.title || url,
+      closedAt: Date.now(),
+      private: record.private,
+      profileId: record.profileId ?? DEFAULT_PROFILE_ID
+    }
     const withoutDuplicate = this.closedStack.filter((item) => item.url !== url)
     withoutDuplicate.unshift(entry)
     this.closedStack.length = 0
@@ -753,7 +821,13 @@ export class BrowserManager {
   }
 
   /** Most recently closed first. A copy: a caller that sorts the live array would reorder the stack. */
-  closedStackSnapshot(): Array<{ url: string; title: string; closedAt: number; private: boolean }> {
+  closedStackSnapshot(): Array<{
+    url: string
+    title: string
+    closedAt: number
+    private: boolean
+    profileId: string
+  }> {
     return this.closedStack.map((entry) => ({ ...entry }))
   }
 
@@ -892,6 +966,49 @@ export class BrowserManager {
     return active ? this.info(active) : null
   }
 
+  /**
+   * Close every tab that browses in a profile, returning the user tabs' urls so they can open again in
+   * Default. Used when a profile is deleted: a page cannot change session, so the only honest way to move
+   * its space back to Default is to reopen its pages there.
+   *
+   * Agent tabs are closed too - a page signed in a profile that no longer exists must not keep working -
+   * and are not returned, because nobody asked for them and their run is over.
+   */
+  detachProfile(profileId: string): { urls: string[]; activeIndex: number } {
+    const affected = [...this.tabs.values()].filter((record) => record.profileId === profileId)
+    if (affected.length === 0) return { urls: [], activeIndex: 0 }
+    const users = affected.filter((record) => !record.agent)
+    const urls = users
+      .map((record) => record.suspendedUrl ?? record.url)
+      .filter((url) => url !== '' && url !== 'about:blank' && !url.startsWith('aster://'))
+    const at = users.findIndex((record) => record.id === this.activeId)
+    this.replacingTabs = true
+    try {
+      for (const record of affected) this.closeTab(record.id)
+    } finally {
+      this.replacingTabs = false
+    }
+    return { urls, activeIndex: at < 0 ? 0 : Math.min(at, Math.max(0, urls.length - 1)) }
+  }
+
+  /** Replace the window's user tabs with these urls, opened in the profile now on screen (Default). */
+  reopenUserTabs(urls: readonly string[], activeIndex: number): void {
+    this.replacingTabs = true
+    try {
+      for (const record of [...this.tabs.values()]) {
+        if (!record.agent && !record.private) this.closeTab(record.id)
+      }
+    } finally {
+      this.replacingTabs = false
+    }
+    const last = Math.max(0, Math.min(activeIndex, urls.length - 1))
+    if (urls.length === 0) {
+      this.createTab({ active: true })
+      return
+    }
+    urls.forEach((url, index) => this.createTab({ url, active: index === last }))
+  }
+
   getTab(id?: number) {
     const target = id == null ? this.activeId : id
     return target == null ? null : this.tabs.get(target) ?? null
@@ -922,7 +1039,13 @@ export class BrowserManager {
    * url, and not persisted: this is a convenience inside one run, and writing it to disk would make a
    * "recently closed" list that survives a restart and slowly fills with pages nobody remembers.
    */
-  private readonly closedStack: Array<{ url: string; title: string; closedAt: number; private: boolean }> = []
+  private readonly closedStack: Array<{
+    url: string
+    title: string
+    closedAt: number
+    private: boolean
+    profileId: string
+  }> = []
 
   private static readonly CLOSED_STACK_LIMIT = 12
 
@@ -1471,7 +1594,7 @@ export class BrowserManager {
     }
   }
 
-  async openAgentTab(url: string, group = 'Agent work'): Promise<TabInfo> {
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string): Promise<TabInfo> {
     const agentTabs = [...this.tabs.values()].filter((tab) => tab.agent)
     const groupTabs = agentTabs.filter((tab) => tab.group === group)
     if (groupTabs.length >= this.agentTabLimit) {
@@ -1484,7 +1607,7 @@ export class BrowserManager {
         `${TOTAL_AGENT_TAB_LIMIT} agent tabs are already open across Aster. Close tabs you no longer need before opening more.`
       )
     }
-    return this.createTab({ url, active: false, agent: true, group })
+    return this.createTab({ url, active: false, agent: true, group }, profileId ?? this.currentProfileId())
   }
 
   async navigateAgentTab(id: number, url: string): Promise<TabInfo> {
@@ -1509,9 +1632,10 @@ export class BrowserManager {
     const parsedUrl = safeUrl(targetUrl)
     const web = parsedUrl?.protocol === 'http:' || parsedUrl?.protocol === 'https:'
     const site = web ? parsedUrl?.hostname ?? '' : ''
-    const rememberable = Boolean(site && this.permissionStore && REMEMBERABLE_ACTIONS.includes(request.action))
-    const remembered = web && site && this.permissionStore
-      ? this.permissionStore.isRemembered(site, request.action)
+    const permissionStore = this.permissionStoreFor(record?.profileId ?? null)
+    const rememberable = Boolean(site && permissionStore && REMEMBERABLE_ACTIONS.includes(request.action))
+    const remembered = web && site && permissionStore
+      ? permissionStore.isRemembered(site, request.action)
       : false
     if (remembered) return { allowed: true, remembered: true }
 
@@ -1549,8 +1673,11 @@ export class BrowserManager {
   respondPermission(id: string, allowed: boolean, remember = false): boolean {
     const card = this.activeCards.get(id)
     if (!card) return false
-    if (allowed && remember && card.rememberable && this.permissionStore && card.site) {
-      this.permissionStore.remember(card.site, card.action)
+    const permissionStore = this.permissionStoreFor(
+      card.tabId === undefined ? null : this.tabs.get(card.tabId)?.profileId ?? null
+    )
+    if (allowed && remember && card.rememberable && permissionStore && card.site) {
+      permissionStore.remember(card.site, card.action)
     }
     this.resolvePermission(id, {
       allowed,
@@ -1560,11 +1687,11 @@ export class BrowserManager {
   }
 
   forgetPermission(origin: string, action: ConfirmActionRequest['action']): void {
-    this.permissionStore?.forget(origin, action)
+    this.permissionStoreFor(null)?.forget(origin, action)
   }
 
   listPermissions() {
-    return this.permissionStore?.list() ?? []
+    return this.permissionStoreFor(null)?.list() ?? []
   }
 
   close(): void {
@@ -1678,7 +1805,12 @@ export class BrowserManager {
       // list tomorrow is the exact failure the mode exists to prevent.
       if (record.private) return
       if (!record.agent && /^https?:/i.test(url)) {
-        this.onVisit?.({ title: wc.getTitle() || url, url, owner: record.agent ? 'agent' : 'user' })
+        this.onVisit?.({
+          title: wc.getTitle() || url,
+          url,
+          owner: record.agent ? 'agent' : 'user',
+          profileId: record.profileId ?? DEFAULT_PROFILE_ID
+        })
       }
       // Recorded for every tab, not just the user's: an agent that navigated somewhere is exactly the
       // thing a person later wants to look up. `scrubUrl` decides what may be stored - internal pages
@@ -1909,7 +2041,8 @@ export class BrowserManager {
       color: record.color,
       crashed: record.crashed,
       muted: record.muted,
-      private: record.private
+      private: record.private,
+      ...(record.profileId === null ? {} : { profileId: record.profileId })
     }
   }
 

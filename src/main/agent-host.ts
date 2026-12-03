@@ -41,6 +41,14 @@ export class AgentHost {
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
   private restartTimer: NodeJS.Timeout | undefined
   private restartCount = 0
+  /**
+   * The profile the current run started in.
+   *
+   * Captured when a prompt arrives, not read per tool call: a run that switched spaces mid-way (the user
+   * working elsewhere while the agent finishes) must keep working where it began, or its next tab would
+   * land in a different profile's session and lose the sign-in it was using.
+   */
+  private runProfile: string | null = null
 
   constructor(
     private readonly browser: BrowserManager,
@@ -107,6 +115,7 @@ export class AgentHost {
 
   prompt(params: PromptRequest): Promise<{ accepted: boolean; queued?: boolean }> {
     this.restartCount = 0
+    this.runProfile = this.browser.currentProfileId()
     if (!this.child) this.start()
     return this.call('prompt', params) as Promise<{ accepted: boolean; queued?: boolean }>
   }
@@ -259,7 +268,11 @@ export class AgentHost {
         this.refusePrivate(optionalNumber(args.tabId))
         return this.browser.screenshotTab(optionalNumber(args.tabId))
       case 'open_tab':
-        return this.browser.openAgentTab(requiredString(args.url), optionalString(args.group) ?? 'Agent work')
+        return this.browser.openAgentTab(
+          requiredString(args.url),
+          optionalString(args.group) ?? 'Agent work',
+          this.runProfile ?? undefined
+        )
       case 'navigate_tab':
         return this.browser.navigateAgentTab(requiredNumber(args.tabId), requiredString(args.url))
       case 'close_tab':

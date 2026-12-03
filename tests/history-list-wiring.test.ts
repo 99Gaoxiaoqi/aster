@@ -73,7 +73,7 @@ test('the address bar keeps the raw store: the display merge must not reach sugg
   const main = code(read('src/main/index.ts'))
   const handler = /ipcMain\.handle\(\s*'aster:history:suggest'[\s\S]*?\n\s*\}\)/.exec(main)
   assert.ok(handler !== null, "the aster:history:suggest handler is missing from src/main/index.ts")
-  assert.match(handler[0], /history\?\.suggest\(/, 'suggest no longer reads the raw store')
+  assert.match(handler[0], /\.history\.suggest\(/, 'suggest no longer reads the raw store')
   assert.doesNotMatch(
     handler[0],
     /mergeHistoryRows|historyListRows|loadImportedHistory/,

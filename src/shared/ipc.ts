@@ -232,6 +232,10 @@ export interface IpcContract {
   'aster:tabs:create': (options: CreateTabOptions) => Promise<Maybe<TabInfo>>
   'aster:tabs:activate': (id: number) => Promise<Maybe<TabInfo>>
   'aster:tabs:close': (id: number) => Promise<void>
+  // Replaces the window's user tabs with these urls in the profile now on screen. A space switch and a
+  // profile move both use it, so the moment between closing the last tab and opening the first does not
+  // create a New Tab nobody asked for. It reports that it ran; there is no tab list to read back.
+  'aster:tabs:replay': (urls: string[], activeIndex: number) => Promise<boolean>
   'aster:tabs:closeOthers': () => Promise<CloseOthersReport>
   'aster:tabs:navigate': (id: number | undefined, input: string) => Promise<Maybe<TabInfo>>
   'aster:tabs:back': (id?: number) => Promise<void>

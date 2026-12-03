@@ -54,16 +54,28 @@ test('no preload is registered on the private session: extension support is not 
 })
 
 test('a private tab is never added to the extension library, switched in it, or removed from it', () => {
-  assert.match(manager, /if \(!isPrivate\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/)
-  assert.match(manager, /if \(!record\.private\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/)
-  assert.match(manager, /if \(!record\.private\) \{[^}]*extensionTabs\?\.removeTab/)
+  // Profiles widened the rule without weakening it: extensions live in Default's session, so a tab is
+  // handed to their library only when it is neither private nor browsing in another profile.
+  assert.match(
+    manager,
+    /if \(!isPrivate && profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/
+  )
+  assert.match(
+    manager,
+    /if \(!record\.private && record\.profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/
+  )
+  assert.match(
+    manager,
+    /if \(!record\.private && record\.profileId === DEFAULT_PROFILE_ID\) \{[^}]*extensionTabs\?\.removeTab/
+  )
 })
 
 test('a closed private tab is kept out of the list extensions read', () => {
   const stack = sectionOf(manager, 'private rememberClosed(', 'closedStackSnapshot()')
   assert.match(stack, /private: record\.private/, 'the entry remembers what it was')
+  assert.match(stack, /profileId: record\.profileId \?\? DEFAULT_PROFILE_ID/, 'the entry remembers its profile')
   const host = sectionOf(main, 'closedTabs: () =>', 'restoreClosed:')
-  assert.match(host, /filter\(\(entry\) => !entry\.private\)/)
+  assert.match(host, /!entry\.private && entry\.profileId === DEFAULT_PROFILE_ID/)
 })
 
 test('every shim call is checked against the caller’s manifest, not just the preload', () => {

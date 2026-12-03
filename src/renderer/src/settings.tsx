@@ -13,6 +13,7 @@ import { UpdateSettings } from './update-settings'
 import { McpSettings } from './mcp-settings'
 import { AgentModelsSettingsView } from './agent-models-settings'
 import { PermissionsView } from './permissions-view'
+import { ProfilesSettings } from './profiles-settings'
 import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
@@ -309,6 +310,10 @@ export function AppearanceSettingsView() {
           mount point while somebody else owns the block keeps both files editable without a merge.
         */}
         <BehaviourSettings />
+
+        {/* Profiles: the sessions sign-ins and lists live in. Next to the permission list because
+            both answer "who may see this", one for sites and one for browsing data. */}
+        <ProfilesSettings />
 
         <AdblockSettings />
 

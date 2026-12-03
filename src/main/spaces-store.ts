@@ -27,6 +27,7 @@ import { existsSync, unlinkSync } from 'node:fs'
 
 import { readJsonFile, writeJsonFileAtomic } from './store-file'
 import { join } from 'node:path'
+import { DEFAULT_PROFILE_ID, keptProfileId } from '../shared/profiles'
 
 export interface Space {
   id: string
@@ -37,7 +38,17 @@ export interface Space {
   tabs: string[]
   /** Where the active tab was, as an index into `tabs`. */
   activeIndex: number
+  /**
+   * The profile this space browses in. Absent in a file written before profiles existed, and read as
+   * Default: every tab that file remembers was opened in Default's session.
+   */
+  profileId: string
 }
+
+/** Whether a space may name this profile. Default always may; another id only while it exists. */
+export type ProfileExists = (id: string) => boolean
+
+const onlyDefaultProfile: ProfileExists = (id) => id === DEFAULT_PROFILE_ID
 
 export interface Pin {
   id: string
@@ -97,7 +108,10 @@ const asId = (value: unknown): string | null => {
  * entries. Each is repaired locally rather than by throwing the file away - losing a user's spaces
  * because one name is missing is a worse answer than fixing the name.
  */
-export const sanitizeSpacesReport = (raw: unknown): { state: SpacesState; repaired: string[]; unknown: string[] } => {
+export const sanitizeSpacesReport = (
+  raw: unknown,
+  profileExists: ProfileExists = onlyDefaultProfile
+): { state: SpacesState; repaired: string[]; unknown: string[] } => {
   const source = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>
   const repaired: string[] = []
   const unknown = Object.keys(source).filter((key) => key !== "spaces" && key !== "activeSpaceId" && key !== "pins")
@@ -143,11 +157,27 @@ export const sanitizeSpacesReport = (raw: unknown): { state: SpacesState; repair
       if (typeof record.name === 'string' && name !== record.name) repaired.push(`${id}: name not usable`)
       if (typeof record.colour === 'string' && colour !== record.colour) repaired.push(`${id}: colour not in the palette`)
 
-      spaces.push({ id, name, colour, tabs, activeIndex })
+      // A file from before profiles has no `profileId`, and that is the migration: every one of its tabs
+      // was opened in Default's session, so the space starts there. A profile the user has since deleted
+      // is the same case - the space lands in Default rather than pointing at nothing.
+      const profileId = keptProfileId(record.profileId, profileExists)
+      if (record.profileId !== undefined && profileId !== record.profileId) {
+        repaired.push(`${id}: profile ${String(record.profileId)} is gone; moved to Default`)
+      }
+
+      spaces.push({ id, name, colour, tabs, activeIndex, profileId })
     }
   }
 
-  if (spaces.length === 0) spaces.push({ id: 'default', name: 'Space 1', colour: SPACE_COLOURS[0], tabs: [], activeIndex: 0 })
+  if (spaces.length === 0)
+    spaces.push({
+      id: 'default',
+      name: 'Space 1',
+      colour: SPACE_COLOURS[0],
+      tabs: [],
+      activeIndex: 0,
+      profileId: DEFAULT_PROFILE_ID
+    })
 
   const requestedActive = asId(source.activeSpaceId)
   // `spaces` is guaranteed non-empty by the line above, but the compiler cannot see that, and asserting
@@ -183,7 +213,8 @@ export const sanitizeSpacesReport = (raw: unknown): { state: SpacesState; repair
  * reporting version is what the store itself calls, because a repair nobody sees is the failure this
  * whole change exists to stop.
  */
-export const sanitizeSpaces = (raw: unknown): SpacesState => sanitizeSpacesReport(raw).state
+export const sanitizeSpaces = (raw: unknown, profileExists: ProfileExists = onlyDefaultProfile): SpacesState =>
+  sanitizeSpacesReport(raw, profileExists).state
 
 const clone = (state: SpacesState): SpacesState => ({
   spaces: state.spaces.map((space) => ({ ...space, tabs: [...space.tabs] })),
@@ -203,7 +234,10 @@ export class SpacesStore {
   private readonly file: string
   private counter = 0
 
-  constructor(file: string = defaultFile()) {
+  constructor(
+    file: string = defaultFile(),
+    private readonly profileExists: ProfileExists = onlyDefaultProfile
+  ) {
     this.file = file
     this.data = this.load()
   }
@@ -219,11 +253,11 @@ export class SpacesStore {
     let repaired: string[] = []
     let unknown: string[] = []
     const read = readJsonFile<SpacesState>(this.file, (raw) => {
-      const parsed = sanitizeSpacesReport(raw)
+      const parsed = sanitizeSpacesReport(raw, this.profileExists)
       repaired = parsed.repaired
       unknown = parsed.unknown
       return parsed.state
-    }, sanitizeSpaces({}))
+    }, sanitizeSpaces({}, this.profileExists))
     if (read.ok === 'recovered') this.corruptCopy = read.backup ?? read.file
     if (repaired.length > 0) console.warn(`[spaces] ${this.file}: repaired ${repaired.length} - ${repaired.join('; ')}`)
     if (unknown.length > 0) console.warn(`[spaces] ${this.file}: dropped unknown keys - ${unknown.join(', ')}`)
@@ -257,13 +291,14 @@ export class SpacesStore {
     return found ?? (this.data.spaces[0] as Space)
   }
 
-  create(name?: string, colour?: string): Space {
+  create(name?: string, colour?: string, profileId: string = DEFAULT_PROFILE_ID): Space {
     const space: Space = {
       id: this.nextId('space'),
       name: asName(name, 'Space ' + (this.data.spaces.length + 1)),
       colour: asColour(colour),
       tabs: [],
       activeIndex: 0,
+      profileId: keptProfileId(profileId, this.profileExists)
     }
     this.data.spaces = [...this.data.spaces, space].slice(-MAX_SPACES)
     this.write()
@@ -298,6 +333,52 @@ export class SpacesStore {
     this.data.activeSpaceId = id
     this.write()
     return id
+  }
+
+  /** The profile a space browses in; Default for an unknown id (the invariant every reader relies on). */
+  profileOf(id: string): string {
+    const space = this.data.spaces.find((entry) => entry.id === id)
+    return space?.profileId ?? DEFAULT_PROFILE_ID
+  }
+
+  /**
+   * Move one space to a profile.
+   *
+   * The tabs already open keep the session they were created in; the caller reopens them (the space bar
+   * does, after remembering its urls), because a page cannot change session mid-life.
+   */
+  setProfile(id: string, profileId: string): Space | null {
+    if (!this.profileExists(profileId)) return null
+    const space = this.data.spaces.find((entry) => entry.id === id)
+    if (space === undefined) return null
+    if (space.profileId === profileId) return { ...space, tabs: [...space.tabs] }
+    space.profileId = profileId
+    this.write()
+    return { ...space, tabs: [...space.tabs] }
+  }
+
+  /**
+   * Move every space of a removed profile back to Default. Returns how many moved.
+   *
+   * Called before the caller's profile list stops naming it: a space must never point at a profile that
+   * does not exist, and this is the only place that guarantee is kept for the whole list at once.
+   */
+  removeProfile(profileId: string): number {
+    if (profileId === DEFAULT_PROFILE_ID) return 0
+    let moved = 0
+    for (const space of this.data.spaces) {
+      if (space.profileId === profileId) {
+        space.profileId = DEFAULT_PROFILE_ID
+        moved += 1
+      }
+    }
+    if (moved > 0) this.write()
+    return moved
+  }
+
+  /** How many spaces a profile holds; the Profile settings row's number. */
+  countInProfile(profileId: string): number {
+    return this.data.spaces.filter((space) => space.profileId === profileId).length
   }
 
   /**

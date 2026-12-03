@@ -44,6 +44,8 @@ const api = {
     create: (options: CreateTabOptions = {}) => ipcRenderer.invoke('aster:tabs:create', options) as Promise<TabInfo>,
     activate: (id: number) => ipcRenderer.invoke('aster:tabs:activate', id),
     close: (id: number) => ipcRenderer.invoke('aster:tabs:close', id),
+    /** Replace the window's user tabs with these urls, in the profile now on screen. */
+    reopen: (urls: string[], activeIndex: number) => ipcRenderer.invoke('aster:tabs:replay', urls, activeIndex),
     /** Closes every tab but the active one; the answer carries what can be reopened. */
     closeOthers: () =>
       ipcRenderer.invoke('aster:tabs:closeOthers') as Promise<{
@@ -317,7 +319,15 @@ const api = {
     remove: (id: string) => ipcRenderer.invoke('aster:spaces:remove', id) as Promise<boolean>,
     activate: (id: string) => ipcRenderer.invoke('aster:spaces:activate', id),
     remember: (id: string, urls: string[], activeIndex: number) =>
-      ipcRenderer.invoke('aster:spaces:remember', id, urls, activeIndex)
+      ipcRenderer.invoke('aster:spaces:remember', id, urls, activeIndex),
+    setProfile: (id: string, profileId: string) => ipcRenderer.invoke('aster:spaces:setProfile', id, profileId)
+  },
+  /** Profiles: each holds its own sign-ins, history and bookmarks. Default always exists. */
+  profiles: {
+    state: () => ipcRenderer.invoke('aster:profiles:state'),
+    create: (name: string) => ipcRenderer.invoke('aster:profiles:create', name),
+    rename: (id: string, name: string) => ipcRenderer.invoke('aster:profiles:rename', id, name),
+    remove: (id: string) => ipcRenderer.invoke('aster:profiles:remove', id)
   },
   pins: {
     list: () => ipcRenderer.invoke('aster:pins:list') as Promise<Array<{ id: string; url: string; title: string }>>,

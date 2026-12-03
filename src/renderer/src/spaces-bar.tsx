@@ -11,8 +11,13 @@
  *   `remember` must happen **before** `activate`. The other order loses the tabs you just left, because
  *   the store no longer knows which space they belonged to.
  *
- * Everything persisted lives in `spaces-store.ts` on the main side. This component keeps only what it
- * just fetched, so two windows cannot disagree about which space is active.
+ * A space also browses in a **profile**: its own cookies, site data, history and bookmarks. Moving a
+ * space to another profile replays its tabs the same way a switch does, because a page cannot change
+ * session mid-life. The picker here is Arc's Profile ›: every profile, the current one checked, and a
+ * field to name a new one.
+ *
+ * Everything persisted lives in `spaces-store.ts` and `profile-store.ts` on the main side. This component
+ * keeps only what it just fetched, so two windows cannot disagree about which space is active.
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
@@ -26,11 +31,17 @@ interface Space {
   colour: string
   tabs: string[]
   activeIndex: number
+  profileId: string
 }
 
 interface SpacesState {
   spaces: Space[]
   activeSpaceId: string
+}
+
+interface ProfilesState {
+  profiles: Array<{ id: string; name: string; createdAt: number; spaceCount: number }>
+  defaultProfileId: string
 }
 
 interface SpacesBridge {
@@ -40,22 +51,33 @@ interface SpacesBridge {
   remove: (id: string) => Promise<boolean>
   activate: (id: string) => Promise<unknown>
   remember: (id: string, urls: string[], activeIndex: number) => Promise<unknown>
+  setProfile: (id: string, profileId: string) => Promise<unknown>
+}
+
+interface ProfilesBridge {
+  state: () => Promise<ProfilesState>
+  create: (name: string) => Promise<{ id: string; name: string } | null>
 }
 
 /** Declared here rather than imported: these channels are added by somebody else, and one local cast
  *  keeps the dependency in one place instead of pretending this file type-checks against a shape that
  *  does not exist yet. */
 const bridge = (): SpacesBridge | undefined => (window.aster as unknown as { spaces?: SpacesBridge } | undefined)?.spaces
+const profileBridge = (): ProfilesBridge | undefined =>
+  (window.aster as unknown as { profiles?: ProfilesBridge } | undefined)?.profiles
 
 /** Six names that are not CSS colour keywords, so the colour budget does not count them. */
 const COLOURS = ['sky', 'mint', 'iris', 'amber', 'rose', 'slate'] as const
 
 export function SpacesBar(): ReactElement | null {
   const [spaces, setSpaces] = useState<Space[]>([])
+  const [profiles, setProfiles] = useState<ProfilesState['profiles']>([])
   const [activeId, setActiveId] = useState('')
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null)
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+  const [profileMenuId, setProfileMenuId] = useState<string | null>(null)
+  const [newProfileName, setNewProfileName] = useState('')
   const [wired, setWired] = useState(true)
   const [busy, setBusy] = useState(false)
   const t = useTranslate()
@@ -72,10 +94,29 @@ export function SpacesBar(): ReactElement | null {
     const state = await api.state()
     setSpaces(state.spaces)
     setActiveId(state.activeSpaceId)
+    const profileApi = profileBridge()
+    if (profileApi !== undefined) {
+      const listed = await profileApi.state()
+      setProfiles(listed.profiles)
+    }
   }, [])
 
   useEffect(() => {
     void refresh()
+  }, [refresh])
+
+  // A profile deleted from Settings is a name that must stop being shown here, and a space moved back to
+  // Default by that deletion is the same kind of change. Main says so on the one event channel.
+  useEffect(() => {
+    const unsubscribe = window.aster.onEvent((event) => {
+      if (event.type === 'profiles') {
+        setProfiles(event.profiles)
+        // A deleted profile moves its spaces back to Default on the main side; the chips and their
+        // tooltips have to read that fact, not the one they fetched before the dialog opened.
+        void refresh()
+      }
+    })
+    return unsubscribe
   }, [refresh])
 
   if (!wired) return null
@@ -91,6 +132,9 @@ export function SpacesBar(): ReactElement | null {
   const nameOf = (space: Space): string =>
     space.id === 'default' && space.name === 'Space 1' ? t('spaces.defaultName', { number: 1 }) : space.name
 
+  const profileNameOf = (id: string): string =>
+    profiles.find((profile) => profile.id === id)?.name ?? t('profiles.default')
+
   /** The urls this window is showing, in order, and where the active one sits. */
   const currentTabs = (): { urls: string[]; index: number } => {
     const usable = tabs.filter((tab) => !tab.agent)
@@ -102,8 +146,8 @@ export function SpacesBar(): ReactElement | null {
   /**
    * Switch spaces: remember first, then move the window.
    *
-   * The replay is sequential on purpose - opening six tabs in parallel makes the tab order depend on
-   * which network request finished first, and the order is the one thing a user notices.
+   * The replay runs in main (`tabs.reopen`) rather than as a close-then-open loop here: one call replaces
+   * the user tabs without the moment where the last close has created a new tab of its own.
    */
   const switchTo = async (targetId: string): Promise<void> => {
     if (targetId === activeId || busy) return
@@ -119,23 +163,54 @@ export function SpacesBar(): ReactElement | null {
       await api.activate(targetId)
 
       const target = spaces.find((space) => space.id === targetId)
-      const wanted = target?.tabs ?? []
-      for (const tab of tabs.filter((entry) => !entry.agent)) {
-        await window.aster.tabs.close(tab.id)
-      }
-      if (wanted.length === 0) {
-        await window.aster.tabs.create({ url: 'aster://newtab', active: true })
-      } else {
-        for (const [position, url] of wanted.entries()) {
-          await window.aster.tabs.create({ url, active: position === (target?.activeIndex ?? 0) })
-        }
-      }
+      await window.aster.tabs.reopen(target?.tabs ?? [], target?.activeIndex ?? 0)
 
       await refresh()
     } finally {
       setBusy(false)
       setOpen(false)
     }
+  }
+
+  /**
+   * Move one space to another profile. The active space's pages reopen in the new profile (signed in as
+   * that profile is); an inactive space has nothing open, so the store is the whole change.
+   */
+  const moveToProfile = async (spaceId: string, profileId: string): Promise<void> => {
+    const api = bridge()
+    if (api === undefined || busy) return
+    if (profiles.find((profile) => profile.id === profileId) === undefined) return
+    const current = spaces.find((space) => space.id === spaceId)?.profileId
+    if (current === profileId) {
+      setProfileMenuId(null)
+      return
+    }
+
+    setBusy(true)
+    try {
+      if (spaceId === activeId) {
+        const { urls, index } = currentTabs()
+        await api.remember(spaceId, urls, index)
+        await api.setProfile(spaceId, profileId)
+        await window.aster.tabs.reopen(urls, index)
+      } else {
+        await api.setProfile(spaceId, profileId)
+      }
+      await refresh()
+    } finally {
+      setBusy(false)
+      setProfileMenuId(null)
+      setNewProfileName('')
+    }
+  }
+
+  const createProfileAndMove = async (spaceId: string): Promise<void> => {
+    const profileApi = profileBridge()
+    if (profileApi === undefined || busy) return
+    const name = newProfileName.trim()
+    const made = await profileApi.create(name === '' ? t('profiles.defaultName', { number: profiles.length + 1 }) : name)
+    if (made === null) return
+    await moveToProfile(spaceId, made.id)
   }
 
   /**
@@ -184,6 +259,10 @@ export function SpacesBar(): ReactElement | null {
     await refresh()
   }
 
+  /** The profile name in a tooltip, only once there is a second one to be confused with. */
+  const tooltipFor = (space: Space): string | undefined =>
+    profiles.length > 1 ? t('spaces.profileTooltip', { name: profileNameOf(space.profileId) }) : undefined
+
   return (
     <div className="spaces-bar">
       <button
@@ -192,7 +271,11 @@ export function SpacesBar(): ReactElement | null {
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={busy}
-        onClick={() => setOpen(!open)}
+        title={active === undefined ? undefined : tooltipFor(active)}
+        onClick={() => {
+          if (!open) void refresh()
+          setOpen(!open)
+        }}
       >
         <span className="space-dot" data-colour={active?.colour ?? 'sky'} aria-hidden="true" />
         {active === undefined ? t('spaces.fallbackName') : nameOf(active)}
@@ -201,87 +284,146 @@ export function SpacesBar(): ReactElement | null {
       {open ? (
         <div className="space-list" role="listbox">
           {spaces.map((space) => (
-            <div key={space.id} className="space-item">
-              {editing?.id === space.id ? (
-                <form
-                  className="space-item-edit"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    void rename(space.id, editing.value)
-                  }}
-                >
-                  <input
-                    className="space-rename-input"
-                    aria-label={t('spaces.renameNamed', { name: nameOf(space) })}
-                    autoFocus
-                    value={editing.value}
-                    onChange={(event) => setEditing({ id: space.id, value: event.target.value })}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') setEditing(null)
+            <div key={space.id} className="space-entry">
+              <div className="space-item">
+                {editing?.id === space.id ? (
+                  <form
+                    className="space-item-edit"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void rename(space.id, editing.value)
                     }}
-                  />
-                  <button type="submit" className="space-rename-save">
-                    {t('spaces.save')}
+                  >
+                    <input
+                      className="space-rename-input"
+                      aria-label={t('spaces.renameNamed', { name: nameOf(space) })}
+                      autoFocus
+                      value={editing.value}
+                      onChange={(event) => setEditing({ id: space.id, value: event.target.value })}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') setEditing(null)
+                      }}
+                    />
+                    <button type="submit" className="space-rename-save">
+                      {t('spaces.save')}
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={space.id === activeId}
+                    className={space.id === activeId ? 'space-row space-row-active' : 'space-row'}
+                    title={tooltipFor(space)}
+                    onClick={() => void switchTo(space.id)}
+                  >
+                    <span className="space-dot" data-colour={space.colour} aria-hidden="true" />
+                    <span className="space-name">{nameOf(space)}</span>
+                    <span className="space-count">{space.tabs.length}</span>
                   </button>
-                </form>
-              ) : (
+                )}
+                {/*
+                  Rename and remove sit outside the row button, not inside it: a button inside a button is
+                  invalid HTML, and React renders it without complaining - the click then goes to whichever
+                  handler the browser decides, which is the kind of bug that only shows up when somebody
+                  tries to delete a space and instead switches to it.
+                */}
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={space.id === activeId}
-                  className={space.id === activeId ? 'space-row space-row-active' : 'space-row'}
-                  onClick={() => void switchTo(space.id)}
+                  className="space-rename"
+                  aria-label={t('spaces.renameNamed', { name: nameOf(space) })}
+                  disabled={busy}
+                  onClick={() => setEditing({ id: space.id, value: nameOf(space) })}
                 >
-                  <span className="space-dot" data-colour={space.colour} aria-hidden="true" />
-                  <span className="space-name">{nameOf(space)}</span>
-                  <span className="space-count">{space.tabs.length}</span>
+                  {t('spaces.rename')}
                 </button>
-              )}
-              {/*
-                Rename and remove sit outside the row button, not inside it: a button inside a button is
-                invalid HTML, and React renders it without complaining - the click then goes to whichever
-                handler the browser decides, which is the kind of bug that only shows up when somebody
-                tries to delete a space and instead switches to it.
-              */}
-              <button
-                type="button"
-                className="space-rename"
-                aria-label={t('spaces.renameNamed', { name: nameOf(space) })}
-                disabled={busy}
-                onClick={() => setEditing({ id: space.id, value: nameOf(space) })}
-              >
-                {t('spaces.rename')}
-              </button>
-              {confirmRemoveId === space.id ? (
-                <>
-                  {/* Deleting a space throws away the tab list saved under it, so the second press is
-                      the one that does it and the first only asks. */}
+                {confirmRemoveId === space.id ? (
+                  <>
+                    {/* Deleting a space throws away the tab list saved under it, so the second press is
+                        the one that does it and the first only asks. */}
+                    <button
+                      type="button"
+                      className="space-remove"
+                      aria-label={t('spaces.deleteNamed', { name: nameOf(space) })}
+                      disabled={busy}
+                      onClick={() => void remove(space.id)}
+                    >
+                      {t('spaces.confirmDeleteNamed', { name: nameOf(space), count: space.tabs.length })}
+                    </button>
+                    <button type="button" className="space-rename" disabled={busy} onClick={() => setConfirmRemoveId(null)}>
+                      {t('spaces.cancel')}
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
                     className="space-remove"
                     aria-label={t('spaces.deleteNamed', { name: nameOf(space) })}
-                    disabled={busy}
-                    onClick={() => void remove(space.id)}
+                    data-disabled-reason={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
+                    disabled={busy || spaces.length <= 1}
+                    title={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
+                    onClick={() => setConfirmRemoveId(space.id)}
                   >
-                    {t('spaces.confirmDeleteNamed', { name: nameOf(space), count: space.tabs.length })}
+                    {t('spaces.delete')}
                   </button>
-                  <button type="button" className="space-rename" disabled={busy} onClick={() => setConfirmRemoveId(null)}>
-                    {t('spaces.cancel')}
-                  </button>
-                </>
-              ) : (
+                )}
+              </div>
+
+              {/* Arc's Profile ›: the list this space could browse in, then a field for a new one. */}
+              {profiles.length > 0 ? (
                 <button
                   type="button"
-                  className="space-remove"
-                  aria-label={t('spaces.deleteNamed', { name: nameOf(space) })}
-                  data-disabled-reason={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
-                  disabled={busy || spaces.length <= 1}
-                  title={spaces.length <= 1 ? t('spaces.keepOne') : undefined}
-                  onClick={() => setConfirmRemoveId(space.id)}
+                  className="space-profile"
+                  aria-expanded={profileMenuId === space.id}
+                  disabled={busy}
+                  onClick={() => {
+                    setProfileMenuId(profileMenuId === space.id ? null : space.id)
+                    setNewProfileName('')
+                  }}
                 >
-                  {t('spaces.delete')}
+                  {t('spaces.profile')} › {profileNameOf(space.profileId)}
                 </button>
-              )}
+              ) : null}
+
+              {profileMenuId === space.id ? (
+                <div className="space-profile-menu" role="group" aria-label={t('spaces.profile')}>
+                  {profiles.map((profile) => (
+                    <button
+                      key={profile.id}
+                      type="button"
+                      className={
+                        profile.id === space.profileId
+                          ? 'space-profile-choice space-profile-choice-active'
+                          : 'space-profile-choice'
+                      }
+                      aria-pressed={profile.id === space.profileId}
+                      disabled={busy}
+                      onClick={() => void moveToProfile(space.id, profile.id)}
+                    >
+                      {profile.name}
+                    </button>
+                  ))}
+                  <form
+                    className="space-profile-new"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void createProfileAndMove(space.id)
+                    }}
+                  >
+                    <input
+                      className="space-profile-input"
+                      aria-label={t('profiles.create')}
+                      placeholder={t('profiles.newPlaceholder')}
+                      value={newProfileName}
+                      onChange={(event) => setNewProfileName(event.target.value)}
+                    />
+                    <button type="submit" className="space-rename-save" disabled={busy}>
+                      {t('profiles.create')}
+                    </button>
+                  </form>
+                  <p className="space-profile-cost">{t('spaces.profileCost')}</p>
+                </div>
+              ) : null}
             </div>
           ))}
           <button type="button" className="space-new" onClick={() => void create()}>

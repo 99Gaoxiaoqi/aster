@@ -1,6 +1,6 @@
 import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, protocol, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 
 import { placeSelectionBar } from '../shared/selection-bar-model'
@@ -90,6 +90,13 @@ import { inferLoginState, redactCookies } from './login-state'
 import { planImport, scanProfiles, type BrowserKind } from './browser-import'
 import { DownloadStore, safeDownloadName, safeSavePath, type DownloadRecord, stateFor } from './download-store'
 import { SpacesStore } from './spaces-store'
+import { ProfileStore } from './profile-store'
+import {
+  DEFAULT_PROFILE_ID,
+  partitionDir,
+  partitionOf,
+  profileDataPath
+} from '../shared/profiles'
 import { ScheduledStore } from './scheduled-store'
 import { SkillRecorderSession } from './skill-record-session'
 import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
@@ -242,9 +249,257 @@ function startExtensionDownload(url: string): string | null {
 }
 /** Paths chosen in this session but not yet on disk, so two parallel downloads cannot pick the same name. */
 const reservedDownloadPaths = new Set<string>()
+
+/**
+ * One download list for the whole browser, fed by every profile's session.
+ *
+ * Downloads are deliberately not per profile: a file lands in one folder on this computer, and the
+ * downloads page is where a person looks for it regardless of which space started it. Attaching the
+ * listener per session is what makes that true; the listener body is one function so a profile's session
+ * cannot drift into a second, differently shaped row.
+ */
+function installDownloadListener(browsingSession: Electron.Session): void {
+  browsingSession.on('will-download', (_event, item) => {
+    // An extension's `downloads.download` names the row before the item exists; anything else gets a
+    // fresh id. One pending id, consumed once, is enough because the call is synchronous with the event.
+    const id = pendingDownloadId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    pendingDownloadId = null
+    // The system Downloads folder, and no save-as dialog: the event handler is the only place
+    // `setSavePath` can be called before Electron asks, and asking is the thing being avoided.
+    // `safeSavePath` is what stops the server's filename from choosing a directory.
+    const saveTarget = safeSavePath(app.getPath('downloads'), item.getFilename(), (candidate) =>
+      existsSync(candidate) || reservedDownloadPaths.has(candidate)
+    )
+    reservedDownloadPaths.add(saveTarget)
+    item.setSavePath(saveTarget)
+
+    const row: DownloadRecord = {
+      id,
+      filename: safeDownloadName(item.getFilename()),
+      url: item.getURL(),
+      receivedBytes: 0,
+      totalBytes: item.getTotalBytes(),
+      state: 'running',
+      path: '',
+      startedAt: Date.now()
+    }
+    liveDownloads.set(id, item)
+    downloads?.upsert(row)
+    extensionShims?.downloadsChanged()
+    item.on('updated', (_event, state) => {
+      downloads?.update(id, {
+        receivedBytes: item.getReceivedBytes(),
+        totalBytes: item.getTotalBytes(),
+        state: stateFor(state)
+      })
+      extensionShims?.downloadsChanged()
+    })
+    item.once('done', (_event, state) => {
+      liveDownloads.delete(id)
+      reservedDownloadPaths.delete(saveTarget)
+      const final = stateFor(state)
+      downloads?.update(id, {
+        receivedBytes: item.getReceivedBytes(),
+        totalBytes: item.getTotalBytes(),
+        // A cancel the user asked for is not the same fact as a download the server cut off, even
+        // though Electron reports both as `cancelled`. The page should not call the user's own click
+        // a failure.
+        state: final === 'failed' && cancelledByUser.has(id) ? 'interrupted' : final,
+        path: state === 'completed' ? item.getSavePath() : ''
+      })
+      cancelledByUser.delete(id)
+      extensionShims?.downloadsChanged()
+      // One toast per arrival, not a row update nobody is looking at: a download belongs to the
+      // browser, and the person who started it is usually reading another page by the time it lands.
+      if (final === 'done') broadcast({ type: 'ux', notice: { kind: 'download-done', name: row.filename } })
+    })
+  })
+}
+
 /** Ids the user cancelled. `cancelled` and "the server dropped it" both arrive as `cancelled`. */
 const cancelledByUser = new Set<string>()
 let spaces: SpacesStore | null = null
+let profiles: ProfileStore | null = null
+/**
+ * Each non-Default profile's browsing session, made on first use.
+ *
+ * Default's is `pageSession()`, chosen by the layout plan, and is deliberately not in this map: an
+ * install that has never made a profile must reach exactly the session it always did.
+ */
+const profileSessions = new Map<string, Electron.Session>()
+/** A profile's own history, bookmarks and remembered permissions. Default's are the globals above. */
+interface ProfileStores {
+  history: HistoryStore
+  bookmarks: BookmarkStore
+  permissions: PermissionStore
+}
+const profileStores = new Map<string, ProfileStores>()
+/** Bucket numbers for the ad-blocker's per-session counters; 0 is the app's browsing session. */
+let nextProfileBucket = 1
+
+/** A profile's file, in the place every pre-profile file already was for Default. */
+const profileFile = (profileId: string, file: string): string =>
+  join(app.getPath('userData'), ...profileDataPath(profileId, file))
+
+/** The profile the space on screen browses in. A removed profile's spaces fall back to Default. */
+function activeProfileId(): string {
+  const id = spaces?.activeSpace().profileId ?? DEFAULT_PROFILE_ID
+  return profiles?.has(id) ? id : DEFAULT_PROFILE_ID
+}
+
+/**
+ * The session a profile's tabs browse in.
+ *
+ * A profile that is not there (removed, a stale file) browses in Default rather than in nothing. A new
+ * profile's session is set up like the browsing session: the same identity headers, ad-blocking and
+ * site-permission handler. Extensions are deliberately not loaded into it this phase.
+ */
+function profileSessionFor(profileId: string): Electron.Session {
+  if (profileId === DEFAULT_PROFILE_ID || profiles?.has(profileId) !== true) return pageSession()
+  const made = profileSessions.get(profileId)
+  if (made !== undefined) return made
+  const madeSession = electronSession.fromPartition(partitionOf(profileId))
+  applyBrowserIdentity(madeSession)
+  installAdblock(nextProfileBucket++, madeSession, null)
+  installSitePermissions(madeSession, profileId)
+  installDownloadListener(madeSession)
+  const proxy = settings?.getProxy()
+  if (proxy !== undefined) void madeSession.setProxy(toElectronProxy(proxy)).catch(() => undefined)
+  profileSessions.set(profileId, madeSession)
+  console.log(`[profiles] session ${partitionOf(profileId)} ready`)
+  return madeSession
+}
+
+/** One profile's stores, made on first use; Default's are the ones constructed at startup. */
+function storesFor(profileId: string): ProfileStores {
+  const id = profiles?.has(profileId) === true ? profileId : DEFAULT_PROFILE_ID
+  const cached = profileStores.get(id)
+  if (cached !== undefined) return cached
+  if (id === DEFAULT_PROFILE_ID) {
+    if (history === null || bookmarks === null || permissions === null) {
+      throw new Error('the Default profile stores are not ready')
+    }
+    const made = { history, bookmarks, permissions }
+    profileStores.set(id, made)
+    return made
+  }
+  const made: ProfileStores = {
+    history: new HistoryStore(profileFile(id, 'history.jsonl')),
+    bookmarks: new BookmarkStore(profileFile(id, 'bookmarks.json')),
+    permissions: new PermissionStore(profileFile(id, 'permissions.json'))
+  }
+  profileStores.set(id, made)
+  return made
+}
+
+const currentStores = (): ProfileStores => storesFor(activeProfileId())
+
+/** The settings and space-menu view of the profiles: names, and how many spaces each one has. */
+function profileState(): {
+  profiles: Array<{ id: string; name: string; createdAt: number; spaceCount: number }>
+  defaultProfileId: string
+} {
+  return {
+    profiles: (profiles?.list() ?? []).map((profile) => ({
+      ...profile,
+      spaceCount: spaces?.countInProfile(profile.id) ?? 0
+    })),
+    defaultProfileId: DEFAULT_PROFILE_ID
+  }
+}
+
+/**
+ * Delete a profile: its spaces go to Default, its tabs reopen there, and what it kept on disk is cleared.
+ *
+ * The order matters. The tabs are detached before the profile leaves the list, because they are the only
+ * place their urls still exist and the space may not have remembered them yet. The spaces move before
+ * the urls reopen, because a tab opened after that must land in Default. The folders go last, after the
+ * session has been emptied, because Chromium holds its partition open while any of its pages exist.
+ *
+ * Default cannot be deleted: it is where every pre-profile file lives and every other profile falls back to.
+ */
+async function removeProfile(profileId: string): Promise<{ ok: boolean; reason?: string }> {
+  if (profileId === DEFAULT_PROFILE_ID) return { ok: false, reason: 'default' }
+  if (profiles?.has(profileId) !== true) return { ok: false, reason: 'unknown' }
+
+  const activeWas = spaces?.activeSpace().profileId === profileId
+  const detached = browser?.detachProfile(profileId) ?? { urls: [], activeIndex: 0 }
+  profiles.remove(profileId)
+  spaces?.removeProfile(profileId)
+  profileStores.delete(profileId)
+  siteDecisionsByProfile.delete(profileId)
+
+  const made = profileSessions.get(profileId)
+  profileSessions.delete(profileId)
+  if (made !== undefined) {
+    try {
+      await made.clearData()
+    } catch (error) {
+      console.warn('[profiles] session data could not be cleared', error)
+    }
+  }
+  for (const parts of [partitionDir(profileId), ['Profiles', profileId]]) {
+    try {
+      rmSync(join(app.getPath('userData'), ...parts), { recursive: true, force: true })
+    } catch (error) {
+      // Windows can keep a just-closed Chromium file open for a moment. The profile is gone from every
+      // list and every space already; the leftover folder is reported, not hidden.
+      console.warn(`[profiles] could not remove ${parts.join('/')}`, error)
+    }
+  }
+
+  if (activeWas) browser?.reopenUserTabs(detached.urls, detached.activeIndex)
+  broadcast({ type: 'profiles', profiles: profileState() })
+  return { ok: true }
+}
+
+/**
+ * Remove what deleted profiles left on disk.
+ *
+ * The immediate cleanup in `removeProfile` empties the session but Windows can keep a Chromium database
+ * open for as long as the process lives, so the partition folder survives that launch. This sweep runs
+ * before any profile session is opened: it removes every `Partitions/aster-profile-*` and `Profiles/*`
+ * whose id the store no longer lists. A folder that does not belong to a listed profile is exactly the
+ * definition of "this profile is gone", so a crash between the two also lands here.
+ */
+function sweepRemovedProfileFiles(): void {
+  const known = new Set((profiles?.list() ?? []).map((profile) => profile.id))
+  const userData = app.getPath('userData')
+
+  const partitions = join(userData, 'Partitions')
+  if (existsSync(partitions)) {
+    for (const entry of readdirSync(partitions, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const name = entry.name.toLowerCase()
+      const prefix = 'aster-profile-'
+      if (!name.startsWith(prefix)) continue
+      const id = name.slice(prefix.length)
+      if (known.has(id)) continue
+      try {
+        rmSync(join(partitions, entry.name), { recursive: true, force: true })
+        console.log(`[profiles] removed orphaned partition ${entry.name}`)
+      } catch (error) {
+        console.warn(`[profiles] could not remove orphaned partition ${entry.name}`, error)
+      }
+    }
+  }
+
+  const own = join(userData, 'Profiles')
+  if (existsSync(own)) {
+    for (const entry of readdirSync(own, { withFileTypes: true })) {
+      if (!entry.isDirectory() || known.has(entry.name)) continue
+      try {
+        rmSync(join(own, entry.name), { recursive: true, force: true })
+        console.log(`[profiles] removed orphaned data folder ${entry.name}`)
+      } catch (error) {
+        console.warn(`[profiles] could not remove orphaned data folder ${entry.name}`, error)
+      }
+    }
+  }
+}
+
+
+
 let scheduled: ScheduledStore | null = null
 let activity: ActivityStore | null = null
 let recorder: SkillRecorderSession | null = null
@@ -396,8 +651,8 @@ function createWindow(): BrowserWindow {
 function applyProxyToSessions(proxy = settings?.getProxy()): void {
   if (proxy === undefined) return
   const rules = toElectronProxy(proxy)
-  for (const session of [electronSession.defaultSession, privateSessionFor()]) {
-    void session.setProxy(rules).catch(() => undefined)
+  for (const target of [electronSession.defaultSession, privateSessionFor(), ...profileSessions.values()]) {
+    void target.setProxy(rules).catch(() => undefined)
   }
 }
 
@@ -411,27 +666,50 @@ function applyProxyToSessions(proxy = settings?.getProxy()): void {
  * The question is a system dialog on purpose: it has to be answerable with the app behind another window,
  * and a browser that asks from a panel drawn under the page is asking from where the person cannot see.
  */
-const sitePermissionFile = (): string => join(app.getPath('userData'), 'site-permissions.json')
-let siteDecisions: SitePermissionDecision[] = []
+const sitePermissionFile = (profileId: string = DEFAULT_PROFILE_ID): string =>
+  profileFile(profileId, 'site-permissions.json')
 
-function loadSitePermissions(): void {
+/**
+ * Each profile's remembered site decisions, loaded once.
+ *
+ * A permission is part of what a profile is: "this microphone may be used" said while signed in to a work
+ * account must not silently apply to a personal profile, and nothing outside that profile's own pages may
+ * grant it. Default's file is the one that existed before profiles, at the same path.
+ */
+const siteDecisionsByProfile = new Map<string, SitePermissionDecision[]>()
+
+function siteDecisionsFor(profileId: string): SitePermissionDecision[] {
+  const cached = siteDecisionsByProfile.get(profileId)
+  if (cached !== undefined) return cached
+  let loaded: SitePermissionDecision[] = []
   try {
-    siteDecisions = sanitizeDecisions(JSON.parse(readFileSync(sitePermissionFile(), 'utf8')))
+    loaded = sanitizeDecisions(JSON.parse(readFileSync(sitePermissionFile(profileId), 'utf8')))
   } catch {
-    siteDecisions = []
+    loaded = []
   }
+  siteDecisionsByProfile.set(profileId, loaded)
+  return loaded
 }
 
-function writeSitePermissions(): void {
+function writeSitePermissions(profileId: string): void {
   try {
-    writeFileSync(sitePermissionFile(), JSON.stringify({ version: 1, decisions: siteDecisions }, null, 2), 'utf8')
+    writeFileSync(
+      sitePermissionFile(profileId),
+      JSON.stringify({ version: 1, decisions: siteDecisionsFor(profileId) }, null, 2),
+      'utf8'
+    )
   } catch {
     // A failed write must not turn into a granted permission somewhere else.
   }
 }
 
-async function askSitePermission(origin: string, permission: SitePermission): Promise<boolean> {
-  const remembered = decisionFor(siteDecisions, origin, permission)
+async function askSitePermission(
+  profileId: string,
+  origin: string,
+  permission: SitePermission
+): Promise<boolean> {
+  const decisions = siteDecisionsFor(profileId)
+  const remembered = decisionFor(decisions, origin, permission)
   if (remembered !== null) return remembered
 
   const options: Electron.MessageBoxOptions = {
@@ -448,13 +726,13 @@ async function askSitePermission(origin: string, permission: SitePermission): Pr
 
   const allowed = answer.response === 1
   if (answer.checkboxChecked) {
-    siteDecisions = withDecision(siteDecisions, { origin, permission, allowed, updatedAt: Date.now() })
-    writeSitePermissions()
+    siteDecisionsByProfile.set(profileId, withDecision(decisions, { origin, permission, allowed, updatedAt: Date.now() }))
+    writeSitePermissions(profileId)
   }
   return allowed
 }
 
-function installSitePermissions(session: Electron.Session): void {
+function installSitePermissions(session: Electron.Session, profileId: string = DEFAULT_PROFILE_ID): void {
   session.setPermissionRequestHandler((_contents, permission, callback, details) => {
     const mapped = mapPermission(permission)
     const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
@@ -465,7 +743,7 @@ function installSitePermissions(session: Electron.Session): void {
       callback(false)
       return
     }
-    void askSitePermission(origin, mapped).then((allowed) => callback(allowed), () => callback(false))
+    void askSitePermission(profileId, origin, mapped).then((allowed) => callback(allowed), () => callback(false))
   })
 
   // The synchronous form too: a page can ask without a request being shown (a feature check), and the
@@ -474,7 +752,7 @@ function installSitePermissions(session: Electron.Session): void {
     const mapped = mapPermission(permission)
     const origin = originOf(requestingOrigin)
     if (mapped === null || origin === null) return false
-    return decisionFor(siteDecisions, origin, mapped) === true
+    return decisionFor(siteDecisionsFor(profileId), origin, mapped) === true
   })
 }
 
@@ -701,13 +979,14 @@ let activeExtensionPrompt: ExtensionPrompt | null = null
 /**
  * Run a bookmark mutation and tell extension listeners what changed.
  *
- * The snapshot is taken before the write because the events are a difference, not a full list: an
- * extension that syncs on `onCreated` must not be told that every bookmark it already had was created.
+ * The extension listeners belong to Default's session, so only Default's bookmarks produce their events:
+ * telling an extension about a row from another profile would hand it a url it cannot otherwise read.
  */
-const mutateBookmarks = <T>(work: () => T): T => {
-  const before = bookmarks?.list() ?? []
-  const result = work()
-  extensionShims?.bookmarksChanged(before)
+const mutateBookmarks = <T>(profileId: string, work: (store: BookmarkStore) => T): T => {
+  const store = storesFor(profileId).bookmarks
+  const before = profileId === DEFAULT_PROFILE_ID ? store.list() : []
+  const result = work(store)
+  if (profileId === DEFAULT_PROFILE_ID) extensionShims?.bookmarksChanged(before)
   return result
 }
 
@@ -798,7 +1077,7 @@ async function setUpExtensions(): Promise<void> {
     // extension listing recently closed tabs is exactly the reader that would otherwise publish it.
     closedTabs: () =>
       (browser?.closedStackSnapshot() ?? [])
-        .filter((entry) => !entry.private)
+        .filter((entry) => !entry.private && entry.profileId === DEFAULT_PROFILE_ID)
         .map((entry) => ({ url: entry.url, title: entry.title, closedAt: entry.closedAt })),
     restoreClosed: (url) => {
       browser?.createTab({ url, active: true })
@@ -806,7 +1085,12 @@ async function setUpExtensions(): Promise<void> {
     },
     tabs: {
       forWebContents: (id) => browser?.tabForWebContents(id) ?? null,
-      list: () => browser?.listTabs() ?? [],
+      // Extensions live in Default's session, so they see Default's tabs only. A page from another
+      // profile is not a tab an extension may name, list or observe - that isolation is the point.
+      list: () =>
+        (browser?.listTabs() ?? []).filter(
+          (tab) => (tab.profileId ?? DEFAULT_PROFILE_ID) === DEFAULT_PROFILE_ID
+        ),
       groups: () => browser?.listGroups() ?? [],
       visible: (id) => browser?.groupVisible(id) ?? false,
       createGroup: (name, color) => browser?.createGroup(name, color) ?? null,
@@ -1348,7 +1632,8 @@ async function translatePage(url: URL): Promise<string> {
  */
 async function recallPage(url: URL): Promise<string> {
   const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
-  const base = query === '' ? [] : history?.suggest({ query, limit: 30 }) ?? []
+  const historyStore = currentStores().history
+  const base = query === '' ? [] : historyStore.suggest({ query, limit: 30 })
   const widenedVisits: RankedVisit[] = []
   let widened = false
 
@@ -1371,7 +1656,7 @@ async function recallPage(url: URL): Promise<string> {
       const answer = response.ok ? translateResult(provider.protocol, await response.json()) : null
       const terms = recallTerms(answer ?? '').filter((term) => term.toLowerCase() !== query.toLowerCase())
       for (const term of terms) {
-        for (const visit of history?.suggest({ query: term, limit: 20 }) ?? []) widenedVisits.push(visit)
+        for (const visit of historyStore.suggest({ query: term, limit: 20 })) widenedVisits.push(visit)
         if (widenedVisits.length > 0) widened = true
       }
     } catch {
@@ -1408,17 +1693,26 @@ const importedHistoryFile = (): string => join(app.getPath('userData'), 'history
  * count into 1 - which is why `mergeForHistoryList` returns a wrapper with `forDisplayOnly`, and why this
  * function is only called from the list paths, never from the suggest handler.
  */
-function historyListRows(options: { query?: string; limit?: number } = {}): {
+function historyListRows(
+  options: { query?: string; limit?: number } = {},
+  profileId: string = activeProfileId()
+): {
   rows: HistoryListRow[]
   total: number
   problems: readonly string[]
 } {
-  const imported = loadImportedHistory(importedHistoryFile())
+  const stores = storesFor(profileId)
+  // Imported history was one file before profiles existed, so it is Default's: a profile made later
+  // starts with nothing rather than inheriting another account's imported pages.
+  const imported =
+    profileId === DEFAULT_PROFILE_ID
+      ? loadImportedHistory(importedHistoryFile())
+      : { records: [] as const, problems: [] as const }
   const own =
-    history?.list(options.query === undefined ? { limit: 1_000 } : { query: options.query, limit: 1_000 }) ?? []
+    stores.history.list(options.query === undefined ? { limit: 1_000 } : { query: options.query, limit: 1_000 })
   return {
     rows: mergeHistoryRows(own, imported.records, options),
-    total: (history?.count() ?? 0) + imported.records.length,
+    total: stores.history.count() + imported.records.length,
     problems: imported.problems
   }
 }
@@ -1426,6 +1720,8 @@ function historyListRows(options: { query?: string; limit?: number } = {}): {
 function historyPage(url: URL): string {
   const lang = pageLanguage()
   const { htmlLang, locale, history: copy } = pageCopy(lang)
+  const profileId = activeProfileId()
+  const historyStore = storesFor(profileId).history
   const query = url.searchParams.get('q') ?? ''
   const action = url.searchParams.get('action')
   let notice = ''
@@ -1433,20 +1729,20 @@ function historyPage(url: URL): string {
   if (action === 'delete') {
     const id = url.searchParams.get('id') ?? ''
     if (url.searchParams.get('confirm') === 'yes') {
-      notice = history?.delete(id) ? copy.deleted : copy.notFound
+      notice = historyStore.delete(id) ? copy.deleted : copy.notFound
     } else {
       // One press asks, the second one removes: a visit is the only record that this page was ever
       // read, and the row is a single link away from a mis-click.
-      const target = (history?.list({ limit: 1_000 }) ?? []).find((visit) => visit.id === id)
+      const target = historyStore.list({ limit: 1_000 }).find((visit) => visit.id === id)
       if (target === undefined) notice = copy.notFound
       else pendingDelete = { id: target.id, title: target.title || target.url }
     }
   } else if (action === 'clear' && url.searchParams.get('confirm') === 'yes') {
-    history?.clear()
+    historyStore.clear()
     notice = copy.cleared
   }
 
-  const display = historyListRows({ query, limit: 500 })
+  const display = historyListRows({ query, limit: 500 }, profileId)
   const visits = display.rows
   const total = display.total
   if (notice === '' && display.problems.length > 0) notice = display.problems[0] ?? ''
@@ -1619,70 +1915,20 @@ async function bootstrap(): Promise<void> {
   zoomStore = new ZoomStore()
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
   downloads = new DownloadStore(join(app.getPath('userData'), 'downloads.json'))
-  spaces = new SpacesStore(join(app.getPath('userData'), 'spaces.json'))
+  profiles = new ProfileStore(join(app.getPath('userData'), 'profiles.json'))
+  // Before any profile session is opened: a deleted profile's partition cannot be released while its
+  // Chromium databases are held, so the next launch finishes the job.
+  sweepRemovedProfileFiles()
+  // The spaces store is told which profiles exist: a hand-edited file naming a deleted one must land its
+  // spaces in Default rather than point at a profile that will never load.
+  spaces = new SpacesStore(join(app.getPath('userData'), 'spaces.json'), (id) => profiles?.has(id) === true)
   scheduled = new ScheduledStore(join(app.getPath('userData'), 'scheduled.json'))
   // Constructing the store opens nothing: the 138 ms first-run migration is not on this path by design.
   activity = new ActivityStore({
     database: join(app.getPath('userData'), 'activity.db'),
     legacy: join(app.getPath('userData'), 'activity.jsonl')
   })
-  // One listener for the whole session: a download belongs to the browser, not to the tab that
-  // started it, and the tab is usually gone before the bytes are.
-  electronSession.defaultSession.on('will-download', (_event, item) => {
-    // An extension's `downloads.download` names the row before the item exists; anything else gets a
-    // fresh id. One pending id, consumed once, is enough because the call is synchronous with the event.
-    const id = pendingDownloadId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    pendingDownloadId = null
-    // The system Downloads folder, and no save-as dialog: the event handler is the only place
-    // `setSavePath` can be called before Electron asks, and asking is the thing being avoided.
-    // `safeSavePath` is what stops the server's filename from choosing a directory.
-    const target = safeSavePath(app.getPath('downloads'), item.getFilename(), (candidate) =>
-      existsSync(candidate) || reservedDownloadPaths.has(candidate)
-    )
-    reservedDownloadPaths.add(target)
-    item.setSavePath(target)
 
-    const row: DownloadRecord = {
-      id,
-      filename: safeDownloadName(item.getFilename()),
-      url: item.getURL(),
-      receivedBytes: 0,
-      totalBytes: item.getTotalBytes(),
-      state: 'running',
-      path: '',
-      startedAt: Date.now()
-    }
-    liveDownloads.set(id, item)
-    downloads?.upsert(row)
-    extensionShims?.downloadsChanged()
-    item.on('updated', (_event, state) => {
-      downloads?.update(id, {
-        receivedBytes: item.getReceivedBytes(),
-        totalBytes: item.getTotalBytes(),
-        state: stateFor(state)
-      })
-      extensionShims?.downloadsChanged()
-    })
-    item.once('done', (_event, state) => {
-      liveDownloads.delete(id)
-      reservedDownloadPaths.delete(target)
-      const final = stateFor(state)
-      downloads?.update(id, {
-        receivedBytes: item.getReceivedBytes(),
-        totalBytes: item.getTotalBytes(),
-        // A cancel the user asked for is not the same fact as a download the server cut off, even
-        // though Electron reports both as `cancelled`. The page should not call the user's own click
-        // a failure.
-        state: final === 'failed' && cancelledByUser.has(id) ? 'interrupted' : final,
-        path: state === 'completed' ? item.getSavePath() : ''
-      })
-      cancelledByUser.delete(id)
-      extensionShims?.downloadsChanged()
-      // One toast per arrival, not a row update nobody is looking at: a download belongs to the
-      // browser, and the person who started it is usually reading another page by the time it lands.
-      if (final === 'done') broadcast({ type: 'ux', notice: { kind: 'download-done', name: row.filename } })
-    })
-  })
 /**
  * One file out of the built renderer, for a document the aster:// handler serves.
  *
@@ -1753,15 +1999,19 @@ function serveBuiltFile(root: string, pathname: string): Response {
  */
 function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title: string; visitCount: number }>; language: string } {
   const counts = new Map<string, { url: string; title: string; visitCount: number }>()
-  for (const visit of history?.list({ limit: 500 }) ?? []) {
+  const profileId = activeProfileId()
+  for (const visit of storesFor(profileId).history.list({ limit: 500 })) {
     const seen = counts.get(visit.url)
     if (seen === undefined) counts.set(visit.url, { url: visit.url, title: visit.title || visit.url, visitCount: 1 })
     else seen.visitCount += 1
   }
   const frequent = [...counts.values()].sort((a, b) => b.visitCount - a.visitCount).slice(0, 8)
-  // Private closes are left out: the new-tab page is shared with anyone looking at this profile.
+  // Private closes are left out, and so is another profile's: the new-tab page is shared with anyone
+  // looking at this profile's window, and a url from a different one would leak that it was visited.
   return {
-    closed: (browser?.closedStackSnapshot() ?? []).filter((entry) => !entry.private),
+    closed: (browser?.closedStackSnapshot() ?? []).filter(
+      (entry) => !entry.private && entry.profileId === profileId
+    ),
     frequent,
     language: settings?.getLanguage() ?? 'system'
   }
@@ -1832,13 +2082,15 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       // A link nobody reads is a button that does nothing, and it looks exactly like a working
       // one until the day someone presses it.
       const action = url.searchParams.get('action')
+      const profileId = activeProfileId()
+      const bookmarkStore = storesFor(profileId).bookmarks
       let notice = url.searchParams.get('notice') ?? ''
       if (action === 'remove' && url.searchParams.get('confirm') === 'yes') {
         const target = url.searchParams.get('url') ?? ''
-        const rows = bookmarks?.list() ?? []
+        const rows = bookmarkStore.list()
         const index = rows.findIndex((entry) => entry.url === target)
         const existing = index >= 0 ? rows[index] : undefined
-        const removed = mutateBookmarks(() => bookmarks?.remove(target) ?? false)
+        const removed = mutateBookmarks(profileId, (store) => store.remove(target))
         notice = removed ? pageCopy(pageLanguage()).bookmarks.noticeRemoved : pageCopy(pageLanguage()).bookmarks.noticeNotFound
         // The page cannot show an undo: it is a generated document with no bridge. Main tells the
         // shell, which owns the one toast slot and restores the row when it is pressed - with the time
@@ -1858,7 +2110,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       }
       const query = url.searchParams.get('q') ?? ''
       const html = renderBookmarksPage({
-        bookmarks: bookmarks?.query(query) ?? [],
+        bookmarks: bookmarkStore.query(query),
         notice,
         query,
         escape: (value) =>
@@ -2077,6 +2329,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     throw new Error(`会话分层方案不成立：${violations.join('；')}`)
   }
   console.log(`[session] layout=${layout.layout} web=${layout.web}`)
+  // One downloads list for every session: the browsing one now, each profile's as it is made.
+  installDownloadListener(pageSession())
   // The plan's sessions, not two hardcoded ones. `handlerGaps` in session-partition names what a session
   // needs; installing into a hand-written list is how a new session ends up without its handlers.
   const pageSessions = [pageSession(), privateSessionFor()]
@@ -2088,7 +2342,6 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     applyBrowserIdentity(target)
     installAdblock(index, target, index === 0 ? dnr : null)
   })
-  loadSitePermissions()
   for (const target of pageSessions) installSitePermissions(target)
   syncThemeSurface()
 
@@ -2111,16 +2364,19 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     },
     settings.get().agentTabLimit,
     (visit) => {
-      history?.append(visit)
-      // chrome.history.onVisited: the page, as the extension API describes it. Broadcast after the
-      // store accepted it, so a listener that asks for the item it was told about finds it.
-      extensionShims?.visited({
-        id: '',
-        title: visit.title,
-        url: visit.url,
-        visitedAt: Date.now(),
-        ...(visit.owner === undefined ? {} : { owner: visit.owner })
-      })
+      const stores = storesFor(visit.profileId)
+      stores.history.append(visit)
+      // chrome.history.onVisited belongs to the Default profile: the extensions bound to that session
+      // must not be told about a page another profile browsed, and must not be able to read it back.
+      if (visit.profileId === DEFAULT_PROFILE_ID) {
+        extensionShims?.visited({
+          id: '',
+          title: visit.title,
+          url: visit.url,
+          visitedAt: Date.now(),
+          ...(visit.owner === undefined ? {} : { owner: visit.owner })
+        })
+      }
     },
     permissions,
     // The permission card and the activity log are two different sinks and used to be swapped here:
@@ -2138,6 +2394,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   applyProxyToSessions()
 
   browser.setWebSession(pageSession)
+  browser.setProfileSession(profileSessionFor)
+  browser.setCurrentProfile(activeProfileId)
+  browser.setPermissionStoreSource((profileId) => storesFor(profileId).permissions)
   // Before the session is restored: restored tabs are created by BrowserManager, and each one has to
   // reach the extension library as it exists. A setup that failed leaves extension support off, which
   // settings reports; the browser itself keeps working.
@@ -2194,6 +2453,10 @@ function registerIpc(): void {
   ipcMain.handle('aster:tabs:create', (_event, options: CreateTabOptions) => browser?.createTab(options))
   ipcMain.handle('aster:tabs:activate', (_event, id: number) => browser?.activate(id))
   ipcMain.handle('aster:tabs:close', (_event, id: number) => browser?.closeTab(id))
+  ipcMain.handle('aster:tabs:replay', (_event, urls: string[], activeIndex: number) => {
+    browser?.reopenUserTabs(urls, activeIndex)
+    return true
+  })
   ipcMain.handle('aster:tabs:navigate', (_event, id: number | undefined, input: string) => browser?.navigate(id, input))
   ipcMain.handle('aster:tabs:back', (_event, id?: number) => browser?.goBack(id))
   ipcMain.handle('aster:tabs:forward', (_event, id?: number) => browser?.goForward(id))
@@ -2310,11 +2573,12 @@ function registerIpc(): void {
         return []
       }
     })
-    const existing = (bookmarks?.list() ?? []).map((entry) => entry.url)
+    const targetBookmarks = currentStores().bookmarks
+    const existing = targetBookmarks.list().map((entry) => entry.url)
     const plan = planImport(files, existing)
     let added = 0
     for (const bookmark of plan.bookmarks) {
-      if (bookmarks?.add(bookmark.url, bookmark.title) !== null) added += 1
+      if (targetBookmarks.add(bookmark.url, bookmark.title) !== null) added += 1
     }
     // `added` is counted from what the store accepted, not from the plan: a store that refused one of them
     // has to be visible in the number the wizard shows.
@@ -2372,13 +2636,39 @@ function registerIpc(): void {
   })
   ipcMain.handle('aster:routes:resolve', (_event, url: string) => browser?.routeFor(url) ?? { action: 'leave', url })
   ipcMain.handle('aster:spaces:state', () => spaces?.state() ?? null)
-  ipcMain.handle('aster:spaces:create', (_event, name: string, colour: string) => spaces?.create(name, colour) ?? null)
+  ipcMain.handle('aster:spaces:create', (_event, name: string, colour: string) => {
+    const made = spaces?.create(name, colour) ?? null
+    if (made !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
+    return made
+  })
   ipcMain.handle('aster:spaces:rename', (_event, id: string, name: string) => spaces?.rename(id, name) ?? null)
-  ipcMain.handle('aster:spaces:remove', (_event, id: string) => spaces?.remove(id) ?? false)
+  ipcMain.handle('aster:spaces:remove', (_event, id: string) => {
+    const removed = spaces?.remove(id) ?? false
+    if (removed) broadcast({ type: 'profiles', profiles: profileState().profiles })
+    return removed
+  })
   ipcMain.handle('aster:spaces:activate', (_event, id: string) => spaces?.activate(id) ?? null)
   ipcMain.handle('aster:spaces:remember', (_event, id: string, urls: string[], activeIndex: number) =>
     spaces?.remember(id, urls, activeIndex) ?? null
   )
+  ipcMain.handle('aster:spaces:setProfile', (_event, id: string, profileId: string) => {
+    const moved = spaces?.setProfile(id, profileId) ?? null
+    if (moved !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
+    return moved
+  })
+
+  ipcMain.handle('aster:profiles:state', () => profileState())
+  ipcMain.handle('aster:profiles:create', (_event, name: string) => {
+    const made = profiles?.create(name) ?? null
+    if (made !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
+    return made
+  })
+  ipcMain.handle('aster:profiles:rename', (_event, id: string, name: string) => {
+    const renamed = profiles?.rename(id, name) ?? null
+    if (renamed !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
+    return renamed
+  })
+  ipcMain.handle('aster:profiles:remove', (_event, id: string) => removeProfile(id))
   ipcMain.handle('aster:pins:list', () => spaces?.state().pins ?? [])
   ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
   ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
@@ -2737,7 +3027,8 @@ function registerIpc(): void {
   ipcMain.handle('aster:tabs:setMuted', (_event, id: number, muted: boolean) => browser?.setMuted(id, muted) ?? null)
 
   ipcMain.handle('aster:data:counts', async () => {
-    const session = electronSession.defaultSession
+    const session = profileSessionFor(activeProfileId())
+    const historyStore = currentStores().history
     let cookies = 0
     try {
       cookies = (await session.cookies.get({})).length
@@ -2751,7 +3042,7 @@ function registerIpc(): void {
       cache = 0
     }
     return {
-      history: history?.count() ?? 0,
+      history: historyStore.count(),
       activity: activity?.list(MAX_ACTIVITY_ENTRIES).length ?? 0,
       cookies,
       cache
@@ -2761,11 +3052,13 @@ function registerIpc(): void {
   ipcMain.handle('aster:data:clear', async (_event, input: unknown) => {
     const { kinds, unknown } = sanitizeSelection(input)
     const done: string[] = []
-    const session = electronSession.defaultSession
+    const profileId = activeProfileId()
+    const session = profileSessionFor(profileId)
+    const historyStore = storesFor(profileId).history
 
     for (const kind of kinds) {
       if (kind === 'history') {
-        history?.clear()
+        historyStore.clear()
         done.push(kind)
         continue
       }
@@ -2815,10 +3108,10 @@ function registerIpc(): void {
     return false
   })
 
-  ipcMain.handle('aster:bookmarks:list', () => bookmarks?.list() ?? [])
-  ipcMain.handle('aster:bookmarks:query', (_event, text: string) => bookmarks?.query(text) ?? [])
+  ipcMain.handle('aster:bookmarks:list', () => currentStores().bookmarks.list())
+  ipcMain.handle('aster:bookmarks:query', (_event, text: string) => currentStores().bookmarks.query(text))
   ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
-    const saved = mutateBookmarks(() => bookmarks?.add(url, title) ?? null)
+    const saved = mutateBookmarks(activeProfileId(), (store) => store.add(url, title))
     // The shell owns the feedback: a mini bar under the address bar, which does not leave the
     // window. The OS notification this used to fire interrupted whatever the person was doing and
     // was invisible when the window was focused.
@@ -2828,12 +3121,12 @@ function registerIpc(): void {
     return saved
   })
   ipcMain.handle('aster:bookmarks:restore', (_event, bookmark: unknown, index: unknown) =>
-    mutateBookmarks(
-      () => bookmarks?.restore(bookmark as Parameters<BookmarkStore['restore']>[0], Number(index)) ?? null
+    mutateBookmarks(activeProfileId(), (store) =>
+      store.restore(bookmark as Parameters<BookmarkStore['restore']>[0], Number(index))
     )
   )
   ipcMain.handle('aster:bookmarks:remove', (_event, url: string) =>
-    mutateBookmarks(() => bookmarks?.remove(url) ?? false)
+    mutateBookmarks(activeProfileId(), (store) => store.remove(url))
   )
   ipcMain.handle('aster:bookmarks:open', () => browser?.createTab({ url: 'aster://bookmarks' }) ?? null)
 
@@ -2986,7 +3279,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:site-search:forget', (_event, host: string) => siteSearch?.forget(host) ?? false)
 
   ipcMain.handle('aster:history:suggest', (_event, options: { query?: string; limit?: number } = {}) => {
-    return history?.suggest(options) ?? []
+    return currentStores().history.suggest(options)
   })
   ipcMain.handle('aster:skills:list', () => skills?.list() ?? [])
   ipcMain.handle('aster:skills:read', (_event, name: string) => skills?.read(name) ?? '')
