@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import path from 'node:path';
 
-import { USER_DATA_ENV, userDataDecision } from '../src/main/user-data-override.js';
+import { defaultProfilePath, USER_DATA_ENV, userDataDecision } from '../src/main/user-data-override.js';
 
 /**
  * @kind regression
@@ -86,4 +87,9 @@ test('only `unset` is silent; the other three all ask for a line', () => {
   ];
   assert.deepEqual(silent, ['unset']);
   assert.equal(spoken.includes('unset'), false);
+});
+
+test('the default profile is the product folder, not the launch shape', () => {
+  const appData = path.join('C:', 'Users', 'owner', 'AppData', 'Roaming')
+  assert.equal(defaultProfilePath(appData), path.join(appData, 'Aster'))
 });
