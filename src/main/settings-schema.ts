@@ -53,7 +53,9 @@ export const SETTINGS_SCHEMA: Schema = {
   appearance: { kind: 'custom', default: APPEARANCE_DEFAULTS, parse: sanitizeAppearance },
   behaviour: { kind: 'custom', default: BEHAVIOUR_DEFAULTS, parse: sanitizeBehaviour },
   proxy: { kind: 'custom', default: PROXY_DEFAULTS, parse: sanitizeProxy },
-  agentModels: { kind: 'custom', default: DEFAULT_AGENT_MODELS, parse: sanitizeAgentModels }
+  agentModels: { kind: 'custom', default: DEFAULT_AGENT_MODELS, parse: sanitizeAgentModels },
+  skillsMarketUrl: { kind: 'string', default: '' },
+  hiddenSelectionSites: { kind: 'stringArray', default: [], limit: 500 }
 }
 
 /**

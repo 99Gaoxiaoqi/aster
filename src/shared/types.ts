@@ -1,5 +1,7 @@
 import type { EngineInfo } from './engines'
 import type { ExtensionResult, ExtensionState } from './extensions'
+import type { SkillSuggestionsView } from './skill-suggestions'
+import type { MarketView } from './skill-market'
 
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
 
@@ -38,6 +40,13 @@ export interface Settings {
   proxy: ProxySettings
   /** Which engine/model does work that is not the visible conversation. Empty means follow it. */
   agentModels: AgentModelsSettings
+  /**
+   * Where the skills market index is fetched from. Empty is the default and means no market: Aster
+   * does not ship somebody else's catalogue, and an install that never sets this never reaches out.
+   */
+  skillsMarketUrl: string
+  /** Sites where the person turned the selection bar off with its eye button. Lower-case hosts. */
+  hiddenSelectionSites: string[]
 }
 
 /**
@@ -217,10 +226,11 @@ export interface AgentMessage {
   startedAt: number
   endedAt?: number
   /**
-   * A divider rather than a turn. The engine switch is the only kind today: it is stored in the one
-   * transcript so the history has one copy, while the renderer localizes the sentence.
+   * A divider or a card rather than a turn. The engine switch is stored in the one transcript so the
+   * history has one copy, while the renderer localizes the sentence. The skill kinds carry the result
+   * the save/ask tools produced, so the card can offer Edit, answer and Undo without a second store.
    */
-  kind?: 'engine-switch'
+  kind?: 'engine-switch' | 'skill-question' | 'skill-saved'
   /** The runner a switch moved to, and the model it will use. */
   engineId?: string
   engineName?: string
@@ -232,6 +242,8 @@ export interface AgentMessage {
   references?: AgentReference[]
   /** The skill selected for this turn, by name. */
   skill?: string
+  /** The host the person had open when they asked. The suggestion ledger counts a request per site. */
+  site?: string
 }
 
 export interface ChatSummary {
@@ -291,6 +303,8 @@ export interface PromptRequest {
   references?: AgentReference[]
   /** A locally saved skill to apply to this turn. */
   skill?: string
+  /** Filled by main from the active tab, so the suggestion ledger can count per site. */
+  site?: string
 }
 
 /** Events main relays to the shell. */
@@ -325,6 +339,8 @@ export type AsterEvent =
       profiles: Array<{ id: string; name: string; createdAt: number; spaceCount: number }>
     }
   | { type: 'settings'; settings: Omit<Settings, 'provider'> & { provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean } } }
+  | { type: 'suggestions'; state: SkillSuggestionsView }
+  | { type: 'market'; view: MarketView }
 
 export type BrowserApiMethodName =
   | 'list_tabs'

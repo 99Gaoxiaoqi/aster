@@ -31,6 +31,8 @@ export interface ComposerDraft {
   images: DraftImage[]
   references: DraftReference[]
   skill: string | null
+  /** Values for the selected skill's declared inputs; keyed by the input name. */
+  inputs: Record<string, string>
   scrollTop: number
 }
 
@@ -44,12 +46,22 @@ export const emptyDraft = (): ComposerDraft => ({
   images: [],
   references: [],
   skill: null,
+  inputs: {},
   scrollTop: 0
 })
 
 export const draftKey = (chatId: string | undefined): string => `aster.composer.${chatId ?? 'new'}`
 
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const inputsOf = (value: unknown): Record<string, string> => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Record<string, string> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string' && key !== '') out[key] = entry
+  }
+  return out
+}
 
 const referencesOf = (value: unknown): DraftReference[] => {
   if (!Array.isArray(value)) return []
@@ -77,6 +89,7 @@ export const parseDraft = (raw: string | null): ComposerDraft => {
       images: [],
       references: referencesOf(parsed.references),
       skill: typeof parsed.skill === 'string' && parsed.skill !== '' ? parsed.skill : null,
+      inputs: inputsOf(parsed.inputs),
       scrollTop:
         typeof parsed.scrollTop === 'number' && Number.isFinite(parsed.scrollTop)
           ? Math.max(0, parsed.scrollTop)
@@ -109,6 +122,7 @@ export const saveDraft = (chatId: string | undefined, draft: ComposerDraft, stor
       text: draft.text,
       references: draft.references,
       skill: draft.skill,
+      inputs: draft.inputs,
       scrollTop: draft.scrollTop
     })
   )

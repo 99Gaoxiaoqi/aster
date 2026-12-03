@@ -16,7 +16,9 @@ import type {
   AppearanceSettings
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
-import type { BookmarkEntry, DownloadRow, PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../../shared/ipc'
+import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
+import type { MarketView } from '../../shared/skill-market'
+import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
 import type { ExtensionState } from '../../shared/extensions'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { SiteTrust } from '../../shared/site-info'
@@ -160,6 +162,8 @@ export interface AsterApi {
     /** The appearance keys the settings surface owns; read/write are the whole contract. */
     read: () => Promise<AppearanceSettings>
     write: (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>
+    skills: () => Promise<SkillSettings>
+    writeSkills: (patch: Partial<SkillSettings>) => Promise<SkillSettings>
   }
   /**
    * The action table and the one event the keyboard layer fires.
@@ -357,9 +361,20 @@ export interface AsterApi {
     set: (request: { id: string; enabled: boolean }) => Promise<boolean>
   }
   skills: {
-    list: () => Promise<Array<{ name: string; file: string; updatedAt: number }>>
+    list: () => Promise<SkillListRow[]>
     read: (name: string) => Promise<string>
     save: (name: string, content: string) => Promise<{ name: string; file: string; updatedAt: number }>
+    market: () => Promise<MarketView>
+    marketRefresh: () => Promise<MarketView>
+    marketAdd: (id: string) => Promise<MarketMutation>
+    marketUpdate: (id: string, force: boolean) => Promise<MarketMutation>
+    suggestions: () => Promise<SkillSuggestionsView>
+    dismissSuggestion: (id: string) => Promise<SkillSuggestionsView | null>
+    markOffered: (id: string) => Promise<SkillSuggestionsView | null>
+    saveFromChat: (input: { offerId?: string; chatId: string }) => Promise<AgentState | null>
+    answerSkill: (input: { messageId: string; answer: string }) => Promise<AgentState | null>
+    editSkill: (input: { messageId: string; content: string }) => Promise<AgentState | null>
+    undoSkill: (messageId: string) => Promise<AgentState | null>
   }
   /** Recording: the session lives in main, and the finished markdown is saved through `skills.save`. */
   skill: {

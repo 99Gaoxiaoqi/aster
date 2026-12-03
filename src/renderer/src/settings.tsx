@@ -5,6 +5,7 @@ import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
+import { SelectionSettings } from './selection-settings'
 import { ClearDataSettings } from './clear-data-settings'
 import { ImportSettings } from './import-settings'
 import { KeybindingSettings } from './keybinding-settings'
@@ -314,6 +315,8 @@ export function AppearanceSettingsView() {
         {/* Profiles: the sessions sign-ins and lists live in. Next to the permission list because
             both answer "who may see this", one for sites and one for browsing data. */}
         <ProfilesSettings />
+
+        <SelectionSettings />
 
         <AdblockSettings />
 

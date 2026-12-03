@@ -5,8 +5,10 @@ import type { AdblockReport } from '../main/adblock-store'
 import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
-import type { BookmarkEntry, DownloadRow, HistoryListEntry, PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../shared/ipc'
+import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../shared/ipc'
 import type { ExtensionState } from '../shared/extensions'
+import type { MarketView } from '../shared/skill-market'
+import type { SkillSuggestionsView } from '../shared/skill-suggestions'
 import type { DropTarget } from '../shared/tab-drag'
 import type {
   AgentModelsSettings,
@@ -262,7 +264,11 @@ const api = {
       ipcRenderer.invoke('aster:settings:agentModels', patch) as Promise<AgentModelsSettings | null>,
     /** The five keys the settings surface owns in P0; the rest arrive with their own batches. */
     read: () => ipcRenderer.invoke('aster:settings:read') as Promise<AppearanceSettings>,
-    write: (patch: Partial<AppearanceSettings>) => ipcRenderer.invoke('aster:settings:write', patch) as Promise<AppearanceSettings>
+    write: (patch: Partial<AppearanceSettings>) => ipcRenderer.invoke('aster:settings:write', patch) as Promise<AppearanceSettings>,
+    /** The market URL and the sites whose selection bar is off. */
+    skills: () => ipcRenderer.invoke('aster:settings:skills') as Promise<SkillSettings>,
+    writeSkills: (patch: Partial<SkillSettings>) =>
+      ipcRenderer.invoke('aster:settings:skillsWrite', patch) as Promise<SkillSettings>
   },
   /**
    * The action table, and the one event the keyboard layer fires.
@@ -419,10 +425,29 @@ const api = {
       ipcRenderer.invoke('aster:history:suggest', options) as Promise<RankedVisit[]>
   },
   skills: {
-    list: () => ipcRenderer.invoke('aster:skills:list') as Promise<Array<{ name: string; file: string; updatedAt: number }>>,
+    list: () => ipcRenderer.invoke('aster:skills:list') as Promise<SkillListRow[]>,
     read: (name: string) => ipcRenderer.invoke('aster:skills:read', name) as Promise<string>,
     save: (name: string, content: string) =>
-      ipcRenderer.invoke('aster:skills:save', { name, content }) as Promise<{ name: string; file: string; updatedAt: number }>
+      ipcRenderer.invoke('aster:skills:save', { name, content }) as Promise<{ name: string; file: string; updatedAt: number }>,
+    /** The market as it stands: cached entries, when they were fetched, and why a fetch failed. */
+    market: () => ipcRenderer.invoke('aster:skills:market') as Promise<MarketView>,
+    marketRefresh: () => ipcRenderer.invoke('aster:skills:marketRefresh') as Promise<MarketView>,
+    marketAdd: (id: string) => ipcRenderer.invoke('aster:skills:marketAdd', id) as Promise<MarketMutation>,
+    marketUpdate: (id: string, force: boolean) =>
+      ipcRenderer.invoke('aster:skills:marketUpdate', id, force) as Promise<MarketMutation>,
+    /** The offers; asking re-reads the evidence, so a fresh reply is visible without an app restart. */
+    suggestions: () => ipcRenderer.invoke('aster:skills:suggestions') as Promise<SkillSuggestionsView>,
+    dismissSuggestion: (id: string) =>
+      ipcRenderer.invoke('aster:skills:suggestionDismiss', id) as Promise<SkillSuggestionsView | null>,
+    markOffered: (id: string) =>
+      ipcRenderer.invoke('aster:skills:suggestionOffered', id) as Promise<SkillSuggestionsView | null>,
+    saveFromChat: (input: { offerId?: string; chatId: string }) =>
+      ipcRenderer.invoke('aster:skills:saveFromChat', input) as Promise<AgentState | null>,
+    answerSkill: (input: { messageId: string; answer: string }) =>
+      ipcRenderer.invoke('aster:skills:answer', input) as Promise<AgentState | null>,
+    editSkill: (input: { messageId: string; content: string }) =>
+      ipcRenderer.invoke('aster:skills:edit', input) as Promise<AgentState | null>,
+    undoSkill: (messageId: string) => ipcRenderer.invoke('aster:skills:undo', messageId) as Promise<AgentState | null>
   },
   /** The recorder: start/stop/cancel/state. Saving is the separate `skills.save` above. */
   skill: {

@@ -28,6 +28,10 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
   | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
+  | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string } }
+  | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
+  | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
+  | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
   | { type: 'browserResult'; id: number; outcome: RpcOutcome }
 
 type AgentToMain =
@@ -158,6 +162,23 @@ export class AgentHost {
     return this.call('chatDelete', { id }) as Promise<AgentState>
   }
 
+  /** Write a skill from the whole conversation, or ask the one question only the user can answer. */
+  writeSkill(chatId: string): Promise<AgentState> {
+    return this.call('writeSkill', { chatId }) as Promise<AgentState>
+  }
+
+  answerSkill(messageId: string, answer: string): Promise<AgentState> {
+    return this.call('answerSkill', { messageId, answer }) as Promise<AgentState>
+  }
+
+  editSkill(messageId: string, content: string): Promise<AgentState> {
+    return this.call('editSkill', { messageId, content }) as Promise<AgentState>
+  }
+
+  undoSkill(messageId: string): Promise<AgentState> {
+    return this.call('undoSkill', { messageId }) as Promise<AgentState>
+  }
+
   close(): void {
     this.stoppedIntentionally = true
     clearTimeout(this.restartTimer)
@@ -180,6 +201,10 @@ export class AgentHost {
       | 'chatOpen'
       | 'chatRename'
       | 'chatDelete'
+      | 'writeSkill'
+      | 'answerSkill'
+      | 'editSkill'
+      | 'undoSkill'
       | 'mcpStates'
       | 'mcpReload',
     params: unknown

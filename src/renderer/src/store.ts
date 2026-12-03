@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import type { AgentState, ChatSummary, PermissionCard, TabGroupInfo, TabInfo } from '../../shared/types'
 import { applyPresenceSnapshot, type PresenceView } from '../../shared/presence-snapshot'
 import type { PublicSettings } from './bridge'
+import type { MarketView } from '../../shared/skill-market'
+import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
 import { toastAfter, type Toast, type ToastAction } from './toast-model'
 import { starNoticeAfter, type StarNotice, type StarNoticeKind } from './star-model'
 import { STAR_BAR_MS } from './star-model'
@@ -42,6 +44,12 @@ interface ShellStore {
   settingsOpen: boolean
   chatListOpen: boolean
   settings: PublicSettings | null
+  /** The suggestion ledger's latest answer: offers, the sidebar's count, and when it last looked. */
+  suggestions: SkillSuggestionsView
+  setSuggestions: (view: SkillSuggestionsView) => void
+  /** The market's last view, pushed after a fetch or an add/update. */
+  market: MarketView | null
+  setMarket: (view: MarketView) => void
   chats: ChatSummary[]
   /** User-defined tab groups, pushed with every tab event. */
   groups: TabGroupInfo[]
@@ -182,6 +190,10 @@ export const useShell = create<ShellStore>((set, get) => ({
   toast: null,
   starNotice: null,
   settings: null,
+  suggestions: { offers: [], pending: 0, learnedAt: 0, declined: 0 },
+  setSuggestions: (suggestions) => set({ suggestions }),
+  market: null,
+  setMarket: (market) => set({ market }),
   chats: [],
   groups: [],
   groupEdit: null,

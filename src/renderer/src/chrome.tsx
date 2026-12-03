@@ -8,6 +8,7 @@ import { undoOrReport } from './undo'
 import { Peek, type PeekTarget } from './peek'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
 import { worthSuggesting } from '../../shared/search-suggest'
+import { offerForSite } from '../../shared/skill-suggestions'
 import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
@@ -427,6 +428,7 @@ export function Sidebar() {
   const activeId = useShell((state) => state.activeId)
   const settings = useShell((state) => state.settings)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const suggestionCount = useShell((state) => state.suggestions.pending)
   const tabAccess = useShell((state) => state.tabAccess)
   const presence = useShell((state) => state.presence)
   const setTabAccess = useShell((state) => state.setTabAccess)
@@ -720,6 +722,12 @@ export function Sidebar() {
       </div>
 
       <footer className="sidebar-foot">
+        {suggestionCount > 0 ? (
+          <button className="foot-row" onClick={() => setSettingsOpen(true)} type="button">
+            <span className="foot-label">{t('sidebar.skillSuggestions')}</span>
+            <span className="model-chip suggestion-count">{suggestionCount}</span>
+          </button>
+        ) : null}
         {testHooks ? (
           <TabRow
             tab={{
@@ -819,6 +827,17 @@ export function Topbar() {
   const t = useTranslate()
   const [siteTrust, setSiteTrust] = useState<PanelTrust | null>(null)
   const [siteOpen, setSiteOpen] = useState(false)
+  const suggestions = useShell((state) => state.suggestions)
+  const setSuggestions = useShell((state) => state.setSuggestions)
+  const [offerOpen, setOfferOpen] = useState(false)
+  const siteHost = (() => {
+    try {
+      return new URL(activeTab?.url ?? '').hostname.replace(/^www\./, '')
+    } catch {
+      return ''
+    }
+  })()
+  const siteOffer = offerForSite(suggestions, siteHost)
   /** Same rule as the suggestion list: an answer for an older tab is dropped, not drawn late. */
   const siteSeq = useRef(0)
   /**
@@ -1103,6 +1122,31 @@ export function Topbar() {
     setSuggestIndex(-1)
   }
 
+  const dismissSiteOffer = (): void => {
+    if (siteOffer === undefined) return
+    setOfferOpen(false)
+    void window.aster.skills
+      .dismissSuggestion(siteOffer.id)
+      .then((view) => {
+        if (view) setSuggestions(view)
+      })
+      .catch(() => undefined)
+  }
+
+  const runSiteOffer = (): void => {
+    if (siteOffer === undefined) return
+    setOfferOpen(false)
+    void window.aster.skills.markOffered(siteOffer.id).then((view) => {
+      if (view) setSuggestions(view)
+    }).catch(() => undefined)
+    // Running re-asks the request the person actually made, on the page they are on. The skill is not
+    // saved yet, so attaching a name the agent cannot read would be a chip that does nothing.
+    void window.aster.agent.prompt({
+      text: siteOffer.text,
+      ...(activeId == null ? {} : { activeTabId: activeId })
+    }).catch(() => undefined)
+  }
+
   const chooseRow = (value: string) => {
     closeSuggestions()
     if (address.trim() && value) void window.aster.tabs.navigate(activeId ?? undefined, value)
@@ -1216,6 +1260,34 @@ export function Topbar() {
                 value={address}
               />
             </label>
+            {siteOffer !== undefined ? (
+              <div className="address-offer">
+                <button
+                  aria-expanded={offerOpen}
+                  aria-label={t('suggestions.save')}
+                  className="nav-button sparkle"
+                  onClick={() => setOfferOpen((open) => !open)}
+                  title={t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}
+                  type="button"
+                >
+                  <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
+                </button>
+                {offerOpen ? (
+                  <div className="address-offer-card" role="dialog">
+                    <p>{t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}</p>
+                    <p className="address-offer-text">{siteOffer.text}</p>
+                    <div className="address-offer-actions">
+                      <button className="skills-button" onClick={runSiteOffer} type="button">
+                        {t('suggestions.run')}
+                      </button>
+                      <button className="skills-button" onClick={dismissSiteOffer} type="button">
+                        {t('suggestions.dismiss')}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {/* Save/unsave. Disabled rather than hidden on internal pages: a control that comes and goes
                 moves the address field under the cursor, and the address field is the one thing on this
                 row that must not move. */}

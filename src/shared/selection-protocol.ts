@@ -89,15 +89,41 @@ export const selectionMessageOf = (data: unknown): SelectionEvent | null => {
   return selectionEventOf(message)
 }
 
-/** What main hands back: a position it computed, for a bar already in the page. */
-export const placeOf = (data: unknown): { readonly x: number; readonly y: number } | null => {
+/** One button on the bar. Main owns the words, because the interface language is a main-side setting. */
+export interface SelectionActionSpec {
+  readonly id: string
+  readonly label: string
+  readonly title?: string
+}
+
+export interface SelectionPlacement {
+  readonly x: number
+  readonly y: number
+  readonly actions: readonly SelectionActionSpec[]
+}
+
+/** What main hands back: a position it computed, and the buttons for it. */
+export const placeOf = (data: unknown): SelectionPlacement | null => {
   if (typeof data !== 'object' || data === null) return null
   const value = data as Record<string, unknown>
   if (value.kind !== 'place') return null
   const { x, y } = value
   if (typeof x !== 'number' || typeof y !== 'number') return null
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null
-  return { x, y }
+  const actions: SelectionActionSpec[] = []
+  if (Array.isArray(value.actions)) {
+    for (const entry of value.actions) {
+      if (typeof entry !== 'object' || entry === null) continue
+      const action = entry as Record<string, unknown>
+      if (typeof action.id !== 'string' || action.id === '' || typeof action.label !== 'string' || action.label === '') continue
+      actions.push({
+        id: action.id,
+        label: action.label,
+        ...(typeof action.title === 'string' && action.title !== '' ? { title: action.title } : {})
+      })
+    }
+  }
+  return { x, y, actions }
 }
 
 

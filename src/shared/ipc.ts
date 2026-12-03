@@ -19,6 +19,9 @@
  * all 111 channels - a contract half-filled with guesses would be worse than none.
  */
 import type { SiteTrust } from './site-info'
+import type { MarketView } from './skill-market'
+import type { SkillSuggestionsView } from './skill-suggestions'
+import type { SkillInputSpec } from './skill-file'
 import type { DropTarget } from './tab-drag'
 import type {
   AgentState,
@@ -181,6 +184,35 @@ export interface ScheduledTaskRow {
   enabled: boolean
 }
 
+/** One local skill as every surface reads it: the file facts plus the frontmatter that travels with it. */
+export interface SkillListRow {
+  name: string
+  file: string
+  updatedAt: number
+  description: string
+  version: string
+  sites: string[]
+  inputs: SkillInputSpec[]
+  icon?: string
+}
+
+/** The two settings this batch adds, as one read/write pair. */
+export interface SkillSettings {
+  skillsMarketUrl: string
+  hiddenSelectionSites: string[]
+}
+
+/** What adding or updating one market entry reports. `state` is the entry's state afterwards. */
+export interface MarketMutation {
+  result: {
+    ok: boolean
+    state: 'added' | 'update' | 'confirm' | 'missing' | 'done'
+    name?: string
+    reason?: string
+  }
+  view: MarketView
+}
+
 export interface IpcContract {
   'aster:scheduled:list': () => Promise<ScheduledTaskRow[]>
   'aster:scheduled:add': (request: { spec: ScheduledSpec }) => Promise<{ id: string; nextAt: number | null } | null>
@@ -279,6 +311,23 @@ export interface IpcContract {
   'aster:bookmarks:open': () => Promise<Maybe<TabInfo>>
   'aster:downloads:list': () => Promise<DownloadRow[]>
   'aster:downloads:open': () => Promise<Maybe<TabInfo>>
+  // Skills, the market and suggestions.
+  'aster:skills:list': () => Promise<SkillListRow[]>
+  'aster:skills:read': (name: string) => Promise<string>
+  'aster:skills:save': (input: { name: string; content: string }) => Promise<{ name: string; file: string; updatedAt: number } | null>
+  'aster:skills:market': () => Promise<MarketView>
+  'aster:skills:marketRefresh': () => Promise<MarketView>
+  'aster:skills:marketAdd': (id: string) => Promise<MarketMutation>
+  'aster:skills:marketUpdate': (id: string, force: boolean) => Promise<MarketMutation>
+  'aster:skills:suggestions': () => Promise<SkillSuggestionsView>
+  'aster:skills:suggestionDismiss': (id: string) => Promise<SkillSuggestionsView | null>
+  'aster:skills:suggestionOffered': (id: string) => Promise<SkillSuggestionsView | null>
+  'aster:skills:saveFromChat': (input: { offerId?: string; chatId: string }) => Promise<AgentState | null>
+  'aster:skills:answer': (input: { messageId: string; answer: string }) => Promise<AgentState | null>
+  'aster:skills:edit': (input: { messageId: string; content: string }) => Promise<AgentState | null>
+  'aster:skills:undo': (messageId: string) => Promise<AgentState | null>
+  'aster:settings:skills': () => Promise<SkillSettings>
+  'aster:settings:skillsWrite': (patch: Partial<SkillSettings>) => Promise<SkillSettings>
 }
 
 export type ChannelName = keyof IpcContract

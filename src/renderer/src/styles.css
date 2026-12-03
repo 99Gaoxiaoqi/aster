@@ -2040,3 +2040,46 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .extensions-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--row-gap); }
 .extensions-toggle { display: flex; align-items: center; gap: 4px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .extension-permission-list { margin: 0 0 12px; padding-left: 16px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.45; }
+
+/* Skills: two tabs, and the market's rows. */
+.skills-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.skills-tab { background: var(--surface); border: 0; color: var(--ink-faint); padding: 4px 10px; border-radius: 6px; cursor: pointer; font: inherit; }
+.skills-tab.active { color: var(--ink); background: var(--surface-secondary); }
+.skills-market-url { align-items: flex-end; }
+.skills-market-field { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.skills-market-row { display: flex; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.skills-market-icon { width: 28px; aspect-ratio: 1; border-radius: 6px; object-fit: contain; flex: none; }
+.skills-market-letter { display: flex; align-items: center; justify-content: center; background: var(--surface-secondary); font-weight: 600; }
+.skills-market-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.skills-market-title { display: flex; align-items: baseline; gap: 8px; }
+.skills-market-version { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.skills-market-desc { margin: 0; color: var(--ink-faint); }
+.skills-market-meta { display: flex; gap: 10px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.skills-market-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.skills-market-error { color: var(--danger); }
+
+/* Suggestions in a reply and in the address bar. */
+.reply-offer { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 6px 8px; border: 1px dashed var(--border); border-radius: 8px; }
+.reply-offer-why { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.reply-offer-dismiss { background: var(--surface); border: 0; color: var(--ink-faint); cursor: pointer; font-size: calc(13px * var(--font-scale)); }
+.address-offer { position: relative; }
+.address-offer-card { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 280px; padding: 10px; border-radius: 10px; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: 0 12px 32px var(--shadow-deep); }
+.address-offer-text { color: var(--ink-faint); margin: 4px 0 8px; }
+.address-offer-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* The agent's empty state: this site's skills, what is often asked here, then the starters. */
+.welcome-block { margin-top: 12px; width: 100%; }
+.welcome-title { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); margin-bottom: 6px; }
+.welcome-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.welcome-starters { margin-top: 10px; }
+.welcome-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; /* pill: registered in scripts/check-tokens.mjs */ background: var(--surface-secondary); color: var(--ink); padding: 4px 10px; cursor: pointer; font: inherit; }
+.welcome-icon { width: 16px; aspect-ratio: 1; border-radius: 4px; }
+
+/* The composer's skill inputs and the in-chat skill cards. */
+.composer-inputs { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; }
+.composer-input { display: flex; flex-direction: column; gap: 4px; font-size: calc(12px * var(--font-scale)); }
+.skill-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+.skill-card-title { margin: 0 0 6px; }
+.skill-card-answer { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.skill-card-answer input { flex: 1; }
+.skill-card-actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; }

@@ -69,6 +69,10 @@ export const installSelectionRelay = (env: SelectionEnv): void => {
   })
 
   env.ipc.on(SELECTION_PLACE_CHANNEL, (_event, payload) => {
+    if (typeof payload === 'object' && payload !== null && (payload as { kind?: unknown }).kind === 'clear') {
+      env.window.postMessage({ source: SELECTION_MESSAGE_SOURCE, kind: 'clear' }, '*')
+      return
+    }
     const place = placeOf(payload)
     if (place === null) return
     // Back into the page world through the same channel the page script already listens on, so there is one

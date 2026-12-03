@@ -115,7 +115,7 @@ test('a position from main goes back into the page world, and a broken one is dr
   const h = harness();
   installSelectionRelay(h.env);
   h.emitPlace({ kind: 'place', x: 5, y: 6 });
-  assert.deepEqual(h.posted, [{ source: SELECTION_MESSAGE_SOURCE, kind: 'place', x: 5, y: 6 }]);
+  assert.deepEqual(h.posted, [{ source: SELECTION_MESSAGE_SOURCE, kind: 'place', x: 5, y: 6, actions: [] }]);
 
   assert.equal(placeOf({ kind: 'place', x: 1, y: Number.NaN }), null);
   assert.equal(placeOf({ kind: 'other', x: 1, y: 2 }), null);
