@@ -809,6 +809,7 @@ export function Topbar() {
   const dismissStarNotice = useShell((state) => state.dismissStarNotice)
   const holdStarNotice = useShell((state) => state.holdStarNotice)
   const releaseStarNotice = useShell((state) => state.releaseStarNotice)
+  const showToast = useShell((state) => state.showToast)
   const pageUrl = activeTab?.displayUrl ?? ''
   const bookmarkable = /^https?:\/\//i.test(pageUrl)
 
@@ -838,12 +839,27 @@ export function Topbar() {
     }
   }, [pageUrl, bookmarkable])
 
+  // Ctrl+D and the toast's undo change the library without going through this component. Main broadcasts
+  // the result; without reading it here, an undone bookmark would be on disk while the star stayed hollow.
+  useEffect(() => {
+    return window.aster.onEvent((event) => {
+      if (event.type !== 'ux') return
+      if (event.notice.kind === 'bookmark-added' && event.notice.url === pageUrl) {
+        setBookmarked(pageUrl)
+        setBookmarkedTitle(event.notice.title)
+      } else if (event.notice.kind === 'bookmark-removed' && event.notice.url === pageUrl) {
+        setBookmarked(null)
+        setBookmarkedTitle('')
+      }
+    })
+  }, [pageUrl])
+
   const toggleBookmark = (): void => {
     if (!bookmarkable) return
-    // A filled star shows what is saved instead of removing it: removing a library entry is a
-    // destructive action, and the bar puts the verb where the person can read it first.
+    // The star's label is Save when hollow and Remove when filled; the action has to be the same verb.
+    // It used to re-open the "saved" bar instead, so pressing a control labelled Remove did not remove.
     if (bookmarked === pageUrl) {
-      showStarNotice('exists', pageUrl, bookmarkedTitle || activeTab?.title || pageUrl)
+      removeBookmark()
       return
     }
     void window.aster.bookmarks
@@ -867,16 +883,27 @@ export function Topbar() {
   }
 
   const removeBookmark = (): void => {
+    const title = bookmarkedTitle || activeTab?.title || pageUrl
     void window.aster.bookmarks
       .remove(pageUrl)
       .then((removed) => {
-        if (removed) {
-          setBookmarked(null)
-          setBookmarkedTitle('')
+        if (!removed) {
+          // Not found or not written: either way the star must not claim it removed anything.
+          showStarNotice('remove-failed', pageUrl, title)
+          return
         }
+        setBookmarked(null)
+        setBookmarkedTitle('')
+        setEditTitle(null)
         if (starNotice !== null) dismissStarNotice(starNotice.id)
+        showToast(t('toast.bookmarkRemoved', { title }), {
+          label: t('toast.undo'),
+          run: async () => {
+            await window.aster.bookmarks.add(pageUrl, title)
+          }
+        })
       })
-      .catch(() => undefined)
+      .catch(() => showStarNotice('remove-failed', pageUrl, title))
   }
 
   const saveBookmarkTitle = (): void => {
@@ -1164,6 +1191,8 @@ export function Topbar() {
               <div className="bookmark-bar" role="status">
                 {starNotice.kind === 'failed' ? (
                   <span className="bookmark-bar-text">{t('bookmark.failed')}</span>
+                ) : starNotice.kind === 'remove-failed' ? (
+                  <span className="bookmark-bar-text">{t('bookmark.removeFailed')}</span>
                 ) : editTitle !== null ? (
                   <form
                     className="bookmark-bar-edit"
