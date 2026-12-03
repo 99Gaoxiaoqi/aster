@@ -14,6 +14,7 @@ import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, parseWindowState, serializeWindowState, type WindowState } from './window-state'
 import { registerShortcuts, ACTION_EVENT } from './shortcuts'
+import { QuitHold } from './quit-hold'
 import { buildAppMenuTemplate } from './app-menu'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
@@ -282,7 +283,29 @@ function createWindow(): BrowserWindow {
   }
 
   win.on('closed', () => shortcutBinding?.dispose())
-  shortcutBinding = registerShortcuts(win, ACTIONS, keyOverrides)
+  const quitHold = new QuitHold({
+    warn: (shown) => {
+      if (!win.isDestroyed()) broadcast({ type: 'quit', warning: shown })
+    },
+    quit: () => app.quit(),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as NodeJS.Timeout)
+  })
+  // A window that loses the keyboard cannot hear the key come up; treating that as a release is what
+  // stops the warning outliving the gesture and the timer quitting after the user looked away.
+  win.on('blur', () => quitHold.release())
+  shortcutBinding = registerShortcuts(win, ACTIONS, keyOverrides, (id, phase) => {
+    if (id !== 'app:quit') return false
+    // The menu's Quit and the palette's row quit at once; this branch is only the key. With the warning
+    // switched off, the key is that same deliberate choice.
+    if (settings?.getBehaviour().warnBeforeQuit !== true) {
+      if (phase === 'down') app.quit()
+      return true
+    }
+    if (phase === 'down') quitHold.press()
+    else quitHold.release()
+    return true
+  })
   // Tabs are WebContentsViews: each has its own webContents, and only the focused one sees the key.
   setShortcutBinder({ attach: shortcutBinding.attach })
 
@@ -1719,6 +1742,7 @@ function registerIpc(): void {
     return mainWindow?.isMaximized() ?? false
   })
   ipcMain.handle('aster:window:close', () => mainWindow?.close())
+  ipcMain.handle('aster:app:quit', () => app.quit())
   ipcMain.handle('aster:window:isMaximized', () => mainWindow?.isMaximized() ?? false)
 
   ipcMain.handle('aster:tabs:list', () => browser?.listTabs() ?? [])

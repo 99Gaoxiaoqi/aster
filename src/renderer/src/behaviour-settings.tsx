@@ -24,6 +24,7 @@ import { formatRouteLine, parseRouteLine, type RouteLineError, type RouteRule } 
 interface BehaviourState {
   tidyTabTitles: boolean
   tidyDownloadNames: boolean
+  warnBeforeQuit: boolean
   cleanAfterMinutes: number
   routes: RouteRule[]
 }
@@ -41,6 +42,7 @@ export function BehaviourSettings(): ReactElement {
     setValues({
       tidyTabTitles: state.tidyTabTitles === true,
       tidyDownloadNames: state.tidyDownloadNames === true,
+      warnBeforeQuit: state.warnBeforeQuit !== false,
       cleanAfterMinutes: typeof state.cleanAfterMinutes === 'number' ? state.cleanAfterMinutes : 0,
       routes: Array.isArray(state.routes) ? state.routes : []
     })
@@ -136,6 +138,19 @@ export function BehaviourSettings(): ReactElement {
           <option value="on">{t('behaviour.on')}</option>
         </select>
         <small>{t('behaviour.tidyDownloadsHint')}</small>
+      </label>
+
+      <label className="field">
+        <span>{t('behaviour.warnQuit')}</span>
+        <select
+          aria-label={t('behaviour.warnQuit')}
+          onChange={(event) => void write({ warnBeforeQuit: event.target.value === 'on' })}
+          value={values.warnBeforeQuit ? 'on' : 'off'}
+        >
+          <option value="off">{t('behaviour.off')}</option>
+          <option value="on">{t('behaviour.on')}</option>
+        </select>
+        <small>{t('behaviour.warnQuitHint')}</small>
       </label>
 
       <label className="field">

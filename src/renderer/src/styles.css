@@ -1736,6 +1736,36 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .toast-close:hover { background: var(--hover); color: var(--ink); }
 
+/* "Hold Ctrl+Q to quit": above the toast slot, in the sidebar because that is the DOM the shell draws.
+   The fill is the second the key must stay down; the prompt takes neither pointer nor keyboard. */
+.quit-warning {
+  position: fixed;
+  left: 10px;
+  bottom: 62px;
+  z-index: 61;
+  width: calc(var(--sidebar-width) - 20px);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 8px 24px var(--shadow-deep);
+  font-size: calc(12px * var(--font-scale));
+  pointer-events: none;
+}
+.quit-warning-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent-wash);
+  transform-origin: left;
+  animation: quit-hold 1s linear forwards;
+}
+.quit-warning-text { position: relative; color: var(--ink); font-weight: 600; }
+@keyframes quit-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
 /* The sidebar toolbar's icon slot: one size for real icons and for the text placeholder, so a
    missing icon does not change the row's height. */
 .toolbar-glyph {

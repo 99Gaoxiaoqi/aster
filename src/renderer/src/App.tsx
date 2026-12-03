@@ -13,6 +13,7 @@ import { MODAL_FLAGS, useShell } from './store'
 import { Toast } from './toast'
 import { undoOrReport } from './undo'
 import { DisabledReasonLayer } from './disabled-reason'
+import { QuitWarning } from './quit-warning'
 import { ellipsizeMiddle } from '../../shared/text-ellipsis'
 
 /** A download's name in a toast: long enough to recognise the file, short enough for one line of the sidebar. */
@@ -106,6 +107,7 @@ export default function App() {
       else if (event.type === 'agent') setAgent(event.state)
       else if (event.type === 'permission') setPermission(event.card)
       else if (event.type === 'window') setMaximized(event.maximized)
+      else if (event.type === 'quit') useShell.getState().setQuitWarning(event.warning)
       else if (event.type === 'presence') setPresence(event.seq, event.tabs)
       else if (event.type === 'ux') {
         // A generated page (bookmarks, downloads, activity) cannot show a toast: it has no bridge.
@@ -204,6 +206,7 @@ export default function App() {
       <AppearanceSettingsView />
       <CommandPalette onRun={runAction} />
       <Toast />
+      <QuitWarning />
       <DisabledReasonLayer />
     </div>
   )

@@ -93,6 +93,11 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'window:close':
         void window.aster.window.close()
         return
+      case 'app:quit':
+        // A row chosen with the keyboard or the mouse is a decision, like the menu's Quit; only the
+        // Ctrl+Q key itself is held, and that path never reaches this handler.
+        void window.aster.window.quit()
+        return
 
       case 'tabs:create':
         void window.aster.tabs.create()

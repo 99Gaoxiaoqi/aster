@@ -32,6 +32,9 @@ interface ShellStore {
   tabs: TabInfo[]
   activeId: number | null
   maximized: boolean
+  /** The "hold to quit" prompt is up. Renderer-only: main decides when it shows. */
+  quitWarning: boolean
+  setQuitWarning: (warning: boolean) => void
   agentOpen: boolean
   /** The tab shown beside the active one, or null. Mirrors what the main process decided. */
   splitId: number | null
@@ -165,6 +168,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   tabs: [],
   activeId: null,
   maximized: false,
+  quitWarning: false,
   agentOpen: true,
   splitId: null,
   settingsOpen: false,
@@ -217,6 +221,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   setChats: (chats) => set({ chats }),
   setPermission: (permission) => set({ permission }),
   setMaximized: (maximized) => set({ maximized }),
+  setQuitWarning: (quitWarning) => set({ quitWarning }),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setFindOpen: (findOpen) => set({ findOpen }),

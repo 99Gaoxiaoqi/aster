@@ -158,7 +158,13 @@ export const registerShortcuts = (
   win: BrowserWindow,
   actions: readonly AppAction[] = ACTIONS,
   /** Per-action key changes from the settings page. `null` means the user unbound the action. */
-  overrides: Readonly<Record<string, string | null>> = {}
+  overrides: Readonly<Record<string, string | null>> = {},
+  /**
+   * An action the main process handles as a key, not as a command: it sees the key's release as well as
+   * its press. Returning true means "this keystroke is mine" and the renderer is not told about it.
+   * Quitting is the one such action: "hold to quit" is a question about when the key comes up.
+   */
+  onActionKey?: (id: ActionId, phase: 'down' | 'up') => boolean
 ): { dispose: () => void; attach: (contents: Electron.WebContents) => void; report: ShortcutReport } => {
   // The table with the overrides applied. Everything below reads this, so an unbound action is
   // simply absent and nothing else has to know about `null`.
@@ -183,14 +189,19 @@ export const registerShortcuts = (
     .filter((entry): entry is { id: ActionId; parsed: ParsedAccelerator } => entry.parsed !== null)
 
   const onInput = (event: Electron.Event, input: Input): void => {
-    if (input.type !== 'keyDown') return
+    if (input.type !== 'keyDown' && input.type !== 'keyUp') return
     if (win.isDestroyed() || win.webContents.isDestroyed()) return
     for (const binding of bindings) {
       if (!matches(binding.parsed, input)) continue
+      // An action main handles as a key (quit's hold) is consulted before the default is stopped:
+      // preventing the key-down was observed to suppress the key-up on Windows, which would leave the
+      // hold with no release to hear.
+      if (onActionKey?.(binding.id, input.type === 'keyUp' ? 'up' : 'down') === true) return
       // Claim the keystroke: the page must not also act on it, or Ctrl+W would close a tab
       // and the page would handle a close of its own.
       event.preventDefault()
-      win.webContents.send(ACTION_EVENT, binding.id)
+      // A release is not a command: only the press is sent to the renderer, unless main took both.
+      if (input.type === 'keyDown') win.webContents.send(ACTION_EVENT, binding.id)
       return
     }
   }

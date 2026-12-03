@@ -87,6 +87,7 @@ export const BEHAVIOUR_DEFAULTS: BehaviourSettings = {
   sessionLayout: 'shared',
   tidyTabTitles: false,
   tidyDownloadNames: false,
+  warnBeforeQuit: true,
   cleanAfterMinutes: 0,
   routes: []
 }
