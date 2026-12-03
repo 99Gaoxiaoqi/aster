@@ -47,7 +47,7 @@ import {
 } from './page-hang'
 import { SEARCH_PROBE_SCRIPT } from './site-search-probe'
 import { wakeTabView } from './wake-tab-view'
-import { selectionProblem } from './translate'
+import { isTranslatablePage, selectionProblem } from './translate'
 import { tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
 import type { PermissionStore } from './permission-store'
@@ -1325,7 +1325,10 @@ export class BrowserManager {
     if (record === undefined) return false
     const wc = record.view.webContents
     if (wc.isDestroyed()) return false
-
+    // A generated page, an extension or a DevTools document has no article to translate. Refusing here
+    // keeps the failure quiet: extraction on those pages raises an error every time, and a log line per
+    // attempt is noise that hides the failure worth reading.
+    if (!isTranslatablePage(wc.getURL())) return false
     let raw: unknown = null
     try {
       raw = await wc.executeJavaScript(EXTRACT_SCRIPT, true)
@@ -1352,6 +1355,9 @@ export class BrowserManager {
   async translateSelection(record: TabRecord): Promise<void> {
     const wc = record.view.webContents
     if (wc.isDestroyed()) return
+    // The same scope as the whole page: a selection in a generated page is text that is already ours,
+    // and reading it would only produce an error to log. The command does nothing, quietly.
+    if (!isTranslatablePage(wc.getURL())) return
     let text = ''
     try {
       text = (await wc.executeJavaScript('window.getSelection() ? window.getSelection().toString() : ""')) as string
