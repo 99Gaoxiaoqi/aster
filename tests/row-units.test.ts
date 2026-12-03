@@ -110,8 +110,10 @@ const rules = (): Rule[] => parseRules(read(STYLES));
 
 /**
  * The inline pages carry controls too. They are not the same surface as the stylesheet - each block is a
- * whole document - so they get their own units rather than being folded into the table above. Both are
- * 36px today: the new-tab search field and its button, and the history page's two actions.
+ * whole document - so they get their own units rather than being folded into the table above. Block 1
+ * is the unknown-address page and its two links (34px); block 2 is the history page's search field and
+ * its two actions (36px). The numbers differ between pages because the two documents differ; inside
+ * one row they may not.
  *
  * A block is identified by its position rather than by a name, because inline pages have no stable name
  * to point at. That makes the position an implicit key: a new <style> block inserted above would shift
@@ -121,7 +123,8 @@ const rules = (): Rule[] => parseRules(read(STYLES));
  * taking blocks in order without those two assertions behind it.
  */
 const INLINE_UNITS: { block: number; members: string[] }[] = [
-  { block: 1, members: ['input', 'button'] },
+  // Block 1 is the unknown-address page: two links stand in one row and share one height.
+  { block: 1, members: ['.actions a'] },
   { block: 2, members: ['form.search', '.danger', '.quiet'] },
 ];
 

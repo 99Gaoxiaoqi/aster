@@ -40,6 +40,16 @@ test('the page and the route agree on the query parameters they use', () => {
   );
 });
 
+test('a bookmark is not removed on the first press', () => {
+  // The page arms `?action=remove&url=...` and only its confirmation carries `confirm=yes`. If the
+  // route stops reading `confirm`, the first press deletes again and the page's own test still passes.
+  const route = routeSource();
+  const start = route.indexOf("url.hostname === 'bookmarks'");
+  const branch = route.slice(start, start + 1500);
+  const removeBlock = /if \(action === 'remove'\) \{[\s\S]*?confirm[\s\S]*?remove\(/.exec(branch);
+  assert.ok(removeBlock !== null, 'the bookmarks route removes without checking for the confirmation step');
+});
+
 test('the page is given styles to render with', () => {
   // `style: ''` compiles, renders, and produces an unstyled list - a page that works and looks broken.
   const route = routeSource();

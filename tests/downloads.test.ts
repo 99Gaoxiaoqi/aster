@@ -137,6 +137,18 @@ test('an empty list says so instead of rendering an empty box', () => {
   assert.ok(!html.includes('清空列表'), 'nothing to clear, so no clear button')
 })
 
+test('clearing the download list takes two presses', () => {
+  const rowItem = row({ state: 'done', path: 'C:\\x\\file.zip', totalBytes: 2048 })
+  const first = renderDownloadsPage({ downloads: [rowItem], notice: '', escape, style: DOWNLOADS_CSS })
+  assert.ok(first.includes('清空列表'))
+  assert.ok(!first.includes('confirm=yes'), 'the first link already confirms the clear')
+
+  const second = renderDownloadsPage({ downloads: [rowItem], notice: '', showClearConfirm: true, escape, style: DOWNLOADS_CSS })
+  assert.ok(second.includes('确认清空列表'))
+  assert.ok(second.includes('confirm=yes'), 'the confirmation link does not confirm')
+  assert.ok(second.includes('取消'), 'there is no way back from the confirmation')
+})
+
 test('the page css reads only variables the app defines', () => {
   // Every `var(--x)` here has to exist in the shared `:root` block, or the page renders unstyled -
   // which is exactly how the bookmarks page shipped broken earlier today.

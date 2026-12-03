@@ -15,9 +15,11 @@
  *              app, and this one borrows the shared block instead of becoming a third copy that can
  *              drift silently.
  *
- * The page is rendered on the main side and re-requested by navigation, exactly like history: a
- * removal is a link to `?action=remove&url=...`, and the server answers with the updated list. No
- * script, so nothing runs in a page that also renders user-supplied text.
+ * The page is rendered on the main side and re-requested by navigation, exactly like history: the
+ * remove link is a link to `?action=remove&url=...`, and the server answers with the updated list.
+ * A removal takes two presses - the first arms a confirmation bar that names what will be lost - so
+ * one stray click cannot drop a saved page. No script, so nothing runs in a page that also renders
+ * user-supplied text.
  */
 import type { Bookmark } from './bookmark-store'
 
@@ -29,19 +31,22 @@ export interface BookmarksPageOptions {
   notice: string
   /** What the search box currently holds. Empty means "no filter". */
   query?: string
+  /** The bookmark a first press asked to remove; the page draws the confirmation for it. */
+  pending?: { url: string; title: string }
   escape: Escape
   /** The shared `:root { ... }` block plus any page-agnostic rules, injected by the caller. */
   style: string
 }
 
 /**
- * A link that deletes one bookmark.
+ * A link that asks to delete one bookmark.
  *
  * The url goes in the query string, so it must survive `encodeURIComponent` and then be escaped again
  * for the html attribute - two different encodings for two different readers, and skipping either one
  * is how a url with `&` silently deletes the wrong row.
  */
-const removeHref = (url: string, escape: Escape): string => '?action=remove&url=' + escape(encodeURIComponent(url))
+const removeHref = (url: string, escape: Escape, confirm = false): string =>
+  '?action=remove&url=' + escape(encodeURIComponent(url)) + (confirm ? '&confirm=yes' : '')
 
 const row = (bookmark: Bookmark, escape: Escape): string => `
       <li class="row">
@@ -49,36 +54,44 @@ const row = (bookmark: Bookmark, escape: Escape): string => `
           <strong>${escape(bookmark.title)}</strong>
           <span>${escape(bookmark.url)}</span>
         </a>
-        <a class="remove" href="${removeHref(bookmark.url, escape)}" aria-label="Remove bookmark">Remove</a>
+        <a class="remove" href="${removeHref(bookmark.url, escape)}" aria-label="移除书签">移除</a>
       </li>`
 
-export const renderBookmarksPage = ({ bookmarks, notice, query = '', escape, style }: BookmarksPageOptions): string => {
+export const renderBookmarksPage = ({ bookmarks, notice, query = '', pending, escape, style }: BookmarksPageOptions): string => {
   const rows = bookmarks.map((bookmark) => row(bookmark, escape)).join('')
   const filtered = query.trim() !== ''
+  const confirmBar = pending
+    ? `<div class="confirm" role="alert">
+        <span>移除「${escape(pending.title)}」？</span>
+        <a class="danger" href="${removeHref(pending.url, escape, true)}">确认移除</a>
+        <a class="quiet" href="?">取消</a>
+      </div>`
+    : ''
 
   return `<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bookmarks</title>
+<title>书签</title>
 <style>${style}</style>
 </head>
 <body>
   <main>
     <header>
-      <h1>Bookmarks</h1>
+      <h1>书签</h1>
       <form class="search" method="get">
-        <input aria-label="Search bookmarks" name="q" placeholder="Search bookmarks" type="search" value="${escape(query)}">
-        <button type="submit">Search</button>
+        <input aria-label="搜索书签" name="q" placeholder="搜索书签" type="search" value="${escape(query)}">
+        <button type="submit">搜索</button>
       </form>
-      <p class="summary">${bookmarks.length} saved${notice === '' ? '' : ' - ' + escape(notice)}</p>
+      <p class="summary">${bookmarks.length} 条书签${notice === '' ? '' : ' · ' + escape(notice)}</p>
     </header>
+    ${confirmBar}
     ${
       bookmarks.length === 0
         ? filtered
-          ? '<p class="empty">Nothing matches that search. <a href="aster://bookmarks">Show all</a></p>'
-          : '<p class="empty">Nothing saved yet. Press Ctrl+D on a page to keep it here.</p>'
+          ? '<p class="empty">没有匹配的书签。<a href="aster://bookmarks">看全部</a></p>'
+          : '<p class="empty">还没有书签。在网页上按 Ctrl+D 就会保存在这里。</p>'
         : `<ul class="items">${rows}
     </ul>`
     }
@@ -102,6 +115,13 @@ export const BOOKMARKS_CSS = `
   .search button { height: 34px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px;
                    background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer; }
   .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
+  .confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 14px;
+             padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px;
+             background: var(--danger-surface); color: var(--danger-text); font-size: 13px; }
+  .confirm .danger { color: var(--danger-text); font-weight: 600; text-decoration: none; }
+  .confirm .quiet { color: var(--ink-muted); text-decoration: none; }
+  .confirm .danger, .confirm .quiet { padding: 2px 8px; border-radius: 6px; }
+  .confirm .danger:hover, .confirm .quiet:hover { background: var(--surface-secondary); }
   .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border);
          border-radius: 8px; background: var(--surface); }

@@ -535,13 +535,20 @@ function sessionPath(): string {
   return join(app.getPath('userData'), 'session.json')
 }
 
-function newTabPage(): string {
+/**
+ * The catch-all for an `aster://` address nothing recognised.
+ *
+ * It used to draw the new-tab marketing page, which made a typo look like a working address: the page
+ * said "Ask, browse, act" and offered a search box while the address bar showed `aster://typo`. An
+ * unknown internal address says so, and offers the two places a person is likely to have meant.
+ */
+function unknownInternalPage(url: URL): string {
   return `<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>New tab</title>
+<title>未知页面</title>
 <style>
   :root {
     color-scheme: light;
@@ -587,24 +594,24 @@ function newTabPage(): string {
   }
   main { width: min(680px, calc(100vw - 64px)); text-align: center; }
   mark { font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-faint); }
-  h1 { margin: 14px 0 26px; font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 650; }
-  h1 span { display: block; margin-top: 10px; font-size: 15px; font-weight: 400; letter-spacing: 0; color: var(--ink-muted); }
-  form { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-  input { flex: 1; min-width: 0; height: 36px; border: 0; outline: 0; font: inherit; font-size: 14px; color: inherit; background: transparent; }
-  input::placeholder { color: var(--ink-faint); }
-  button { height: 36px; padding: 0 16px; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; cursor: pointer; }
-  footer { margin-top: 24px; color: var(--ink-faint); font-size: 12px; }
+  h1 { margin: 14px 0 20px; font-size: 22px; line-height: 1.2; letter-spacing: -.02em; font-weight: 650; }
+  .target { margin: 0 0 22px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+            background: var(--surface); color: var(--ink-muted); font-size: 13px; overflow-wrap: anywhere; }
+  .actions { display: flex; justify-content: center; gap: 10px; margin: 0; }
+  .actions a { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border: 1px solid var(--border);
+               border-radius: 6px; color: var(--ink); background: var(--surface); font-size: 13px; text-decoration: none; }
+  .actions a:hover { border-color: var(--accent); color: var(--accent); }
 </style>
 </head>
 <body>
 <main>
   <mark>Aster</mark>
-  <h1>Ask, browse, act.<span>A local browser with a careful agent beside you.</span></h1>
-  <form action="https://duckduckgo.com/" method="GET">
-    <input name="q" autofocus autocomplete="off" placeholder="Search the web or enter an address">
-    <button type="submit">Go</button>
-  </form>
-  <footer>Agent work opens in background tabs. You stay in front.</footer>
+  <h1>这个内部地址不存在</h1>
+  <p class="target"><code>${escapeHtml(url.href)}</code></p>
+  <p class="actions">
+    <a href="aster://newtab">打开新标签页</a>
+    <a href="aster://history">查看历史记录</a>
+  </p>
 </main>
 </body>
 </html>`
@@ -823,12 +830,21 @@ function historyPage(url: URL): string {
   const query = url.searchParams.get('q') ?? ''
   const action = url.searchParams.get('action')
   let notice = ''
+  let pendingDelete: { id: string; title: string } | undefined
   if (action === 'delete') {
     const id = url.searchParams.get('id') ?? ''
-    notice = history?.delete(id) ? 'Removed that visit.' : 'That visit was not found.'
+    if (url.searchParams.get('confirm') === 'yes') {
+      notice = history?.delete(id) ? '已移除这条记录。' : '没有找到这条记录。'
+    } else {
+      // One press asks, the second one removes: a visit is the only record that this page was ever
+      // read, and the row is a single link away from a mis-click.
+      const target = (history?.list({ limit: 1_000 }) ?? []).find((visit) => visit.id === id)
+      if (target === undefined) notice = '没有找到这条记录。'
+      else pendingDelete = { id: target.id, title: target.title || target.url }
+    }
   } else if (action === 'clear' && url.searchParams.get('confirm') === 'yes') {
     history?.clear()
-    notice = 'Cleared local history.'
+    notice = '本地历史已清空。'
   }
 
   const display = historyListRows({ query, limit: 500 })
@@ -837,13 +853,13 @@ function historyPage(url: URL): string {
   if (notice === '' && display.problems.length > 0) notice = display.problems[0] ?? ''
   const showClearConfirm = action === 'clear'
   const groups = new Map<string, typeof visits>()
-  const dayFormat = new Intl.DateTimeFormat(undefined, {
+  const dayFormat = new Intl.DateTimeFormat('zh-CN', {
     weekday: 'long',
     year: 'numeric',
     month: 'long',
     day: 'numeric'
   })
-  const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+  const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: 'numeric', minute: '2-digit' })
   for (const visit of visits) {
     const key = dayFormat.format(new Date(visit.visitedAt))
     const group = groups.get(key) ?? []
@@ -866,7 +882,7 @@ function historyPage(url: URL): string {
               <time>${escapeHtml(timeFormat.format(new Date(visit.visitedAt)))}</time>
               ${visit.id === null
                 ? '<span class="count">导入</span>'
-                : `<a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">Remove</a>`}
+                : `<a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">移除</a>`}
             </div>
           </article>
         `).join('')}
@@ -875,11 +891,11 @@ function historyPage(url: URL): string {
   `).join('')
 
   return `<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>History</title>
+<title>历史记录</title>
 <style>
   :root {
     color-scheme: light;
@@ -941,6 +957,11 @@ function historyPage(url: URL): string {
   .quiet { border: 1px solid var(--border); color: var(--ink-muted); background: var(--surface); }
   .quiet:hover { color: var(--ink); }
   .notice { margin: 10px 0 0; color: var(--ink-muted); font-size: 12px; }
+  .confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: min(900px, calc(100% - 52px));
+             margin: 12px auto 0; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px;
+             background: var(--danger-surface); color: var(--danger-text); font-size: 13px; }
+  .confirm a { padding: 2px 8px; border-radius: 6px; text-decoration: none; font-size: 12px; }
+  .confirm a:hover { background: var(--surface-secondary); }
   main { padding-bottom: 34px; }
   section { margin-top: 18px; }
   h2 { margin: 0 0 8px; font-size: 13px; color: var(--ink-muted); font-weight: 600; }
@@ -964,23 +985,28 @@ function historyPage(url: URL): string {
 </head>
 <body>
 <header>
-  <mark>Aster library</mark>
-  <h1>History</h1>
+  <mark>Aster 资料库</mark>
+  <h1>历史记录</h1>
   <div class="row">
     <form action="aster://history" class="search" method="GET">
-      <input autocomplete="off" name="q" placeholder="Search titles and addresses" value="${escapeHtml(query)}">
-      <button type="submit">Search</button>
+      <input autocomplete="off" name="q" placeholder="搜索标题和地址" value="${escapeHtml(query)}">
+      <button type="submit">搜索</button>
     </form>
     ${showClearConfirm
-      ? `<a class="danger" href="aster://history?action=clear&confirm=yes${preservedQuery}">Really clear all</a>`
-      : `<a class="danger" href="aster://history?action=clear${preservedQuery}">Clear</a>`}
-    <a class="quiet" href="aster://newtab">New tab</a>
+      ? `<a class="danger" href="aster://history?action=clear&confirm=yes${preservedQuery}">确认清空全部</a>`
+      : `<a class="danger" href="aster://history?action=clear${preservedQuery}">清空</a>`}
+    <a class="quiet" href="aster://newtab">新标签页</a>
   </div>
-  <p class="notice">${escapeHtml(notice)} ${total} visits stored locally. Showing ${visits.length}.</p>
+  <p class="notice">${escapeHtml(notice)} 本机保存了 ${total} 条记录，当前显示 ${visits.length} 条。</p>
 </header>
+${pendingDelete === undefined ? '' : `<div class="confirm" role="alert">
+  <span>移除「${escapeHtml(pendingDelete.title)}」？</span>
+  <a class="danger" href="aster://history?action=delete&id=${encodeURIComponent(pendingDelete.id)}&confirm=yes${preservedQuery}">确认移除</a>
+  <a class="quiet" href="aster://history?q=${encodeURIComponent(query)}">取消</a>
+</div>`}
 <main>
   ${visits.length === 0
-    ? '<div class="empty">No matching local visits yet.</div>'
+    ? '<div class="empty">还没有本地记录，或者没有匹配的记录。</div>'
     : groupHtml}
 </main>
 </body>
@@ -1191,15 +1217,26 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       // one until the day someone presses it.
       const action = url.searchParams.get('action')
       let notice = url.searchParams.get('notice') ?? ''
+      let pending: { url: string; title: string } | undefined
       if (action === 'remove') {
         const target = url.searchParams.get('url') ?? ''
-        notice = bookmarks?.remove(target) ? 'Removed that bookmark.' : 'That bookmark was not found.'
+        const existing = bookmarks?.list().find((entry) => entry.url === target)
+        // Two presses, and the first one only asks. A bookmark is a page someone chose to keep, and a
+        // single stray click on the row drops it with nothing on screen to press afterwards.
+        if (url.searchParams.get('confirm') === 'yes') {
+          notice = bookmarks?.remove(target) ? '已移除这条书签。' : '没有找到这条书签。'
+        } else if (existing !== undefined) {
+          pending = { url: existing.url, title: existing.title }
+        } else {
+          notice = '没有找到这条书签。'
+        }
       }
       const query = url.searchParams.get('q') ?? ''
       const html = renderBookmarksPage({
         bookmarks: bookmarks?.query(query) ?? [],
         notice,
         query,
+        ...(pending === undefined ? {} : { pending }),
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = {
@@ -1266,7 +1303,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     }
     if (url.hostname === 'activity' || url.pathname === '/activity') {
       let notice = ''
-      if (url.searchParams.get('action') === 'clear') {
+      const showClearConfirm = url.searchParams.get('action') === 'clear'
+      if (url.searchParams.get('action') === 'clear' && url.searchParams.get('confirm') === 'yes') {
         activity?.clear()
         notice = '记录已清空'
       }
@@ -1285,6 +1323,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         total: all.length,
         window: shown.length,
         notice,
+        showClearConfirm,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -1297,6 +1336,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     if (url.hostname === 'downloads' || url.pathname === '/downloads') {
       const action = url.searchParams.get('action')
       let notice = ''
+      const showClearConfirm = action === 'clear'
       if (action === 'forget') {
         const id = url.searchParams.get('id') ?? ''
         notice = downloads?.get(id) === undefined ? '那条记录已经不在了' : '已从列表移除'
@@ -1306,7 +1346,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
           downloads.clear()
           for (const entry of [...kept].reverse()) downloads?.upsert(entry)
         }
-      } else if (action === 'clear') {
+      } else if (action === 'clear' && url.searchParams.get('confirm') === 'yes') {
         downloads?.clear()
         notice = '列表已清空'
       } else if (action === 'reveal') {
@@ -1343,6 +1383,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       const html = renderDownloadsPage({
         downloads: downloads?.list() ?? [],
         notice,
+        showClearConfirm,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -1377,7 +1418,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
       })
     }
-    return new Response(newTabPage(), {
+    return new Response(unknownInternalPage(url), {
       headers: { 'content-type': 'text/html; charset=utf-8' }
     })
   })

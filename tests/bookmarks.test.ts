@@ -197,11 +197,27 @@ test('the remove link survives a url with a query string', () => {
   // Two encodings for two readers: percent-encoding for the request, html-escaping for the attribute.
   assert.ok(href.startsWith('?action=remove&url='), 'the remove link does not name the action: ' + href);
   assert.ok(!href.includes('&b=c'), 'the url was not percent-encoded before being put in the link');
+  assert.ok(!href.includes('confirm=yes'), 'the row link deletes on the first press');
+});
+
+test('a first press asks, and only the second one carries confirm=yes', () => {
+  const pending = { url: 'https://example.com/?a=1&b=2', title: '<b>keep me</b>' };
+  const html = renderBookmarksPage({ bookmarks: [], notice: '', pending, escape, style: '' });
+  assert.match(html, /class="confirm"/, 'the confirmation bar is missing');
+  assert.ok(!html.includes('<b>keep me</b>'), 'the pending title was rendered as markup');
+  assert.match(html, /确认移除/);
+  const confirm = /class="danger" href="([^"]+)"/.exec(html);
+  assert.ok(confirm !== null, 'the confirmation has no second press');
+  assert.ok(confirm[1].includes('confirm=yes'), 'the confirmation link does not confirm anything');
+  assert.ok(confirm[1].includes('url=https%3A%2F%2Fexample.com%2F%3Fa%3D1%26b%3D2'), 'the url was not round-tripped');
+
+  const plain = renderBookmarksPage({ bookmarks: [], notice: '', escape, style: '' });
+  assert.doesNotMatch(plain, /class="confirm"/, 'a page nobody pressed anything on is asking for confirmation');
 });
 
 test('an empty list says so instead of rendering an empty list', () => {
   const html = renderBookmarksPage({ bookmarks: [], notice: '', escape, style: '' });
-  assert.match(html, /Nothing saved yet/, 'the empty state is missing');
+  assert.match(html, /还没有书签/, 'the empty state is missing');
   assert.doesNotMatch(html, /<ul class="items">/, 'an empty list element was rendered');
 });
 
@@ -236,8 +252,8 @@ test('query matches title and url, case-insensitively, and an empty query return
 
 test('a search with no matches says so, instead of claiming nothing was ever saved', () => {
   const html = renderBookmarksPage({ bookmarks: [], notice: '', query: 'cats', escape, style: '' });
-  assert.match(html, /Nothing matches that search/);
-  assert.doesNotMatch(html, /Nothing saved yet/, 'a failed search is not an empty library');
+  assert.match(html, /没有匹配的书签/);
+  assert.doesNotMatch(html, /还没有书签/, 'a failed search is not an empty library');
   assert.match(html, /href="aster:\/\/bookmarks"/, 'the way back to the full list is missing');
 });
 

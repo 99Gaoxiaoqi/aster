@@ -103,6 +103,20 @@ const hostOf = (url: string): string => {
   }
 }
 
+/**
+ * The word above the title. It used to be the classification itself ("dns", "offline"), which is an
+ * internal name: it tells the reader nothing they can act on, and it looks like a debugging build.
+ */
+export const errorKindLabel = (kind: ErrorKind): string => {
+  if (kind === 'dns') return '域名解析失败'
+  if (kind === 'offline') return '网络未连接'
+  if (kind === 'refused') return '连接被拒绝'
+  if (kind === 'timeout') return '连接超时'
+  if (kind === 'certificate') return '证书有问题'
+  if (kind === 'blocked') return '请求被拦截'
+  return '加载失败'
+}
+
 export interface ErrorPageOptions {
   /** The address that failed, as the user typed it or as the tab resolved it. */
   url: string
@@ -132,7 +146,7 @@ export const renderErrorPage = ({ url, code, description, escape, style }: Error
 </head>
 <body>
   <main>
-    <p class="kind">${escape(kind)}</p>
+    <p class="kind">${escape(errorKindLabel(kind))}</p>
     <h1>${escape(copy.title)}</h1>
     <p class="reason">${body}</p>
     <p class="target"><span>地址</span><code>${escape(url)}</code></p>

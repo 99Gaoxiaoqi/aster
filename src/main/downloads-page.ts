@@ -25,6 +25,8 @@ export interface DownloadsPageOptions {
   downloads: readonly DownloadRecord[]
   /** Whatever the page should say about the last action, already plain text. */
   notice: string
+  /** True after a first press on "clear": the header now asks for the second one. */
+  showClearConfirm?: boolean
   escape: Escape
   /** The shared `:root { ... }` block plus any page-agnostic rules, injected by the caller. */
   style: string
@@ -72,11 +74,11 @@ const row = (download: DownloadRecord, escape: Escape): string => `
             ? `<a class="quiet" href="?action=cancel&id=${escape(encodeURIComponent(download.id))}">取消</a>`
             : ''
         }
-        <a class="remove" href="${forgetHref(download.id, escape)}" aria-label="Remove from list">从列表移除</a>
+        <a class="remove" href="${forgetHref(download.id, escape)}" aria-label="从列表移除">从列表移除</a>
         </span>
       </li>`
 
-export const renderDownloadsPage = ({ downloads, notice, escape, style }: DownloadsPageOptions): string => {
+export const renderDownloadsPage = ({ downloads, notice, showClearConfirm = false, escape, style }: DownloadsPageOptions): string => {
   const rows = downloads.map((download) => row(download, escape)).join('')
 
   return `<!doctype html>
@@ -92,7 +94,11 @@ export const renderDownloadsPage = ({ downloads, notice, escape, style }: Downlo
     <header>
       <h1>下载</h1>
       <p class="summary">${downloads.length} 条${notice === '' ? '' : ' · ' + escape(notice)}</p>
-      ${downloads.length === 0 ? '' : '<a class="danger" href="?action=clear">清空列表</a>'}
+      ${downloads.length === 0
+        ? ''
+        : showClearConfirm
+          ? '<a class="danger" href="?action=clear&confirm=yes">确认清空列表</a> <a class="quiet" href="aster://downloads">取消</a>'
+          : '<a class="danger" href="?action=clear">清空列表</a>'}
     </header>
     ${
       downloads.length === 0

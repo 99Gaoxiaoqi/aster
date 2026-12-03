@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { ERROR_CSS, classifyLoadError, errorCopy, renderErrorPage } from '../src/main/error-page.js'
+import { ERROR_CSS, classifyLoadError, errorCopy, errorKindLabel, renderErrorPage } from '../src/main/error-page.js'
 
 const escape = (value: string): string =>
   value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char)
@@ -44,9 +44,13 @@ test('every kind has its own human sentence, in Chinese', () => {
     assert.match(copy.title, /[\u4e00-\u9fff]/, `${kind}: the title is not Chinese`);
     assert.ok(copy.body.trim().length > 10, `${kind}: the body says nothing`);
     titles.add(copy.title);
+    // The classification is an internal name; the line above the title must be words a person can use,
+    // not the enum ("dns", "offline"), which reads like a debugging build.
+    assert.match(errorKindLabel(kind), /[\u4e00-\u9fff]/, `${kind}: the kind label is not Chinese`);
   }
   assert.equal(titles.size, kinds.length, 'two kinds share a title, so the classification is invisible');
   assert.match(errorCopy('dns').body, /\{host\}/, 'the dns copy lost the placeholder the host fills');
+  assert.notEqual(errorKindLabel('dns'), 'dns');
 });
 
 test('the page names the host, echoes the address, and offers a retry', () => {
