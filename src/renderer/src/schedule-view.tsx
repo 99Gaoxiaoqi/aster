@@ -31,6 +31,7 @@ export function ScheduleView(): ReactElement {
   const [reason, setReason] = useState('')
   const [notice, setNotice] = useState('')
   const [read, setRead] = useState(false)
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
   const load = async (): Promise<void> => {
@@ -87,6 +88,7 @@ export function ScheduleView(): ReactElement {
   const remove = async (task: ScheduledTaskRow): Promise<void> => {
     try {
       await window.aster.scheduled.remove(task.id)
+      setConfirmRemoveId(null)
       await load()
     } catch {
       setNotice(t('schedule.removeFailed'))
@@ -127,9 +129,21 @@ export function ScheduleView(): ReactElement {
                 <button type="button" className="skills-input" onClick={() => void toggle(task)}>
                   {task.enabled ? t('schedule.disable') : t('schedule.enable')}
                 </button>
-                <button type="button" className="skills-input" onClick={() => void remove(task)}>
-                  {t('schedule.remove')}
-                </button>
+                {confirmRemoveId === task.id ? (
+                  <>
+                    {/* Removing a task cannot be undone from this list, so it takes a second press. */}
+                    <button type="button" className="skills-input" onClick={() => void remove(task)}>
+                      {t('schedule.confirmRemove')}
+                    </button>
+                    <button type="button" className="skills-input" onClick={() => setConfirmRemoveId(null)}>
+                      {t('schedule.cancel')}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="skills-input" onClick={() => setConfirmRemoveId(task.id)}>
+                    {t('schedule.remove')}
+                  </button>
+                )}
               </li>
             )
           })}
