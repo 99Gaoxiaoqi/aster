@@ -15,7 +15,7 @@ import type { ReactElement } from 'react'
 import { applySkillEvent, canSave, controlsFor, IDLE, renderSteps, type RecordingState } from './skill-recording'
 import { useTranslate } from './use-i18n'
 
-export function SkillRecorderPanel(): ReactElement {
+export function SkillRecorderPanel({ available }: { available: boolean }): ReactElement | null {
   const t = useTranslate()
   const [state, setState] = useState<RecordingState>(IDLE)
   const [steps, setSteps] = useState<unknown[]>([])
@@ -51,6 +51,12 @@ export function SkillRecorderPanel(): ReactElement {
   }, [])
 
   const controls = controlsFor(state)
+
+  // Recording is offered after there is a run worth repeating. Before the first message there is
+  // nothing to record, so the control is not on screen - an idle row under an empty panel is one more
+  // thing to read that cannot be used yet. A recording that is already running stays visible even
+  // after the transcript is cleared, because hiding a running recorder would lose the stop button.
+  if (!available && state.status === 'idle' && notice === '') return null
 
   const send = async (op: 'start' | 'stop' | 'cancel'): Promise<void> => {
     try {
