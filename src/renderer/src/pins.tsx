@@ -34,8 +34,8 @@ export function Pins(): ReactElement | null {
   const t = useTranslate()
   const [pins, setPins] = useState<Pin[]>([])
   const [wired, setWired] = useState(true)
-  const [refused, setRefused] = useState(false)
-
+  /** Why the last press did nothing: a duplicate is a different answer from a page the store refuses. */
+  const [refused, setRefused] = useState<'already' | 'refused' | null>(null)
   const activeTab = useShell((state) => {
     const found = state.tabs.find((tab) => tab.id === state.activeId)
     return found ?? null
@@ -54,15 +54,33 @@ export function Pins(): ReactElement | null {
     void refresh()
   }, [refresh])
 
+  // The refusal is a reply to one press, not a new label for the button. Moving to another page
+  // clears it, so the button never keeps saying "cannot pin" about a page that is no longer in front.
+  useEffect(() => {
+    setRefused(null)
+  }, [activeTab?.id])
+
   if (!wired) return null
 
   const pinCurrent = async (): Promise<void> => {
     if (activeTab === null) return
-    const created = await bridge()?.add(activeTab.url, activeTab.title)
-    // `null` means the store refused the url - a blank tab or something it cannot reopen. Saying so once
-    // is better than a button that looks broken, and a refusal is not an error worth a dialog.
-    setRefused(created === null)
-    await refresh()
+    // Asked before the store is: "I already have this one" and "this url cannot be pinned" are two
+    // different answers, and the bridge returns the same null for both.
+    if (pins.some((pin) => pin.url === activeTab.url)) {
+      setRefused('already')
+      return
+    }
+    try {
+      const created = await bridge()?.add(activeTab.url, activeTab.title)
+      // `null` means the store refused the url - a blank tab or something it cannot reopen. Saying so
+      // next to the button is better than a button that looks broken, and a refusal is not an error
+      // worth a dialog.
+      setRefused(created === null ? 'refused' : null)
+      await refresh()
+    } catch {
+      // A store that cannot answer is a refusal with no explanation; the button must not stay silent.
+      setRefused('refused')
+    }
   }
 
   const open = (url: string): void => {
@@ -95,8 +113,13 @@ export function Pins(): ReactElement | null {
         disabled={activeTab === null}
         onClick={() => void pinCurrent()}
       >
-        {refused ? t('pins.refused') : t('pins.pin')}
+        {t('pins.pin')}
       </button>
+      {refused === null ? null : (
+        <span className="pin-note" role="status">
+          {refused === 'already' ? t('pins.alreadyPinned') : t('pins.refused')}
+        </span>
+      )}
     </div>
   )
 }

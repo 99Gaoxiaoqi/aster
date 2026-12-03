@@ -1384,6 +1384,13 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   cursor: default;
 }
 
+/* A refusal answers the press that caused it; it sits beside the button rather than replacing its
+   label, so the control keeps one meaning. */
+.pin-note {
+  color: var(--danger-text);
+  font-size: calc(12px * var(--font-scale));
+}
+
 /* The space picker. The dot is colour-neutral on purpose: `SPACE_COLOURS` names six colours and the
    palette defines tokens for three of them, so painting six dots today would either invent colours
    the design never approved or show six names over identical dots. A dot that is honestly grey beats
