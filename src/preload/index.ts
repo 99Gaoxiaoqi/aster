@@ -151,7 +151,10 @@ const api = {
     addRule: (rule: string) => ipcRenderer.invoke('aster:adblock:addRule', rule) as Promise<AdblockReport>,
     removeRule: (rule: string) => ipcRenderer.invoke('aster:adblock:removeRule', rule) as Promise<AdblockReport>,
     setSiteAllowed: (site: string, allowed: boolean) =>
-      ipcRenderer.invoke('aster:adblock:setSiteAllowed', site, allowed) as Promise<AdblockReport>
+      ipcRenderer.invoke('aster:adblock:setSiteAllowed', site, allowed) as Promise<AdblockReport>,
+    setList: (id: string, enabled: boolean) =>
+      ipcRenderer.invoke('aster:adblock:setList', id, enabled) as Promise<AdblockReport>,
+    refreshLists: () => ipcRenderer.invoke('aster:adblock:refreshLists') as Promise<AdblockReport>
   },
   find: {
     start: (text: string, options: { forward: boolean; findNext: boolean }) =>

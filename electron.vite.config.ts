@@ -9,7 +9,9 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/main/index.ts'),
-          agent: resolve('src/agent/index.ts')
+          agent: resolve('src/agent/index.ts'),
+          // Run by the subscription manager: compiling a filter list must not block the main thread.
+          'adblock-worker': resolve('src/main/adblock-worker.ts')
         }
       }
     }

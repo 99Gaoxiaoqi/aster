@@ -18,13 +18,19 @@ import {
  * 1. **Show what was read, never what we hoped.** Every channel returns the full state, and the
  *    returned value overwrites local state unconditionally. An optimistic update that disagrees with
  *    the store is how a switch ends up looking off while the setting is on.
- * 2. **Do not claim an effect the feature cannot have yet.** The engine is not attached to the
- *    network layer, so there is no count to show; "已拦截 0 个" would be indistinguishable from a
- *    broken feature. The label says it is not wired instead of saying zero.
+ * 2. **Do not claim an effect the feature cannot have yet.** The count comes from the network layer,
+ *    so it is a reading; a list that has never been downloaded says so instead of showing zero rules
+ *    as if it were empty by choice.
  */
 import type { AdblockReport as AdblockState } from '../../shared/types'
 
-const EMPTY: AdblockState = { enabled: false, rules: [], allowlist: [], blocked: 0 }
+const EMPTY: AdblockState = {
+  enabled: false,
+  rules: [],
+  allowlist: [],
+  blocked: 0,
+  subscriptions: { lists: [], updated: null, failures: [] }
+}
 
 export function AdblockSettings(): ReactElement {
   const t = useTranslate()
@@ -81,6 +87,22 @@ export function AdblockSettings(): ReactElement {
     void window.aster.adblock.setSiteAllowed(site, false).then(apply).catch(() => setNotice(t('adblock.saveFailed')))
   }
 
+  const toggleList = (id: string, enabled: boolean): void => {
+    setNotice('')
+    void window.aster.adblock.setList(id, enabled).then(apply).catch(() => setNotice(t('adblock.saveFailed')))
+  }
+
+  const refreshLists = (): void => {
+    setNotice('')
+    void window.aster.adblock
+      .refreshLists()
+      .then((next) => {
+        apply(next)
+        if ((next.subscriptions?.failures ?? []).length > 0) setNotice(t('adblock.listFailed'))
+      })
+      .catch(() => setNotice(t('adblock.saveFailed')))
+  }
+
   return (
     <section className="adblock-settings" aria-label={t('adblock.section')}>
       <label className="adblock-row">
@@ -91,6 +113,31 @@ export function AdblockSettings(): ReactElement {
       <p className="adblock-status">{blockCountLabel(state.enabled, 'wired', state.blocked, t)}</p>
 
       {!read ? <p className="adblock-status">{t('adblock.notRead')}</p> : null}
+
+      <div className="adblock-lists">
+        <p className="adblock-status">{t('adblock.lists')}</p>
+        {state.subscriptions.lists.map((list) => (
+          <label key={list.id} className="adblock-row">
+            <input type="checkbox" checked={list.enabled} onChange={(event) => toggleList(list.id, event.target.checked)} />
+            <span>{list.name}</span>
+            <span className="adblock-status">
+              {list.rules > 0 ? t('adblock.listRules', { count: list.rules }) : t('adblock.listNever')}
+            </span>
+          </label>
+        ))}
+        {state.subscriptions.lists.length > 0 ? (
+          <div className="adblock-row">
+            <button type="button" className="adblock-button" onClick={refreshLists}>
+              {t('adblock.refreshLists')}
+            </button>
+            <span className="adblock-status">
+              {state.subscriptions.updated === null
+                ? t('adblock.listNever')
+                : t('adblock.listsUpdated', { date: new Date(state.subscriptions.updated).toLocaleString() })}
+            </span>
+          </div>
+        ) : null}
+      </div>
 
       <div className="adblock-row">
         <input

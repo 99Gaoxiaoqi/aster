@@ -100,11 +100,12 @@ import { ACTIVITY_WINDOW, filterActivity } from './activity-filter'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AgentModelsSettings, AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AdblockReport, AgentModelsSettings, AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { followsConversation } from './agent-models'
 import { AdblockStore } from './adblock-store'
-import { compileRules, shouldBlock } from './adblock'
+import { AdblockSubscriptions } from './adblock-subscriptions'
+import { compileRules, indexRules, shouldBlockIndexed, type RuleIndex } from './adblock'
 import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
 import {
   acceptLanguages,
@@ -472,20 +473,47 @@ function installSitePermissions(session: Electron.Session): void {
  * `onBeforeRequest` handler would put the parser on the critical path of every image on every page.
  */
 let adblock: AdblockStore | null = null
+/** The public lists, fetched on a schedule while blocking is on. */
+let subscriptions: AdblockSubscriptions | null = null
+let subscriptionTimers: NodeJS.Timeout[] = []
 let compiledFrom = ''
-let compiledRulesCache: ReturnType<typeof compileRules> = { rules: [], invalid: [] }
+const compiledRulesCache: ReturnType<typeof compileRules> = { rules: [], invalid: [] }
+/** Rebuilt when the user's rules or the subscriptions change, never per request. */
+let compiledIndex: RuleIndex = indexRules([])
+let compiledDirty = true
 const blockedCounts = new Map<number, number>()
 /** The frame's url per webContents: `firstParty` needs it, and only the first request carries it. */
 const frameUrls = new Map<number, string>()
 
-function currentRules(): ReturnType<typeof compileRules> {
+/**
+ * The rules in force: the user's own lines plus every enabled subscription, compiled once per change.
+ *
+ * Subscription rules are indexed by host because EasyList is large and mostly host-scoped; scanning it
+ * per request would make the blocker the slowest part of loading a page.
+ */
+function currentRules(): { rules: ReturnType<typeof compileRules>['rules']; index: RuleIndex } {
   const state = adblock?.get()
   const source = state === undefined ? '' : state.rules.join('\n')
-  if (source !== compiledFrom) {
-    compiledRulesCache = compileRules(source)
+  if (compiledDirty || source !== compiledFrom) {
+    compiledRulesCache.rules = compileRules(source).rules
+    compiledRulesCache.invalid = []
     compiledFrom = source
+    compiledDirty = false
+    compiledIndex = indexRules([...compiledRulesCache.rules, ...(subscriptions?.rules() ?? [])])
   }
-  return compiledRulesCache
+  return { rules: compiledRulesCache.rules, index: compiledIndex }
+}
+
+/** Turn subscription refreshing on with blocking, off without it: off costs no network. */
+function syncSubscriptions(): void {
+  for (const timer of subscriptionTimers) clearTimeout(timer)
+  subscriptionTimers = []
+  if (adblock?.get().enabled !== true || subscriptions === null) return
+  const first = setTimeout(() => void subscriptions?.refresh(), 60_000)
+  const daily = setInterval(() => void subscriptions?.refresh(), 6 * 60 * 60 * 1000)
+  first.unref()
+  daily.unref()
+  subscriptionTimers = [first, daily]
 }
 
 /** Blocked requests, across every session bucket. */
@@ -605,7 +633,7 @@ function installAdblock(bucket: number, target: Electron.Session, extensionRules
       return
     }
 
-    const decision = shouldBlock(currentRules().rules, {
+    const decision = shouldBlockIndexed(currentRules().index, {
       url: details.url,
       resourceType: toEngineType(details.resourceType),
       firstParty: sameSite(host, pageUrl === null ? null : hostOf(pageUrl))
@@ -1942,6 +1970,12 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // Before the first window paints a page: a handler installed after a page loads is a page that was
   // already allowed to ask.
   adblock = new AdblockStore(join(app.getPath('userData'), 'adblock.json'))
+  subscriptions = new AdblockSubscriptions(join(app.getPath('userData'), 'adblock'))
+  // A refresh changes the rules behind the hook; the next request recompiles the index.
+  subscriptions.onChange = () => {
+    compiledDirty = true
+  }
+  syncSubscriptions()
   // Where pages live, decided once at startup and never per tab: a tab that switched sessions mid-life
   // would take its cookies with it into a place the shell can reach.
   const layout = planPartitions(settings?.getBehaviour().sessionLayout ?? 'shared')
@@ -2422,9 +2456,13 @@ function registerIpc(): void {
    * The url comes from the renderer so the field can be edited without a restart, and it is required
    * to be http(s): a `file:` url here would read the local disk on behalf of a text field.
    */
-  const adblockState = (): { enabled: boolean; rules: string[]; allowlist: string[]; blocked: number } => {
+  const adblockState = (): AdblockReport => {
     const state = adblock?.get() ?? { enabled: false, rules: [], allowlist: [] }
-    return { ...state, blocked: blockedTotal() }
+    return {
+      ...state,
+      blocked: blockedTotal(),
+      subscriptions: subscriptions?.report() ?? { lists: [], updated: null, failures: [] }
+    }
   }
 
   /**
@@ -2468,6 +2506,7 @@ function registerIpc(): void {
     // Existing pages keep the decision they loaded with, so the change shows up on the next load; the
     // count starts from zero because "blocked in this run" is the honest reading of a counter reset.
     blockedCounts.clear()
+    syncSubscriptions()
     return adblockState()
   })
   ipcMain.handle('aster:adblock:addRule', (_event, rule: string) => {
@@ -2480,6 +2519,19 @@ function registerIpc(): void {
   })
   ipcMain.handle('aster:adblock:setSiteAllowed', (_event, site: string, allowed: boolean) => {
     adblock?.setSiteAllowed(site, allowed)
+    return adblockState()
+  })
+  ipcMain.handle('aster:adblock:setList', (_event, id: string, enabled: boolean) => {
+    if (subscriptions !== null) {
+      const enabledLists = subscriptions.enabled().filter((entry) => entry !== id)
+      if (enabled === true) enabledLists.push(id)
+      subscriptions.setEnabled(enabledLists)
+    }
+    return adblockState()
+  })
+  ipcMain.handle('aster:adblock:refreshLists', async () => {
+    // Zero age: a click on "refresh" is a request for the network, not a lookup of the cache.
+    await subscriptions?.refresh(0)
     return adblockState()
   })
 

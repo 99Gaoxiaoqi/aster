@@ -160,11 +160,25 @@ export function compileRules(text: string): CompileResult {
   return { rules, invalid }
 }
 
-/** `*` is a wildcard, everything else is literal. Case-insensitive because URLs are. */
+/**
+ * `*` is a wildcard, everything else is literal. Case-insensitive because URLs are.
+ *
+ * Compiled patterns are kept: a subscription has tens of thousands of them, and building a RegExp per
+ * request would put the pattern compiler on the critical path of every image on every page.
+ */
+const wildcardCache = new Map<string, RegExp>()
+const WILDCARD_CACHE_MAX = 20_000
+
 const wildcardMatch = (pattern: string, value: string): boolean => {
   if (!pattern.includes('*')) return value.includes(pattern)
-  const parts = pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  return new RegExp(parts.join('.*'), 'i').test(value)
+  let regex = wildcardCache.get(pattern)
+  if (regex === undefined) {
+    const parts = pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    regex = new RegExp(parts.join('.*'), 'i')
+    if (wildcardCache.size >= WILDCARD_CACHE_MAX) wildcardCache.clear()
+    wildcardCache.set(pattern, regex)
+  }
+  return regex.test(value)
 }
 
 const hostMatches = (suffix: string, host: string): boolean => host === suffix || host.endsWith('.' + suffix)
@@ -203,6 +217,68 @@ export function shouldBlock(rules: readonly CompiledRule[], request: RuleRequest
 
   let blocked: Decision = { blocked: false, by: null }
   for (const rule of rules) {
+    if (!applies(rule, request, url)) continue
+    if (rule.allow) return { blocked: false, by: rule.source }
+    if (blocked.by === null) blocked = { blocked: true, by: rule.source }
+  }
+  return blocked
+}
+
+/**
+ * A compiled rule list, indexed by host suffix.
+ *
+ * Subscriptions are large and mostly host-scoped (`||ads.example^`), so scanning every rule on every
+ * request makes the blocker the browser's slowest component. Rules with a host are filed under that
+ * host and looked up by walking the request host's labels; rules without one are the small, generic
+ * remainder. The decision order - allow anywhere beats every block - is unchanged.
+ */
+export interface RuleIndex {
+  byHost: Map<string, CompiledRule[]>
+  generic: CompiledRule[]
+  size: number
+}
+
+export function indexRules(rules: readonly CompiledRule[]): RuleIndex {
+  const byHost = new Map<string, CompiledRule[]>()
+  const generic: CompiledRule[] = []
+  for (const rule of rules) {
+    if (rule.host === null) {
+      generic.push(rule)
+      continue
+    }
+    const list = byHost.get(rule.host)
+    if (list === undefined) byHost.set(rule.host, [rule])
+    else list.push(rule)
+  }
+  return { byHost, generic, size: rules.length }
+}
+
+/** Rules that could match this host: the generic list plus every host-suffix bucket above it. */
+const candidatesFor = (index: RuleIndex, host: string): readonly CompiledRule[] => {
+  const out: CompiledRule[] = [...index.generic]
+  let label = host
+  for (;;) {
+    const list = index.byHost.get(label)
+    if (list !== undefined) out.push(...list)
+    const dot = label.indexOf('.')
+    if (dot === -1) break
+    label = label.slice(dot + 1)
+  }
+  return out
+}
+
+/** The same decision as `shouldBlock`, on the indexed form. */
+export function shouldBlockIndexed(index: RuleIndex, request: RuleRequest): Decision {
+  if (!isWebUrl(request.url)) return { blocked: false, by: null }
+  if (!BLOCKABLE.includes(request.resourceType)) return { blocked: false, by: null }
+  let url: URL
+  try {
+    url = new URL(request.url)
+  } catch {
+    return { blocked: false, by: null }
+  }
+  let blocked: Decision = { blocked: false, by: null }
+  for (const rule of candidatesFor(index, url.hostname.toLowerCase())) {
     if (!applies(rule, request, url)) continue
     if (rule.allow) return { blocked: false, by: rule.source }
     if (blocked.by === null) blocked = { blocked: true, by: rule.source }

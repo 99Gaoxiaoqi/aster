@@ -404,7 +404,28 @@ export interface AdblockState {
   allowlist: string[]
 }
 
+export interface AdblockListStatus {
+  id: string
+  name: string
+  url: string
+  enabled: boolean
+  /** Compiled rules in the cached copy, and how many lines the matcher had to refuse. */
+  rules: number
+  invalid: number
+  /** When the cached copy was fetched, or null when it never was. */
+  updated: number | null
+}
+
+export interface AdblockSubscriptions {
+  lists: AdblockListStatus[]
+  /** The oldest fetch among the enabled lists, or null when none has been fetched. */
+  updated: number | null
+  /** List ids whose last refresh failed; their previous copy is still in use. */
+  failures: string[]
+}
+
 export interface AdblockReport extends AdblockState {
   /** Requests cancelled in this run. Zero on a fresh start is expected, not a failure. */
   blocked: number
+  subscriptions: AdblockSubscriptions
 }

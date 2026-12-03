@@ -276,6 +276,8 @@ export interface AsterApi {
     addRule: (rule: string) => Promise<AdblockReport>
     removeRule: (rule: string) => Promise<AdblockReport>
     setSiteAllowed: (site: string, allowed: boolean) => Promise<AdblockReport>
+    setList: (id: string, enabled: boolean) => Promise<AdblockReport>
+    refreshLists: () => Promise<AdblockReport>
   }
   permission: {
     respond: (id: string, allowed: boolean, remember: boolean) => Promise<boolean>
