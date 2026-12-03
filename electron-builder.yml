@@ -21,3 +21,9 @@ win:
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+# Skeleton only: this makes electron-builder write resources/app-update.yml, the file an
+# electron-updater build would read. Nothing is uploaded, and this build does not depend on
+# electron-updater. Artifacts are expected on GitHub Releases; see docs/update-strategy.md.
+publish:
+  provider: generic
+  url: https://github.com/99Gaoxiaoqi/aster/releases/latest/download
