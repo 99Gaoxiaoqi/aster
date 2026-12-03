@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Aster">
+  <!-- Dark surface variant: same geometry, inverted contrast, for dark taskbars and store listings. -->
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1B2C4A"/>
+      <stop offset="1" stop-color="#0C1526"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#surface)"/>
+  <path fill="#EAF2FF" fill-rule="evenodd" d="M256 70 L424 442 H332 L288 340 H224 L180 442 H88 Z M256 200 L320 322 H192 Z"/>
+  <path fill="#EAF2FF" d="M196 340 H316 V392 H196 Z"/>
+  <path fill="#EAF2FF" d="M256 236 Q259 259 282 262 Q259 265 256 288 Q253 265 230 262 Q253 259 256 236 Z"/>
+</svg>

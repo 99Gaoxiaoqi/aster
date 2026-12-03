@@ -52,8 +52,12 @@ the SSRF/address rules and HTML-to-text of `fetch_page`, the remembered-permissi
 gate that every registered tool is actually named in the system prompt (a tool nobody is told
 about is a tool nobody calls).
 
-The Windows build currently leaves Electron’s default executable metadata because no
-application icon has been designed yet.
+The application icon is drawn in `build/icon-light.svg` and `build/icon-dark.svg`: an A whose
+counter holds a four-point star. `npm run icons` rasterises them with resvg-js and writes
+`build/icon.png` (512, light), `build/icon-dark.png` (512, dark), and `build/icon.ico` with
+16/32/48/64/128/256 entries. `electron-builder.yml` points `win.icon` at the ICO, and
+`signExecutable: false` keeps signing off without disabling the resource editing that embeds
+the icon and version metadata into `Aster.exe`.
 
 ## What v0.1 does
 
