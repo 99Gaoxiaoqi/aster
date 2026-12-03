@@ -120,8 +120,7 @@ const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
  * Whether an action can fire here.
  *
  * The ownership pair follows `browser-manager`, not the labels: `takeOverTab()` sets `agent=false`
- * (an agent tab becomes the user's) and `handBackTab()` sets it back. The table's labels for these
- * two read backwards today - reported separately, not worked around here.
+ * (an agent tab becomes the user's) and `handBackTab()` sets it back.
  */
 const enabledFor = (action: AppAction, context: MenuContext): boolean => {
   switch (action.id) {
@@ -150,9 +149,41 @@ const enabledFor = (action: AppAction, context: MenuContext): boolean => {
       return context.hasTab && context.pinned
     case 'tabs:moveToGroup':
       return context.hasTab && context.ownership === 'user' && !context.pinned
+    // Page-scoped actions act on the page on screen: with no tab there is nothing to print, find in,
+    // zoom, read or bookmark, so the palette must not offer them.
+    case 'tabs:split':
+    case 'tabs:closeOthers':
+    case 'tabs:toggleMute':
+    case 'page:print':
+    case 'page:viewSource':
+    case 'page:devTools':
+    case 'page:reader':
+    case 'page:translatePage':
+    case 'bookmarks:add':
+    case 'find:open':
+    case 'zoom:in':
+    case 'zoom:out':
+    case 'zoom:reset':
+      return context.hasTab
     default:
       return true
   }
+}
+
+/**
+ * The actions that can actually fire in this context.
+ *
+ * The palette draws from the same rule the context menus grey out with, so a row that cannot do
+ * anything here ("hand back" on a tab the agent never opened, "unpin" on a tab that is not pinned)
+ * is absent from the search results instead of failing after the click.
+ */
+export const actionsAvailableIn = (source: readonly AppAction[], context: MenuContext): AppAction[] =>
+  source.filter((action) => enabledFor(action, context))
+
+/** One action's applicability, for a caller that only holds an id. */
+export const actionEnabled = (id: ActionId, context: MenuContext): boolean => {
+  const action = actionById(id)
+  return action !== undefined && enabledFor(action, context)
 }
 
 export const menuItemsFor = (kind: MenuKind, context: MenuContext): MenuItem[] => {

@@ -9,7 +9,7 @@ import type {
   ConfirmActionResult,
   PermissionCard
 } from '../shared/types'
-import { REMEMBERABLE_ACTIONS } from '../shared/types'
+import { HIGH_RISK_ACTIONS, REMEMBERABLE_ACTIONS } from '../shared/types'
 import { normalizeDropTarget, planTabDrop, type DropTarget } from '../shared/tab-drag'
 import {
   DEFAULT_GROUP_COLOR,
@@ -1437,7 +1437,7 @@ export class BrowserManager {
       ...(request.item ? { item: request.item } : {}),
       ...(request.details && request.details.length > 0 ? { details: request.details.slice(0, 12) } : {}),
       rememberable,
-      destructive: request.action === 'pay' || request.action === 'delete',
+      destructive: HIGH_RISK_ACTIONS.includes(request.action),
       createdAt: Date.now()
     }
     this.activeCards.set(id, card)

@@ -225,6 +225,12 @@ export type ConfirmAction = 'send' | 'post' | 'submit' | 'pay' | 'delete' | 'upl
 /** Actions for which a per-origin yes is safe to offer. High-risk actions always ask. */
 export const REMEMBERABLE_ACTIONS: readonly ConfirmAction[] = ['send', 'post', 'submit']
 
+/**
+ * The actions that always ask, and say so. Paying, deleting and uploading leave the page's own state
+ * behind: a remembered yes there would let a later page repeat the act without anyone watching.
+ */
+export const HIGH_RISK_ACTIONS: readonly ConfirmAction[] = ['pay', 'delete', 'upload']
+
 export interface ConfirmActionRequest {
   action: ConfirmAction
   /** One sentence saying exactly what will happen. */

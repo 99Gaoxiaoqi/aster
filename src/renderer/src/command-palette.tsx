@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ACTIONS, matchActions, type ActionId } from '../../shared/actions'
+import { EMPTY_MENU_CONTEXT, actionsAvailableIn } from '../../shared/context-menu'
 import { HISTORY_ROWS, historyRows, worthAsking, type HistoryRow } from './palette-history'
 import { matchTabs, tabRowLabel } from './palette-tabs'
+import { tabMenuContext } from './context-menu'
 import { useShell } from './store'
 import { readableError } from './surface-error'
 import { useTranslate } from './use-i18n'
@@ -203,10 +205,14 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       }
 
       case 'tabs:takeOver':
-        void ownership('takeOver')
+        // A tab the user already holds has nothing to take over, and handBack() refuses a tab the
+        // agent never opened. Silently storing that refusal on a row that draws no error is a click
+        // with no visible answer, so an inapplicable key does nothing - the same rule the palette
+        // follows by not listing it.
+        if (active?.agent) void ownership('takeOver')
         return
       case 'tabs:handBack':
-        void ownership('handBack')
+        if (active?.agentOwned === true) void ownership('handBack')
         return
 
       case 'page:translatePage':
@@ -307,7 +313,17 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   const restoreFocusTo = useRef<HTMLElement | null>(null)
 
   const tabs = useShell((state) => state.tabs)
-  const actions = useMemo(() => matchActions(query, PALETTE_ACTIONS), [query])
+  const activeId = useShell((state) => state.activeId)
+  const activeTab = tabs.find((tab) => tab.id === activeId) ?? null
+  /**
+   * Only what can fire on the page in front. The palette is a list of things to do now, so "hand back"
+   * on a tab the agent never opened, or "stop" on a page that is not loading, is a row that can only
+   * fail. The rule is the one the context menus already use; nothing is restated here.
+   */
+  const actions = useMemo(() => {
+    const context = activeTab === null ? EMPTY_MENU_CONTEXT : { ...tabMenuContext(activeTab), isActive: true }
+    return matchActions(query, actionsAvailableIn(PALETTE_ACTIONS, context))
+  }, [query, activeTab])
   // Tabs first: someone who typed half a page title wants that tab, not the action whose name
   // happens to contain the same letters.
   const tabHits = useMemo(() => matchTabs(query, tabs), [query, tabs])

@@ -164,8 +164,11 @@ export const ACTIONS: readonly AppAction[] = [
   // --- agent --------------------------------------------------------------------------------
   { id: 'agent:toggle', label: '显示 / 隐藏 Agent 面板', accelerator: 'CmdOrCtrl+E', scope: 'app', keywords: ['agent', 'panel'] },
   { id: 'tabs:split', label: '分屏显示当前标签', accelerator: 'CmdOrCtrl+\\', scope: 'tab', keywords: ['split', 'pane'] },
-  { id: 'tabs:takeOver', label: '交由 Agent 接管', accelerator: 'CmdOrCtrl+.', scope: 'tab', keywords: ['takeover', 'agent'] },
-  { id: 'tabs:handBack', label: '交还给用户', accelerator: 'CmdOrCtrl+Shift+.', scope: 'tab', keywords: ['handback', 'agent'] }
+  // The direction is the one `browser-manager` implements: takeOverTab() makes the page the user's
+  // (agent=false), handBackTab() gives it back to the agent. The old labels said the opposite, so the
+  // palette and the menus named the other action's effect.
+  { id: 'tabs:takeOver', label: '由我接管此页', accelerator: 'CmdOrCtrl+.', scope: 'tab', keywords: ['takeover', 'agent', '接管', '我的'] },
+  { id: 'tabs:handBack', label: '交还给 Agent', accelerator: 'CmdOrCtrl+Shift+.', scope: 'tab', keywords: ['handback', 'agent', '交还'] }
 ]
 
 const byId = new Map(ACTIONS.map((action) => [action.id, action]))
