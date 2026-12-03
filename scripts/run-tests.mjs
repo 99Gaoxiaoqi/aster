@@ -145,10 +145,19 @@ if (files.length === 0) {
  */
 fs.mkdirSync(RUN_TEMP, { recursive: true });
 
+// The compiled tests live outside the repository, so a module that imports a runtime package (RE2,
+// tldts) would resolve it relative to the temp directory, where there is no node_modules. Node's CJS
+// loader honours NODE_PATH: the test tree sees the same packages the app does.
 const run = spawnSync(process.execPath, ['--test', ...files], {
   cwd: ROOT,
   stdio: 'inherit',
-  env: { ...process.env, ASTER_REPO_ROOT: ROOT, TEMP: RUN_TEMP, TMP: RUN_TEMP },
+  env: {
+    ...process.env,
+    ASTER_REPO_ROOT: ROOT,
+    NODE_PATH: path.join(ROOT, 'node_modules'),
+    TEMP: RUN_TEMP,
+    TMP: RUN_TEMP,
+  },
 });
 
 const status = run.status ?? 1;

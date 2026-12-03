@@ -26,10 +26,12 @@
     "electron-chrome-extensions": "4.9.0",
     "electron-chrome-web-store": "0.13.0",
     "lucide-react": "^1.86.0",
+    "re2js": "^2.10.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "tldts": "^7.6.4",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

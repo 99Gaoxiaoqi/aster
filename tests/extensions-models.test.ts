@@ -209,11 +209,13 @@ test('management sees the same rows as settings, and reports only real changes',
 test('every shim method family names the permission it needs, and every warnable permission has words', () => {
   assert.deepEqual(Object.keys(METHOD_PERMISSION).sort(), [
     'bookmarks.',
+    'dnr.',
     'history.',
     'management.',
     'sessions.',
     'topSites.'
   ])
+  assert.deepEqual(METHOD_PERMISSION['dnr.'], ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess'])
   for (const key of ['bookmarks', 'history', 'topSites', 'sessions', 'management']) {
     assert.equal(PERMISSION_TEXT[key], `extension.permission.${key}`)
   }

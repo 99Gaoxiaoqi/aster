@@ -163,6 +163,79 @@ function install(): void {
     })
   }
 
+  if (
+    permissions.includes('declarativeNetRequest') ||
+    permissions.includes('declarativeNetRequestWithHostAccess')
+  ) {
+    const methods = [
+      'updateDynamicRules',
+      'getDynamicRules',
+      'updateSessionRules',
+      'getSessionRules',
+      'updateEnabledRulesets',
+      'getEnabledRulesets',
+      'updateStaticRules',
+      'getDisabledRuleIds',
+      'getAvailableStaticRuleCount',
+      'isRegexSupported',
+      'getMatchedRules',
+      'setExtensionActionOptions'
+    ]
+    define('declarativeNetRequest', {
+      ...Object.fromEntries(methods.map((method) => [method, call(`dnr.${method}`)])),
+      onRuleMatchedDebug: event('dnr.onRuleMatchedDebug'),
+      // Chrome's constants, as of the DNR version this build implements. An extension that budgets
+      // against them gets the same numbers the manager enforces.
+      MAX_NUMBER_OF_DYNAMIC_RULES: 30_000,
+      MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES: 5_000,
+      MAX_NUMBER_OF_SESSION_RULES: 5_000,
+      MAX_NUMBER_OF_UNSAFE_SESSION_RULES: 5_000,
+      MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES: 5_000,
+      MAX_NUMBER_OF_ENABLED_STATIC_RULESETS: 50,
+      MAX_NUMBER_OF_REGEX_RULES: 1_000,
+      GUARANTEED_MINIMUM_STATIC_RULES: 30_000,
+      GETMATCHEDRULES_QUOTA_INTERVAL: 10,
+      MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL: 20,
+      RuleActionType: {
+        BLOCK: 'block',
+        REDIRECT: 'redirect',
+        ALLOW: 'allow',
+        UPGRADE_SCHEME: 'upgradeScheme',
+        MODIFY_HEADERS: 'modifyHeaders',
+        ALLOW_ALL_REQUESTS: 'allowAllRequests'
+      },
+      RequestMethod: {
+        CONNECT: 'connect',
+        DELETE: 'delete',
+        GET: 'get',
+        HEAD: 'head',
+        OPTIONS: 'options',
+        PATCH: 'patch',
+        POST: 'post',
+        PUT: 'put',
+        OTHER: 'other'
+      },
+      ResourceType: {
+        MAIN_FRAME: 'main_frame',
+        SUB_FRAME: 'sub_frame',
+        STYLESHEET: 'stylesheet',
+        SCRIPT: 'script',
+        IMAGE: 'image',
+        FONT: 'font',
+        OBJECT: 'object',
+        XMLHTTPREQUEST: 'xmlhttprequest',
+        PING: 'ping',
+        CSP_REPORT: 'csp_report',
+        MEDIA: 'media',
+        WEBSOCKET: 'websocket',
+        OTHER: 'other'
+      },
+      DomainType: { FIRST_PARTY: 'firstParty', THIRD_PARTY: 'thirdParty' },
+      UnsupportedRegexReason: { SYNTAX_ERROR: 'syntaxError', MEMORY_LIMIT_EXCEEDED: 'memoryLimitExceeded' },
+      HeaderOperation: { APPEND: 'append', SET: 'set', REMOVE: 'remove' }
+    })
+  }
+
   if (permissions.includes('management')) {
     define('management', {
       getAll: call('management.getAll'),

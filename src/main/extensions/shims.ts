@@ -45,6 +45,8 @@ import { recentlyClosed, closedTabOf, type ClosedTab } from './sessions'
 export interface ShimsHost {
   session: Session
   manager: ExtensionManager
+  /** `chrome.declarativeNetRequest`, when the session has an engine (the browsing one does). */
+  dnr?: { call: (extensionId: string, method: string, args: unknown[]) => Promise<unknown> }
   bookmarks: () => readonly Bookmark[]
   addBookmark: (url: string, title: string) => Bookmark | null
   renameBookmark: (url: string, title: string) => Bookmark | null
@@ -141,8 +143,13 @@ export class ExtensionShims {
     const family = method.split('.')[0] ?? ''
     const required = METHOD_PERMISSION[`${family}.`]
     if (required === undefined) throw new Error(`Unknown method ${method}`)
-    if (!(caller.manifest.permissions ?? []).includes(required)) {
-      throw new Error(`${caller.extensionId} has no "${required}" permission`)
+    const declared = caller.manifest.permissions ?? []
+    const allowed =
+      typeof required === 'string'
+        ? declared.includes(required)
+        : required.some((permission) => declared.includes(permission))
+    if (!allowed) {
+      throw new Error(`${caller.extensionId} has no "${String(required)}" permission`)
     }
     switch (family) {
       case 'bookmarks':
@@ -155,6 +162,9 @@ export class ExtensionShims {
         return this.sessions(caller, method, args)
       case 'management':
         return this.management(caller, method, args)
+      case 'dnr':
+        if (this.host.dnr === undefined) throw new Error('declarativeNetRequest is not available in this session')
+        return this.host.dnr.call(caller.extensionId, method, args)
       default:
         throw new Error(`Unknown method ${method}`)
     }

@@ -11,6 +11,7 @@ import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } fr
 import { BrowserManager, privateSessionFor, setExtensionTabs, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
+import { DnrManager } from './extensions/dnr/manager'
 import { removeStorePackage, setupExtensionSupport } from './extensions/host'
 import {
   installPackageFile,
@@ -185,6 +186,12 @@ let permissions: PermissionStore | null = null
  * different facts and only one of them is the user's to fix by installing something.
  */
 let extensions: ExtensionManager | null = null
+/**
+ * chrome.declarativeNetRequest for the browsing session. `beforeRequest` is called from the
+ * ad-blocker's hook: Electron allows one listener per webRequest event, so the two compose there
+ * rather than registering twice.
+ */
+let dnr: DnrManager | null = null
 let extensionShims: ExtensionShims | null = null
 let extensionError: string | null = null
 /** A store install that was allowed and has not reported back yet. */
@@ -499,6 +506,9 @@ function blockedTotal(): number {
  * The UA and the header are set once per session; the injected object is per page, which is why it also
  * runs on every navigation - a new document has a new `window`.
  */
+/** Per-session header writers, applied by the one network hook (browser identity + extension rules). */
+const identityWriters = new Map<Electron.Session, (details: Electron.OnBeforeSendHeadersListenerDetails) => void>()
+
 function applyBrowserIdentity(target: Electron.Session): void {
   const locale = app.getLocale() === '' ? 'zh-CN' : app.getLocale()
   // A build that already is Chrome is left alone: setting the UA on one of those takes its client hints away,
@@ -515,13 +525,15 @@ function applyBrowserIdentity(target: Electron.Session): void {
   // navigation.
   setReportedLanguages(languageTags(locale))
   target.setUserAgent(userAgent, acceptLanguages(locale))
-  target.webRequest.onBeforeSendHeaders((details, callback) => {
+  // Kept as a writer rather than registered here: the session's one onBeforeSendHeaders listener is
+  // installed with the network rules, because extension header rules need the same stage and Electron
+  // refuses a second listener for an event.
+  identityWriters.set(target, (details) => {
     // Only headers, never the whole set: replacing the object would drop cookies, referrers and the origin.
     // Client hints are set here rather than left to Chromium because Chromium's own say "Chromium", and no
     // released Google Chrome reports that brand without also reporting "Google Chrome".
     details.requestHeaders['Accept-Language'] = acceptLanguages(locale)
     for (const [name, value] of Object.entries(hints)) details.requestHeaders[name] = value
-    callback({ requestHeaders: details.requestHeaders })
   })
   const plan = describeIdentity({
     userAgent: target.getUserAgent(),
@@ -537,17 +549,47 @@ function applyBrowserIdentity(target: Electron.Session): void {
   console.log(`[identity] locale=${locale} changes=${plan.changes.join(',') || 'none'} ua=${plan.userAgent}`)
 }
 
-function installAdblock(bucket: number, target: Electron.Session): void {
+/**
+ * The session's network rules: extension DNR first, the built-in blocker only when no extension had an
+ * opinion, and the browser-identity headers on the way out.
+ *
+ * One function installs all four listeners because Electron allows one listener per webRequest event:
+ * the identity layer and extension header rules both belong on `onBeforeSendHeaders`, and two
+ * registrations would mean the second silently replacing the first.
+ */
+function installAdblock(bucket: number, target: Electron.Session, extensionRules: DnrManager | null = null): void {
+  target.webRequest.onBeforeSendHeaders((details, callback) => {
+    identityWriters.get(target)?.(details)
+    const modified = extensionRules?.requestHeaders(details) ?? null
+    callback({ requestHeaders: modified ?? details.requestHeaders })
+  })
+  target.webRequest.onHeadersReceived((details, callback) => {
+    const modified = extensionRules?.responseHeaders(details) ?? null
+    callback(modified === null ? {} : { responseHeaders: modified })
+  })
+  const done = (details: { id: number }): void => extensionRules?.forget(details.id)
+  target.webRequest.onCompleted(done)
+  target.webRequest.onErrorOccurred(done)
+
   target.webRequest.onBeforeRequest((details, callback) => {
+    if (details.webContentsId !== undefined && details.resourceType === 'mainFrame') {
+      frameUrls.set(details.webContentsId, details.url)
+    }
+
+    // Extensions first (their own content blockers are ahead of the browser's): a block or redirect
+    // stands, and an allow rule keeps the built-in blocker out of it.
+    const extensionAnswer = extensionRules?.beforeRequest(details) ?? null
+    if (extensionAnswer !== null) {
+      if ('cancel' in extensionAnswer) return callback({ cancel: true })
+      if ('redirectURL' in extensionAnswer) return callback({ redirectURL: extensionAnswer.redirectURL })
+      if ('allowed' in extensionAnswer) return callback({})
+    }
+
     const state = adblock?.get()
     // Off, or not a web request: let it through without even looking at the rules.
     if (state === undefined || !state.enabled || !judgeable(details.url)) {
       callback({})
       return
-    }
-
-    if (details.webContentsId !== undefined && details.resourceType === 'mainFrame') {
-      frameUrls.set(details.webContentsId, details.url)
     }
 
     const host = hostOf(details.url)
@@ -686,6 +728,7 @@ async function setUpExtensions(): Promise<void> {
   const shims = new ExtensionShims({
     session: target,
     manager,
+    ...(dnr === null ? {} : { dnr: { call: (id, method, args) => dnr!.call(id, method, args) } }),
     bookmarks: () => bookmarks?.list() ?? [],
     addBookmark: (url, title) => bookmarks?.add(url, title) ?? null,
     renameBookmark: (url, title) => bookmarks?.rename(url, title) ?? null,
@@ -1913,9 +1956,13 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // The plan's sessions, not two hardcoded ones. `handlerGaps` in session-partition names what a session
   // needs; installing into a hand-written list is how a new session ends up without its handlers.
   const pageSessions = [pageSession(), privateSessionFor()]
+  // Extensions' rules belong to the browsing session only: a private page is not one an extension can
+  // see, and its requests are not ones an extension may decide on.
+  dnr = new DnrManager(pageSession(), join(app.getPath('userData'), 'dnr'))
+  dnr.install()
   pageSessions.forEach((target, index) => {
     applyBrowserIdentity(target)
-    installAdblock(index, target)
+    installAdblock(index, target, index === 0 ? dnr : null)
   })
   loadSitePermissions()
   for (const target of pageSessions) installSitePermissions(target)

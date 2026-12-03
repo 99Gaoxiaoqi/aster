@@ -162,11 +162,16 @@ export interface CrxEvent {
   args: unknown[]
 }
 
-/** The permission each shim method needs. Main checks it again: the preload's gate is a convenience. */
-export const METHOD_PERMISSION: Record<string, string> = {
+/**
+ * The permission each shim method family needs. A list means either one is enough: Chrome grants the
+ * same API through `declarativeNetRequest` and `declarativeNetRequestWithHostAccess`.
+ * Main checks it again; the preload's gate is a convenience.
+ */
+export const METHOD_PERMISSION: Record<string, string | readonly string[]> = {
   'bookmarks.': 'bookmarks',
   'history.': 'history',
   'topSites.': 'topSites',
   'sessions.': 'sessions',
-  'management.': 'management'
+  'management.': 'management',
+  'dnr.': ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess']
 }
