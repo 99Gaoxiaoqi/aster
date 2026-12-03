@@ -174,6 +174,8 @@ export interface SuggestionOffer {
   text: string
   site?: string
   count: number
+  /** How many of the count fall inside the rolling month that a site offer is about. */
+  recentCount: number
   skillName: string
   /** The reply the offer sits under, for the chat's offer card. */
   reply?: { chatId: string; messageId: string }
@@ -194,6 +196,7 @@ export const toOffer = (record: SuggestionRecord, now: number, prompts: readonly
     text: record.text,
     ...(record.site === undefined ? {} : { site: record.site }),
     count: record.count,
+    recentCount: recent,
     skillName: suggestionSkillName(record.text),
     ...(record.reply === undefined ? {} : { reply: record.reply }),
     // The address-bar offer is shown once. The reply-level offer is not affected by having been shown.

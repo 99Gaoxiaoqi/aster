@@ -3130,14 +3130,20 @@ function registerIpc(): void {
   })
 
   // ── Suggestions and skills written from a conversation ─────────────────────────────────────
-  ipcMain.handle('aster:skills:suggestions', () => suggestions?.view() ?? { offers: [], pending: 0, learnedAt: 0, declined: 0 })
+  // Asking re-reads the evidence: a panel opened after a reply must see that reply, and the pass is
+  // cheap (a few chat files) next to the mistake of showing yesterday's offers.
+  ipcMain.handle('aster:skills:suggestions', async () =>
+    suggestions === null ? { offers: [], pending: 0, learnedAt: 0, declined: 0 } : suggestions.learn()
+  )
   ipcMain.handle('aster:skills:suggestionDismiss', (_event, id: string) => suggestions?.dismiss(id) ?? null)
   ipcMain.handle('aster:skills:suggestionOffered', (_event, id: string) => suggestions?.markOffered(id) ?? null)
   ipcMain.handle('aster:skills:saveFromChat', async (_event, input: { offerId?: string; chatId: string }) => {
     const state = await agent?.writeSkill(input.chatId)
-    const saved = state?.messages.filter((message) => message.kind === 'skill-saved').at(-1)
-    if (saved !== undefined && input.offerId !== undefined) {
-      const result = saved.result as { name?: unknown } | undefined
+    // Only a save that is the last thing in the transcript spends the offer: a writer that asked its
+    // one question must leave the offer in place, and an older card must not be mistaken for it.
+    const last = state?.messages.at(-1)
+    if (last?.kind === 'skill-saved' && input.offerId !== undefined) {
+      const result = last.result as { name?: unknown } | undefined
       if (typeof result?.name === 'string') suggestions?.accept(input.offerId, result.name)
     }
     return state

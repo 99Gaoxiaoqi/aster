@@ -1267,14 +1267,14 @@ export function Topbar() {
                   aria-label={t('suggestions.save')}
                   className="nav-button sparkle"
                   onClick={() => setOfferOpen((open) => !open)}
-                  title={t('suggestions.whySite', { count: siteOffer.count, site: siteHost })}
+                  title={t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}
                   type="button"
                 >
                   <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
                 </button>
                 {offerOpen ? (
                   <div className="address-offer-card" role="dialog">
-                    <p>{t('suggestions.whySite', { count: siteOffer.count, site: siteHost })}</p>
+                    <p>{t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}</p>
                     <p className="address-offer-text">{siteOffer.text}</p>
                     <div className="address-offer-actions">
                       <button className="skills-button" onClick={runSiteOffer} type="button">
