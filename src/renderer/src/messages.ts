@@ -334,6 +334,7 @@ export const zhCN: Catalog = {
   'toast.bookmarkAdded': '已收藏「{title}」',
   'toast.bookmarkRemoved': '已移除「{title}」',
   'toast.downloadsCleared': '已清空下载列表（{count} 条）',
+  'toast.downloadDone': '下载完成：{name}',
   'toast.activityCleared': '已清空活动记录（{count} 条）',
   'theme.dark': '深色',
   // Site panel (J3). The heading is a verdict, the reason says why, and a field the certificate did
@@ -797,6 +798,7 @@ export const en: Catalog = {
   'toast.bookmarkAdded': 'Saved "{title}"',
   'toast.bookmarkRemoved': 'Removed "{title}"',
   'toast.downloadsCleared': 'Cleared the download list ({count})',
+  'toast.downloadDone': 'Downloaded: {name}',
   'toast.activityCleared': 'Cleared the activity log ({count})',
   'theme.dark': 'Dark',
   'cpu.banner': '{label} is using a full core',

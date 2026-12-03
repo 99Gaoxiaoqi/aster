@@ -208,6 +208,7 @@ export type UxNotice =
   | { readonly kind: 'bookmark-added'; readonly url: string; readonly title: string; readonly addedAt: number }
   | { readonly kind: 'bookmark-removed'; readonly url: string; readonly title: string; readonly addedAt: number; readonly index: number }
   | { readonly kind: 'downloads-cleared'; readonly count: number }
+  | { readonly kind: 'download-done'; readonly name: string }
   | { readonly kind: 'activity-cleared'; readonly count: number }
 
 export type AsterEvent =

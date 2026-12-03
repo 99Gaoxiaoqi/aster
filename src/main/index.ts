@@ -1111,6 +1111,9 @@ async function bootstrap(): Promise<void> {
         path: state === 'completed' ? item.getSavePath() : ''
       })
       cancelledByUser.delete(id)
+      // One toast per arrival, not a row update nobody is looking at: a download belongs to the
+      // browser, and the person who started it is usually reading another page by the time it lands.
+      if (final === 'done') broadcast({ type: 'ux', notice: { kind: 'download-done', name: row.filename } })
     })
   })
 /**

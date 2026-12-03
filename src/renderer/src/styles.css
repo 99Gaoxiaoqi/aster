@@ -1708,7 +1708,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   box-shadow: 0 8px 24px var(--shadow-deep);
   font-size: calc(12px * var(--font-scale));
 }
-.toast-text { flex: 1; min-width: 0; }
+.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .toast-action {
   flex: none;
   border: 0;

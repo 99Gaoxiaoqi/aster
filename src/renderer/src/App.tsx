@@ -13,6 +13,10 @@ import { MODAL_FLAGS, useShell } from './store'
 import { Toast } from './toast'
 import { undoOrReport } from './undo'
 import { DisabledReasonLayer } from './disabled-reason'
+import { ellipsizeMiddle } from '../../shared/text-ellipsis'
+
+/** A download's name in a toast: long enough to recognise the file, short enough for one line of the sidebar. */
+const TOAST_NAME_CHARS = 44
 
 /** Whether the operating system is in dark mode right now. */
 const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -132,6 +136,10 @@ export default function App() {
         } else if (event.notice.kind === 'downloads-cleared') {
           const run = attemptUndo(() => window.aster.data.undoClear('downloads'))
           shell.showToast(t('toast.downloadsCleared', { count: event.notice.count }), { ...undo, run })
+        } else if (event.notice.kind === 'download-done') {
+          // The name is the server's and can be a hash; the extension is what tells a person whether
+          // they can open it, so the shortened form keeps both ends.
+          shell.showToast(t('toast.downloadDone', { name: ellipsizeMiddle(event.notice.name, TOAST_NAME_CHARS) }))
         } else {
           const run = attemptUndo(() => window.aster.data.undoClear('activity'))
           shell.showToast(t('toast.activityCleared', { count: event.notice.count }), { ...undo, run })
