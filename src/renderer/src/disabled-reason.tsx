@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { DISABLED_HINT_MS } from './disabled-reason-model'
+import { placeTooltip, type TooltipPosition } from './tooltip-placement'
 
 /**
  * Why a disabled control cannot be used, after two seconds of hovering it.
@@ -12,10 +13,13 @@ import { DISABLED_HINT_MS } from './disabled-reason-model'
  * timer and a child element.
  *
  * Two seconds, not on arrival: a pointer crossing a toolbar on its way somewhere else must not open
- * a tooltip over the thing it is about to press.
+ * a tooltip over the thing it is about to press. The position is chosen after the tip has been measured,
+ * because "is there room below" is a question about the text's real height, not a guess.
  */
 export function DisabledReasonLayer(): ReactElement | null {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null)
+  const [tip, setTip] = useState<{ text: string; anchor: DOMRect } | null>(null)
+  const [position, setPosition] = useState<TooltipPosition | null>(null)
+  const tipRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let timer = 0
@@ -25,6 +29,7 @@ export function DisabledReasonLayer(): ReactElement | null {
       window.clearTimeout(timer)
       anchor = null
       setTip(null)
+      setPosition(null)
     }
 
     const over = (event: MouseEvent): void => {
@@ -33,16 +38,12 @@ export function DisabledReasonLayer(): ReactElement | null {
       window.clearTimeout(timer)
       anchor = target
       setTip(null)
+      setPosition(null)
       if (target === null) return
       const text = target.getAttribute('data-disabled-reason') ?? ''
       if (text === '') return
       timer = window.setTimeout(() => {
-        const rect = target.getBoundingClientRect()
-        setTip({
-          text,
-          x: Math.max(4, Math.min(rect.left, window.innerWidth - 280)),
-          y: rect.bottom + 6
-        })
+        setTip({ text, anchor: target.getBoundingClientRect() })
       }, DISABLED_HINT_MS)
     }
 
@@ -56,17 +57,42 @@ export function DisabledReasonLayer(): ReactElement | null {
     document.addEventListener('mouseover', over)
     document.addEventListener('mouseout', out)
     window.addEventListener('blur', hide)
+    window.addEventListener('resize', hide)
     return () => {
       window.clearTimeout(timer)
       document.removeEventListener('mouseover', over)
       document.removeEventListener('mouseout', out)
       window.removeEventListener('blur', hide)
+      window.removeEventListener('resize', hide)
     }
   }, [])
 
+  useLayoutEffect(() => {
+    const element = tipRef.current
+    if (tip === null || element === null) return
+    const measured = element.getBoundingClientRect()
+    setPosition(
+      placeTooltip(tip.anchor, { width: measured.width, height: measured.height }, {
+        width: window.innerWidth,
+        height: window.innerHeight
+      })
+    )
+  }, [tip])
+
   if (tip === null) return null
   return (
-    <div className="reason-tip" role="status" style={{ left: tip.x, top: tip.y }}>
+    <div
+      className="reason-tip"
+      ref={tipRef}
+      role="status"
+      style={{
+        left: position?.left ?? 0,
+        top: position?.top ?? 0,
+        // One invisible frame between "text is set" and "where it goes": drawing it at 0,0 first is a
+        // visible jump from the corner, and a `display:none` frame cannot be measured.
+        visibility: position === null ? 'hidden' : 'visible'
+      }}
+    >
       {tip.text}
     </div>
   )

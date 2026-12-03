@@ -1803,7 +1803,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .reason-tip {
   position: fixed;
   z-index: 70;
-  max-width: 260px;
+  max-width: min(260px, calc(100vw - 12px));
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1811,6 +1811,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   color: var(--ink);
   box-shadow: 0 6px 18px var(--shadow-soft);
   font-size: calc(12px * var(--font-scale));
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 .toolbar-icon { width: 16px; height: 16px; }
