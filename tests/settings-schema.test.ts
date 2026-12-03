@@ -57,6 +57,11 @@ const COMPLETE: Settings = {
     port: 8080,
     pacUrl: '',
     bypass: 'localhost'
+  },
+  agentModels: {
+    subagent: { engineId: '', model: '' },
+    background: { engineId: 'pi', model: 'gpt-4.1-mini' },
+    translate: { engineId: '', model: '' }
   }
 }
 

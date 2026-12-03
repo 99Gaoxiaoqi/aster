@@ -63,6 +63,7 @@ export const renderTranslatePage = ({ state, translated, original, reason, escap
     <header>
       <h1>翻译</h1>
       <p class="summary">用当前配置的模型翻译，不额外联网服务</p>
+      <p class="hint">模型可在 设置 › Agent › 模型 里单独为翻译指定；默认跟随对话。</p>
     </header>
     ${body}
   </main>
@@ -73,6 +74,7 @@ export const renderTranslatePage = ({ state, translated, original, reason, escap
 /** Page rules, using only variables the caller defined. */
 export const TRANSLATE_CSS = `
   .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
+  .hint { margin: 0 0 18px; color: var(--ink-faint); font-size: 12px; }
   section { margin-top: 18px; }
   h2 { margin: 0 0 8px; font-size: 13px; color: var(--ink-muted); font-weight: 600; }
   .translated, .original {

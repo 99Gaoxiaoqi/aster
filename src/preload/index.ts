@@ -7,6 +7,7 @@ import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { BookmarkEntry, DownloadRow, HistoryListEntry, PublicSettings, ScheduledSpec, ScheduledTaskRow } from '../shared/ipc'
 import type { DropTarget } from '../shared/tab-drag'
 import type {
+  AgentModelsSettings,
   AgentState,
   AgentMessage,
   AppearanceSettings,
@@ -95,6 +96,9 @@ const api = {
       }>,
     prompt: (request: PromptRequest) => ipcRenderer.invoke('aster:agent:prompt', request),
     stop: () => ipcRenderer.invoke('aster:agent:stop'),
+    switchEngine: (input: { engineId: string; model: string; effort?: string | null }) =>
+      ipcRenderer.invoke('aster:agent:switchEngine', input) as Promise<AgentState>,
+    sendNow: (id: string) => ipcRenderer.invoke('aster:agent:sendNow', id) as Promise<AgentState>,
     state: () => ipcRenderer.invoke('aster:agent:state') as Promise<AgentState>,
     chats: () => ipcRenderer.invoke('aster:agent:chats') as Promise<ChatSummary[]>,
     mcp: {
@@ -215,6 +219,9 @@ const api = {
     get: () => ipcRenderer.invoke('aster:settings:get') as Promise<PublicSettings>,
     saveProvider: (provider: ProviderConfig) =>
       ipcRenderer.invoke('aster:settings:saveProvider', provider) as Promise<PublicSettings>,
+    /** Which engine/model does sub-agent, background and translation work; empty means follow. */
+    writeAgentModels: (patch: Partial<AgentModelsSettings>) =>
+      ipcRenderer.invoke('aster:settings:agentModels', patch) as Promise<AgentModelsSettings | null>,
     /** The five keys the settings surface owns in P0; the rest arrive with their own batches. */
     read: () => ipcRenderer.invoke('aster:settings:read') as Promise<AppearanceSettings>,
     write: (patch: Partial<AppearanceSettings>) => ipcRenderer.invoke('aster:settings:write', patch) as Promise<AppearanceSettings>

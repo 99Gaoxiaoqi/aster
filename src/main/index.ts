@@ -82,8 +82,9 @@ import { ACTIVITY_WINDOW, filterActivity } from './activity-filter'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AgentModelsSettings, AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
+import { followsConversation } from './agent-models'
 import { AdblockStore } from './adblock-store'
 import { compileRules, shouldBlock } from './adblock'
 import { allowlisted, hostOf, judgeable, sameSite, toEngineType } from './adblock-net'
@@ -731,6 +732,16 @@ const esc = (value: string): string =>
  * agent's own tool permissions.
  */
 /**
+ * The model the translation page uses: the one chosen under Settings › Agent › Models, or the
+ * conversation's configured model when that section was never touched. The stored choice is a model
+ * id only - translation speaks the same provider protocol, so no second endpoint or key is involved.
+ */
+const translationModel = (fallback: string): string => {
+  const choice = settings?.getAgentModels()?.translate
+  return choice === undefined || followsConversation(choice) ? fallback : choice.model
+}
+
+/**
  * Translate every chunk of a page, in order, and join the answers with the original paragraph breaks.
  *
  * Sequential rather than parallel on purpose: a page is twenty requests and providers rate-limit, and
@@ -756,7 +767,7 @@ async function translateWholePage(text: string): Promise<{ translated?: string; 
             ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
             : { authorization: `Bearer ${provider.apiKey}` })
         },
-        body: JSON.stringify(translateBody(provider.protocol, provider.model, chunk))
+        body: JSON.stringify(translateBody(provider.protocol, translationModel(provider.model), chunk))
       })
       if (!response.ok) return { error: `第 ${index + 1}/${chunks.length} 段失败：服务返回 ${response.status}` }
       const translated = translateResult(provider.protocol, await response.json())
@@ -797,7 +808,7 @@ async function translatePage(url: URL): Promise<string> {
           ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
           : { authorization: `Bearer ${provider.apiKey}` })
       },
-      body: JSON.stringify(translateBody(provider.protocol, provider.model, text))
+      body: JSON.stringify(translateBody(provider.protocol, translationModel(provider.model), text))
     })
 
     if (!response.ok) {
@@ -1614,6 +1625,10 @@ function registerIpc(): void {
 
   ipcMain.handle('aster:agent:prompt', (_event, request: PromptRequest) => agent?.prompt(request))
   ipcMain.handle('aster:agent:stop', () => agent?.stop())
+  ipcMain.handle('aster:agent:switchEngine', (_event, input: { engineId: string; model: string; effort?: string | null }) =>
+    agent?.switchEngine(input)
+  )
+  ipcMain.handle('aster:agent:sendNow', (_event, id: string) => agent?.sendNow(id))
   ipcMain.handle('aster:agent:state', () => agent?.state())
   ipcMain.handle('aster:mcp:states', () => agent?.mcpStates() ?? { states: [], problem: null })
   ipcMain.handle('aster:mcp:reload', () => agent?.reloadMcp() ?? { states: [], problem: null })
@@ -2215,6 +2230,9 @@ function registerIpc(): void {
     void agent?.configure(provider).catch(() => undefined)
     return settings?.publicPath()
   })
+  ipcMain.handle('aster:settings:agentModels', (_event, patch: Partial<AgentModelsSettings>) =>
+    settings?.setAgentModels(patch) ?? null
+  )
 
   ipcMain.handle('aster:scheduled:list', () => scheduled?.list() ?? [])
   ipcMain.handle('aster:scheduled:add', (_event, request: { spec: unknown }) =>

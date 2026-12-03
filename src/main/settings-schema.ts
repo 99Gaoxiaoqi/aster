@@ -24,6 +24,7 @@ import type { BehaviourSettings, Settings } from '../shared/types'
 import { APPEARANCE_DEFAULTS, BEHAVIOUR_DEFAULTS, sanitizeAppearance } from './settings-rules'
 import { parseLayout } from './session-partition'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
+import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 import { parseWithSchema, type ParsedStore, type Schema } from './store-schema'
 
 /**
@@ -51,7 +52,8 @@ export const SETTINGS_SCHEMA: Schema = {
   agentTabLimit: { kind: 'integer', default: 20, min: 1 },
   appearance: { kind: 'custom', default: APPEARANCE_DEFAULTS, parse: sanitizeAppearance },
   behaviour: { kind: 'custom', default: BEHAVIOUR_DEFAULTS, parse: sanitizeBehaviour },
-  proxy: { kind: 'custom', default: PROXY_DEFAULTS, parse: sanitizeProxy }
+  proxy: { kind: 'custom', default: PROXY_DEFAULTS, parse: sanitizeProxy },
+  agentModels: { kind: 'custom', default: DEFAULT_AGENT_MODELS, parse: sanitizeAgentModels }
 }
 
 /**

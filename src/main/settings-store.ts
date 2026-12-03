@@ -5,8 +5,9 @@ import { describeReport } from './store-schema'
 import { parseLayout } from './session-partition'
 import type { StoreFileOps } from './store-file'
 import { join } from 'node:path'
-import type { AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
+import type { AgentModelsSettings, AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
+import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 
 // Re-exported so every existing importer keeps its path; the definitions moved to break a cycle with
 // settings-schema.ts, which reads the same defaults.
@@ -25,7 +26,8 @@ const DEFAULTS: Settings = {
   agentTabLimit: 20,
   appearance: APPEARANCE_DEFAULTS,
   behaviour: BEHAVIOUR_DEFAULTS,
-  proxy: PROXY_DEFAULTS
+  proxy: PROXY_DEFAULTS,
+  agentModels: DEFAULT_AGENT_MODELS
 }
 
 /**
@@ -134,6 +136,17 @@ export class SettingsStore {
   getBehaviour(): BehaviourSettings {
     const source = this.data.behaviour
     return { ...source, routes: source.routes.map((rule) => ({ ...rule })) }
+  }
+
+  /** Which engine/model does work that is not the visible conversation; empty means follow it. */
+  getAgentModels(): AgentModelsSettings {
+    return structuredClone(this.data.agentModels)
+  }
+
+  setAgentModels(patch: Partial<AgentModelsSettings>): AgentModelsSettings {
+    this.data = { ...this.data, agentModels: sanitizeAgentModels({ ...this.data.agentModels, ...patch }) }
+    this.write()
+    return this.getAgentModels()
   }
 
   /**

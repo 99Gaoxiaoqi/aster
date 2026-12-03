@@ -1,3 +1,5 @@
+import type { EngineInfo } from './engines'
+
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
 
 export interface ProviderConfig {
@@ -33,6 +35,26 @@ export interface Settings {
   behaviour: BehaviourSettings
   /** How the network is reached. Kept apart from `behaviour`: this one changes routing, not content. */
   proxy: ProxySettings
+  /** Which engine/model does work that is not the visible conversation. Empty means follow it. */
+  agentModels: AgentModelsSettings
+}
+
+/**
+ * A non-conversation job's model. Empty strings mean "follow the conversation", which is also the
+ * default: an install that never opens this section keeps the single-model behaviour it had.
+ */
+export interface AgentModelChoice {
+  engineId: string
+  model: string
+}
+
+export interface AgentModelsSettings {
+  /** Work an agent delegates to a sub-agent. */
+  subagent: AgentModelChoice
+  /** Background jobs: activity notes, saving a skill, site learning. */
+  background: AgentModelChoice
+  /** The translation page and the selection translator. */
+  translate: AgentModelChoice
 }
 
 export interface ProxySettings {
@@ -158,6 +180,19 @@ export interface AgentToolCall {
 
 export type AgentMessageStatus = 'running' | 'done' | 'error' | 'stopped'
 
+export interface AgentImage {
+  mediaType: string
+  /** Base64, without the `data:` prefix. */
+  data: string
+}
+
+export interface AgentReference {
+  /** The tab that was referenced, when it still exists. */
+  tabId?: number
+  title: string
+  url: string
+}
+
 export interface AgentMessage {
   id: string
   role: 'user' | 'assistant' | 'tool'
@@ -169,6 +204,22 @@ export interface AgentMessage {
   status?: AgentMessageStatus
   startedAt: number
   endedAt?: number
+  /**
+   * A divider rather than a turn. The engine switch is the only kind today: it is stored in the one
+   * transcript so the history has one copy, while the renderer localizes the sentence.
+   */
+  kind?: 'engine-switch'
+  /** The runner a switch moved to, and the model it will use. */
+  engineId?: string
+  engineName?: string
+  model?: string
+  /** For a switch divider: how many earlier wire messages the new runner was not given. */
+  omitted?: number
+  /** Images and page references attached to a user turn. Stored without image bytes on disk. */
+  images?: AgentImage[]
+  references?: AgentReference[]
+  /** The skill selected for this turn, by name. */
+  skill?: string
 }
 
 export interface ChatSummary {
@@ -182,11 +233,37 @@ export interface ChatSummary {
 
 export type AgentRunStatus = 'idle' | 'starting' | 'running' | 'error'
 
+/** A message the user sent while a reply was still running. */
+export interface QueuedPrompt {
+  id: string
+  text: string
+  createdAt: number
+  images: number
+  references: number
+  skill?: string
+}
+
 export interface AgentState {
   status: AgentRunStatus
+  /**
+   * Monotonic per agent process. An RPC answer and a pushed event can describe two moments; the
+   * renderer keeps the newer one instead of letting whichever arrived last overwrite it.
+   */
+  revision?: number
   configured: boolean
   providerLabel: string
   model: string
+  /** The runner this conversation is on, and the one the next message will use. */
+  engineId?: string
+  engineName?: string
+  /** The stored effort preference (not the negotiated level). */
+  effort?: string
+  /** The last send was run at a level other than the stored one. */
+  effortAdjusted?: boolean
+  /** Every runner, with its models and readiness, for the composer's menu. */
+  engines?: EngineInfo[]
+  /** Messages waiting behind the running reply, oldest first. */
+  queue?: QueuedPrompt[]
   chatId?: string
   chatName?: string
   error?: string
@@ -196,6 +273,12 @@ export interface AgentState {
 export interface PromptRequest {
   text: string
   activeTabId?: number
+  /** Images to attach to this turn. */
+  images?: AgentImage[]
+  /** Pages quoted by the user; the model gets their titles and URLs, not their contents. */
+  references?: AgentReference[]
+  /** A locally saved skill to apply to this turn. */
+  skill?: string
 }
 
 /** Events main relays to the shell. */

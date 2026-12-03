@@ -34,6 +34,15 @@ export interface ChatRecord {
   updatedAt: number
   messages: AgentMessage[]
   wireHistory: StoredWireMessage[]
+  /**
+   * The runner this conversation last used, kept per chat rather than globally: two conversations may
+   * legitimately run on different engines, and reopening a chat must restore the one it was using.
+   * Empty strings mean "not chosen yet"; the agent fills the default on load.
+   */
+  engineId?: string
+  model?: string
+  /** The stored effort preference, not the level any single request was negotiated to. */
+  effort?: string
 }
 
 const FILE_VERSION = 1
@@ -81,7 +90,10 @@ export class ChatStore {
         createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
         messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-        wireHistory: Array.isArray(parsed.wireHistory) ? parsed.wireHistory : []
+        wireHistory: Array.isArray(parsed.wireHistory) ? parsed.wireHistory : [],
+        ...(typeof parsed.engineId === 'string' && parsed.engineId !== '' ? { engineId: parsed.engineId } : {}),
+        ...(typeof parsed.model === 'string' && parsed.model !== '' ? { model: parsed.model } : {}),
+        ...(typeof parsed.effort === 'string' && parsed.effort !== '' ? { effort: parsed.effort } : {})
       }
     } catch {
       return null

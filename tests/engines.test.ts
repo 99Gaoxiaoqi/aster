@@ -1,0 +1,232 @@
+/**
+ * @kind regression
+ *
+ * The rules behind switching engines mid-conversation, and the effort negotiation those engines rely
+ * on. Each assertion is about behavior that used to be impossible to get wrong because there was one
+ * engine: a second runner makes "which one ran?" a question the conversation has to answer correctly.
+ *
+ * Tested here rather than through the agent process: the agent is an entry point that requires an
+ * Electron parent port, and the decision rules are deliberately plain functions so they can be driven
+ * without one. The process still constructs these same functions (see `src/agent/index.ts`).
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  DIRECT_ENGINE,
+  PI_ENGINE,
+  canSwitchEngine,
+  engineCatalog,
+  modelInfoOf,
+  planEngineSwitch,
+  resolveSelection,
+  usableEngines
+} from '../src/shared/engines'
+import { EFFORT_LEVELS, negotiateEffort } from '../src/shared/effort'
+import {
+  enqueueMessage,
+  summarizeQueue,
+  takeMessage,
+  takeNextMessage
+} from '../src/agent/message-queue'
+import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from '../src/main/agent-models'
+
+const catalog = (piAvailable = true, hasKey = true) =>
+  engineCatalog({ model: 'gpt-4.1-mini', hasKey, piAvailable })
+
+test('the catalog offers exactly the two runners, pi first, with the configured model', () => {
+  const engines = catalog()
+  assert.deepEqual(engines.map((engine) => engine.id), [PI_ENGINE, DIRECT_ENGINE])
+  assert.equal(new Set(engines.map((engine) => engine.id)).size, engines.length, 'two entries must not share an id')
+  for (const engine of engines) {
+    assert.deepEqual(engine.models.map((model) => model.id), ['gpt-4.1-mini'])
+  }
+})
+
+test('effort is declared per model: pi offers levels, direct offers none', () => {
+  const engines = catalog()
+  const pi = engines.find((engine) => engine.id === PI_ENGINE)
+  const direct = engines.find((engine) => engine.id === DIRECT_ENGINE)
+  assert.deepEqual(pi?.models[0]?.effortLevels, EFFORT_LEVELS)
+  assert.deepEqual(direct?.models[0]?.effortLevels, [], 'a runner that sends no effort must not advertise any')
+})
+
+test('a missing key or model makes both runners need configuration, with a reason', () => {
+  for (const engine of catalog(true, false)) {
+    assert.equal(engine.state, 'needs-config')
+    assert.ok((engine.reason ?? '').length > 0, 'a state without a reason is a dead menu row')
+  }
+  assert.deepEqual(usableEngines(catalog(true, false)), [])
+})
+
+test('a pi runtime that did not load is unavailable, and direct keeps working', () => {
+  const engines = engineCatalog({
+    model: 'gpt-4.1-mini',
+    hasKey: true,
+    piAvailable: false,
+    piProblem: 'Cannot find module'
+  })
+  assert.equal(engines.find((engine) => engine.id === PI_ENGINE)?.state, 'unavailable')
+  assert.equal(engines.find((engine) => engine.id === DIRECT_ENGINE)?.state, 'ready')
+  assert.deepEqual(usableEngines(engines).map((engine) => engine.id), [DIRECT_ENGINE])
+  assert.match(engines[0]?.reason ?? '', /Cannot find module/)
+})
+
+test('a stored selection names the runner it ran on, including its effort preference', () => {
+  const engines = catalog()
+  const chosen = resolveSelection(engines, {
+    engineId: DIRECT_ENGINE,
+    model: 'gpt-4.1-mini',
+    effort: 'high'
+  })
+  assert.deepEqual(chosen, { engineId: DIRECT_ENGINE, model: 'gpt-4.1-mini', effort: 'high' })
+  assert.equal(modelInfoOf(engines, chosen!)?.effortLevels.length, 0)
+})
+
+test('a selection whose engine disappeared falls back to one that can run, and says so', () => {
+  const engines = catalog(false)
+  const chosen = resolveSelection(engines, { engineId: PI_ENGINE, model: 'gone-model' })
+  assert.equal(chosen?.engineId, DIRECT_ENGINE, 'the answer is what ran, not what was stored')
+  assert.equal(chosen?.model, 'gpt-4.1-mini')
+  assert.equal(resolveSelection(catalog(true, false), { engineId: PI_ENGINE, model: 'gpt-4.1-mini' }), null)
+})
+
+test('the switch is refused while a reply is running, and also while it is starting', () => {
+  assert.equal(canSwitchEngine('running'), false)
+  assert.equal(canSwitchEngine('starting'), false)
+  assert.equal(canSwitchEngine('idle'), true)
+  assert.equal(canSwitchEngine('error'), true)
+
+  const engines = catalog()
+  const planned = planEngineSwitch(engines, PI_ENGINE, { engineId: DIRECT_ENGINE, model: 'gpt-4.1-mini' }, 'running')
+  assert.deepEqual(planned, { ok: false, reason: 'running' })
+})
+
+test('switching runners is marked as a change; changing model or effort on one runner is not', () => {
+  const engines = catalog()
+  const across = planEngineSwitch(engines, PI_ENGINE, { engineId: DIRECT_ENGINE, model: 'gpt-4.1-mini' }, 'idle')
+  assert.deepEqual(across, { ok: true, changed: true }, 'a different runner gets the divider')
+  const within = planEngineSwitch(engines, PI_ENGINE, { engineId: PI_ENGINE, model: 'gpt-4.1-mini' }, 'idle')
+  assert.deepEqual(within, { ok: true, changed: false }, 'one runner, one transcript, no divider')
+})
+
+test('switching to an unavailable runner or an unknown model is refused before anything is written', () => {
+  const engines = catalog(false)
+  assert.deepEqual(
+    planEngineSwitch(engines, DIRECT_ENGINE, { engineId: PI_ENGINE, model: 'gpt-4.1-mini' }, 'idle'),
+    { ok: false, reason: 'not-ready' }
+  )
+  assert.deepEqual(
+    planEngineSwitch(engines, DIRECT_ENGINE, { engineId: 'nope', model: 'gpt-4.1-mini' }, 'idle'),
+    { ok: false, reason: 'unknown-engine' }
+  )
+  assert.deepEqual(
+    planEngineSwitch(engines, DIRECT_ENGINE, { engineId: DIRECT_ENGINE, model: 'nope' }, 'idle'),
+    { ok: false, reason: 'unknown-model' }
+  )
+})
+
+// ---------------------------------------------------------------- effort negotiation
+
+test('a supported effort is sent unchanged', () => {
+  assert.deepEqual(negotiateEffort('high', ['low', 'medium', 'high', 'max']), {
+    effort: 'high',
+    adjusted: false,
+    ignored: false
+  })
+})
+
+test('an unsupported effort steps down to the nearest supported level at or below it', () => {
+  assert.deepEqual(negotiateEffort('max', ['low', 'medium']), {
+    effort: 'medium',
+    adjusted: true,
+    ignored: false
+  })
+  assert.deepEqual(negotiateEffort('high', ['minimal', 'low']), {
+    effort: 'low',
+    adjusted: true,
+    ignored: false
+  })
+  assert.deepEqual(negotiateEffort('minimal', ['low', 'medium']), {
+    effort: 'low',
+    adjusted: true,
+    ignored: false
+  })
+})
+
+test('no effort parameter is sent when nobody asked for one, or the model offers none', () => {
+  assert.deepEqual(negotiateEffort(null, ['high']), { effort: null, adjusted: false, ignored: false })
+  assert.deepEqual(negotiateEffort(undefined, []), { effort: null, adjusted: false, ignored: false })
+  assert.deepEqual(negotiateEffort('high', []), { effort: null, adjusted: false, ignored: true })
+})
+
+test('an unrecognised level is not forwarded to a provider as-is', () => {
+  assert.deepEqual(negotiateEffort('turbo', ['low', 'high']), {
+    effort: null,
+    adjusted: false,
+    ignored: true
+  })
+})
+
+// ---------------------------------------------------------------- queue
+
+const request = (text: string) => ({ text })
+
+test('queued messages keep arrival order and leave it oldest-first', () => {
+  const first = enqueueMessage([], request('one'), 1, 'a').items
+  const both = enqueueMessage(first, request('two'), 2, 'b').items
+  assert.deepEqual(both.map((item) => item.id), ['a', 'b'])
+  const taken = takeNextMessage(both)
+  assert.equal(taken?.item.id, 'a')
+  assert.deepEqual(taken?.items.map((item) => item.id), ['b'])
+  assert.equal(takeNextMessage([]), null)
+})
+
+test('send-now takes one message out of the middle and leaves the rest in order', () => {
+  let items = enqueueMessage([], request('one'), 1, 'a').items
+  items = enqueueMessage(items, request('two'), 2, 'b').items
+  items = enqueueMessage(items, request('three'), 3, 'c').items
+  const taken = takeMessage(items, 'b')
+  assert.equal(taken?.item.request.text, 'two')
+  assert.deepEqual(taken?.items.map((item) => item.id), ['a', 'c'])
+  assert.equal(takeMessage(items, 'missing'), null)
+})
+
+test('the panel sees text and counts, never image bytes', () => {
+  const withAttachments = enqueueMessage(
+    [],
+    {
+      text: 'look',
+      images: [{ mediaType: 'image/png', data: 'AAAA' }],
+      references: [{ title: 'Example', url: 'https://example.com' }],
+      skill: 'summarise'
+    },
+    5,
+    'q'
+  ).items
+  const [summary] = summarizeQueue(withAttachments)
+  assert.deepEqual(summary, { id: 'q', text: 'look', createdAt: 5, images: 1, references: 1, skill: 'summarise' })
+  assert.equal('request' in (summary as object), false, 'the queue view must not carry the request body')
+})
+
+// ---------------------------------------------------------------- model assignments
+
+test('a fresh install follows the conversation for every job', () => {
+  assert.deepEqual(DEFAULT_AGENT_MODELS, {
+    subagent: { engineId: '', model: '' },
+    background: { engineId: '', model: '' },
+    translate: { engineId: '', model: '' }
+  })
+})
+
+test('a half-written assignment falls back to follow instead of running an engine default', () => {
+  assert.deepEqual(sanitizeAgentModels({ translate: { engineId: 'pi', model: '' } }).translate, {
+    engineId: '',
+    model: ''
+  })
+  assert.deepEqual(
+    sanitizeAgentModels({ translate: { engineId: 'pi', model: 'm' } }).translate,
+    { engineId: 'pi', model: 'm' }
+  )
+  assert.deepEqual(sanitizeAgentModels(null), DEFAULT_AGENT_MODELS)
+})

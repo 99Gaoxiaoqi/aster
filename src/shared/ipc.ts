@@ -213,6 +213,8 @@ export interface IpcContract {
   'aster:agent:presence': () => Promise<PresenceSnapshot>
   'aster:agent:state': () => Promise<AgentState>
   'aster:agent:stop': () => Promise<StopReport | null>
+  'aster:agent:switchEngine': (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>
+  'aster:agent:sendNow': (id: string) => Promise<AgentState>
   'aster:agent:chats': () => Promise<ChatSummary[]>
   'aster:agent:chatNew': () => Promise<AgentState>
   'aster:agent:chatOpen': (id: string) => Promise<AgentState>

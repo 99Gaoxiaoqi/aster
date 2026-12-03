@@ -10,6 +10,7 @@ import { KeybindingSettings } from './keybinding-settings'
 import { DefaultBrowserSettings } from './default-browser-settings'
 import { UpdateSettings } from './update-settings'
 import { McpSettings } from './mcp-settings'
+import { AgentModelsSettingsView } from './agent-models-settings'
 import { PermissionsView } from './permissions-view'
 import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
@@ -196,6 +197,9 @@ export function AppearanceSettingsView() {
 
         {/* First, because nothing else on this page matters until the agent has a model. */}
         <ProviderSettings />
+
+        {/* Which model the jobs that are not the visible conversation use; defaults follow it. */}
+        <AgentModelsSettingsView />
 
         <div>
           {/*

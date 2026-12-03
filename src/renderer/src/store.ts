@@ -197,7 +197,13 @@ export const useShell = create<ShellStore>((set, get) => ({
   setGroupEdit: (groupEdit) => set({ groupEdit }),
   setMoveTabTarget: (moveTabTarget) => set({ moveTabTarget }),
   setRecolorGroupId: (recolorGroupId) => set({ recolorGroupId }),
-  setAgent: (agent) => set({ agent }),
+  setAgent: (agent) =>
+    set((state) => {
+      const incoming = agent.revision
+      const current = state.agent.revision
+      if (incoming !== undefined && current !== undefined && incoming <= current) return {}
+      return { agent }
+    }),
   setSplitId: (splitId) => set({ splitId }),
   setSettings: (settings) => set({ settings }),
   setChats: (chats) => set({ chats }),

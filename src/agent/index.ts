@@ -1,6 +1,9 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import type { AgentMessage, AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
+import type { EngineInfo, EngineSelection } from '../shared/engines'
+import { DEFAULT_ENGINE_ID, engineById, modelInfoOf, planEngineSwitch, resolveSelection } from '../shared/engines'
+import { negotiateEffort } from '../shared/effort'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
 import { decideScreenshot, shouldSendImage, type CaptureMeta } from './screenshot-policy'
 import { describeStop, stopWithin, type PendingWork } from './stop-timeout'
@@ -8,7 +11,9 @@ import { fetchPage } from './fetch-page'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
 import { buildSkillCatalog, summarizeSkill } from './skill-catalog'
-import { fitToBudget } from './context-budget'
+import { fitToBudget, type WireMessageLike } from './context-budget'
+import { buildEngineSet, probePiEngine, type AgentEngine, type ToolFunctionSpec } from './engine'
+import { enqueueMessage, summarizeQueue, takeMessage, takeNextMessage, type QueueItem } from './message-queue'
 
 interface UtilityPort {
   on(event: 'message', listener: (event: { data: unknown }) => void): void
@@ -21,6 +26,8 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'configure'; params: AgentConfiguration }
   | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
   | { type: 'call'; id: number; method: 'stop'; params: undefined }
+  | { type: 'call'; id: number; method: 'switchEngine'; params: { engineId: string; model: string; effort?: string | null } }
+  | { type: 'call'; id: number; method: 'sendNow'; params: { id: string } }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
   | { type: 'call'; id: number; method: 'chats'; params: undefined }
   | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
@@ -234,6 +241,8 @@ const TOOL_FUNCTIONS: ToolFunction[] = [
 ]
 
 let provider: ProviderSettings | null = null
+/** The configure in flight, so a prompt arriving during startup waits for the provider instead of failing. */
+let configuring: Promise<void> | null = null
 let skillsDirectory = ''
 let chats: ChatStore | null = null
 let chat: ChatRecord | null = null
@@ -244,6 +253,16 @@ let wireHistory: WireMessage[] = []
 let abortController: AbortController | null = null
 let generation = 0
 let rpcId = 0
+/** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
+let stateRevision = 0
+/** The runners this process can use. Rebuilt when the provider changes. */
+let engines = new Map<string, AgentEngine>()
+let engineCatalog: EngineInfo[] = []
+let selection: EngineSelection | null = null
+/** What the last send was negotiated to; shown only as "adjusted", never written back to the chat. */
+let effortAdjusted = false
+/** Messages waiting behind the running reply, oldest first. */
+let queue: QueueItem[] = []
 const mcp = new McpHost()
 let mcpProblem: string | null = null
 let mcpConfigPath: string | undefined
@@ -267,14 +286,24 @@ async function receive(message: MainToAgent): Promise<void> {
   }
 
   try {
+    if (message.method !== 'configure') await configuring?.catch(() => undefined)
     let result: unknown
     if (message.method === 'configure') {
-      configure(message.params)
+      configuring = configure(message.params)
+      try {
+        await configuring
+      } finally {
+        configuring = null
+      }
       result = { configured: true }
     } else if (message.method === 'prompt') {
       result = beginPrompt(message.params)
     } else if (message.method === 'stop') {
-      result = stop()
+      result = await stop()
+    } else if (message.method === 'switchEngine') {
+      result = switchEngine(message.params)
+    } else if (message.method === 'sendNow') {
+      result = await sendQueuedNow(message.params.id)
     } else if (message.method === 'mcpStates') {
       result = { states: mcp.states(), problem: mcpProblem }
     } else if (message.method === 'mcpReload') {
@@ -305,7 +334,7 @@ async function receive(message: MainToAgent): Promise<void> {
     })
   }
 }
-function configure(input: AgentConfiguration): void {
+async function configure(input: AgentConfiguration): Promise<void> {
   const baseUrl = input.provider.baseUrl.trim().replace(/\/+$/, '')
   if (!/^https?:\/\//.test(baseUrl)) throw new Error('Provider base URL must be http(s).')
   if (!input.provider.model.trim()) throw new Error('A model id is required.')
@@ -326,6 +355,26 @@ function configure(input: AgentConfiguration): void {
     )
     chats.save(chat)
   }
+
+  const built = await buildEngineSet(provider, await probePiEngine())
+  engines = built.engines
+  engineCatalog = built.catalog
+  const restored = selectionFromChat()
+  selection =
+    restored ??
+    resolveSelection(engineCatalog, {
+      engineId: DEFAULT_ENGINE_ID,
+      model: provider.model
+    })
+  if (chat && selection) {
+    chat = {
+      ...chat,
+      engineId: selection.engineId,
+      model: selection.model,
+      ...(selection.effort ? { effort: selection.effort } : {})
+    }
+    chats.save(chat)
+  }
   transcript = chat.messages
   wireHistory = chat.wireHistory
 
@@ -339,17 +388,75 @@ function configure(input: AgentConfiguration): void {
   emitState()
 }
 
-function beginPrompt(request: PromptRequest): { accepted: boolean } {
+/** The runner stored on the open chat, resolved against what can run now. */
+function selectionFromChat(): EngineSelection | null {
+  if (!chat) return null
+  return resolveSelection(engineCatalog, {
+    engineId: chat.engineId ?? '',
+    model: chat.model ?? provider?.model ?? '',
+    ...(chat.effort ? { effort: chat.effort } : {})
+  })
+}
+
+/**
+ * Accept a message: run it now when the agent is idle, otherwise put it behind the running reply.
+ *
+ * While running, the answer used to be `accepted: false` - the typed text stayed in the box and the
+ * user had to try again. Queueing keeps it, in the agent process, so closing the panel does not lose
+ * it. The message is still one message: it starts its own run when its turn comes.
+ */
+function beginPrompt(request: PromptRequest): { accepted: boolean; queued: boolean } {
   if (!provider) throw new Error('Configure a model provider first.')
   if (!request.text.trim()) throw new Error('The prompt is empty.')
-  if (status === 'running' || status === 'starting') return { accepted: false }
+  if (status === 'running' || status === 'starting') {
+    const added = enqueueMessage(queue, request)
+    queue = added.items
+    emitState()
+    return { accepted: true, queued: true }
+  }
+  startPrompt(request)
+  return { accepted: true, queued: false }
+}
 
+/** The attributes of a page reference, escaped so a title with a quote cannot break the block. */
+const attribute = (value: string): string =>
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/**
+ * What the model receives for a user turn.
+ *
+ * The display keeps the user's words alone; this adds the facts the model needs and the panel shows
+ * as chips: which tab they were looking at, which pages they quoted, and which local skill was chosen.
+ */
+function wireTextFor(request: PromptRequest): string {
+  const blocks: string[] = [request.text]
+  if (request.activeTabId != null) blocks.push(`<active-tab id="${request.activeTabId}" />`)
+  if (request.references && request.references.length > 0) {
+    blocks.push(
+      request.references
+        .map(
+          (reference) =>
+            `<tab${reference.tabId == null ? '' : ` id="${reference.tabId}"`} title="${attribute(reference.title)}" url="${attribute(reference.url)}" />`
+        )
+        .join('\n')
+    )
+  }
+  if (request.skill) {
+    blocks.push(
+      `<skill name="${attribute(request.skill)}" instruction="Read this skill with read_skill before answering." />`
+    )
+  }
+  return blocks.join('\n\n')
+}
+
+function startPrompt(request: PromptRequest): void {
   generation++
   const token = generation.toString()
   generationToken = token
   abortController = new AbortController()
   status = 'running'
   runtimeError = undefined
+  effortAdjusted = false
   ensureChat()
   if (chat && chat.name === 'New chat' && transcript.length === 0) {
     chat = { ...chat, name: request.text.trim().slice(0, 80) }
@@ -360,13 +467,16 @@ function beginPrompt(request: PromptRequest): { accepted: boolean } {
       id: crypto.randomUUID(),
       role: 'user',
       text: request.text,
-      startedAt: Date.now()
+      startedAt: Date.now(),
+      ...(request.images && request.images.length > 0 ? { images: request.images } : {}),
+      ...(request.references && request.references.length > 0 ? { references: request.references } : {}),
+      ...(request.skill ? { skill: request.skill } : {})
     }
   ]
-  const context = request.activeTabId == null ? '' : `\n\n<active-tab id="${request.activeTabId}" />`
   wireHistory.push({
     role: 'user',
-    content: `${request.text}${context}`
+    content: wireTextFor(request),
+    ...(request.images && request.images.length > 0 ? { images: request.images } : {})
   })
   persistChat()
   emitState()
@@ -377,7 +487,100 @@ function beginPrompt(request: PromptRequest): { accepted: boolean } {
     persistChat()
     emitState()
   })
-  return { accepted: true }
+}
+
+/** Start the oldest queued message, if the agent is idle. Called only after a reply finished. */
+function continueQueue(): void {
+  if (status !== 'idle' || queue.length === 0) return
+  const next = takeNextMessage(queue)
+  if (!next) return
+  queue = next.items
+  startPrompt(next.item.request)
+}
+
+/**
+ * "Send now": stop the running reply (keeping what it already wrote) and answer this queued message
+ * next. The remaining queue keeps its order and follows this answer.
+ */
+async function sendQueuedNow(id: string): Promise<AgentState> {
+  const taken = takeMessage(queue, id)
+  if (!taken) throw new Error('That message is no longer queued.')
+  queue = taken.items
+  if (status === 'running' || status === 'starting') {
+    generation++
+    abortController?.abort()
+    status = 'idle'
+    markStopped()
+    await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+    runtimeError = undefined
+    persistChat()
+    emitState()
+  }
+  startPrompt(taken.item.request)
+  return currentState()
+}
+
+/**
+ * Switch the runner for the open conversation.
+ *
+ * Refused while a reply is running: the stream belongs to the old runner, and attaching it to a
+ * transcript the new runner never produced would be a lie about what ran. The rest of the
+ * conversation is handed over through the same wire history, so there is one transcript and one
+ * chat record - the divider is a display message, not a second history.
+ */
+function switchEngine(input: { engineId: string; model: string; effort?: string | null }): AgentState {
+  const plan = planEngineSwitch(engineCatalog, selection?.engineId, input, status)
+  if (!plan.ok) {
+    throw new Error(
+      plan.reason === 'running'
+        ? 'Stop the current reply before switching engines.'
+        : plan.reason === 'unknown-model'
+          ? 'That model is not offered by this engine.'
+          : plan.reason === 'not-ready'
+            ? 'That engine is not available.'
+            : 'That engine does not exist.'
+    )
+  }
+  const target = engineById(engineCatalog, input.engineId)!
+  const model = target.models.find((entry) => entry.id === input.model)!
+  const next: EngineSelection = {
+    engineId: target.id,
+    model: model.id,
+    ...(input.effort ? { effort: input.effort } : {})
+  }
+  selection = next
+  effortAdjusted = false
+  ensureChat()
+  if (chat) {
+    chat = {
+      ...chat,
+      engineId: next.engineId,
+      model: next.model,
+      ...(next.effort ? { effort: next.effort } : {})
+    }
+    if (plan.changed) {
+      const fitted = fitToBudget(wireHistory as unknown as readonly WireMessageLike[], contextBudgetTokens)
+      transcript = [
+        ...transcript,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          text: '',
+          kind: 'engine-switch',
+          engineId: next.engineId,
+          engineName: target.name,
+          model: next.model,
+          ...(fitted.dropped > 0 ? { omitted: fitted.dropped } : {}),
+          status: 'done',
+          startedAt: Date.now(),
+          endedAt: Date.now()
+        }
+      ]
+    }
+    chats?.save(chat)
+  }
+  emitState()
+  return currentState()
 }
 
 // Captured synchronously before the async run starts.
@@ -431,7 +634,7 @@ function persistChat(): void {
       result: { ...result, dataUrl: '[screenshot omitted after reload]' }
     }
   })
-  chat = {
+  const next: ChatRecord = {
     ...chat,
     messages,
     // Images are dropped on the way to disk: a screenshot is worth megabytes once base64-encoded, and a
@@ -443,6 +646,13 @@ function persistChat(): void {
       return rest
     })
   }
+  if (selection) {
+    next.engineId = selection.engineId
+    next.model = selection.model
+    if (selection.effort) next.effort = selection.effort
+    else delete next.effort
+  }
+  chat = next
   chats.save(chat)
 }
 
@@ -457,8 +667,20 @@ function newChat(): AgentState {
   ensureChat()
   persistChat()
   chat = chats?.create() ?? null
+  if (chat && selection) {
+    chat = {
+      ...chat,
+      engineId: selection.engineId,
+      model: selection.model,
+      ...(selection.effort ? { effort: selection.effort } : {})
+    }
+    chats?.save(chat)
+  }
   transcript = chat?.messages ?? []
   wireHistory = chat?.wireHistory ?? []
+  queue = []
+  runtimeError = undefined
+  effortAdjusted = false
   emitState()
   return currentState()
 }
@@ -470,9 +692,15 @@ function openChat(id: string): AgentState {
   const loaded = chats.load(id)
   if (!loaded) throw new Error('That chat does not exist.')
   chat = loaded
+  selection =
+    selectionFromChat() ??
+    resolveSelection(engineCatalog, { engineId: DEFAULT_ENGINE_ID, model: provider?.model ?? '' }) ??
+    selection
   transcript = chat.messages
   wireHistory = chat.wireHistory
+  queue = []
   runtimeError = undefined
+  effortAdjusted = false
   status = 'idle'
   emitState()
   return currentState()
@@ -498,9 +726,15 @@ function deleteChat(id: string): AgentState {
     const remaining = chats.list()
     const next = remaining[0] ? chats.load(remaining[0].id) : null
     chat = next ?? chats.create()
+    selection =
+      selectionFromChat() ??
+      resolveSelection(engineCatalog, { engineId: DEFAULT_ENGINE_ID, model: provider?.model ?? '' }) ??
+      selection
     transcript = chat.messages
     wireHistory = chat.wireHistory
+    queue = []
     runtimeError = undefined
+    effortAdjusted = false
     status = 'idle'
   }
   emitState()
@@ -546,6 +780,9 @@ async function run(token: string): Promise<void> {
       runtimeError = undefined
       persistChat()
       emitState()
+      // A reply that finished normally releases the queue. Stopping or failing does not: those are
+      // deliberate pauses, and firing the backlog afterwards would override the user's stop.
+      continueQueue()
       return
     }
 
@@ -626,10 +863,74 @@ interface CompletionResult {
   startedAt: number
 }
 
+/**
+ * One model turn on the conversation's current runner.
+ *
+ * Streaming is shown through a placeholder message so text appears as it arrives; the completed answer
+ * is appended by `run`. If the turn is stopped, that placeholder stays - marked stopped by `markStopped`
+ * - which is how "the part already written is kept" is true rather than a sentence in a changelog.
+ */
 async function streamCompletion(token: string): Promise<CompletionResult> {
   if (!provider) throw new Error('Configure a model provider first.')
-  if (provider.protocol === 'anthropic-messages') return streamAnthropicCompletion(token)
-  return streamOpenAiCompletion(token)
+  if (!selection) throw new Error('Configure a model provider first.')
+  const engine = engines.get(selection.engineId)
+  if (!engine) throw new Error('The selected engine is not available.')
+  const modelInfo = modelInfoOf(engineCatalog, selection)
+  const decision = negotiateEffort(selection.effort, modelInfo?.effortLevels ?? [])
+  effortAdjusted = decision.adjusted
+
+  const streaming: { id: string | null } = { id: null }
+  const onText = (delta: string): void => {
+    if (token !== generationToken) return
+    if (streaming.id === null) {
+      streaming.id = crypto.randomUUID()
+      transcript = [
+        ...transcript,
+        {
+          id: streaming.id,
+          role: 'assistant',
+          text: delta,
+          status: 'running',
+          startedAt: Date.now()
+        }
+      ]
+    } else {
+      const id = streaming.id
+      transcript = transcript.map((message) =>
+        message.id === id ? { ...message, text: message.text + delta } : message
+      )
+    }
+    emitState()
+  }
+
+  const result = await engine.completeTurn({
+    history: wireHistory,
+    systemPrompt: systemPrompt(await skillCatalog()),
+    tools: engineTools(),
+    model: selection.model,
+    effort: decision.effort,
+    budgetTokens: contextBudgetTokens,
+    signal: abortController?.signal ?? new AbortController().signal,
+    onText
+  })
+  if (streaming.id !== null) transcript = transcript.filter((message) => message.id !== streaming.id)
+  return result
+}
+
+/** The built-in tools plus whatever the configured MCP servers listed, in the engine's shape. */
+function engineTools(): ToolFunctionSpec[] {
+  return [
+    ...TOOL_FUNCTIONS.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters
+    })),
+    ...mcp.toolFunctions().map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters as ToolFunctionSpec['parameters']
+    }))
+  ]
 }
 
 /**
@@ -664,397 +965,27 @@ function captureForModel(result: unknown): { notice: string; image?: { mediaType
 
 const contextBudgetTokens = 60_000
 
-async function streamOpenAiCompletion(token: string): Promise<CompletionResult> {
-  if (!provider) throw new Error('Configure a model provider first.')
-  const startedAt = Date.now()
-  const wire: Array<
-    | { role: 'system' | 'tool'; content: string; tool_call_id?: string }
-    | {
-        role: 'user'
-        content:
-          | string
-          | Array<
-              | { type: 'text'; text: string }
-              | { type: 'image_url'; image_url: { url: string } }
-            >
-      }
-    | { role: 'assistant'; content: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> }
-  > = [
-    { role: 'system', content: systemPrompt(await skillCatalog()) },
-    ...wireHistory.map((message) => {
-      if (message.role === 'user') {
-        if (message.images === undefined || message.images.length === 0) {
-          return { role: 'user' as const, content: message.content }
-        }
-        return {
-          role: 'user' as const,
-          content: [
-            { type: 'text' as const, text: message.content },
-            ...message.images.map((image) => ({
-              type: 'image_url' as const,
-              image_url: { url: `data:${image.mediaType};base64,${image.data}` }
-            }))
-          ]
-        }
-      }
-      if (message.role === 'assistant') {
-        return {
-          role: 'assistant' as const,
-          content: message.content || null,
-          ...(message.toolCalls && message.toolCalls.length > 0
-            ? {
-                tool_calls: message.toolCalls.map((call) => ({
-                  id: call.id,
-                  type: 'function' as const,
-                  function: { name: call.name, arguments: call.arguments }
-                }))
-              }
-            : {})
-        }
-      }
-      return {
-        role: 'tool' as const,
-        tool_call_id: message.toolCallId,
-        content: message.content
-      }
-    })
-  ]
-  // The budget is applied here rather than while building: the array has to be a real message list first,
-  // because the trimming rule is about tool results and turns, which only exist once every message is shaped.
-  const fitted = fitToBudget(
-    wire as unknown as ReadonlyArray<{ role: string; content: string }>,
-    contextBudgetTokens
-  )
-  if (fitted.dropped > 0) {
-    // Said out loud rather than silently: the model behaves differently when earlier turns vanished, and
-    // whoever reads the transcript later deserves to know why it forgot something.
-    console.log(`[context] ${fitted.note}`)
-  }
-  const response = await fetch(`${provider.baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      ...(provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {})
-    },
-    body: JSON.stringify({
-      model: provider.model,
-      messages: fitted.messages,
-      tools: allToolFunctions().map((tool) => ({ type: 'function', function: tool })),
-      tool_choice: 'auto',
-      stream: true
-    }),
-    signal: abortController?.signal ?? null
-  })
 
-  if (!response.ok) {
-    const text = await response.text().catch(() => '')
-    throw new Error(`Provider returned ${response.status}: ${text.slice(0, 1_000) || response.statusText}`)
-  }
-  if (!response.body) throw new Error('The provider returned no response stream.')
 
-  let content = ''
-  let assistantMessageId: string | null = null
-  const calls = new Map<number, PendingToolCall>()
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
 
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let boundary = buffer.indexOf('\n\n')
-      while (boundary !== -1) {
-        const block = buffer.slice(0, boundary)
-        buffer = buffer.slice(boundary + 2)
-        for (const line of block.split('\n')) {
-          if (!line.startsWith('data:')) continue
-          const payload = line.slice(5).trim()
-          if (!payload || payload === '[DONE]') continue
-          const parsed = JSON.parse(payload) as StreamChunk
-          const choice = parsed.choices?.[0]
-          const delta = choice?.delta
-          if (!delta) continue
 
-          if (delta.content) {
-            content += delta.content
-            if (assistantMessageId == null) {
-              assistantMessageId = crypto.randomUUID()
-              transcript = [
-                ...transcript,
-                {
-                  id: assistantMessageId,
-                  role: 'assistant',
-                  text: content,
-                  status: 'running',
-                  startedAt
-                }
-              ]
-            } else {
-              transcript = transcript.map((message) =>
-                message.id === assistantMessageId ? { ...message, text: content } : message
-              )
-            }
-            emitState()
-          }
 
-          for (const call of delta.tool_calls ?? []) {
-            const index = call.index ?? 0
-            const current = calls.get(index) ?? { id: call.id ?? crypto.randomUUID(), name: '', arguments: '' }
-            if (call.id) current.id = call.id
-            if (call.function?.name) {
-              current.name = call.function.name
-              // A newly named call starts a fresh argument buffer with some compatible providers.
-              if (!calls.has(index)) current.arguments = ''
-            }
-            if (call.function?.arguments) current.arguments += call.function.arguments
-            calls.set(index, current)
-          }
-        }
-        boundary = buffer.indexOf('\n\n')
-      }
-    }
-  } catch (error) {
-    if (token !== generationToken || abortController?.signal.aborted) {
-      markStopped()
-      throw new Error('Stopped by the user.')
-    }
-    throw error
-  } finally {
-    reader.releaseLock()
-  }
 
-  if (assistantMessageId != null) {
-    transcript = transcript.filter((message) => !(message.id === assistantMessageId && message.status === 'running'))
-  }
 
-  return {
-    content,
-    toolCalls: [...calls.values()].filter((call) => call.name),
-    startedAt
-  }
-}
 
-interface StreamChunk {
-  choices?: Array<{
-    delta?: {
-      content?: string | null
-      tool_calls?: Array<{
-        index?: number
-        id?: string
-        function?: { name?: string; arguments?: string }
-      }>
-    }
-  }>
-}
 
-interface AnthropicTextBlock {
-  type: 'text'
-  text: string
-}
 
-interface AnthropicToolUseBlock {
-  type: 'tool_use'
-  id: string
-  name: string
-  input: Record<string, unknown>
-}
 
-interface AnthropicToolResultBlock {
-  type: 'tool_result'
-  tool_use_id: string
-  content: string
-}
 
-interface AnthropicImageBlock {
-  type: 'image'
-  source: { type: 'base64'; media_type: string; data: string }
-}
 
-type AnthropicContentBlock = AnthropicTextBlock | AnthropicToolUseBlock | AnthropicToolResultBlock | AnthropicImageBlock
 
-interface AnthropicMessage {
-  role: 'user' | 'assistant'
-  content: AnthropicContentBlock[]
-}
 
-interface AnthropicStreamEvent {
-  type?: 'message_start' | 'content_block_start' | 'content_block_delta' | 'content_block_stop' | 'message_delta' | 'message_stop' | 'ping' | 'error'
-  index?: number
-  content_block?: { type?: string; id?: string; name?: string }
-  delta?: {
-    type?: 'text_delta' | 'input_json_delta' | 'thinking_delta' | 'signature_delta'
-    text?: string
-    partial_json?: string
-    stop_reason?: 'end_turn' | 'max_tokens' | 'stop_sequence' | 'tool_use'
-  }
-  error?: { type?: string; message?: string }
-}
 
-async function streamAnthropicCompletion(token: string): Promise<CompletionResult> {
-  if (!provider) throw new Error('Configure a model provider first.')
-  const startedAt = Date.now()
-  const response = await fetch(`${provider.baseUrl}/v1/messages`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'anthropic-version': '2023-06-01',
-      'x-api-key': provider.apiKey
-    },
-    body: JSON.stringify({
-      model: provider.model,
-      system: systemPrompt(await skillCatalog()),
-      messages: anthropicMessages(),
-      max_tokens: 16_384,
-      tools: allToolFunctions().map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        input_schema: tool.parameters
-      })),
-      tool_choice: { type: 'auto' },
-      stream: true
-    }),
-    signal: abortController?.signal ?? null
-  })
 
-  if (!response.ok) {
-    const text = await response.text().catch(() => '')
-    throw new Error(`Provider returned ${response.status}: ${text.slice(0, 1_000) || response.statusText}`)
-  }
-  if (!response.body) throw new Error('The provider returned no response stream.')
 
-  let content = ''
-  let assistantMessageId: string | null = null
-  const blocks = new Map<number, PendingToolCall & { type: 'tool_use' }>()
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
 
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let boundary = buffer.indexOf('\n\n')
-      while (boundary !== -1) {
-        const block = buffer.slice(0, boundary)
-        buffer = buffer.slice(boundary + 2)
-        for (const line of block.split('\n')) {
-          if (!line.startsWith('data:')) continue
-          const payload = line.slice(5).trim()
-          if (!payload) continue
-          const event = JSON.parse(payload) as AnthropicStreamEvent
 
-          if (event.type === 'error') {
-            throw new Error(event.error?.message || 'The Anthropic-compatible provider returned a stream error.')
-          }
 
-          if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use' && event.content_block.id && event.content_block.name) {
-            blocks.set(event.index ?? 0, {
-              type: 'tool_use',
-              id: event.content_block.id,
-              name: event.content_block.name,
-              arguments: ''
-            })
-          }
-
-          if (event.type === 'content_block_delta' && event.delta) {
-            if (event.delta.type === 'text_delta' && event.delta.text) {
-              content += event.delta.text
-              if (assistantMessageId == null) {
-                assistantMessageId = crypto.randomUUID()
-                transcript = [
-                  ...transcript,
-                  {
-                    id: assistantMessageId,
-                    role: 'assistant',
-                    text: content,
-                    status: 'running',
-                    startedAt
-                  }
-                ]
-              } else {
-                transcript = transcript.map((message) =>
-                  message.id === assistantMessageId ? { ...message, text: content } : message
-                )
-              }
-              emitState()
-            }
-            if (event.delta.type === 'input_json_delta' && event.delta.partial_json) {
-              const tool = blocks.get(event.index ?? 0)
-              if (tool) tool.arguments += event.delta.partial_json
-            }
-          }
-        }
-        boundary = buffer.indexOf('\n\n')
-      }
-    }
-  } catch (error) {
-    if (token !== generationToken || abortController?.signal.aborted) {
-      markStopped()
-      throw new Error('Stopped by the user.')
-    }
-    throw error
-  } finally {
-    reader.releaseLock()
-  }
-
-  if (assistantMessageId != null) {
-    transcript = transcript.filter((message) => !(message.id === assistantMessageId && message.status === 'running'))
-  }
-
-  return {
-    content,
-    toolCalls: [...blocks.values()].map(({ type: _type, id, name, arguments: args }) => ({ id, name, arguments: args })),
-    startedAt
-  }
-}
-
-function anthropicMessages(): AnthropicMessage[] {
-  const messages: AnthropicMessage[] = []
-  const append = (message: AnthropicMessage) => {
-    if (message.content.length > 0) messages.push(message)
-  }
-
-  for (const entry of wireHistory) {
-    if (entry.role === 'user') {
-      const content: AnthropicContentBlock[] = [{ type: 'text', text: entry.content }]
-      for (const image of entry.images ?? []) {
-        content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
-      }
-      append({ role: 'user', content })
-      continue
-    }
-    if (entry.role === 'assistant') {
-      const content: AnthropicContentBlock[] = []
-      if (entry.content.trim()) content.push({ type: 'text', text: entry.content })
-      for (const call of entry.toolCalls ?? []) {
-        content.push({
-          type: 'tool_use',
-          id: call.id,
-          name: call.name,
-          input: parseToolArguments(call.arguments)
-        })
-      }
-      append({ role: 'assistant', content })
-      continue
-    }
-
-    const toolResult: AnthropicToolResultBlock = {
-      type: 'tool_result',
-      tool_use_id: entry.toolCallId,
-      content: entry.content
-    }
-    const last = messages.at(-1)
-    if (last?.role === 'user' && last.content.some((block) => block.type === 'tool_result')) {
-      last.content.push(toolResult)
-    } else {
-      append({ role: 'user', content: [toolResult] })
-    }
-  }
-  return messages
-}
 
 function browserCall(method: string, args: unknown): Promise<unknown> {
   const id = ++rpcId
@@ -1062,19 +993,6 @@ function browserCall(method: string, args: unknown): Promise<unknown> {
   pendingBrowser.set(id, { resolve, reject })
   post({ type: 'browser', id, method, params: args })
   return promise
-}
-
-/**
- * The built-in tools plus whatever the configured MCP servers listed.
- *
- * Read at call time rather than cached: a server that finished its handshake between two turns has
- * to become visible on the next one, and a server that died has to disappear.
- */
-function allToolFunctions(): Array<{ name: string; description: string; parameters: unknown }> {
-  return [
-    ...TOOL_FUNCTIONS.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
-    ...mcp.toolFunctions()
-  ]
 }
 
 /**
@@ -1197,11 +1115,19 @@ function emitState(): void {
 }
 
 function currentState(): AgentState {
+  const currentEngine = selection ? engineById(engineCatalog, selection.engineId) : undefined
   return {
     status,
+    revision: ++stateRevision,
     configured: Boolean(provider?.baseUrl && provider.model && provider.apiKey),
     providerLabel: provider ? safeHost(provider.baseUrl) : '',
-    model: provider?.model ?? '',
+    model: selection?.model ?? provider?.model ?? '',
+    ...(selection ? { engineId: selection.engineId } : {}),
+    ...(currentEngine ? { engineName: currentEngine.name } : {}),
+    ...(selection?.effort ? { effort: selection.effort } : {}),
+    ...(effortAdjusted ? { effortAdjusted: true } : {}),
+    engines: structuredClone(engineCatalog),
+    queue: summarizeQueue(queue),
     ...(chat ? { chatId: chat.id } : {}),
     ...(chat ? { chatName: chat.name } : {}),
     ...(runtimeError ? { error: runtimeError } : {}),

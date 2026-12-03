@@ -127,6 +127,10 @@ export const renderActivityPage = ({
       ? ' · ' + escape(fill(copy.hidden, { count: total - windowSize }))
       : ''
   }${notice === '' ? '' : ' · ' + escape(notice)}`
+  const hint =
+    lang === 'zh-CN'
+      ? '后台笔记与站点学习使用的模型在 设置 › Agent › 模型 里指定；默认跟随对话。'
+      : 'Background notes and site learning use the model chosen in Settings › Agent › Models; the default follows the conversation.'
 
   return `<!doctype html>
 <html lang="${htmlLang}">
@@ -141,6 +145,7 @@ export const renderActivityPage = ({
     <header>
       <h1>${escape(copy.title)}</h1>
       <p class="summary">${summary}</p>
+      <p class="hint">${escape(hint)}</p>
       <form class="filters" method="get">
         <a class="chip" data-on="${active.kind === null && active.query === '' ? 'yes' : 'no'}" href="?">${escape(copy.all)}</a>
         ${chips}
@@ -158,6 +163,7 @@ export const renderActivityPage = ({
 /** Page rules, using only variables the caller defined. */
 export const ACTIVITY_CSS = `
   .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
+  .hint { margin: 0 0 18px; color: var(--ink-faint); font-size: 12px; }
   section { margin-top: 18px; }
   h2 { margin: 0 0 8px; font-size: 13px; color: var(--ink-muted); font-weight: 600; }
   .items { display: flex; flex-direction: column; gap: 4px; padding: 0; margin: 0; list-style: none; }

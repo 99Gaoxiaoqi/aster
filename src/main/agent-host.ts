@@ -105,10 +105,20 @@ export class AgentHost {
     return (await this.call('mcpReload', undefined)) as { states: unknown[]; problem: string | null }
   }
 
-  prompt(params: PromptRequest): Promise<{ accepted: boolean }> {
+  prompt(params: PromptRequest): Promise<{ accepted: boolean; queued?: boolean }> {
     this.restartCount = 0
     if (!this.child) this.start()
-    return this.call('prompt', params) as Promise<{ accepted: boolean }>
+    return this.call('prompt', params) as Promise<{ accepted: boolean; queued?: boolean }>
+  }
+
+  /** Switch the runner for the open conversation. Rejected by the agent while a reply is running. */
+  switchEngine(input: { engineId: string; model: string; effort?: string | null }): Promise<AgentState> {
+    return this.call('switchEngine', input) as Promise<AgentState>
+  }
+
+  /** Stop the running reply and answer one queued message next. */
+  sendNow(id: string): Promise<AgentState> {
+    return this.call('sendNow', { id }) as Promise<AgentState>
   }
 
   stop(): Promise<void> {
@@ -153,6 +163,8 @@ export class AgentHost {
       | 'configure'
       | 'prompt'
       | 'stop'
+      | 'switchEngine'
+      | 'sendNow'
       | 'state'
       | 'chats'
       | 'chatNew'

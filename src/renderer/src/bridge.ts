@@ -1,6 +1,7 @@
 
 import type {
   AdblockReport,
+  AgentModelsSettings,
   AgentState,
   AsterEvent,
   ChatSummary,
@@ -81,8 +82,12 @@ export interface AsterApi {
       seq: number
       tabs: Record<number, { state: string; holder: string; canStartRound: boolean; label: string }>
     }>
-    prompt: (request: PromptRequest) => Promise<{ accepted?: boolean }>
+    prompt: (request: PromptRequest) => Promise<{ accepted?: boolean; queued?: boolean }>
     stop: () => Promise<unknown>
+    /** Switch this conversation's runner; the agent refuses while a reply is running. */
+    switchEngine: (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>
+    /** Stop the running reply and answer one queued message next. */
+    sendNow: (id: string) => Promise<AgentState>
     state: () => Promise<AgentState>
     chats: () => Promise<ChatSummary[]>
     chatNew: () => Promise<AgentState>
@@ -145,6 +150,8 @@ export interface AsterApi {
   settings: {
     get: () => Promise<PublicSettings>
     saveProvider: (provider: ProviderConfig) => Promise<PublicSettings>
+    /** Which engine/model does sub-agent, background and translation work; empty means follow. */
+    writeAgentModels: (patch: Partial<AgentModelsSettings>) => Promise<AgentModelsSettings | null>
     /** The appearance keys the settings surface owns; read/write are the whole contract. */
     read: () => Promise<AppearanceSettings>
     write: (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>

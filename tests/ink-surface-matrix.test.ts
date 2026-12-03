@@ -427,7 +427,11 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // `--accent-wash`, its close button and the bookmark bar's buttons paint `transparent`, the bookmark
 // bar's edit input has no background of its own, and the shared control-state fill (rest/hover/press)
 // is translucent by design. Counted, not judged.
-const TRANSLUCENT_PAIRS = 62;
+// 70 since the engine menu and the queue/composer controls: three menu buttons and three composer
+// buttons paint `transparent` over the panel, the active engine row and the tool-button hover paint
+// `--wash`, and the queue tag paints `--wash` behind faint text. None sets an opaque background of its
+// own, so each is text over an unknown parent - the definition of counted rather than judged.
+const TRANSLUCENT_PAIRS = 70;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

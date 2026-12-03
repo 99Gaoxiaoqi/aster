@@ -7,7 +7,16 @@ import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
 import type { AgentState } from '../../shared/types'
+import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
+import { effortLabelKey } from '../../shared/effort'
 import { PersistedToolRow } from './tool-row'
+import {
+  emptyDraft,
+  loadDraft,
+  saveDraft,
+  type ComposerDraft,
+  type DraftImage
+} from './agent-draft'
 
 const SparkIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M7.5 7.5l3 3M13.5 13.5l3 3M16.5 7.5l-3 3M10.5 13.5l-3 3" /></svg>
@@ -167,29 +176,207 @@ function ChatListDialog() {
   )
 }
 
+/** Read one image file as bare base64, or null when the browser could not decode it. */
+const readImage = (file: File): Promise<string | null> => {
+  const { promise, resolve } = Promise.withResolvers<string | null>()
+  const reader = new FileReader()
+  reader.onload = () => {
+    const result = reader.result
+    resolve(typeof result === 'string' ? result.replace(/^data:[^;]+;base64,/, '') : null)
+  }
+  reader.onerror = () => resolve(null)
+  reader.readAsDataURL(file)
+  return promise
+}
+
+const MAX_ATTACHED_IMAGES = 4
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
 export function AgentPanel() {
   const t = useTranslate()
   const agent = useShell((state) => state.agent)
+  const setAgent = useShell((state) => state.setAgent)
   const settings = useShell((state) => state.settings)
   const activeId = useShell((state) => state.activeId)
+  const tabs = useShell((state) => state.tabs)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const setChatListOpen = useShell((state) => state.setChatListOpen)
-  const [input, setInput] = useState('')
+  const storage = typeof localStorage === 'undefined' ? undefined : localStorage
+  const chatKey = agent.chatId
   const scrollRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const stickRef = useRef(true)
+  const scrollTimer = useRef<number | null>(null)
+  const chatKeyRef = useRef(chatKey)
+  const [draft, setDraft] = useState<ComposerDraft>(() => loadDraft(chatKey, storage))
+  const draftRef = useRef(draft)
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [skills, setSkills] = useState<Array<{ name: string }>>([])
+  const [composerError, setComposerError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const applyDraft = (next: ComposerDraft): void => {
+    draftRef.current = next
+    setDraft(next)
+  }
+
+  const commitDraft = (patch: Partial<ComposerDraft>): void => {
+    const next = { ...draftRef.current, ...patch }
+    saveDraft(chatKeyRef.current, next, storage)
+    applyDraft(next)
+  }
+
+  // A different conversation is a different draft. Save the one being left before loading the next,
+  // so switching chats is not a data-loss operation.
+  useEffect(() => {
+    if (chatKeyRef.current === chatKey) return
+    saveDraft(chatKeyRef.current, draftRef.current, storage)
+    chatKeyRef.current = chatKey
+    const next = loadDraft(chatKey, storage)
+    applyDraft(next)
+  }, [chatKey, storage])
+
+  useEffect(
+    () => () => {
+      saveDraft(chatKeyRef.current, draftRef.current, storage)
+      if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current)
+    },
+    [storage]
+  )
+
+  // The reading position is part of the draft. Restored after the transcript has rendered, because a
+  // scroll set before the content exists lands at 0 and looks like the position was never kept.
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+    const frame = requestAnimationFrame(() => {
+      const saved = draftRef.current.scrollTop
+      element.scrollTop = saved
+      stickRef.current = element.scrollHeight - saved - element.clientHeight < 48
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [chatKey])
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
+    if (!stickRef.current) return
+    const element = scrollRef.current
+    if (element) element.scrollTop = element.scrollHeight
   }, [agent.messages])
 
-  const submit = () => {
-    const text = input.trim()
-    if (!text || agent.status === 'running') return
-    setInput('')
-    const request = activeId == null
-      ? { text }
-      : { text, activeTabId: activeId }
-    void window.aster.agent.prompt(request)
+  useEffect(() => {
+    let cancelled = false
+    void window.aster.skills.list().then((list) => {
+      if (!cancelled) setSkills(list)
+    }).catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const onScroll = (): void => {
+    const element = scrollRef.current
+    if (!element) return
+    const top = element.scrollTop
+    stickRef.current = element.scrollHeight - top - element.clientHeight < 48
+    draftRef.current = { ...draftRef.current, scrollTop: top }
+    if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current)
+    scrollTimer.current = window.setTimeout(() => {
+      saveDraft(chatKeyRef.current, draftRef.current, storage)
+    }, 150)
   }
+
+  const activeTab = tabs.find((tab) => tab.id === activeId)
+
+  const addReference = (): void => {
+    if (!activeTab) return
+    const references = draftRef.current.references
+    if (references.some((reference) => reference.url === activeTab.url)) return
+    commitDraft({
+      references: [
+        ...references,
+        {
+          ...(activeTab.id === undefined ? {} : { tabId: activeTab.id }),
+          title: activeTab.title.trim() === '' ? activeTab.url : activeTab.title,
+          url: activeTab.url
+        }
+      ]
+    })
+  }
+
+  const pickImages = async (files: FileList | null): Promise<void> => {
+    if (!files || files.length === 0) return
+    const room = MAX_ATTACHED_IMAGES - draftRef.current.images.length
+    if (room <= 0) {
+      setComposerError(t('agent.imageLimit', { count: MAX_ATTACHED_IMAGES }))
+      return
+    }
+    const loaded: DraftImage[] = []
+    for (const file of [...files].slice(0, room)) {
+      if (!file.type.startsWith('image/')) continue
+      if (file.size > MAX_IMAGE_BYTES) {
+        setComposerError(t('agent.imageTooLarge', { name: file.name }))
+        continue
+      }
+      const data = await readImage(file)
+      if (data !== null) {
+        loaded.push({ id: crypto.randomUUID(), name: file.name, mediaType: file.type, data })
+      }
+    }
+    if (loaded.length > 0) {
+      setComposerError(null)
+      commitDraft({ images: [...draftRef.current.images, ...loaded] })
+    }
+  }
+
+  const switchTo = (engineId: string, model: string, effort?: string | null): void => {
+    void window.aster.agent
+      .switchEngine({ engineId, model, ...(effort === undefined ? {} : { effort }) })
+      .then((state) => {
+        setModelMenuOpen(false)
+        setActionError(null)
+        if (state) setAgent(state)
+      })
+      .catch((caught: unknown) => setActionError(readableError(caught)))
+  }
+
+  const submit = (): void => {
+    const current = draftRef.current
+    const text = current.text.trim()
+    if (!text) return
+    const request = {
+      text,
+      ...(activeId == null ? {} : { activeTabId: activeId }),
+      ...(current.images.length === 0
+        ? {}
+        : { images: current.images.map(({ mediaType, data }) => ({ mediaType, data })) }),
+      ...(current.references.length === 0 ? {} : { references: current.references }),
+      ...(current.skill ? { skill: current.skill } : {})
+    }
+    void window.aster.agent.prompt(request)
+      .then((result) => {
+        if (result?.accepted === false) return
+        const scrollTop = scrollRef.current?.scrollTop ?? 0
+        const next = { ...emptyDraft(), scrollTop }
+        saveDraft(chatKeyRef.current, next, storage)
+        applyDraft(next)
+        stickRef.current = true
+        setComposerError(null)
+      })
+      .catch((caught: unknown) => setComposerError(readableError(caught)))
+  }
+
+  const labelForEffort = (value: string): string => {
+    const key = effortLabelKey(value)
+    return key === null ? value : t(key)
+  }
+
+  const currentModel = agent.engines === undefined
+    ? undefined
+    : agent.engineId === undefined || agent.model === ''
+      ? undefined
+      : modelInfoOf(agent.engines, { engineId: agent.engineId, model: agent.model })
+  const unknownEffort = agent.effort !== undefined && currentModel !== undefined
+    && !currentModel.effortLevels.includes(agent.effort)
 
   const statusText = agent.status === 'running'
     ? t('agent.working')
@@ -208,13 +395,23 @@ export function AgentPanel() {
           {settings?.provider.hasKey ? (
             <span>
               <button
+                aria-expanded={modelMenuOpen}
                 className="agent-model-link"
-                onClick={() => setSettingsOpen(true)}
-                title={t('agent.modelSettings')}
+                onClick={() => setModelMenuOpen((open) => !open)}
+                title={t('agent.modelMenu')}
                 type="button"
               >
-                {settings.provider.model}
+                {agent.engineName ?? agent.engineId ?? t('agent.engineNone')} · {agent.model || settings.provider.model}
               </button>
+              {agent.effort === undefined ? null : unknownEffort ? (
+                <span className="effort-chip">{agent.effort}</span>
+              ) : (
+                ` · ${labelForEffort(agent.effort)}`
+              )}
+              {agent.effortAdjusted ? <small className="effort-note">{t('agent.effortAdjusted')}</small> : null}
+              {currentModel !== undefined && currentModel.effortLevels.length === 0 && agent.effort !== undefined ? (
+                <small className="effort-note">{t('agent.effortUnsupported')}</small>
+              ) : null}
               {' · '}{statusText}
             </span>
           ) : (
@@ -241,9 +438,66 @@ export function AgentPanel() {
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.82-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.82-2.82l.06.06A1.7 1.7 0 0 0 8.9 4.6 1.7 1.7 0 0 0 10 3.05V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.82l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.57.8.96 1.42 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" /></svg>
         </button>
+        {modelMenuOpen ? (
+          <div className="engine-menu" role="menu">
+            {(agent.engines ?? []).map((engine) => (
+              <div className="engine-group" key={engine.id}>
+                <div className="engine-group-head">
+                  <strong>{engine.name}</strong>
+                  {engine.state === 'ready' ? null : (
+                    <small>{engine.state === 'unavailable' ? t('agent.engineUnavailable') : t('agent.engineNeedsConfig')}</small>
+                  )}
+                </div>
+                {engine.models.map((model) => {
+                  const active = agent.engineId === engine.id && agent.model === model.id
+                  return (
+                    <div key={model.id}>
+                      <button
+                        className={`engine-model${active ? ' active' : ''}`}
+                        disabled={engine.state !== 'ready' || !canSwitchEngine(agent.status)}
+                        onClick={() => switchTo(engine.id, model.id)}
+                        type="button"
+                      >
+                        {model.name}
+                        {active ? ' ✓' : ''}
+                      </button>
+                      {active && model.effortLevels.length > 0 ? (
+                        <div className="effort-row">
+                          <button
+                            className={`effort-option${agent.effort === undefined ? ' active' : ''}`}
+                            onClick={() => switchTo(engine.id, model.id, null)}
+                            type="button"
+                          >
+                            {t('agent.effortDefault')}
+                          </button>
+                          {model.effortLevels.map((level) => (
+                            <button
+                              className={`effort-option${agent.effort === level ? ' active' : ''}`}
+                              key={level}
+                              onClick={() => switchTo(engine.id, model.id, level)}
+                              type="button"
+                            >
+                              {labelForEffort(level)}
+                            </button>
+                          ))}
+                          {unknownEffort && agent.effort !== undefined ? (
+                            <span className="effort-chip" title={t('agent.effortUnsupported')}>
+                              {agent.effort}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            ))}
+            {!canSwitchEngine(agent.status) ? <p className="hint">{t('agent.switchWhileRunning')}</p> : null}
+          </div>
+        ) : null}
       </header>
 
-      <div className="chat" ref={scrollRef}>
+      <div className="chat" onScroll={onScroll} ref={scrollRef}>
         {agent.messages.length === 0 ? (
           <div className="empty-chat">
             <div className="empty-mark"><SparkIcon /></div>
@@ -251,11 +505,38 @@ export function AgentPanel() {
           </div>
         ) : (
           agent.messages.map((message) => {
+            if (message.kind === 'engine-switch') {
+              return (
+                <div className="agent-divider" key={message.id}>
+                  <span>{t('agent.switchedTo', { engine: message.engineName ?? message.engineId ?? '', model: message.model ?? '' })}</span>
+                  {message.omitted ? <small>{t('agent.switchOmitted', { count: message.omitted })}</small> : null}
+                </div>
+              )
+            }
             if (message.role === 'tool') return <PersistedToolRow key={message.id} message={message} />
             return (
               <article className={`message ${message.role}`} key={message.id}>
                 <div className="message-body">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown>
+                  {message.skill ? <span className="message-chip">{t('agent.skillChip', { name: message.skill })}</span> : null}
+                  {message.references && message.references.length > 0 ? (
+                    <div className="message-chips">
+                      {message.references.map((reference) => (
+                        <span className="message-chip" key={reference.url} title={reference.url}>{reference.title}</span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {message.images && message.images.length > 0 ? (
+                    <div className="message-images">
+                      {message.images.map((image, index) => (
+                        <img
+                          alt={t('agent.imageAlt', { index: index + 1 })}
+                          key={`${message.id}-${index}`}
+                          src={`data:${image.mediaType};base64,${image.data}`}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               </article>
             )
@@ -264,17 +545,73 @@ export function AgentPanel() {
       </div>
 
       <PermissionCardView />
-      {/*
-        The record control sits under the transcript, not in the header: recording starts when the
-        person decides the run they just watched is worth repeating, so it belongs next to the result
-        rather than beside the title.
-      */}
+      {/* The record control sits under the transcript: recording starts when the run just watched is worth repeating. */}
       <SkillRecorderPanel available={agent.messages.length > 0} />
+
+      {agent.queue && agent.queue.length > 0 ? (
+        <section aria-label={t('agent.queueLabel')} className="agent-queue">
+          {agent.queue.map((item) => (
+            <div className="queue-item" key={item.id}>
+              <span className="queue-tag">{t('agent.queuedTag')}</span>
+              <p>{item.text}</p>
+              <button
+                className="queue-send"
+                onClick={() => {
+                  void window.aster.agent.sendNow(item.id)
+                    .then((state) => {
+                      if (state) setAgent(state)
+                    })
+                    .catch((caught: unknown) => setActionError(readableError(caught)))
+                }}
+                type="button"
+              >
+                {t('agent.sendNow')}
+              </button>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
       {agent.error ? <div className="agent-error">{agent.error}</div> : null}
+      {actionError ? <div className="agent-error">{actionError}</div> : null}
       <div className="composer-wrap">
         <div className="composer">
+          {draft.images.length > 0 || draft.references.length > 0 || draft.skill !== null ? (
+            <div className="composer-attachments">
+              {draft.images.map((image) => (
+                <span className="attachment" key={image.id}>
+                  <img alt={image.name} src={`data:${image.mediaType};base64,${image.data}`} />
+                  <button
+                    aria-label={t('agent.removeAttachment')}
+                    onClick={() => commitDraft({ images: draftRef.current.images.filter((entry) => entry.id !== image.id) })}
+                    type="button"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {draft.references.map((reference) => (
+                <span className="attachment chip" key={reference.url}>
+                  <span title={reference.url}>{reference.title}</span>
+                  <button
+                    aria-label={t('agent.removeAttachment')}
+                    onClick={() => commitDraft({ references: draftRef.current.references.filter((entry) => entry.url !== reference.url) })}
+                    type="button"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {draft.skill !== null ? (
+                <span className="attachment chip">
+                  <span>{t('agent.skillChip', { name: draft.skill })}</span>
+                  <button aria-label={t('agent.removeAttachment')} onClick={() => commitDraft({ skill: null })} type="button">×</button>
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <textarea
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => commitDraft({ text: event.target.value })}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
@@ -282,29 +619,58 @@ export function AgentPanel() {
               }
             }}
             placeholder={agent.configured ? t('agent.composer') : t('agent.composerFirst')}
-            value={input}
+            value={draft.text}
           />
+          <div className="composer-tools">
+            <button className="tool-button" onClick={() => fileRef.current?.click()} type="button">{t('agent.attachImage')}</button>
+            <button className="tool-button" disabled={activeTab === undefined} onClick={addReference} type="button">{t('agent.referenceTab')}</button>
+            <select
+              aria-label={t('agent.skill')}
+              className="skill-select"
+              onChange={(event) => commitDraft({ skill: event.target.value === '' ? null : event.target.value })}
+              value={draft.skill ?? ''}
+            >
+              <option value="">{t('agent.skillNone')}</option>
+              {draft.skill !== null && !skills.some((entry) => entry.name === draft.skill) ? (
+                <option value={draft.skill}>{draft.skill}</option>
+              ) : null}
+              {skills.map((entry) => (
+                <option key={entry.name} value={entry.name}>{entry.name}</option>
+              ))}
+            </select>
+            <input
+              accept="image/*"
+              hidden
+              multiple
+              onChange={(event) => {
+                void pickImages(event.target.files)
+                event.target.value = ''
+              }}
+              ref={fileRef}
+              type="file"
+            />
+          </div>
           <div className="composer-actions">
             <span className="hint">{t('agent.hint')}</span>
             {agent.status === 'running' ? (
               <button className="stop" onClick={() => void window.aster.agent.stop()} type="button">{t('agent.stop')}</button>
-            ) : (
-              <button
-                className="send"
-                data-disabled-reason={
-                  !agent.configured
-                    ? t('agent.connectFirst')
-                    : !input.trim()
-                      ? t('agent.typeFirst')
-                      : undefined
-                }
-                disabled={!input.trim() || !agent.configured}
-                onClick={submit}
-                type="button"
-              >{t('agent.send')}</button>
-            )}
+            ) : null}
+            <button
+              className="send"
+              data-disabled-reason={
+                !agent.configured
+                  ? t('agent.connectFirst')
+                  : !draft.text.trim()
+                    ? t('agent.typeFirst')
+                    : undefined
+              }
+              disabled={!draft.text.trim() || !agent.configured}
+              onClick={submit}
+              type="button"
+            >{agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}</button>
           </div>
         </div>
+        {composerError ? <p className="chat-error">{composerError}</p> : null}
       </div>
       <ChatListDialog />
     </aside>

@@ -38,6 +38,27 @@ Shell renderer ── typed IPC ──▶ Main ── typed IPC/RPC ──▶ Ag
   It supports OpenAI Chat Completions and Anthropic Messages streaming with tool calls.
   It calls main through RPC; it has no direct Electron Browser API access.
 
+## Engines
+
+A conversation can run on more than one runner. An engine owns one model turn - wire format,
+streaming, tool-call assembly, effort support - while the conversation owns the transcript, the tool
+loop, the stop button and the queue. Two ship here:
+
+| Engine | What it is | Effort |
+|---|---|---|
+| `pi` | `@earendil-works/pi-ai` streaming adapters | declared per model; negotiated down to a supported level |
+| `Direct` | Aster's own OpenAI Chat Completions / Anthropic Messages runner | none; the menu offers no effort it cannot send |
+
+Switching is refused while a reply is running. The new engine receives the same wire history (trimmed
+to its budget), so the chat record and the transcript stay single: the switch appears as a divider in
+the one transcript, never as a second conversation. Each chat stores the engine, model and effort it
+used last; the engine catalog, queue and negotiated-effort flag travel with every `AgentState`.
+
+Messages typed during a reply are queued in the agent process. "Send now" aborts the current reply,
+keeps what it already wrote, answers the promoted message, then drains the rest in order. The
+composer draft (text, images, quoted tabs, skill, scroll position) lives outside the panel component
+so hiding the panel is not a data-loss operation.
+
 ## Data flow
 
 1. The shell sends a prompt through `agent.prompt`.
