@@ -13,12 +13,27 @@
 // The decision is a pure function on purpose: "the app reads `%APPDATA%` during tests" is a claim about
 // files, and a test cannot open a window - but it can check that the rule returns the isolated path and
 // that an empty or blank variable does not silently become the current directory.
+import { join } from 'node:path'
 
 /** The environment variable a harness sets to keep a run away from the real profile. */
 export const USER_DATA_ENV = 'ASTER_USER_DATA';
 
+/**
+ * The folder name the packaged app uses (`electron-builder.yml` says `productName: Aster`).
+ *
+ * It cannot be left to Electron's default: that default is the **launch shape**, not the product. Running
+ * `electron .` reads `package.json` and uses `aster`; running `electron out/main/index.js` has no package to
+ * read, so the same build writes `%APPDATA%\Electron`. The owner then inspects `%APPDATA%\Aster`, finds old
+ * data, and sees a star that is already saved (`pressed=true`) while the file it names never changes. One
+ * product, one profile, whichever way it is started.
+ */
+export const APP_PROFILE_NAME = 'Aster';
+
+/** Where the app's own files go when no isolation override was asked for. */
+export const defaultProfilePath = (appData: string): string => join(appData, APP_PROFILE_NAME);
+
 export interface UserDataDecision {
-  /** The directory to use, or `null` when the caller should leave Electron's default alone. */
+  /** The directory to use, or `null` when no isolation override applies. */
   readonly path: string | null;
   /** Why, in a form a log line can print once. */
   readonly reason: 'packaged' | 'override' | 'unset' | 'blank';

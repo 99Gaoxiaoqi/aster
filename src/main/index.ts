@@ -9,7 +9,7 @@ import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } fr
 import { BrowserManager, privateSessionFor, setSessionSaver, setShortcutBinder } from './browser-manager'
 import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
 import type { DropTarget } from '../shared/tab-drag'
-import { userDataDecision } from './user-data-override'
+import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { registerShortcuts, ACTION_EVENT } from './shortcuts'
 import { buildAppMenuTemplate } from './app-menu'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
@@ -101,12 +101,13 @@ import { SiteSearchStore } from './site-search-store'
 import { isDefaultBrowser, parseUserChoice, userChoiceKeys } from './default-browser'
 
 // Where the app keeps its own files, decided by the rule in user-data-override.ts and applied here, before
-// any store is constructed. A verification run that reads the real profile is not a verification run.
+// any store is constructed. The default is explicit rather than Electron's: that default follows how the
+// process was started, so `electron .` and `electron out/main/index.js` used two profiles for one product.
 const userData = userDataDecision({ env: process.env, isPackaged: app.isPackaged })
-if (userData.path !== null) {
-  mkdirSync(userData.path, { recursive: true })
-  app.setPath('userData', userData.path)
-}
+app.setName('Aster')
+const profilePath = userData.path ?? defaultProfilePath(app.getPath('appData'))
+mkdirSync(profilePath, { recursive: true })
+app.setPath('userData', profilePath)
 // The two refusals are said out loud: whoever set the variable believes it worked, and a silent refusal is
 // the same shape as a silent success.
 if (userData.reason === 'packaged') console.warn('[userdata] ASTER_USER_DATA ignored: this build is packaged')
