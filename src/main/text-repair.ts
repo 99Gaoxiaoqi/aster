@@ -39,9 +39,7 @@ const encoder = (): Map<string, number[]> => {
  * result only when the reverse-mapped bytes are valid UTF-8. A normal Chinese title encoded to GBK
  * almost never forms valid UTF-8, so the false-positive path closes itself.
  */
-export const repairGarbledText = (text: string): string | null => {
-  // ASCII cannot be mojibake through this path; everything else is worth the one reverse attempt.
-  if (text === '' || !/[^\x00-\x7f]/.test(text)) return null
+const reverse = (text: string): string | null => {
   const map = encoder()
   const bytes: number[] = []
   for (const char of text) {
@@ -59,6 +57,31 @@ export const repairGarbledText = (text: string): string | null => {
   // decodes to replacement characters has not been repaired, so this is not a result.
   if (decoded.includes('\ufffd')) return null
   return decoded === text ? null : decoded
+}
+
+/**
+ * The original text, or `null` when this is not mojibake.
+ *
+ * Whole strings first. Real titles are sometimes partly corrupted - a mojibake prefix followed by a
+ * readable suffix (`鏂板缓鏂囦欢澶是什么?_百度知道`) - because the bad bytes came from one field and the
+ * rest of the title was concatenated normally. For those, the longest prefix that reverses cleanly is
+ * repaired and the readable tail is kept.
+ */
+export const repairGarbledText = (text: string): string | null => {
+  // ASCII cannot be mojibake through this path; everything else is worth the reverse attempt.
+  if (text === '' || !/[^\x00-\x7f]/.test(text) || text.includes('\ufffd')) return null
+  const whole = reverse(text)
+  if (whole !== null) return whole
+  for (let end = text.length - 1; end >= 2; end -= 1) {
+    const prefix = reverse(text.slice(0, end))
+    if (prefix === null) continue
+    // A GBK pair can straddle the boundary between the corrupted field and the readable suffix; the
+    // first character after a successful prefix is that broken half-pair. It cannot be decoded (its
+    // partner byte is gone), so dropping it is the only repair that keeps the readable tail.
+    const tail = text.slice(end)
+    return prefix + (looksGarbled(tail.slice(0, 1)) ? tail.slice(1) : tail)
+  }
+  return null
 }
 
 /** Whether the text carries mojibake markers, whether or not the bytes can be recovered. */

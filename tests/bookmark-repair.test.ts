@@ -30,6 +30,13 @@ test('a UTF-8 title read as GBK is repaired back to the original', () => {
   assert.equal(repairGarbledText(garbled), original)
 })
 
+test('a mojibake prefix with a readable suffix is repaired and the suffix kept', () => {
+  // The exact shape found in the owner's bookmarks: the corrupted field was concatenated with a
+  // normally decoded title.
+  assert.equal(repairGarbledText('鏂板缓鏂囦欢澶是什么?_百度知道'), '新建文件是什么?_百度知道')
+  assert.equal(repairGarbledText('鏂板缓 at DuckDuckGo'), '新建 at DuckDuckGo')
+})
+
 test('ordinary Chinese and already-corrupt text are left alone', () => {
   assert.equal(repairGarbledText('新增文件夹'), null)
   assert.equal(repairGarbledText('Aster bookmarks'), null)
