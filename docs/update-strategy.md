@@ -103,10 +103,10 @@ autoUpdater.on('error', ...)            // 离线是常态，不当成崩溃
 
 ## 6. 需要 owner 决策的点
 
-1. **要不要买代码签名证书**（本文档不预设答案）
-   - OV 证书：消除"未知发布者"，SmartScreen 声誉需要时间累积；价格与交付周期以 CA 报价为准。
-   - EV 证书：通常配硬件 token / 云 HSM，SmartScreen 声誉更快建立，成本与签名流水线复杂度更高。
-   - 不买：维持现状，SmartScreen 警告长期存在；自动更新只剩 sha512 + HTTPS 的完整性，没有来源认证。
+1. **要不要买代码签名证书** —— **已决策（2026-12-03）：不买。** 维持 `signExecutable: false` 现状。
+   - 后果（接受）：安装包与 exe 长期显示"未知发布者"，SmartScreen 警告在声誉累积前持续出现，安装时需点"仍要运行"。
+   - 自动更新的完整性只剩 sha512 + HTTPS，没有来源认证；`latest.yml` 必须始终通过 HTTPS 分发，防篡改靠分发渠道。
+   - 将来若要补签名：OV 证书消除"未知发布者"（SmartScreen 声誉需时间累积）；EV 证书配硬件 token / 云 HSM，声誉建立更快、流水线更复杂。第 5 节的接线不受此决策影响。
 2. **自动更新开关**：默认关闭（与现状一致）还是默认开启；关闭时是否仍后台检查。
 3. **发布通道**：只用 `latest`，还是加 `beta`（electron-builder 的 channel 与 `latest.yml`/`beta.yml` 命名）。
 4. **产物命名**：是否改成无空格（影响 `latest.yml`、release 资产名、`docs/release-artifacts.md`）。
