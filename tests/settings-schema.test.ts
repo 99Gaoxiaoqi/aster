@@ -39,6 +39,7 @@ const COMPLETE: Settings = {
   agentTabLimit: 12,
   appearance: {
     theme: 'dark',
+    themeColor: 'mint',
     fontScale: 1.2,
     newTabUrl: 'https://example.com/new',
     homepageUrl: 'https://example.com/',

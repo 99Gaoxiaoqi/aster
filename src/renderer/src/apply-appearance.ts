@@ -19,6 +19,16 @@ import type { AppearanceSettings } from '../../shared/types'
 export const THEME_ATTR = 'data-theme'
 
 /**
+ * Set on `<html>` next to `data-theme`; the stylesheet keys the accent families off this one.
+ *
+ * Two attributes rather than one composite value (`light-lavender`): light/dark is a mode and the accent
+ * family is a colour, and a single value would make every new colour multiply the number of rules a mode
+ * has to answer for. The stylesheet composes them with one selector per pair, which is the only place
+ * the two decisions meet.
+ */
+export const THEME_COLOR_ATTR = 'data-theme-color'
+
+/**
  * Whether a theme other than the stylesheet's own is offered.
  *
  * False, and it must stay false until `styles.css` contains `[data-theme=...]` rules. Writing the
@@ -61,18 +71,44 @@ export const resolveTheme = (theme: AppearanceSettings['theme'], prefersDark: bo
   return prefersDark ? 'dark' : 'light'
 }
 
+/** The slice of `MediaQueryList` this file uses, so a test can drive a change without a browser. */
+export interface SystemThemeMedia {
+  readonly matches: boolean
+  addEventListener(type: 'change', listener: (event: { matches: boolean }) => void): void
+  removeEventListener(type: 'change', listener: (event: { matches: boolean }) => void): void
+}
+
+/**
+ * Re-applies the appearance when the OS flips between light and dark.
+ *
+ * Separate from `applyAppearance` because the two have different lifetimes: applying happens once at
+ * startup and again on every settings write, while the listener lives for the window. Returning the
+ * unsubscribe keeps the effect that owns it responsible for removing it - a `system` choice that keeps
+ * listening after its component unmounts writes an attribute nobody is showing any more.
+ */
+export const watchSystemTheme = (
+  media: SystemThemeMedia,
+  onChange: (prefersDark: boolean) => void
+): (() => void) => {
+  const listener = (event: { matches: boolean }): void => onChange(event.matches)
+  media.addEventListener('change', listener)
+  return () => media.removeEventListener('change', listener)
+}
+
 export const applyAppearance = (
-  values: Pick<AppearanceSettings, 'theme' | 'fontScale'>,
+  values: Pick<AppearanceSettings, 'theme' | 'themeColor' | 'fontScale'>,
   root: AppearanceRoot,
   /** Passed in rather than read here: this module has no DOM, so it can be tested without one. */
   prefersDark = false
 ): void => {
   if (THEME_ENABLED) root.setAttribute(THEME_ATTR, resolveTheme(values.theme, prefersDark))
+  root.setAttribute(THEME_COLOR_ATTR, values.themeColor)
   root.style.setProperty(FONT_SCALE_VAR, String(values.fontScale))
 }
 
 /** Puts the root back to a documented state. Used when a theme cannot be applied and on teardown. */
 export const clearAppearance = (root: AppearanceRoot): void => {
   root.removeAttribute(THEME_ATTR)
+  root.removeAttribute(THEME_COLOR_ATTR)
   root.style.removeProperty(FONT_SCALE_VAR)
 }

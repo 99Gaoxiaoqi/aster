@@ -113,8 +113,22 @@ export interface BehaviourSettings {
   routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
 }
 
+/**
+ * The accent family a theme paints, independent of light or dark.
+ *
+ * `sky` is the palette `:root` already carried before this choice existed, so it is also the value an
+ * install that never opens Appearance keeps. The other two shift the accent hue and the backboard that
+ * surrounds it, and leave every ink and surface role alone - a second copy of the whole palette would
+ * be three palettes to keep in contrast, not one.
+ */
+export type ThemeColor = 'sky' | 'lavender' | 'mint'
+
+export const THEME_COLORS: readonly ThemeColor[] = ['sky', 'lavender', 'mint']
+
 export interface AppearanceSettings {
   theme: 'light' | 'dark' | 'system'
+  /** The accent family; defaults to the stylesheet's own (`sky`). */
+  themeColor: ThemeColor
   /** Multiplier on the base font size, 0.8 - 1.4. */
   fontScale: number
   newTabUrl: string

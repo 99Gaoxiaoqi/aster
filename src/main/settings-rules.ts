@@ -7,7 +7,8 @@
  * which the suite found as `Cannot read properties of undefined (reading 'theme')` after the schema was
  * wired in. Splitting the module is the fix that cannot come back.
  */
-import type { AppearanceSettings, BehaviourSettings } from '../shared/types'
+import { THEME_COLORS } from '../shared/types'
+import type { AppearanceSettings, BehaviourSettings, ThemeColor } from '../shared/types'
 
 /**
  * The values the settings surface owns. The *shape* is Cindy's (`shared/types.ts`), because the
@@ -19,6 +20,8 @@ export const APPEARANCE_DEFAULTS: AppearanceSettings = {
   // screenshots and like the thing that was reviewed. The owner asked for it explicitly; `system` stays
   // available as a choice in the settings surface.
   theme: 'light',
+  // The palette the stylesheet already carried: choosing a colour family must not repaint an upgrade.
+  themeColor: 'sky',
   fontScale: 1,
   newTabUrl: 'aster://newtab',
   homepageUrl: '',
@@ -63,6 +66,11 @@ export const sanitizeAppearance = (raw: unknown): AppearanceSettings => {
   const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   return {
     theme: pickTheme(source.theme),
+    // Unknown values fall back to the stylesheet's own family rather than to a hue the user never picked.
+    themeColor:
+      typeof source.themeColor === 'string' && (THEME_COLORS as readonly string[]).includes(source.themeColor)
+        ? (source.themeColor as ThemeColor)
+        : APPEARANCE_DEFAULTS.themeColor,
     fontScale: pickScale(source.fontScale),
     newTabUrl: asAddress(source.newTabUrl, APPEARANCE_DEFAULTS.newTabUrl),
     homepageUrl: asAddress(source.homepageUrl, APPEARANCE_DEFAULTS.homepageUrl),

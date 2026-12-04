@@ -20,7 +20,7 @@ import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
 import { readableError } from './surface-error'
-import type { AppearanceSettings } from '../../shared/types'
+import type { AppearanceSettings, ThemeColor } from '../../shared/types'
 
 /** Whether the operating system is in dark mode right now. */
 const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -51,6 +51,17 @@ const THEME_OPTIONS: Array<{ value: AppearanceSettings['theme']; label: string }
   { value: 'system', label: 'theme.system' },
   { value: 'light', label: 'theme.light' },
   { value: 'dark', label: 'theme.dark' }
+]
+
+/**
+ * The accent families, in the order the stylesheet's own comment lists them. Labels are catalog keys
+ * written out rather than built from the shared id list, because the key gate scans for literal
+ * `t('...')` calls and a computed key is invisible to it.
+ */
+const THEME_COLOR_OPTIONS: Array<{ value: ThemeColor; label: string }> = [
+  { value: 'sky', label: 'themeColor.sky' },
+  { value: 'lavender', label: 'themeColor.lavender' },
+  { value: 'mint', label: 'themeColor.mint' }
 ]
 
 /**
@@ -223,6 +234,20 @@ export function AppearanceSettingsView() {
             <small>{t('settings.themeHint')}</small>
           </label>
           ) : null}
+
+          <label className="field">
+            <span>{t('settings.themeColor')}</span>
+            <select
+              aria-label={t('settings.themeColor')}
+              onChange={(event) => void write({ themeColor: event.target.value as ThemeColor })}
+              value={values.themeColor}
+            >
+              {THEME_COLOR_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{t(option.label)}</option>
+              ))}
+            </select>
+            <small>{t('settings.themeColorHint')}</small>
+          </label>
 
           <label className="field">
             <span>{t('settings.language')}</span>

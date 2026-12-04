@@ -17,10 +17,14 @@ import test from 'node:test';
 import {
   FONT_SCALE_VAR,
   THEME_ATTR,
+  THEME_COLOR_ATTR,
   THEME_ENABLED,
   applyAppearance,
   clearAppearance,
+  watchSystemTheme,
 } from '../src/renderer/src/apply-appearance';
+import { APPEARANCE_DEFAULTS } from '../src/main/settings-rules';
+import { THEME_COLORS } from '../src/shared/types';
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const STYLES = 'src/renderer/src/styles.css';
@@ -45,7 +49,7 @@ const fakeRoot = () => {
 
 test('the scale always reaches the root, and the theme only when a switch exists', () => {
   const root = fakeRoot();
-  applyAppearance({ theme: 'dark', fontScale: 1.2 }, root);
+  applyAppearance({ theme: 'dark', themeColor: 'lavender', fontScale: 1.2 }, root);
 
   assert.equal(
     root.properties.get(FONT_SCALE_VAR),
@@ -56,6 +60,11 @@ test('the scale always reaches the root, and the theme only when a switch exists
     root.attributes.get(THEME_ATTR),
     THEME_ENABLED ? 'dark' : undefined,
     'the theme attribute must follow THEME_ENABLED, so the page never claims a theme it cannot paint',
+  );
+  assert.equal(
+    root.attributes.get(THEME_COLOR_ATTR),
+    'lavender',
+    'the accent family is written as its own attribute; folding it into data-theme would multiply the modes',
   );
 });
 
@@ -91,10 +100,11 @@ test('the stylesheet consumes the font scale this file writes', () => {
 
 test('clearing removes both, so a failed apply cannot leave a half-styled root', () => {
   const root = fakeRoot();
-  applyAppearance({ theme: 'light', fontScale: 1 }, root);
+  applyAppearance({ theme: 'light', themeColor: 'mint', fontScale: 1 }, root);
   clearAppearance(root);
 
   assert.equal(root.attributes.get(THEME_ATTR), undefined);
+  assert.equal(root.attributes.get(THEME_COLOR_ATTR), undefined);
   assert.equal(root.properties.get(FONT_SCALE_VAR), undefined);
   assert.equal(root.attributes.size, 0);
   assert.equal(root.properties.size, 0);
@@ -213,4 +223,73 @@ test('nobody can pick a theme value that no rule paints', () => {
     [],
     'these theme values are offered but no [data-theme=...] rule paints them:\n  ' + unpainted.join('\n  '),
   );
+});
+
+/**
+ * The accent families: three choices, and every non-default one has a rule in both modes.
+ *
+ * The default family (`sky`) is painted by `:root`, so it needs no block of its own - asserting one
+ * would make the palette repeat itself and the first repetition is the one that drifts. The other two
+ * need both a light and a dark block: a family that only answers in one mode leaves the other half of
+ * the window on the previous accent, and that half-theme is worse than no choice.
+ */
+test('every offered accent family is painted in both modes', () => {
+  const css = stylesheet();
+  const settings = source('src/renderer/src/settings.tsx');
+  const offered = [...settings.matchAll(/\{\s*value:\s*'(sky|lavender|mint)'/g)].map((match) => match[1]);
+
+  assert.deepEqual(
+    [...offered].sort(),
+    [...THEME_COLORS].sort(),
+    'the settings page and the shared id list disagree about which accent families exist',
+  );
+
+  const missing: string[] = [];
+  for (const family of offered) {
+    if (family === APPEARANCE_DEFAULTS.themeColor) continue;
+    for (const mode of ['light', 'dark']) {
+      const selector = `[data-theme='${mode}'][data-theme-color='${family}']`;
+      if (!css.includes(selector)) missing.push(`${selector} (no ${mode} palette for ${family})`);
+    }
+  }
+  assert.deepEqual(missing, [], 'an accent family is offered but no rule paints it:\n  ' + missing.join('\n  '));
+});
+
+/**
+ * The OS can change its mind while the app is open.
+ *
+ * The listener is driven by a fake media object, because the behaviour worth testing is not
+ * `matchMedia` - it is that a change reaches the callback and that removing the listener stops it. The
+ * App.tsx half is read from the file: a helper nothing calls is the "written but never wired" failure
+ * this suite keeps finding.
+ */
+test('a system flip reaches the callback until the listener is removed', () => {
+  let matches = false;
+  const listeners = new Set<(event: { matches: boolean }) => void>();
+  const media = {
+    get matches() {
+      return matches;
+    },
+    addEventListener: (_type: 'change', listener: (event: { matches: boolean }) => void) => {
+      listeners.add(listener);
+    },
+    removeEventListener: (_type: 'change', listener: (event: { matches: boolean }) => void) => {
+      listeners.delete(listener);
+    },
+  };
+  const seen: boolean[] = [];
+  const stop = watchSystemTheme(media, (prefersDark) => seen.push(prefersDark));
+
+  matches = true;
+  for (const listener of listeners) listener({ matches: true });
+  assert.deepEqual(seen, [true], 'a change while the app is open did not re-apply the theme');
+
+  stop();
+  assert.equal(listeners.size, 0, 'the unsubscribe left the listener attached');
+  for (const listener of [...listeners]) listener({ matches: false });
+  assert.deepEqual(seen, [true], 'a removed listener still repainted the root');
+
+  const app = source('src/renderer/src/App.tsx');
+  assert.match(app, /watchSystemTheme\(/, 'App.tsx never subscribes to the system theme, so `system` only updates on restart');
+  assert.match(app, /matchMedia\('\(prefers-color-scheme: dark\)'\)/, 'App.tsx no longer reads the OS preference it subscribes to');
 });

@@ -200,6 +200,69 @@
   color-scheme: light;
 }
 
+/* ------------------------------------------------------------------
+   Accent families.
+
+   The structure is one block per family, values only - the same shape as the dark block above, and
+   for the same reason: a rule written against a role then works in every family without the layout
+   being copied three times. `sky` is the :root palette and has no block of its own; the two families
+   below are the alternatives, so an install that never opens Appearance keeps the colours it had.
+
+   Only the accent and the four backboard roles move. Ink, surfaces and borders keep the values the
+   contrast matrix measured: a family that also repainted every ink would be a second palette to keep
+   readable, not a theme colour. The backboards keep the default family's lightness, so the ink
+   ratios that hold on one hold on all three.
+
+   Each family is written twice, once per mode, because the two modes need different accent inks and
+   the selector says exactly which pair is in force. A family plus a mode with no block would fall
+   back to the sky accent, which is the silent half-theme this structure prevents.
+   ------------------------------------------------------------------ */
+[data-theme='light'][data-theme-color='lavender'] {
+  --backboard:      #d6bdf9;
+  --backboard-side: #dcc5f7;
+  --backboard-top:  #dfc7f5;
+  --backboard-foot: #dfc7f5;
+
+  --accent:      #6450e8;
+  --accent-ink:  #ffffff;
+  --accent-wash: #6450e81a;
+  --accent-line: #6450e855;
+}
+[data-theme='dark'][data-theme-color='lavender'] {
+  --backboard:      #14111d;
+  --backboard-side: #191523;
+  --backboard-top:  #1a1523;
+  --backboard-foot: #1a1523;
+
+  --accent:      #a78bfa;
+  --accent-ink:  #100a20;
+  --accent-wash: #a78bfa1f;
+  --accent-line: #a78bfa66;
+}
+
+[data-theme='light'][data-theme-color='mint'] {
+  --backboard:      #bdf9ed;
+  --backboard-side: #c5f7ea;
+  --backboard-top:  #c7f5ea;
+  --backboard-foot: #c7f5ea;
+
+  --accent:      #0a7d73;
+  --accent-ink:  #ffffff;
+  --accent-wash: #0a7d731a;
+  --accent-line: #0a7d7355;
+}
+[data-theme='dark'][data-theme-color='mint'] {
+  --backboard:      #111d1a;
+  --backboard-side: #15231e;
+  --backboard-top:  #152320;
+  --backboard-foot: #152320;
+
+  --accent:      #4cd4c0;
+  --accent-ink:  #04140f;
+  --accent-wash: #4cd4c01f;
+  --accent-line: #4cd4c066;
+}
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {

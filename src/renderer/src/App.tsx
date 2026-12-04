@@ -8,7 +8,7 @@ import { FirstRunWizard } from './first-run'
 import { CpuBanner } from './cpu-banner'
 import { PageHangPrompt } from './page-hang-prompt'
 import { ExtensionInstallPrompt } from './extension-install-prompt'
-import { applyAppearance } from './apply-appearance'
+import { applyAppearance, watchSystemTheme } from './apply-appearance'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { MODAL_FLAGS, useShell } from './store'
 import { Toast } from './toast'
@@ -20,15 +20,18 @@ import { ellipsizeMiddle } from '../../shared/text-ellipsis'
 /** A download's name in a toast: long enough to recognise the file, short enough for one line of the sidebar. */
 const TOAST_NAME_CHARS = 44
 
-/** Whether the operating system is in dark mode right now. */
-const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
-
 /**
- * Applies the stored theme and font scale at startup.
+ * Applies the stored theme and font scale at startup, and keeps following the system while it runs.
  *
  * The settings dialog applies a change the moment it is made, but that only helps someone who opens
  * it. A stored scale has to be in force before any dialog is touched, or the app comes up at the
  * wrong size and corrects itself the first time the user visits settings - which reads as a bug.
+ *
+ * The system listener is the half that cannot be done by applying once: with `theme: 'system'`, the OS
+ * can flip at 9pm and the window must flip with it. Each change re-reads the stored values rather than
+ * closing over the startup ones, because the settings dialog can change the theme while this listener
+ * lives; a captured copy would repaint the window with the theme the app had two hours ago. The read
+ * is one file and happens only when the OS changes, not per frame.
  *
  * Mounted once, at the root. A null answer means the main process has not built its store yet; that
  * is the normal state for the first frames, not an error worth surfacing.
@@ -36,15 +39,21 @@ const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dar
 function useApplyAppearance(): void {
   useEffect(() => {
     let cancelled = false
-    void window.aster.settings
-      .read()
-      .then((stored) => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const readAndApply = async (): Promise<void> => {
+      try {
+        const stored = await window.aster.settings.read()
         if (cancelled || stored === null) return
-        applyAppearance(stored, document.documentElement, prefersDark())
-      })
-      .catch(() => undefined)
+        applyAppearance(stored, document.documentElement, media.matches)
+      } catch {
+        // The defaults are on screen already; an unreadable store is not a reason to paint nothing.
+      }
+    }
+    void readAndApply()
+    const stop = watchSystemTheme(media, () => void readAndApply())
     return () => {
       cancelled = true
+      stop()
     }
   }, [])
 }
