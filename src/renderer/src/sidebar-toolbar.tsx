@@ -119,7 +119,7 @@ export function SidebarToolbar(): ReactElement {
             key={id}
             type="button"
             className="icon-button"
-            title={action.label}
+            title={`${action.label} · ${t('toolbar.unpinHint')}`}
             aria-label={action.label}
             draggable
             onDragStart={() => setDragging(pinned.indexOf(id))}
@@ -174,7 +174,7 @@ export function SidebarToolbar(): ReactElement {
 
       {choosing && !full ? (
         <div className="toolbar-menu" role="menu">
-          {available.slice(0, 12).map((action) => (
+          {available.map((action) => (
             <button
               key={action.id}
               type="button"
