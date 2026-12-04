@@ -936,7 +936,7 @@ function SkillQuestionCard({
                 .then((state) => {
                   if (state) onState(state)
                 })
-                .catch((caught: unknown) => onError(readableError(caught)))
+                .catch(() => onError(t('suggestions.saveFailed')))
                 .finally(() => setBusy(false))
             }}
             type="button"
@@ -1000,7 +1000,7 @@ function SkillSavedCard({
                       if (state) onState(state)
                       setEditing(false)
                     })
-                    .catch((caught: unknown) => onError(readableError(caught)))
+                    .catch(() => onError(t('suggestions.editFailed')))
                     .finally(() => setBusy(false))
                 }}
                 type="button"
@@ -1027,7 +1027,7 @@ function SkillSavedCard({
                   .then((state) => {
                     if (state) onState(state)
                   })
-                  .catch((caught: unknown) => onError(readableError(caught)))
+                  .catch(() => onError(t('suggestions.undoFailed')))
                   .finally(() => setBusy(false))
               }}
               type="button"
@@ -1072,7 +1072,7 @@ function ReplyOfferCard({
             .then((state) => {
               if (state) onState(state)
             })
-            .catch((caught: unknown) => onError(readableError(caught)))
+            .catch(() => onError(t('suggestions.saveFailed')))
             .finally(() => setBusy(false))
         }}
         type="button"
