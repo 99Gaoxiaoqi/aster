@@ -48,6 +48,9 @@ import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
+import { BEHAVIOUR_DEFAULTS } from './settings-rules'
+import { renderQuickLookControls } from './quick-look-controls'
+import { LINK_CLICK_CHANNEL, linkClickReportOf } from '../shared/quick-look'
 import { AuditLog, AUDIT_LOG_FILE } from './audit-log'
 import { RemoteAccess } from './remote-access'
 import { RemoteSecretStore } from './remote-secrets'
@@ -2108,6 +2111,22 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 
   protocol.handle('aster', async (request: Request) => {
     const url = new URL(request.url)
+    if (url.hostname === 'quick-look') {
+      // The card's controls are two links to this address. A link is answered where the state lives -
+      // the same shape the history page uses for its delete rows - so the controls page needs no
+      // bridge at all. The action runs after the answer, because closing the card destroys the very
+      // view that is waiting for this response.
+      const action = url.pathname.replace(/^\//, '')
+      if (action === 'close' || action === 'promote') {
+        setTimeout(() => browser?.quickLookAction(action), 0)
+      }
+      return new Response(renderQuickLookControls(pageLanguage()), {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store'
+        }
+      })
+    }
     if (url.hostname === 'error' || url.pathname === '/error') {
       // The failed address arrives as a query parameter, not as the page's own url: the page has to
       // survive long enough to show the address, and a navigation that keeps failing cannot.
@@ -2534,9 +2553,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   browser.recordingSink = (url) => {
     recorder?.push({ action: 'go', url })
   }
-  browser.setBehaviourSource(
-    () => settings?.getBehaviour() ?? { tidyTabTitles: false, cleanAfterMinutes: 0, routes: [] }
-  )
+  browser.setBehaviourSource(() => settings?.getBehaviour() ?? BEHAVIOUR_DEFAULTS)
 
   // The idle sweep asks each page whether it holds unsent input first: that condition lives in the DOM,
   // and a sweep that cannot see it either spares every tab with a chat box or closes over the one field
@@ -2835,7 +2852,27 @@ function registerIpc(): void {
     return saved
   })
   ipcMain.handle('aster:behaviour:read', () => settings?.getBehaviour() ?? null)
-  ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => settings?.setBehaviour(patch) ?? null)
+  ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => {
+    const saved = settings?.setBehaviour(patch) ?? null
+    // The page preload keeps this one as a boolean; a change has to reach pages that are already open.
+    if (patch.openLinksInQuickLook !== undefined) browser?.refreshLinkMode()
+    return saved
+  })
+
+  /**
+   * A page reported a click on a link, because its preload was told the setting is on.
+   *
+   * The tab is resolved from the sender, never from the payload: a page may put anything in a payload,
+   * and "which tab is this" is a fact only the process that owns the view can answer.
+   */
+  ipcMain.on(LINK_CLICK_CHANNEL, (event, payload: unknown) => {
+    if (settings?.getBehaviour().openLinksInQuickLook !== true) return
+    const report = linkClickReportOf(payload)
+    if (report === null) return
+    const tabId = browser?.tabIdOfWebContents(event.sender.id) ?? null
+    if (tabId === null) return
+    browser?.openQuickLookFromClick(tabId, report.url, report.rect)
+  })
   ipcMain.handle('aster:routes:list', () => settings?.getBehaviour().routes ?? [])
   // Reachable from the tab context menu and from the palette. The snapshot comes back to the renderer so
   // `tabs:reopen` can undo it - one undo mechanism, not two.

@@ -98,6 +98,13 @@ export interface BehaviourSettings {
    * is the one that changes nothing.
    */
   sessionLayout: 'shared' | 'split'
+  /**
+   * Plain links open in a Quick Look card instead of navigating.
+   *
+   * Off by default: a browser that changes where a click takes you without being asked has broken the
+   * one gesture everybody already knows. The link menu's "open in quick look" row works either way.
+   */
+  openLinksInQuickLook: boolean
   /** Shorten tab titles that carry a site name and a notification count. */
   tidyTabTitles: boolean
   /** Clean up the filename a server proposes for a download. */

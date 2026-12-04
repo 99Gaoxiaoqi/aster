@@ -46,6 +46,7 @@ const COMPLETE: Settings = {
   },
   behaviour: {
     sessionLayout: 'split',
+    openLinksInQuickLook: true,
     tidyTabTitles: true,
     tidyDownloadNames: false,
     warnBeforeQuit: false,

@@ -86,6 +86,10 @@ function sanitizeBehaviour(raw: unknown): BehaviourSettings {
   const minutes = source.cleanAfterMinutes
   return {
     sessionLayout: parseLayout(source.sessionLayout),
+    openLinksInQuickLook:
+      typeof source.openLinksInQuickLook === 'boolean'
+        ? source.openLinksInQuickLook
+        : BEHAVIOUR_DEFAULTS.openLinksInQuickLook,
     tidyTabTitles: typeof source.tidyTabTitles === 'boolean' ? source.tidyTabTitles : BEHAVIOUR_DEFAULTS.tidyTabTitles,
     tidyDownloadNames:
       typeof source.tidyDownloadNames === 'boolean' ? source.tidyDownloadNames : BEHAVIOUR_DEFAULTS.tidyDownloadNames,

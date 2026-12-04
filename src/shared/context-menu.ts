@@ -80,11 +80,24 @@ export type MenuItem =
       readonly text: string
       readonly separated: boolean
     }
+  /**
+   * A row that acts on the link the menu was opened on, rather than on the tab.
+   *
+   * It is not an app action: an action id is reachable from the palette and the keyboard, and this one
+   * only exists where a link's address does. Advertising it as an action would put a row in the palette
+   * that has nothing to open.
+   */
+  | {
+      readonly kind: 'quickLook'
+      readonly label: string
+      readonly separated: boolean
+    }
 
 type LayoutEntry =
   | ActionId
   | { readonly role: MenuRole; readonly label: string }
   | { readonly clipboard: string; readonly label: string }
+  | { readonly quickLook: string; readonly label: string }
 
 const ROLE_LABELS: Record<MenuRole, string> = {
   undo: '撤销',
@@ -97,6 +110,7 @@ const ROLE_LABELS: Record<MenuRole, string> = {
 
 const role = (name: MenuRole): LayoutEntry => ({ role: name, label: ROLE_LABELS[name] })
 const copyText = (label: string): LayoutEntry => ({ clipboard: label, label })
+const openLink = (label: string): LayoutEntry => ({ quickLook: label, label })
 
 /** Row order, grouped by separators. Written out so "generated" never means "arbitrary order". */
 const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
@@ -114,7 +128,7 @@ const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
     ['page:print', 'page:viewSource', 'page:devTools'],
     ['history:open', 'settings:open']
   ],
-  link: [[copyText('复制链接地址')], [role('copy')]],
+  link: [[openLink('在速览中打开'), copyText('复制链接地址')], [role('copy')]],
   selection: [[role('copy'), role('selectAll')], ['page:translateSelection']]
 }
 
@@ -264,7 +278,14 @@ export const menuItemsFor = (kind: MenuKind, context: MenuContext): MenuItem[] =
         firstInGroup = false
         continue
       }
+      // Both link rows need the link's address; without one there is nothing to copy and nothing to
+      // look at, so the row is absent rather than disabled.
       if (context.linkUrl === '') continue
+      if ('quickLook' in entry) {
+        items.push({ kind: 'quickLook', label: entry.quickLook, separated })
+        firstInGroup = false
+        continue
+      }
       items.push({ kind: 'clipboard', label: entry.label, text: context.linkUrl, separated })
       firstInGroup = false
     }

@@ -169,6 +169,8 @@ export class SettingsStore {
       // not a value the next read would reject.
       sessionLayout:
         patch.sessionLayout === undefined ? current.sessionLayout : parseLayout(patch.sessionLayout),
+      openLinksInQuickLook:
+        typeof patch.openLinksInQuickLook === 'boolean' ? patch.openLinksInQuickLook : current.openLinksInQuickLook,
       tidyTabTitles: typeof patch.tidyTabTitles === 'boolean' ? patch.tidyTabTitles : current.tidyTabTitles,
       tidyDownloadNames:
         typeof patch.tidyDownloadNames === 'boolean' ? patch.tidyDownloadNames : current.tidyDownloadNames,
