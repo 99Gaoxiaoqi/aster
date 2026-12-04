@@ -1,10 +1,27 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import type { ExtensionResult, ExtensionState } from '../../shared/extensions'
+import type { ExtensionInstallCode, ExtensionResult, ExtensionState } from '../../shared/extensions'
 import { useTranslate } from './use-i18n'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
+
+/** Codes that mean nothing was installed, or what was installed does not run. */
+const FAILURE_CODES: Record<ExtensionInstallCode, boolean> = {
+  added: false,
+  updated: false,
+  cancelled: false,
+  already: false,
+  'missing-folder': true,
+  'missing-files': true,
+  'no-manifest': true,
+  'bad-manifest': true,
+  'no-version': true,
+  'manifest-v2': true,
+  'bad-package': true,
+  'bad-signature': true,
+  failed: true
+}
 
 /** The last install's outcome, in words. Each code has its own sentence so no failure reads as silence. */
 const resultLine = (result: ExtensionResult, t: Translate): string => {
@@ -53,6 +70,7 @@ export function ExtensionsSettings(): ReactElement {
   const t = useTranslate()
   const [state, setState] = useState<ExtensionState | null>(null)
   const [notice, setNotice] = useState('')
+  const [resultError, setResultError] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   /** The extension whose Remove button has been pressed once. Removing deletes its data, so it asks. */
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
@@ -69,7 +87,10 @@ export function ExtensionsSettings(): ReactElement {
       })
     const off = window.aster.onEvent((event) => {
       if (event.type === 'extensions') setState(event.state)
-      else if (event.type === 'extensionResult') setNotice(resultLine(event.result, t))
+      else if (event.type === 'extensionResult') {
+        setNotice(resultLine(event.result, t))
+        setResultError(FAILURE_CODES[event.result.code] === true)
+      }
     })
     return () => {
       live = false
@@ -81,10 +102,14 @@ export function ExtensionsSettings(): ReactElement {
   const run = (work: () => Promise<ExtensionState>, id: string): void => {
     setBusy(id)
     setNotice('')
+    setResultError(false)
     setConfirmRemoveId(null)
     void work()
       .then((next) => setState(next))
-      .catch(() => setNotice(t('extension.actionFailed')))
+      .catch(() => {
+        setNotice(t('extension.actionFailed'))
+        setResultError(true)
+      })
       .finally(() => setBusy(null))
   }
 
@@ -226,7 +251,11 @@ export function ExtensionsSettings(): ReactElement {
         ))}
       </ul>
 
-      {notice === '' ? null : (
+      {notice === '' ? null : resultError ? (
+        <p className="chat-error" role="alert">
+          {notice}
+        </p>
+      ) : (
         <p className="extensions-status" role="status">
           {notice}
         </p>
