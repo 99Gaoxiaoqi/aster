@@ -83,6 +83,7 @@ function ChatListDialog() {
           </div>
           <button
             className="primary"
+            data-disabled-reason={agent.status === 'running' ? t('agent.switchWhileRunning') : undefined}
             disabled={agent.status === 'running'}
             onClick={() => {
               void window.aster.agent.chatNew()
@@ -124,6 +125,9 @@ function ChatListDialog() {
                 <>
                   <button
                     className="chat-open"
+                    data-disabled-reason={
+                      agent.status === 'running' && chat.id !== agent.chatId ? t('agent.switchWhileRunning') : undefined
+                    }
                     disabled={agent.status === 'running' && chat.id !== agent.chatId}
                     onClick={() => {
                       void window.aster.agent.chatOpen(chat.id)
@@ -219,6 +223,7 @@ export function AgentPanel() {
   const tabs = useShell((state) => state.tabs)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const setChatListOpen = useShell((state) => state.setChatListOpen)
+  const settingsOpen = useShell((state) => state.settingsOpen)
   const storage = typeof localStorage === 'undefined' ? undefined : localStorage
   const chatKey = agent.chatId
   const [sending, runSend] = usePendingAction()
@@ -322,7 +327,10 @@ export function AgentPanel() {
     return () => {
       cancelled = true
     }
-  }, [agent.messages.length])
+    // A skill can be added from the market or the recorder while this panel is mounted; the settings
+    // dialog closing is when a new one has certainly been written, and the composer's dropdown has
+    // to show it without waiting for the next message.
+  }, [agent.messages.length, settingsOpen])
 
   const onScroll = (): void => {
     const element = scrollRef.current
@@ -837,7 +845,15 @@ export function AgentPanel() {
           ) : null}
           <div className="composer-tools">
             <button className="tool-button" onClick={() => fileRef.current?.click()} type="button">{t('agent.attachImage')}</button>
-            <button className="tool-button" disabled={activeTab === undefined} onClick={addReference} type="button">{t('agent.referenceTab')}</button>
+            <button
+              className="tool-button"
+              data-disabled-reason={activeTab === undefined ? t('pins.noPage') : undefined}
+              disabled={activeTab === undefined}
+              onClick={addReference}
+              type="button"
+            >
+              {t('agent.referenceTab')}
+            </button>
             <select
               aria-label={t('agent.skill')}
               className="skill-select"
