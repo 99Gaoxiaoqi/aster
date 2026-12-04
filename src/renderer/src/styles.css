@@ -101,6 +101,41 @@
   --radius-md: 8px;
   --radius-lg: 12px;
 
+  /* ------------------------------------------------------------------
+     Motion. One vocabulary, chosen by what a change has to explain.
+     The five durations below are the only ones a rule may use; a
+     number written inline is how "same kind of change, same rhythm"
+     stops being true. `--motion-hold` is the single exception, and it
+     is not a taste: the quit prompt's fill must end exactly when the
+     key's one-second hold ends (main/quit-hold.ts), tested against it.
+
+       instant  80ms   a press going down
+       fast    120ms   a state leaving, an icon swapping, an error appearing
+       hover   150ms   hover colour and the press coming back up
+       base    180ms   something arriving or changing in place
+       slow    260ms   a layer arriving over the window
+
+     Two curves, because entries and exits are not the same sentence:
+     `--motion-ease` decelerates (a thing arrives and settles), and
+     `--motion-ease-in` accelerates away (a thing leaves and stops
+     asking to be read). A press is the one place a small overshoot is
+     allowed, and even there the scale does the work.
+     ------------------------------------------------------------------ */
+  --motion-instant: 80ms;
+  --motion-fast:    120ms;
+  --motion-hover:   150ms;
+  --motion-base:    180ms;
+  --motion-slow:    260ms;
+  --motion-hold:    1000ms;
+  /* The one status loop: an agent that is working tells the time passing. Not a transition tier, so a
+     rule may only use it on an animation, and the gate enforces that split. */
+  --motion-pulse:   1600ms;
+  /* The reduced-motion floor. Not 0s: a duration of zero can skip transitionend/animationend, and the
+     toast's removal and the tool row's open animation both wait for those events. 1ms is one frame. */
+  --motion-off:     1ms;
+  --motion-ease:    cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+
   /* Tab-group colours. The session file stores one of the seven ids, never a hex value: a saved colour
      then still exists after the palette is adjusted, and the dark theme can lift the same seven hues
      without rewriting anybody's groups. */
@@ -263,6 +298,36 @@
   --accent-line: #4cd4c066;
 }
 
+/* ------------------------------------------------------------------
+   Reduced motion.
+
+   The system setting is not a suggestion: every transition and
+   animation collapses to the 1ms floor, which leaves the end state
+   identical and fires its end event so JS-driven removals still run.
+   One thing is not collapsed: the quit prompt's fill is the only
+   surface that *is* the elapsed time. Removing it would leave a
+   warning with no progress, so it becomes a static wash instead -
+   the prompt still says what is happening, and the key still quits.
+   ------------------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: var(--motion-off) !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: var(--motion-off) !important;
+    scroll-behavior: auto !important;
+  }
+  .quit-warning-fill {
+    animation: none;
+    transform: scaleX(1);
+    opacity: 0.4;
+  }
+  .status-dot.running {
+    animation: none;
+  }
+}
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
@@ -276,11 +341,11 @@ button, input, textarea {
   font: inherit;
   color: inherit;
 }
-button { cursor: pointer; transition: transform 150ms ease-out; }
+button { cursor: pointer; transition: transform var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease), filter var(--motion-hover) var(--motion-ease); }
 /* The four states the design fixes: press is 80ms in and 150ms back, and the scale is small enough
    to feel like a press rather than a jump. Disabled is one opacity, not three; a control that is
    disabled must also carry data-disabled-reason so the layer can say why after two seconds. */
-button:not(:disabled):active { transform: scale(.97); transition-duration: 80ms; }
+button:not(:disabled):active { transform: scale(.97); transition-duration: var(--motion-instant), var(--motion-hover), var(--motion-hover), var(--motion-hover), var(--motion-hover); }
 button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 
 .icon-button,
@@ -380,7 +445,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border: 1px solid var(--separator);
   border-radius: var(--radius-md);
   background: var(--wash);
-  transition: border-color .18s, background .18s;
+  transition: border-color var(--motion-base) var(--motion-ease), background-color var(--motion-base) var(--motion-ease);
 }
 .address:focus-within { border-color: var(--accent-line); background: var(--hover); }
 .address svg { width: 15px; height: 15px; color: var(--ink-faint); flex: 0 0 auto; }
@@ -936,7 +1001,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border-top: 3.5px solid transparent;
   border-bottom: 3.5px solid transparent;
   opacity: .55;
-  transition: transform .12s ease;
+  transition: transform var(--motion-fast) var(--motion-ease);
 }
 .tool-details[open] .tool-caret { transform: rotate(90deg); }
 .tool-time { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
@@ -1079,7 +1144,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border: 1px solid var(--separator);
   border-radius: var(--radius-md);
   background: var(--surface-secondary);
-  transition: border-color .16s;
+  transition: border-color var(--motion-base) var(--motion-ease);
 }
 .composer:focus-within { border-color: var(--accent-line); }
 .composer textarea {
@@ -1944,7 +2009,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   inset: 0;
   background: var(--accent-wash);
   transform-origin: left;
-  animation: quit-hold 1s linear forwards;
+  animation: quit-hold var(--motion-hold) linear forwards;
 }
 .quit-warning-text { position: relative; color: var(--ink); font-weight: 600; }
 @keyframes quit-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
@@ -2045,7 +2110,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface-secondary);
-  transition: background 150ms ease-out, border-color 150ms ease-out;
+  transition: transform var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
 }
 .switch.on { background: var(--accent); border-color: var(--accent); }
 .switch-knob {
@@ -2056,7 +2121,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   height: 14px;
   border-radius: 50%;
   background: var(--surface);
-  transition: transform 150ms ease-out;
+  transition: transform var(--motion-hover) var(--motion-ease);
 }
 .switch.on .switch-knob { transform: translateX(16px); background: var(--accent-ink); }
 
@@ -2185,3 +2250,105 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skill-card-answer { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .skill-card-answer input { flex: 1; }
 .skill-card-actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+
+/* ------------------------------------------------------------------
+   Motion: what each kind of change looks like.
+
+   The rules are grouped by the question the change answers, not by
+   component. A surface that appears over another one rises from where it
+   was invoked; a row that joins a list slides in from the list's edge so
+   the eye knows something was added rather than replaced; a notice fades
+   because it is a sentence, not a piece of furniture. All of them are
+   opacity + transform, which the compositor can run without a layout.
+
+   Entrances only. A removal is either immediate (the state is gone, and
+   the thing that caused it - a toast, an undo - is the explanation) or
+   owned by the component that has a reason to keep drawing for 120ms
+   (the toast). Animating every unmount would need a presence layer and
+   would leave ghosts on a surface whose data has already moved on.
+
+   No fill-mode. An entrance that keeps `transform: none` after it ends
+   would override the press scale on every button it touched; without it,
+   the animation stops mattering the moment it is over.
+   ------------------------------------------------------------------ */
+@keyframes motion-fade { from { opacity: 0; } }
+@keyframes motion-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes motion-drop { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes motion-pop { from { opacity: 0; transform: scale(.97); } }
+@keyframes motion-palette { from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(.985); } }
+@keyframes motion-panel { from { opacity: 0; transform: translateX(8px); } }
+@keyframes motion-toast-out { to { opacity: 0; transform: translateY(4px); } }
+@keyframes motion-pulse { 50% { opacity: .35; } }
+
+/* Layers over the window: the scrim fades, the card it holds settles. */
+.overlay, .palette-scrim { animation: motion-fade var(--motion-base) var(--motion-ease); }
+.dialog { animation: motion-pop var(--motion-base) var(--motion-ease); }
+.palette { animation: motion-palette var(--motion-slow) var(--motion-ease); }
+
+/* Things that hang from an anchor: menus, suggestions, the bookmark confirmation. They come from the
+   edge they are attached to, fast, because a menu is used at the speed of the click that opened it. */
+.context-menu, .engine-menu, .toolbar-menu, .space-profile-menu,
+.address-suggest, .address-offer-card, .bookmark-bar, .reason-tip {
+  animation: motion-drop var(--motion-fast) var(--motion-ease);
+}
+.space-list { animation: motion-drop var(--motion-fast) var(--motion-ease); }
+.peek { animation: motion-pop var(--motion-fast) var(--motion-ease); }
+.group-editor { animation: motion-rise var(--motion-fast) var(--motion-ease); }
+
+/* Panels and cards that arrive as a block. */
+.agent-panel { animation: motion-panel var(--motion-base) var(--motion-ease); }
+.permission-card { animation: motion-rise var(--motion-base) var(--motion-ease); }
+.message { animation: motion-rise var(--motion-base) var(--motion-ease); }
+.message.tool { animation: motion-fade var(--motion-fast) var(--motion-ease); }
+.tool-details[open] .tool-body { animation: motion-fade var(--motion-fast) var(--motion-ease); }
+.reply-offer, .skill-card, .queue-item, .attachment, .chat-row { animation: motion-rise var(--motion-base) var(--motion-ease); }
+.skills-item, .skills-market-row, .extensions-item, .permissions-item, .adblock-item, .profiles-row {
+  animation: motion-rise var(--motion-base) var(--motion-ease);
+}
+.find-bar, .hang-bar, .agent-queue { animation: motion-fade var(--motion-fast) var(--motion-ease); }
+.toast { animation: motion-rise var(--motion-base) var(--motion-ease); }
+.toast.leaving { animation: motion-toast-out var(--motion-fast) var(--motion-ease) forwards; }
+
+/* Rows. The list is marked `motion-live` one frame after it first paints, so the window's own
+   opening does not animate fifty rows at once; after that, a tab or a tile that joins the list
+   slides in. Group expansion, a space switch and a new pin all pass through here.
+   `@starting-style` is the gate that makes this exact: it applies only to an element as it is
+   inserted, never to elements that were already there when the ancestor gained the class. */
+.sidebar-scroll.motion-live .tab,
+.sidebar-scroll.motion-live .pinned-tile {
+  transition:
+    transform var(--motion-base) var(--motion-ease),
+    opacity var(--motion-base) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease),
+    border-color var(--motion-hover) var(--motion-ease),
+    color var(--motion-hover) var(--motion-ease);
+}
+/* A row is still a button: the press goes down on the instant tier, not the entrance's 180. */
+.sidebar-scroll.motion-live .tab:not(:disabled):active,
+.sidebar-scroll.motion-live .pinned-tile:not(:disabled):active {
+  transition-duration: var(--motion-instant), var(--motion-base), var(--motion-hover), var(--motion-hover), var(--motion-hover);
+}
+@starting-style {
+  .sidebar-scroll.motion-live .tab,
+  .sidebar-scroll.motion-live .pinned-tile {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+}
+
+/* State that arrives inside a row: a badge, an icon replacing the owner dot, an error. */
+.tab-favicon, .pinned-favicon, .tab-owner, .tab-access, .tab-presence,
+.tab-private, .tab-muted, .tab-error,
+.agent-error, .chat-error, .permission-error, .pin-note, .hang-notice {
+  animation: motion-fade var(--motion-fast) var(--motion-ease);
+}
+
+/* A blocked control says why; a working agent says it is still working. */
+.status-dot { transition: background-color var(--motion-hover) var(--motion-ease); }
+.status-dot.running { animation: motion-pulse var(--motion-pulse) var(--motion-ease) infinite; }
+.tool-status, .tool-name { transition: color var(--motion-hover) var(--motion-ease); }
+
+/* A tab's own hover is already a button's hover; the new-tab page's rows are anchors, so they need
+   the same 150ms in their own right. */
+.newtab-row { transition: background-color var(--motion-hover) var(--motion-ease); }
+

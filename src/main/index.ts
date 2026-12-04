@@ -1510,6 +1510,16 @@ const PAGE_TOKENS = `
     --radius-sm: 4px;
     --radius-md: 8px;
     --radius-lg: 12px;
+    /* Motion: the same five tiers and two curves as the shell, because these pages cannot load the
+       shell's stylesheet. tests/motion.test.ts keeps the copy equal to MOTION_MS. */
+    --motion-instant: 80ms;
+    --motion-fast:    120ms;
+    --motion-hover:   150ms;
+    --motion-base:    180ms;
+    --motion-slow:    260ms;
+    --motion-off:     1ms;
+    --motion-ease:    cubic-bezier(0.2, 0.8, 0.2, 1);
+    --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
   }
 
   /* Dark follows the app: main sets nativeTheme.themeSource from the appearance setting, so a page
@@ -1537,7 +1547,20 @@ const PAGE_TOKENS = `
       --radius-lg: 12px;
     }
   }
+
+  /* The same floor the shell applies: these pages own their own animations, so the query travels
+     with them. 1ms keeps transition/animation end events firing. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: var(--motion-off) !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: var(--motion-off) !important;
+    }
+  }
 `
+
 const esc = (value: string): string =>
   value.replace(/[&<>"']/g, (char) => {
     const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -1931,7 +1954,8 @@ function historyPage(url: URL): string {
   form.search { flex: 1; min-width: 220px; display: flex; height: 36px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
   form.search input { flex: 1; min-width: 0; border: 0; padding: 0 12px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 13px; }
   form.search button { border: 0; padding: 0 14px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; cursor: pointer; }
-  .danger, .quiet { height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: 6px; font-size: 12px; text-decoration: none; }
+  .danger, .quiet { height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: 6px; font-size: 12px; text-decoration: none;
+                    transition: color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease); }
   .danger { border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
   .danger:hover { border-color: var(--danger-text); }
   .quiet { border: 1px solid var(--border); color: var(--ink-muted); background: var(--surface); }
@@ -1953,16 +1977,39 @@ function historyPage(url: URL): string {
   .visit { min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
   .visit .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: var(--radius-sm); }
   .visit .favicon.empty { background: var(--surface-secondary); }
-  .visit strong { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+  .visit strong { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600;
+                  transition: color var(--motion-hover) var(--motion-ease); }
   .visit span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); font-size: 12px; }
   .visit:hover strong { color: var(--accent); }
   .visit-side { display: flex; align-items: center; gap: 8px; }
   time { color: var(--ink-faint); font-size: 12px; }
-  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; }
+  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px;
+            transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
   .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
   .count { color: var(--ink-faint); font-size: 12px; }
   @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
+  /* Motion, the same vocabulary as PAGE_TOKENS: this page's token block predates the shared constant,
+     so the tiers are repeated here and tests/motion.test.ts keeps them equal to MOTION_MS. */
+  :root {
+    --motion-instant: 80ms;
+    --motion-fast:    120ms;
+    --motion-hover:   150ms;
+    --motion-base:    180ms;
+    --motion-slow:    260ms;
+    --motion-off:     1ms;
+    --motion-ease:    cubic-bezier(0.2, 0.8, 0.2, 1);
+    --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: var(--motion-off) !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: var(--motion-off) !important;
+    }
+  }
 </style>
 </head>
 <body>

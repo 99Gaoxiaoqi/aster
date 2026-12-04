@@ -134,6 +134,7 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
           <img
             alt=""
             className="tab-favicon"
+            key={tab.favicon}
             src={tab.favicon}
             // A file evicted since the list was drawn answers 404; the owner dot underneath is the
             // honest fallback, and a broken-image glyph is not.
@@ -252,6 +253,7 @@ function PinnedTile({ tab, active, selected, onActivate, onClose, onMenu, onDrag
           <img
             alt=""
             className="pinned-favicon"
+            key={tab.favicon}
             src={tab.favicon}
             onError={(event) => {
               event.currentTarget.style.display = 'none'
@@ -594,6 +596,19 @@ export function Sidebar() {
 
   // The preview is state, not a portal: it lives beside the list it describes and disappears with it.
   const [peek, setPeek] = useState<PeekTarget | null>(null)
+  /**
+   * Rows animate in only after the sidebar's first paint.
+   *
+   * Without this flag, opening the window would play the entrance on all fifty rows at once - motion
+   * that explains nothing, on a list the person has not touched. One frame later the class lands, and
+   * from then on a tab, a pin or a group's rows that joins the list slides in. Group expansion and a
+   * space switch both go through this path.
+   */
+  const [motionLive, setMotionLive] = useState(false)
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setMotionLive(true))
+    return () => window.cancelAnimationFrame(frame)
+  }, [])
 
   return (
     <aside className="sidebar">
@@ -602,7 +617,7 @@ export function Sidebar() {
       {/* Under the space switcher, above the list: both are rows of controls that act on the shell
           rather than on one tab, so they read as one block. */}
       <SidebarToolbar />
-      <div className="sidebar-scroll">
+      <div className={`sidebar-scroll${motionLive ? ' motion-live' : ''}`}>
         <GroupPanels />
 
         {/* Pinned tabs: live tabs drawn as tiles. The strip is a drop target even when empty, because

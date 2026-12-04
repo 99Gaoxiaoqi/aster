@@ -16,7 +16,13 @@ export interface Declaration {
 }
 
 export interface Violation {
-  rule: 'colour-literal' | 'font-step' | 'font-scale-undefined' | 'radius-step'
+  rule:
+    | 'colour-literal'
+    | 'font-step'
+    | 'font-scale-undefined'
+    | 'radius-step'
+    | 'motion-duration'
+    | 'motion-layout'
   line: number
   selector: string
   property: string
@@ -33,6 +39,8 @@ export const FONT_STEPS: string[]
 export const FONT_SCALE_TOKEN: string
 export const RADIUS_STEPS: string[]
 export const PILL_SELECTORS: string[]
+export const MOTION_DURATION_TOKENS: { transition: string[]; animation: string[] }
+export const MOTION_LAYOUT_PROPERTIES: string[]
 
 export function declarations(css: string, lineOffset?: number): Declaration[]
 export function tokenValues(css: string): Map<string, string>
