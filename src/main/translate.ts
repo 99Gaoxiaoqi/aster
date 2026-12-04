@@ -109,13 +109,18 @@ export const translateIntoFor = (language: 'zh-CN' | 'en'): TranslateInto => (la
 /**
  * Whether translating would hand the text back unchanged.
  *
- * Only the two cases this app can decide honestly: Chinese for a Chinese target, English for an
- * English one. Everything else is translated, because "probably the same language" is not a reason to
- * skip a request the person asked for.
+ * Only the two cases this app can decide honestly: Chinese for a Chinese target, and English for an
+ * English target when *nothing but Latin letters* is present. The English case is deliberately
+ * narrow: `detectLanguage` calls a mixed Chinese/English/Arabic page `en` because Latin characters
+ * dominate, and skipping that page would have told a reader their untranslated document was already
+ * in English. A single non-Latin letter therefore means "translate": a needless request is a cheap
+ * mistake, a skipped one is a false statement.
  */
 export const alreadyInTarget = (text: string, into: TranslateInto): boolean => {
   const language = detectLanguage(text)
-  return (into === '中文' && language === 'zh') || (into === '英文' && language === 'en')
+  if (into === '中文') return language === 'zh'
+  if (language !== 'en') return false
+  return ![...text].some((character) => /\p{L}/u.test(character) && !/[A-Za-z]/.test(character))
 }
 
 /**

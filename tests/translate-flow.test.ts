@@ -55,6 +55,12 @@ test('only the two cases that can be decided honestly are skipped', () => {
   assert.equal(alreadyInTarget('This is an English sentence, and it is already English.', '中文'), false)
   assert.equal(alreadyInTarget('这是中文。', '英文'), false)
   assert.equal(alreadyInTarget('Bonjour tout le monde, ceci est un test.', '英文'), false, 'unknown Latin is translated, not assumed')
+  assert.equal(
+    alreadyInTarget('This domain is for documentation. 该域名仅用于文档示例。', '英文'),
+    false,
+    'one Chinese sentence makes the page not-already-English, even when Latin letters dominate'
+  )
+  assert.equal(alreadyInTarget('This domain is for documentation, and nothing else.', '英文'), true)
 })
 
 test('the configured model is tried first, then the conversation model, never the same twice', () => {
