@@ -18,8 +18,10 @@ import {
   linkClickReportOf,
   opensQuickLook,
   originRect,
+  quickLookKey,
   quickLookLayout
 } from '../src/shared/quick-look'
+import { EMPTY_MENU_CONTEXT, menuItemsFor } from '../src/shared/context-menu'
 import type { Rect } from '../src/shared/types'
 
 const AREA: Rect = { x: 0, y: 0, width: 1000, height: 800 }
@@ -104,4 +106,24 @@ test('a click report from a page is validated before it names anything', () => {
   assert.equal(linkClickReportOf({ url: good.url, rect: { x: 1, y: 2, width: 30 } }), null)
   assert.equal(linkClickReportOf({ url: good.url, rect: { x: '1', y: 2, width: 30, height: 12 } }), null)
   assert.equal(linkClickReportOf({ url: `https://e.test/${'a'.repeat(5000)}`, rect: good.rect }), null)
+})
+
+test('the link menu offers the card only when it was opened on a link', () => {
+  const withLink = menuItemsFor('link', { ...EMPTY_MENU_CONTEXT, hasTab: true, linkUrl: 'https://a.test/' })
+  const row = withLink.find((item) => item.kind === 'quickLook')
+  assert.ok(row, 'the link menu has no Quick Look row')
+  assert.equal(row.label, '在速览中打开')
+  // Without an address there is nothing to look at, and the row is absent rather than enabled and empty.
+  const noLink = menuItemsFor('link', { ...EMPTY_MENU_CONTEXT, hasTab: true })
+  assert.equal(noLink.some((item) => item.kind === 'quickLook'), false)
+})
+
+test('Esc and Ctrl/Cmd+W close the card, and nothing else does', () => {
+  // `before-input-event` cannot be reached from a CDP key event, so this rule is where the keyboard
+  // contract is actually pinned; the view only carries out the answer.
+  assert.equal(quickLookKey({ key: 'Escape', control: false, meta: false }), 'close')
+  assert.equal(quickLookKey({ key: 'w', control: true, meta: false }), 'close')
+  assert.equal(quickLookKey({ key: 'W', control: false, meta: true }), 'close', 'Cmd+W on macOS')
+  assert.equal(quickLookKey({ key: 'w', control: false, meta: false }), null, 'a typed w is not a shortcut')
+  assert.equal(quickLookKey({ key: 'Enter', control: false, meta: false }), null)
 })

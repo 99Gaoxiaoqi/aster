@@ -17,7 +17,7 @@
  */
 import { WebContentsView } from 'electron'
 
-import { QUICK_LOOK, quickLookLayout, type QuickLookLayout } from '../shared/quick-look'
+import { QUICK_LOOK, quickLookKey, quickLookLayout, type QuickLookLayout } from '../shared/quick-look'
 import type { Rect } from '../shared/types'
 
 /** Open: fast enough that it reads as a response to the click, slow enough to see where it came from. */
@@ -159,16 +159,11 @@ export class QuickLookView {
     const wc = this.view.webContents
     wc.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return
-      if (input.key === 'Escape') {
-        event.preventDefault()
-        this.close()
-        return
-      }
-      // Ctrl+W: close the card, not the tab behind it. The tab's own shortcut never sees this view.
-      if (input.key.toLowerCase() === 'w' && (input.control || input.meta)) {
-        event.preventDefault()
-        this.close()
-      }
+      // The decision is in `quick-look.ts`, where a test can reach it: a CDP key event never passes
+      // through `before-input-event`, so the one place this behaviour can be checked is its own rule.
+      if (quickLookKey({ key: input.key, control: input.control, meta: input.meta }) === null) return
+      event.preventDefault()
+      this.close()
     })
     wc.setWindowOpenHandler(({ url }) => {
       if (/^https?:/i.test(url)) this.host.openAsTab(url)

@@ -67,6 +67,20 @@ export const linkClickReportOf = (payload: unknown): LinkClickReport | null => {
   return { url, rect: { x, y, width, height } }
 }
 
+/**
+ * Which key closes the card, if any.
+ *
+ * Esc and Ctrl+W mean "close what is in front", and the card is in front. `before-input-event` runs
+ * before the page sees the key, so a page's own Esc handling does not get a vote here: the card is a
+ * glance, and one key back to the page is the deal it offers. A page that wants Esc for itself still
+ * has it after the card is gone.
+ */
+export const quickLookKey = (input: { readonly key: string; readonly control: boolean; readonly meta: boolean }): 'close' | null => {
+  if (input.key === 'Escape') return 'close'
+  if (input.key.toLowerCase() === 'w' && (input.control || input.meta)) return 'close'
+  return null
+}
+
 const atLeastOne = (value: number): number => Math.max(1, Math.round(value))
 
 /** The card's box inside a page's place. */
