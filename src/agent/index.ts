@@ -32,7 +32,8 @@ import {
 } from './engine'
 import { probeCliEngines } from './cli-detect'
 import { forgetCliSession } from './engines/cli'
-import { enqueueMessage, summarizeQueue, takeMessage, takeNextMessage, type QueueItem } from './message-queue'
+import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
+import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
 import { suggestionSkillName } from '../shared/skill-suggestions'
 
@@ -341,7 +342,7 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'switchEngine') {
       result = switchEngine(message.params)
     } else if (message.method === 'sendNow') {
-      result = await sendQueuedNow(message.params.id)
+      result = await runSendQueuedNow(sendNowHost(), message.params.id)
     } else if (message.method === 'mcpStates') {
       result = { states: mcp.states(), problem: mcpProblem }
     } else if (message.method === 'mcpReload') {
@@ -619,25 +620,35 @@ function continueQueue(): void {
 }
 
 /**
- * "Send now": stop the running reply (keeping what it already wrote) and answer this queued message
- * next. The remaining queue keeps its order and follows this answer.
+ * The process side of `src/agent/send-now.ts`: the same functions the old inline send-now used, as an
+ * interface so the stop-window interleaving has a test. `beginStop` returns the generation it created,
+ * which the helper checks after the wait to learn whether a newer request already took the run.
  */
-async function sendQueuedNow(id: string): Promise<AgentState> {
-  const taken = takeMessage(queue, id)
-  if (!taken) throw new Error('That message is no longer queued.')
-  queue = taken.items
-  if (status === 'running' || status === 'starting') {
-    generation++
-    abortController?.abort()
-    status = 'idle'
-    markStopped()
-    await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
-    runtimeError = undefined
-    persistChat()
-    emitState()
+function sendNowHost(): SendNowHost<AgentState> {
+  return {
+    queue: () => queue,
+    setQueue: (items) => {
+      queue = items
+    },
+    status: () => status,
+    beginStop: () => {
+      generation++
+      abortController?.abort()
+      status = 'idle'
+      markStopped()
+      return generation
+    },
+    settleStop: async () => {
+      await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+      runtimeError = undefined
+      persistChat()
+      emitState()
+    },
+    generation: () => generation,
+    start: startPrompt,
+    emit: emitState,
+    state: currentState
   }
-  startPrompt(taken.item.request)
-  return currentState()
 }
 
 /**

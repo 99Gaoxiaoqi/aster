@@ -48,6 +48,23 @@ export const takeMessage = (
   return { item, items: [...items.slice(0, index), ...items.slice(index + 1)] }
 }
 
+/**
+ * Put a message back at the position its arrival time gives it.
+ *
+ * "Send now" removes a message before it can know whether it will really get to run: a newer prompt or
+ * a second send-now can take the run during the stop. Putting the message back - rather than dropping
+ * it - keeps the product rule that a pressed message is answered, and the timestamp keeps the queue in
+ * arrival order instead of letting the returned message jump to the back.
+ */
+export const requeueMessage = (
+  items: readonly QueueItem[],
+  item: QueueItem
+): QueueItem[] => {
+  const index = items.findIndex((entry) => entry.createdAt > item.createdAt)
+  if (index === -1) return [...items, item]
+  return [...items.slice(0, index), item, ...items.slice(index)]
+}
+
 /** The queue as the panel sees it: text and counts, no image bytes or tool payloads. */
 export const summarizeQueue = (items: readonly QueueItem[]): QueuedPrompt[] =>
   items.map(({ id, request, createdAt }) => ({
