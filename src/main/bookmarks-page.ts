@@ -36,6 +36,8 @@ export interface BookmarksPageOptions {
   /** The shared `:root { ... }` block plus any page-agnostic rules, injected by the caller. */
   style: string
   lang?: PageLanguage
+  /** A booking's site icon, when the browser has one. Absent: the row keeps an empty slot. */
+  iconFor?: (url: string) => string | null
 }
 
 /**
@@ -43,18 +45,29 @@ export interface BookmarksPageOptions {
  * and html-escaped for the attribute - two different encodings for two different readers, and
  * skipping either one is how a url with `&` silently deletes the wrong row.
  */
-const row = (bookmark: Bookmark, escape: Escape, copy: PageCopy['bookmarks']): string => `
+const row = (
+  bookmark: Bookmark,
+  escape: Escape,
+  copy: PageCopy['bookmarks'],
+  iconFor: ((url: string) => string | null) | undefined
+): string => {
+  const icon = iconFor?.(bookmark.url) ?? null
+  return `
       <li class="row">
         <a class="open" href="${escape(bookmark.url)}">
+          ${icon === null
+            ? '<span class="favicon empty" aria-hidden="true"></span>'
+            : `<img class="favicon" alt="" src="${escape(icon)}">`}
           <strong>${escape(bookmark.title)}${bookmark.suspectEncoding === true ? `<span class="suspect">${escape(copy.suspect)}</span>` : ''}</strong>
           <span>${escape(bookmark.url)}</span>
         </a>
         <a class="remove" href="?action=remove&url=${escape(encodeURIComponent(bookmark.url))}&confirm=yes" aria-label="${escape(copy.removeLabel)}">${escape(copy.remove)}</a>
       </li>`
+}
 
-export const renderBookmarksPage = ({ bookmarks, notice, query = '', escape, style, lang = 'zh-CN' }: BookmarksPageOptions): string => {
+export const renderBookmarksPage = ({ bookmarks, notice, query = '', escape, style, lang = 'zh-CN', iconFor }: BookmarksPageOptions): string => {
   const { htmlLang, bookmarks: copy } = pageCopy(lang)
-  const rows = bookmarks.map((bookmark) => row(bookmark, escape, copy)).join('')
+  const rows = bookmarks.map((bookmark) => row(bookmark, escape, copy, iconFor)).join('')
   const filtered = query.trim() !== ''
 
   return `<!doctype html>
@@ -106,13 +119,15 @@ export const BOOKMARKS_CSS = `
   .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border);
          border-radius: 8px; background: var(--surface); }
-  .row .open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;
-               color: inherit; text-decoration: none; }
-  .row .open strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis;
-                      white-space: nowrap; }
+  .row .open { flex: 1; min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr);
+               column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
+  .row .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: 4px; }
+  .row .favicon.empty { background: var(--surface-secondary); }
+  .row .open strong { grid-column: 2; font-size: 14px; font-weight: 600; overflow: hidden;
+                      text-overflow: ellipsis; white-space: nowrap; }
   .row .open strong .suspect { color: var(--ink-faint); font-size: 12px; font-weight: 400; }
-  .row .open span { color: var(--ink-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis;
-                    white-space: nowrap; }
+  .row .open span { grid-column: 2; color: var(--ink-faint); font-size: 12px; overflow: hidden;
+                    text-overflow: ellipsis; white-space: nowrap; }
   .row .remove { color: var(--danger-text); font-size: 12px; text-decoration: none; }
   .empty { color: var(--ink-muted); font-size: 14px; }
 `

@@ -259,6 +259,23 @@ export class BrowserManager {
     )
   }
 
+  /** Where a page's site icon is read from, and where a page's declaration is recorded. Both injected. */
+  private faviconSource: ((pageUrl: string) => string | null) | null = null
+  private faviconSink: ((pageUrl: string, icons: readonly string[]) => void) | null = null
+
+  setFaviconSource(source: (pageUrl: string) => string | null): void {
+    this.faviconSource = source
+  }
+
+  setFaviconSink(sink: (pageUrl: string, icons: readonly string[]) => void): void {
+    this.faviconSink = sink
+  }
+
+  /** An icon finished downloading: redraw the tab list so the real one replaces the placeholder. */
+  refreshIcons(): void {
+    this.publish()
+  }
+
   /** The box of a page that is on screen, or null. Split panes are already separate views. */
   private boundsOfPage(contents: Electron.WebContents): Rect | null {
     for (const record of this.tabs.values()) {
@@ -1841,8 +1858,10 @@ export class BrowserManager {
       this.publish()
       void wc.loadURL(target.toString()).catch(() => undefined)
     })
-    wc.on('page-favicon-updated', () => {
-      // Favicons will be added to persistence in the next milestone.
+    wc.on('page-favicon-updated', (_event, favicons) => {
+      // A private page's icon would be a request to that site from a shared session, and a record on
+      // disk that the page was visited. Neither is something a private tab is allowed to cause.
+      if (!record.private && !wc.isDestroyed()) this.faviconSink?.(wc.getURL(), favicons)
       refresh()
     })
     wc.on('render-process-gone', () => {
@@ -2024,7 +2043,14 @@ export class BrowserManager {
     view.setBounds({ x: rect.x, y: rect.y, width: Math.max(1, rect.width), height: Math.max(1, rect.height) })
   }
 
+  /**
+   * One tab as the renderer reads it.
+   *
+   * The site icon is looked up by the page's current address rather than stored on the record: the
+   * cache knows an origin's icon, and a stored copy would go stale the moment the tab navigated.
+   */
   private info(record: TabRecord): TabInfo {
+    const icon = this.faviconSource?.(record.url) ?? undefined
     return {
       id: record.id,
       title: record.title,
@@ -2042,6 +2068,7 @@ export class BrowserManager {
       crashed: record.crashed,
       muted: record.muted,
       private: record.private,
+      ...(icon === undefined ? {} : { favicon: icon }),
       ...(record.profileId === null ? {} : { profileId: record.profileId })
     }
   }

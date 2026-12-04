@@ -397,6 +397,11 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .tab.active.selected { background: var(--hover-strong); }
 .tab-dot { width: 8px; height: 8px; border-radius: var(--radius); }
 .tab.agent .tab-dot { border-radius: var(--radius-lg); }
+/* A tab's icon sits over its owner dot: the dot is the fallback while a site has no icon, and the
+   real icon covers it once there is one. One grid cell, two layers, no layout shift. */
+.tab-icon { position: relative; flex: none; width: 14px; height: 14px; display: grid; place-items: center; }
+.tab-icon .tab-dot { grid-area: 1 / 1; }
+.tab-favicon { grid-area: 1 / 1; width: 14px; height: 14px; border-radius: var(--radius-sm); background: var(--surface); }
 /* Muted tabs say so. A menu item that changed nothing visible is a menu item nobody trusts twice. */
 .tab-private {
   flex: none;
@@ -490,6 +495,10 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .pinned-tile.dragging { opacity: .45; }
 .pinned-tile.drop-target { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .pinned-initial { line-height: 1; }
+/* The tile's icon over its initial: same cell, so a site icon never moves the tile's contents. */
+.pinned-icon { position: relative; display: grid; place-items: center; width: 18px; height: 18px; }
+.pinned-icon .pinned-initial { grid-area: 1 / 1; }
+.pinned-favicon { grid-area: 1 / 1; width: 18px; height: 18px; border-radius: 4px; background: var(--surface); }
 .pinned-dot {
   position: absolute;
   right: 4px;

@@ -1,6 +1,7 @@
 import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 
 import { placeSelectionBar } from '../shared/selection-bar-model'
@@ -63,6 +64,7 @@ import {
   type HistoryListRow
 } from './history-import'
 import { appendImportedHistory, loadImportedHistory } from './imported-history-store'
+import { FaviconStore, ICON_SCHEME } from './favicon-store'
 import { siteTrust, type CertificateFacts } from './site-trust'
 import { SUGGESTION_TIMEOUT_MS, fetchSuggestions } from './search-suggestions'
 import { worthSuggesting } from '../shared/search-suggest'
@@ -157,6 +159,13 @@ protocol.registerSchemesAsPrivileged([
   {
     scheme: 'aster',
     privileges: { standard: true, secure: true, supportFetchAPI: true }
+  },
+  // Icons are served to both the shell and the internal pages from one scheme. `standard` gives them
+  // an origin, `secure` keeps a shell that is itself secure from refusing them, and the fetch
+  // privilege lets a page's `<img>` load without a second protocol registration per session.
+  {
+    scheme: ICON_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true }
   }
 ])
 
@@ -174,6 +183,8 @@ let settings: SettingsStore | null = null
 const pageLanguage = (): PageLanguage =>
   resolvePageLanguage(settings?.getLanguage() ?? 'system', app.getLocale())
 let history: HistoryStore | null = null
+/** Site icons: bytes on disk, served through `ICON_SCHEME`. Created once the app is ready. */
+let favicons: FaviconStore | null = null
 /**
  * The rows a clear removed, kept for one undo.
  *
@@ -1781,9 +1792,14 @@ function historyPage(url: URL): string {
     <section>
       <h2>${escapeHtml(label)}</h2>
       <div class="items">
-        ${groupVisits.map((visit) => `
+        ${groupVisits.map((visit) => {
+          const icon = favicons?.urlFor(visit.url) ?? null
+          return `
           <article>
             <a class="visit" href="${escapeHtml(visit.url)}">
+              ${icon === null
+                ? '<span class="favicon empty" aria-hidden="true"></span>'
+                : `<img class="favicon" alt="" src="${escapeHtml(icon)}">`}
               <strong>${escapeHtml(visit.title || visit.url)}</strong>
               <span>${escapeHtml(visit.url)}</span>
             </a>
@@ -1794,7 +1810,7 @@ function historyPage(url: URL): string {
                 : `<a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">${escapeHtml(copy.remove)}</a>`}
             </div>
           </article>
-        `).join('')}
+        `}).join('')}
       </div>
     </section>
   `).join('')
@@ -1881,9 +1897,11 @@ function historyPage(url: URL): string {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
     padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface);
   }
-  .visit { min-width: 0; display: grid; gap: 2px; color: inherit; text-decoration: none; }
-  .visit strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
-  .visit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); font-size: 12px; }
+  .visit { min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
+  .visit .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: var(--radius-sm); }
+  .visit .favicon.empty { background: var(--surface-secondary); }
+  .visit strong { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+  .visit span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); font-size: 12px; }
   .visit:hover strong { color: var(--accent); }
   .visit-side { display: flex; align-items: center; gap: 8px; }
   time { color: var(--ink-faint); font-size: 12px; }
@@ -2168,7 +2186,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
             return map[char] ?? char
           }),
         style: PAGE_TOKENS + BOOKMARKS_CSS,
-        lang: pageLanguage()
+        lang: pageLanguage(),
+        iconFor: (url) => favicons?.urlFor(url) ?? null
       })
       return new Response(html, {
         headers: {
@@ -2351,6 +2370,29 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     })
   })
 
+  protocol.handle(ICON_SCHEME, async (request: Request) => {
+    // The path is the store's file name and nothing else: no directory is assembled from the request,
+    // so a crafted `../../` cannot name a file outside the cache. `pathFor` is the same rule as a test.
+    const name = decodeURIComponent(new URL(request.url).pathname.replace(/^\//, ''))
+    const path = favicons?.pathFor(name) ?? null
+    const mime = favicons?.mimeFor(name) ?? null
+    if (path === null || mime === null) return new Response(null, { status: 404 })
+    try {
+      const bytes = await readFile(path)
+      return new Response(bytes, {
+        headers: {
+          'content-type': mime,
+          // Content addressing makes this safe: a hash never names different bytes. The file may be
+          // evicted later, and a renderer that still holds the address then gets a 404, which is a
+          // missing icon rather than a wrong one.
+          'cache-control': 'public, max-age=31536000, immutable'
+        }
+      })
+    } catch {
+      return new Response(null, { status: 404 })
+    }
+  })
+
   // Before the first window paints a page: a handler installed after a page loads is a page that was
   // already allowed to ask.
   adblock = new AdblockStore(join(app.getPath('userData'), 'adblock.json'))
@@ -2394,6 +2436,16 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // registering only the page session's left every icon a 404 in split layout.
   ElectronChromeExtensions.handleCRXProtocol(mainWindow.webContents.session)
   history = new HistoryStore(join(app.getPath('userData'), 'history.jsonl'))
+  favicons = new FaviconStore(join(app.getPath('userData'), 'favicons'), {
+    fetchIcon: async (url) => {
+      // The icon is a picture the page asked for, from a server the page named. The same Chromium
+      // network stack the page uses fetches it, so proxies and certificates behave the same way twice.
+      const response = await net.fetch(url, { signal: AbortSignal.timeout(8_000), redirect: 'follow' })
+      if (!response.ok) return null
+      const buffer = await response.arrayBuffer()
+      return { bytes: new Uint8Array(buffer) }
+    }
+  })
   siteSearch = new SiteSearchStore(join(app.getPath('userData'), 'site-search.json'))
   skills = new SkillsStore(join(app.getPath('userData'), 'skills'))
   market = new SkillMarket({
@@ -2496,6 +2548,20 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // The idle sweep. One timer for the whole app, and it does nothing when the setting is 0 - which
   // is the default, so an untouched install never pays for the feature.
   setInterval(() => browser?.suspendIdleTabs(), 60_000).unref()
+
+  // Site icons: read where a tab's page is, recorded when a page declares one. Kept away from the
+  // behaviour source above because the two are unrelated settings, not two halves of one.
+  browser.setFaviconSource((pageUrl) => favicons?.urlFor(pageUrl) ?? null)
+  browser.setFaviconSink((pageUrl, icons) => {
+    void favicons
+      ?.record(pageUrl, icons)
+      .then((changed) => {
+        // Only a new icon redraws the tab list; a declaration already on record changes nothing.
+        if (changed) browser?.refreshIcons()
+      })
+      .catch(() => undefined)
+  })
+
   agent = new AgentHost(browser, settings, (event) => {
     broadcast(event)
     // A finished reply is the moment a second occurrence becomes visible: re-read the chat files then,
