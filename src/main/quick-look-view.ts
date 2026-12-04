@@ -15,27 +15,53 @@
  * with a translucent background would be a second native layer to keep in front of the page and behind
  * the card, and its transparency would depend on the platform's compositor.
  */
-import { WebContentsView } from 'electron'
+import { WebContentsView, systemPreferences } from 'electron'
 
+import { MOTION_MS, motionDuration } from '../shared/motion'
 import { QUICK_LOOK, quickLookKey, quickLookLayout, type QuickLookLayout } from '../shared/quick-look'
 import type { Rect } from '../shared/types'
 
-/** Open: fast enough that it reads as a response to the click, slow enough to see where it came from. */
-const OPEN_MS = 210
-/** Closed into the link it came from: shorter, because going away should cost nothing. */
-const CLOSE_MS = 160
+/*
+ * The card arrives on the slow tier and leaves on the base tier: an entrance has to say where it
+ * came from, a dismissal should cost nothing. The numbers come from `shared/motion.ts`, the same
+ * ones the stylesheet's `--motion-slow` / `--motion-base` hold, so the card and the dialogs it is
+ * shaped like move on one clock rather than two.
+ */
 
 /** The page behind a card is dimmed by this much. A scrim, not a surface: it is always over a page. */
 const DIM_SCRIM = 'rgba(0, 0, 0, 0.28)' // colour-literal:ok rgba( a scrim over the page behind a card, not a surface
 
-const DIM_CSS = `html::after {
+/**
+ * Fade the scrim in with the card; a page that goes dark in one frame reads as a flash.
+ *
+ * The keyframes ride along with the injected stylesheet because this is a page the app does not own:
+ * it has no motion tokens to reach for, so the numbers arrive from `MOTION_MS`. The reduced-motion
+ * query is inside the page's own CSS because the system setting applies to the page, not to us.
+ */
+const dimCss = (name: string, duration: number, easing: string, frame: string, fill = ''): string => `html::after {
   content: '';
   position: fixed;
   inset: 0;
   background: ${DIM_SCRIM};
   pointer-events: none;
   z-index: 2147483647;
+  animation: ${name} ${duration}ms ${easing}${fill === '' ? '' : ` ${fill}`};
+}
+@keyframes ${name} { ${frame} }
+@media (prefers-reduced-motion: reduce) {
+  html::after { animation: none; }
 }`
+const DIM_IN_CSS = dimCss('quick-look-dim-in', MOTION_MS.slow, 'cubic-bezier(0.2, 0.8, 0.2, 1)', 'from { opacity: 0; }')
+const DIM_OUT_CSS = dimCss(
+  'quick-look-dim-out',
+  MOTION_MS.base,
+  'cubic-bezier(0.4, 0, 1, 1)',
+  'to { opacity: 0; }',
+  'forwards'
+)
+
+/** The system's own setting: the app does not get a second opinion about whether motion is wanted. */
+const reducedMotion = (): boolean => systemPreferences.getAnimationSettings().prefersReducedMotion
 
 export interface QuickLookOptions {
   readonly url: string
@@ -67,6 +93,10 @@ export class QuickLookView {
   private readonly link: Rect | null
   private layout: QuickLookLayout
   private dimKey: string | null = null
+  /** The close fade's stylesheet, if one is in flight when the view goes. */
+  private dimOutKey: string | null = null
+  /** The page the card belongs to, remembered so the close fade can reach it after `wire` returns. */
+  private parent: Electron.WebContents | null = null
   private readonly timers = new Set<NodeJS.Timeout>()
   private phase: 'opening' | 'open' | 'closing' | 'gone' = 'opening'
   private controlsShown = false
@@ -101,7 +131,7 @@ export class QuickLookView {
 
     this.controls.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     this.wire(options.parent)
-    this.animate(this.layout.origin, this.layout.card, OPEN_MS, () => this.settle())
+    this.animate(this.layout.origin, this.layout.card, motionDuration('slow', reducedMotion()), () => this.settle())
     void this.view.webContents.loadURL(options.url).catch(() => undefined)
   }
 
@@ -139,7 +169,11 @@ export class QuickLookView {
     this.controls.setVisible(false)
     this.controlsShown = false
     const from = this.view.getBounds()
-    this.animate(from, this.layout.origin, CLOSE_MS, () => this.destroy())
+    const reduced = reducedMotion()
+    // The page behind brightens as the card shrinks. Skipped under reduced motion, where the card
+    // itself is already at its destination and a fade would be the only thing still moving.
+    if (!reduced) this.fadeDimOut()
+    this.animate(from, this.layout.origin, motionDuration('base', reduced), () => this.destroy())
   }
 
   /** "Open as a tab": the card's current address becomes a tab, and the card goes without an animation. */
@@ -156,6 +190,7 @@ export class QuickLookView {
   }
 
   private wire(parent: Electron.WebContents): void {
+    this.parent = parent
     const wc = this.view.webContents
     wc.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return
@@ -170,13 +205,29 @@ export class QuickLookView {
       return { action: 'deny' }
     })
     wc.once('destroyed', () => this.destroy())
-    void parent.insertCSS(DIM_CSS).then((key) => {
+    void parent.insertCSS(DIM_IN_CSS).then((key) => {
       if (this.phase === 'gone') {
         void parent.removeInsertedCSS(key).catch(() => undefined)
         return
       }
       this.dimKey = key
     })
+  }
+
+  /** Put the closing fade on the page, keeping its handle so the stylesheet does not outlive the card. */
+  private fadeDimOut(): void {
+    const parent = this.parent
+    if (parent === null || parent.isDestroyed()) return
+    void parent
+      .insertCSS(DIM_OUT_CSS)
+      .then((key) => {
+        if (this.phase === 'gone') {
+          void parent.removeInsertedCSS(key).catch(() => undefined)
+          return
+        }
+        this.dimOutKey = key
+      })
+      .catch(() => undefined)
   }
 
   /** The card has finished growing: its two controls appear and the keyboard goes to the page. */
@@ -253,10 +304,13 @@ export class QuickLookView {
       window.contentView.removeChildView(this.controls)
     }
     const parent = this.view.webContents
-    if (this.dimKey !== null && !parent.isDestroyed()) {
-      void parent.removeInsertedCSS(this.dimKey).catch(() => undefined)
+    if (!parent.isDestroyed()) {
+      if (this.dimKey !== null) void parent.removeInsertedCSS(this.dimKey).catch(() => undefined)
+      if (this.dimOutKey !== null) void parent.removeInsertedCSS(this.dimOutKey).catch(() => undefined)
     }
     this.dimKey = null
+    this.dimOutKey = null
+    this.parent = null
     if (!this.view.webContents.isDestroyed()) this.view.webContents.close()
     if (!this.controls.webContents.isDestroyed()) this.controls.webContents.close()
     this.host.onClosed()

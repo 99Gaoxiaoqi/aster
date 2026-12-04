@@ -165,6 +165,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
       ref={menuRef}
       role="menu"
       aria-label={t('menu.label')}
+      className="context-menu"
       style={{
         position: 'fixed',
         left: x,

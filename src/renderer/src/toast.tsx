@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useShell } from './store'
@@ -11,28 +11,48 @@ import { useTranslate } from './use-i18n'
  * The timer belongs here rather than in the store: a store value that expires itself would need a
  * timer outside React and would keep running after the window unmounts. Keying the effect on `id` is
  * what makes a second message restart the clock instead of inheriting the first one's deadline.
+ *
+ * Leaving is a state of this component, not of the store. The store's `toast` is what is being said;
+ * this file keeps saying it for one more animation (120ms) so the notice can leave instead of
+ * disappearing. Removal waits for `animationend` rather than a second timer, which means the
+ * reduced-motion override (1ms, still an animation) takes the same path.
  */
 export function Toast(): ReactElement | null {
   const t = useTranslate()
   const toast = useShell((state) => state.toast)
   const dismiss = useShell((state) => state.dismissToast)
+  const [leavingId, setLeavingId] = useState<number | null>(null)
+
+  // A replacement message must not inherit the old row's exit: the id is the identity of what is said.
+  useEffect(() => {
+    if (toast === null || toast.id !== leavingId) setLeavingId(null)
+  }, [toast?.id])
 
   useEffect(() => {
     if (toast === null) return
-    const timer = window.setTimeout(() => dismiss(toast.id), TOAST_MS)
+    const timer = window.setTimeout(() => setLeavingId(toast.id), TOAST_MS)
     return () => window.clearTimeout(timer)
   }, [toast?.id])
 
   if (toast === null) return null
+  const leaving = leavingId === toast.id
 
   const runAction = (): void => {
     const action = toast.action
-    dismiss(toast.id)
+    setLeavingId(toast.id)
     if (action !== undefined) void action.run()
   }
 
   return (
-    <div className="toast" role="status">
+    <div
+      className={`toast${leaving ? ' leaving' : ''}`}
+      role="status"
+      onAnimationEnd={(event) => {
+        // Only the exit ends the slot. The entrance also fires animationend, and acting on that would
+        // dismiss a toast the moment it appeared.
+        if (leaving && event.animationName === 'motion-toast-out') dismiss(toast.id)
+      }}
+    >
       <span className="toast-text">{toast.text}</span>
       {toast.action === undefined ? null : (
         <button className="toast-action" onClick={runAction} type="button">
@@ -42,7 +62,7 @@ export function Toast(): ReactElement | null {
       <button
         aria-label={t('toast.dismiss')}
         className="toast-close"
-        onClick={() => dismiss(toast.id)}
+        onClick={() => setLeavingId(toast.id)}
         type="button"
       >
         ×
