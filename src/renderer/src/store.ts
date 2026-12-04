@@ -43,6 +43,18 @@ interface ShellStore {
   setSplitId: (id: number | null) => void
   settingsOpen: boolean
   chatListOpen: boolean
+  /**
+   * The first-run import wizard is on screen. Renderer-local: it is a DOM overlay drawn over the
+   * page's rectangle, so the page has to yield while it is open or the wizard is painted underneath.
+   */
+  firstRunOpen: boolean
+  setFirstRunOpen: (open: boolean) => void
+  /**
+   * The extension "add this?" prompt is on screen. Same rule as `firstRunOpen`: an overlay over the
+   * native page view is invisible unless the view is hidden.
+   */
+  extensionPromptOpen: boolean
+  setExtensionPromptOpen: (open: boolean) => void
   settings: PublicSettings | null
   /** The suggestion ledger's latest answer: offers, the sidebar's count, and when it last looked. */
   suggestions: SkillSuggestionsView
@@ -168,7 +180,13 @@ const emptyAgent: AgentState = {
  * Adding a flag is not enough to hide the page - it has to be named here, and the gate in
  * tests/modal-layering checks that every *Open field is either listed or explained.
  */
-export const MODAL_FLAGS = ['paletteOpen', 'settingsOpen'] as const
+export const MODAL_FLAGS = [
+  'paletteOpen',
+  'settingsOpen',
+  'chatListOpen',
+  'firstRunOpen',
+  'extensionPromptOpen'
+] as const
 
 export type ModalFlag = (typeof MODAL_FLAGS)[number]
 
@@ -180,6 +198,8 @@ export const useShell = create<ShellStore>((set, get) => ({
   agentOpen: true,
   splitId: null,
   settingsOpen: false,
+  firstRunOpen: false,
+  extensionPromptOpen: false,
   findOpen: false,
   chatListOpen: false,
   paletteOpen: false,
@@ -242,6 +262,8 @@ export const useShell = create<ShellStore>((set, get) => ({
   setQuitWarning: (quitWarning) => set({ quitWarning }),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setFirstRunOpen: (firstRunOpen) => set({ firstRunOpen }),
+  setExtensionPromptOpen: (extensionPromptOpen) => set({ extensionPromptOpen }),
   setFindOpen: (findOpen) => set({ findOpen }),
   setChatListOpen: (chatListOpen) => set({ chatListOpen }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),

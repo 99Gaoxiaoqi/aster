@@ -33,7 +33,9 @@ const FLAGS: Record<string, string> = {
   paletteOpen: 'modal: the command palette is a DOM overlay',
   settingsOpen: 'modal: the settings dialog is a DOM overlay',
   agentOpen: 'not modal: a side panel that shares the row with the page, so the page is not covered',
-  chatListOpen: 'not modal: it expands inside the sidebar, above no page content',
+  chatListOpen: 'modal: the conversation list is a full-window overlay, so the page has to yield',
+  firstRunOpen: 'modal: the first-run wizard is a fixed overlay over the page',
+  extensionPromptOpen: 'modal: the extension permission card is a fixed overlay over the page',
   findOpen: 'not modal: the page has to stay visible while it is searched, so the bar takes its own row instead of hiding it'
 }
 

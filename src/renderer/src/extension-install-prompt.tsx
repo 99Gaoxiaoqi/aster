@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { PERMISSION_TEXT, summarizeSites, type ExtensionPrompt } from '../../shared/extensions'
+import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
@@ -33,6 +34,7 @@ export function ExtensionInstallPrompt(): ReactElement | null {
   const [prompt, setPrompt] = useState<ExtensionPrompt | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const setPromptOpen = useShell((state) => state.setExtensionPromptOpen)
 
   useEffect(() => {
     let live = true
@@ -51,9 +53,14 @@ export function ExtensionInstallPrompt(): ReactElement | null {
     }
   }, [])
 
-  if (prompt === null) return null
+  // The page is a native view above the DOM: without this the permission card would be painted
+  // underneath the very page the extension is asking to read.
+  useEffect(() => {
+    setPromptOpen(prompt !== null)
+  }, [prompt, setPromptOpen])
 
   const answer = (allowed: boolean): void => {
+    if (prompt === null) return
     setBusy(true)
     setError('')
     void window.aster.extensions
@@ -62,6 +69,22 @@ export function ExtensionInstallPrompt(): ReactElement | null {
       .catch(() => setError(t('extension.prompt.failed')))
       .finally(() => setBusy(false))
   }
+
+  // Esc is the "no" the dialog would otherwise not offer from the keyboard. No answer is not a yes:
+  // main treats an unanswered prompt as a refusal, so closing it is the same decision as Cancel.
+  useEffect(() => {
+    if (prompt === null) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!busy) answer(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [prompt, busy])
+
+  if (prompt === null) return null
 
   const site = siteLine(prompt.sites, t)
   const lines = prompt.permissions.map((permission) => permissionLine(permission, t))

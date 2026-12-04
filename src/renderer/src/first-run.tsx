@@ -26,6 +26,7 @@ import { useCallback, useEffect, useState, type ReactElement } from 'react'
 
 import type { AsterApi } from './bridge'
 import { shouldShowFirstRun } from './first-run-gate'
+import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 
 type BrowserKind = 'chrome' | 'edge'
@@ -88,6 +89,14 @@ export const FirstRunWizard = (): ReactElement | null => {
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const setFirstRunOpen = useShell((state) => state.setFirstRunOpen)
+
+  // A DOM overlay drawn over the page's rectangle is painted under the native view, so the shell has
+  // to know this wizard is up. One flag in the store, read by the same expression that hides the page
+  // for the palette and the settings dialog - no second mechanism.
+  useEffect(() => {
+    setFirstRunOpen(ready && needed)
+  }, [ready, needed, setFirstRunOpen])
 
   useEffect(() => {
     let cancelled = false
