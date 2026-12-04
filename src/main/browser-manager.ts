@@ -562,6 +562,12 @@ export class BrowserManager {
       clipboard.writeText(text)
       return { ok: true }
     }
+    if (action === 'translate') {
+      if (!record.view.webContents.isDestroyed() && isTranslatablePage(record.view.webContents.getURL())) {
+        this.openSelectionTranslation(text)
+      }
+      return { ok: true }
+    }
     return { ok: true }
   }
 
@@ -1556,6 +1562,17 @@ export class BrowserManager {
     } catch {
       text = ''
     }
+    this.openSelectionTranslation(text)
+  }
+
+  /**
+   * The tab the selection bar's "translate" button opens.
+   *
+   * The bar already carries the text it was drawn over, so this does not read the page again: a click
+   * on the bar can clear the selection before the message reaches main, and re-reading would then
+   * translate nothing or the wrong thing. The caller owns the scope check (a real https page).
+   */
+  openSelectionTranslation(text: string): void {
     const problem = selectionProblem(text)
     if (problem !== null) {
       this.createTab({ url: `aster://translate?state=empty&reason=${encodeURIComponent(problem)}` })

@@ -120,6 +120,27 @@ export interface PageCopy {
     readonly newTab: string
     readonly openHistory: string
   }
+  readonly translate: {
+    readonly title: string
+    readonly summary: string
+    readonly hint: string
+    readonly result: string
+    readonly source: string
+    readonly pending: string
+    readonly empty: string
+    readonly retry: string
+    readonly already: string
+    readonly noProvider: string
+    readonly failed: string
+    readonly noAnswer: string
+    /** `{index}` and `{total}` are replaced. */
+    readonly chunkFailed: string
+    readonly fallback: string
+    readonly expired: string
+    /** `{length}` and `{max}` are replaced. */
+    readonly tooLong: string
+    readonly selectText: string
+  }
 }
 
 const zh: PageCopy = {
@@ -250,6 +271,25 @@ const zh: PageCopy = {
     empty: '没有找到你看过的相关页面。',
     newTab: '打开新标签页',
     openHistory: '查看全部历史'
+  },
+  translate: {
+    title: '翻译',
+    summary: '用当前配置的模型翻译，不额外联网服务。',
+    hint: '模型可在 设置 › Agent › 模型 里单独为翻译指定；默认跟随对话。',
+    result: '译文',
+    source: '原文',
+    pending: '正在翻译…',
+    empty: '没有可翻译的内容。',
+    retry: '重试',
+    already: '这段文字已经是中文，不需要翻译。',
+    noProvider: '还没有配置模型：先在 设置 › Agent 里填好服务地址和密钥。',
+    failed: '翻译失败',
+    noAnswer: '模型没有返回译文。',
+    chunkFailed: '第 {index}/{total} 段没有译文。',
+    fallback: '配置的翻译模型没有成功，已改用对话模型。',
+    expired: '这一页的内容已经回收了：重新点一次「翻译整页」。',
+    tooLong: '选中的文字太长（{length} 字），最多 {max} 字。',
+    selectText: '先选中一段文字。'
   }
 }
 
@@ -381,6 +421,25 @@ const en: PageCopy = {
     empty: 'Nothing you have visited matches.',
     newTab: 'Open a new tab',
     openHistory: 'View all history'
+  },
+  translate: {
+    title: 'Translation',
+    summary: 'Translated with the model already configured; no extra service is contacted.',
+    hint: 'Translation can use its own model under Settings › Agent › Models; by default it follows the conversation.',
+    result: 'Translation',
+    source: 'Original',
+    pending: 'Translating…',
+    empty: 'There is nothing to translate.',
+    retry: 'Try again',
+    already: 'This text is already in English.',
+    noProvider: 'No model is configured yet. Set the service address and key under Settings › Agent first.',
+    failed: 'Translation failed',
+    noAnswer: 'The model returned no translation.',
+    chunkFailed: 'Part {index}/{total} came back with no translation.',
+    fallback: 'The configured translation model did not answer, so the conversation model was used.',
+    expired: 'This page’s content has been released. Choose “Translate page” again.',
+    tooLong: 'The selection is too long ({length} characters); the limit is {max}.',
+    selectText: 'Select some text first.'
   }
 }
 

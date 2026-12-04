@@ -38,16 +38,137 @@ export interface TranslateTarget {
   readonly into?: string
 }
 
+/** The two targets this app offers: the interface language decides which one is in force. */
+export type TranslateInto = '中文' | '英文'
+
+/**
+ * What language a chunk of page text appears to be in.
+ *
+ * Deliberately a coarse script question, not a language-identification model: the only decision that
+ * depends on it is "would translating this be a no-op", and for that, telling Han from kana from Latin
+ * is enough. Claiming to know French from Spanish would be a promise this function cannot keep.
+ */
+export type TextLanguage = 'zh' | 'ja' | 'ko' | 'en' | 'other'
+
+/**
+ * The words that make a Latin run look English.
+ *
+ * A stopword list, because it is the cheapest signal that survives short selections: a sentence with
+ * `the`, `and`, `is` is English far more often than it is Latin. The threshold in `detectLanguage`
+ * asks for several of them, so a French or German sentence that happens to contain `a` is not called
+ * English on one hit.
+ */
+const ENGLISH_WORDS: Record<string, true> = {
+  the: true, and: true, is: true, are: true, was: true, were: true, be: true, been: true, being: true,
+  to: true, of: true, in: true, on: true, at: true, for: true, with: true, from: true, by: true,
+  as: true, this: true, that: true, these: true, those: true, it: true, its: true, you: true,
+  your: true, we: true, our: true, they: true, their: true, he: true, she: true, his: true, her: true,
+  not: true, no: true, but: true, or: true, if: true, than: true, then: true, there: true, here: true,
+  what: true, which: true, who: true, how: true, why: true, when: true, where: true, can: true,
+  will: true, would: true, should: true, could: true, have: true, has: true, had: true, do: true,
+  does: true, did: true, about: true, into: true, over: true, after: true, before: true, more: true,
+  most: true, some: true, any: true, all: true, one: true, two: true, also: true, just: true,
+  only: true
+}
+
+/**
+ * The script a text is written in, by counting characters rather than guessing a locale.
+ *
+ * Kana wins over Han because Japanese prose contains both and Han alone cannot distinguish it from
+ * Chinese. Hangul is its own script and needs no tie-break. Latin is judged by `ENGLISH_WORDS`: below
+ * three informative words the answer is `other`, because "Bonjour, ceci est un test" has Latin letters
+ * and no evidence of English.
+ */
+export const detectLanguage = (text: string): TextLanguage => {
+  let han = 0
+  let kana = 0
+  let hangul = 0
+  let latin = 0
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0
+    if (code >= 0x4e00 && code <= 0x9fff) han += 1
+    else if ((code >= 0x3040 && code <= 0x30ff) || (code >= 0x31f0 && code <= 0x31ff)) kana += 1
+    else if (code >= 0xac00 && code <= 0xd7af) hangul += 1
+    else if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)) latin += 1
+  }
+  if (kana > 1) return 'ja'
+  if (hangul > 1) return 'ko'
+  if (han > latin) return 'zh'
+  if (latin === 0) return 'other'
+
+  const words = text.toLowerCase().match(/[a-z]+/g) ?? []
+  const hits = words.filter((word) => ENGLISH_WORDS[word] === true).length
+  // Three words is the floor: one `a` in a French sentence is not evidence, and a two-word selection
+  // ("Open file") can be either language.
+  return words.length >= 3 && hits >= 2 && hits / words.length >= 0.1 ? 'en' : 'other'
+}
+
+/** The target an interface language implies. Translation follows the language the person reads. */
+export const translateIntoFor = (language: 'zh-CN' | 'en'): TranslateInto => (language === 'en' ? '英文' : '中文')
+
+/**
+ * Whether translating would hand the text back unchanged.
+ *
+ * Only the two cases this app can decide honestly: Chinese for a Chinese target, English for an
+ * English one. Everything else is translated, because "probably the same language" is not a reason to
+ * skip a request the person asked for.
+ */
+export const alreadyInTarget = (text: string, into: TranslateInto): boolean => {
+  const language = detectLanguage(text)
+  return (into === '中文' && language === 'zh') || (into === '英文' && language === 'en')
+}
+
+/**
+ * The models a translation may use, in order: the one chosen under Settings › Agent › Models, then
+ * the conversation's model when the first one fails.
+ *
+ * The stored choice names an engine and a model, but translation speaks the provider protocol the app
+ * already has a key for; the model id is the part that reaches the request. A choice that names an
+ * engine this path cannot speak is therefore not attempted on its own - the conversation model is the
+ * documented fallback, and it always speaks a protocol the request builder knows.
+ *
+ * Empty or half choices are not attempts: an engine with no model would silently run that engine's
+ * default, which is the invisible behaviour the Models section exists to make explicit.
+ */
+export const translationModels = (
+  choice: { readonly engineId: string; readonly model: string } | undefined,
+  conversationModel: string
+): string[] => {
+  const models: string[] = []
+  if (choice !== undefined && choice.engineId !== '' && choice.model.trim() !== '') models.push(choice.model.trim())
+  const conversation = conversationModel.trim()
+  if (conversation !== '' && !models.includes(conversation)) models.push(conversation)
+  return models
+}
+
+/** The labels `selectionProblem` says its reasons with, so a generated page can speak English. */
+export interface SelectionLabels {
+  readonly empty: string
+  /** `{length}` and `{max}` are replaced. */
+  readonly tooLong: string
+}
+
+const DEFAULT_SELECTION_LABELS: SelectionLabels = {
+  empty: '先选中一段文字',
+  tooLong: '选中的文字太长（{length} 字），最多 {max} 字'
+}
+
 /**
  * Whether a selection is worth sending.
  *
  * Returns the reason rather than a boolean so the caller can say it: "select some text first" and
  * "that is too long" are different problems and a greyed button cannot tell them apart.
  */
-export const selectionProblem = (text: string, maxChars: number = MAX_SELECTION_CHARS): string | null => {
+export const selectionProblem = (
+  text: string,
+  maxChars: number = MAX_SELECTION_CHARS,
+  labels: SelectionLabels = DEFAULT_SELECTION_LABELS
+): string | null => {
   const trimmed = text.trim()
-  if (trimmed === '') return '先选中一段文字'
-  if (trimmed.length > maxChars) return `选中的文字太长（${trimmed.length} 字），最多 ${maxChars} 字`
+  if (trimmed === '') return labels.empty
+  if (trimmed.length > maxChars) {
+    return labels.tooLong.replace('{length}', String(trimmed.length)).replace('{max}', String(maxChars))
+  }
   return null
 }
 

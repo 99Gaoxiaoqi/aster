@@ -69,7 +69,11 @@ export const selectionEventOf = (data: unknown): SelectionEvent | null => {
   if (message.kind === 'action') {
     const action = typeof message.action === 'string' ? message.action : ''
     const text = typeof message.text === 'string' ? message.text : ''
-    if (action === '' || text.trim().length <= 1) return null
+    if (action === '') return null
+    // The two actions that act on a selection need it; the eye button hides the bar for a site and
+    // carries no text. Requiring text from every action silently dropped that button: the page sent
+    // the action, main rejected the payload, and the only symptom was a bar that never went away.
+    if ((action === 'copy' || action === 'translate') && text.trim().length <= 1) return null
     return { kind: 'action', action, text }
   }
 
@@ -94,6 +98,14 @@ export interface SelectionActionSpec {
   readonly id: string
   readonly label: string
   readonly title?: string
+  /**
+   * The text the button acts on, carried with the button rather than read again when it is pressed.
+   *
+   * The page has already selected this text and main has already validated it; asking the page for the
+   * selection a second time would answer with whatever is selected at click time, which is not always
+   * what the bar was drawn over (a click clears the selection first on some pages).
+   */
+  readonly text?: string
 }
 
 export interface SelectionPlacement {
@@ -119,7 +131,8 @@ export const placeOf = (data: unknown): SelectionPlacement | null => {
       actions.push({
         id: action.id,
         label: action.label,
-        ...(typeof action.title === 'string' && action.title !== '' ? { title: action.title } : {})
+        ...(typeof action.title === 'string' && action.title !== '' ? { title: action.title } : {}),
+        ...(typeof action.text === 'string' ? { text: action.text } : {})
       })
     }
   }

@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { dirname, extname, join, resolve, sep } from 'node:path'
 
 import { placeSelectionBar } from '../shared/selection-bar-model'
-import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
+import { fill, pageCopy, resolvePageLanguage, type PageCopy, type PageLanguage } from '../shared/page-copy'
 import { historySummary } from './history-summary'
 import { UndoSnapshot } from './undo-snapshot'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
@@ -108,7 +108,17 @@ import {
 } from '../shared/profiles'
 import { ScheduledStore } from './scheduled-store'
 import { SkillRecorderSession } from './skill-record-session'
-import { chunkForTranslation, selectionProblem, translateBody, translateEndpoint, translateResult } from './translate'
+import {
+  alreadyInTarget,
+  chunkForTranslation,
+  selectionProblem,
+  translateBody,
+  translateEndpoint,
+  translateIntoFor,
+  translationModels,
+  translateResult,
+  type TranslateInto
+} from './translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { RECALL_CSS, renderRecallPage } from './recall-page'
 import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
@@ -120,7 +130,6 @@ import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
 import type { AdblockReport, AgentModelsSettings, AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
-import { followsConversation } from './agent-models'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
 import { compileRules, indexRules, shouldBlockIndexed, type RuleIndex } from './adblock'
@@ -1519,74 +1528,25 @@ const esc = (value: string): string =>
  * lives in this process, and a page that could ask a model anything would be a way around the
  * agent's own tool permissions.
  */
-/**
- * The model the translation page uses: the one chosen under Settings › Agent › Models, or the
- * conversation's configured model when that section was never touched. The stored choice is a model
- * id only - translation speaks the same provider protocol, so no second endpoint or key is involved.
- */
-const translationModel = (fallback: string): string => {
-  const choice = settings?.getAgentModels()?.translate
-  return choice === undefined || followsConversation(choice) ? fallback : choice.model
-}
+/** A provider is usable when it has an address and a key; the model id is chosen separately. */
+const providerReady = (provider: ProviderConfig | undefined): provider is ProviderConfig =>
+  provider !== undefined && provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== ''
 
 /**
- * Translate every chunk of a page, in order, and join the answers with the original paragraph breaks.
+ * One translation request, with the failure turned into a sentence rather than thrown.
  *
- * Sequential rather than parallel on purpose: a page is twenty requests and providers rate-limit, and
- * a failure in the middle that still shows the rest is easier to read than a 429 for the whole page.
- * The first failure stops it, because a half-translated page with no explanation is a page that looks
- * like the model gave up.
+ * A provider can answer 200 with an error object, 404 for a model that no longer exists, or not answer
+ * at all. All three are the same decision for the caller - try the next model - so they come back in
+ * one shape. The body of an HTTP error is included, cut short: a provider's own words ("model not
+ * found") are the only actionable part and a failure page that says only "HTTP 404" is not.
  */
-async function translateWholePage(text: string): Promise<{ translated?: string; error?: string }> {
-  const provider = settings?.get().provider
-  if (provider === undefined || provider.apiKey.trim() === '' || provider.baseUrl.trim() === '') {
-    return { error: '还没有配置模型：先在设置里填好服务地址和密钥。' }
-  }
-
-  const chunks = chunkForTranslation(text)
-  const parts: string[] = []
-  for (const [index, chunk] of chunks.entries()) {
-    try {
-      const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(provider.protocol === 'anthropic-messages'
-            ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
-            : { authorization: `Bearer ${provider.apiKey}` })
-        },
-        body: JSON.stringify(translateBody(provider.protocol, translationModel(provider.model), chunk))
-      })
-      if (!response.ok) return { error: `第 ${index + 1}/${chunks.length} 段失败：服务返回 ${response.status}` }
-      const translated = translateResult(provider.protocol, await response.json())
-      if (translated === null) return { error: `第 ${index + 1}/${chunks.length} 段没有译文` }
-      parts.push(translated)
-    } catch (error) {
-      return { error: `第 ${index + 1}/${chunks.length} 段请求失败：${(error as Error).message}` }
-    }
-  }
-  return { translated: parts.join('\n\n') }
-}
-
-async function translatePage(url: URL): Promise<string> {
-  const text = url.searchParams.get('text') ?? ''
-  const state = url.searchParams.get('state') ?? ''
-
-  const problem = state === 'empty' ? url.searchParams.get('reason') ?? '没有可翻译的内容' : selectionProblem(text)
-  if (problem !== null) {
-    return renderTranslatePage({ state: 'error', reason: problem, escape: esc, style: PAGE_TOKENS + TRANSLATE_CSS })
-  }
-
-  const provider = settings?.get().provider
-  if (provider === undefined || provider.apiKey.trim() === '' || provider.baseUrl.trim() === '') {
-    return renderTranslatePage({
-      state: 'error',
-      reason: '还没有配置模型：先在设置里填好服务地址和密钥，翻译会用它来完成。',
-      escape: esc,
-      style: PAGE_TOKENS + TRANSLATE_CSS
-    })
-  }
-
+const requestTranslation = async (
+  provider: ProviderConfig,
+  model: string,
+  text: string,
+  into: TranslateInto,
+  noAnswer: string
+): Promise<{ translated?: string; error?: string }> => {
   try {
     const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
       method: 'POST',
@@ -1596,43 +1556,124 @@ async function translatePage(url: URL): Promise<string> {
           ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
           : { authorization: `Bearer ${provider.apiKey}` })
       },
-      body: JSON.stringify(translateBody(provider.protocol, translationModel(provider.model), text))
+      body: JSON.stringify(translateBody(provider.protocol, model, text, into))
     })
-
-    if (!response.ok) {
-      return renderTranslatePage({
-        state: 'error',
-        reason: `服务返回 ${response.status}：${(await response.text()).slice(0, 200)}`,
-        escape: esc,
-        style: PAGE_TOKENS + TRANSLATE_CSS
-      })
-    }
-
+    if (!response.ok) return { error: `HTTP ${response.status}: ${(await response.text()).slice(0, 200)}` }
     const translated = translateResult(provider.protocol, await response.json())
-    if (translated === null) {
-      return renderTranslatePage({
-        state: 'error',
-        reason: '服务返回了成功的响应，但里面没有译文。',
-        escape: esc,
-        style: PAGE_TOKENS + TRANSLATE_CSS
-      })
-    }
-
-    return renderTranslatePage({
-      state: 'done',
-      translated,
-      original: text,
-      escape: esc,
-      style: PAGE_TOKENS + TRANSLATE_CSS
-    })
+    return translated === null ? { error: noAnswer } : { translated }
   } catch (error) {
+    return { error: (error as Error).message }
+  }
+}
+
+/**
+ * Translate every chunk of a page, in order, and join the answers with the original paragraph breaks.
+ *
+ * Sequential rather than parallel on purpose: a page is twenty requests and providers rate-limit, and
+ * a failure in the middle that still shows the rest is easier to read than a 429 for the whole page.
+ * A model that fails anywhere restarts the page on the next model in the plan rather than splicing a
+ * second voice into the middle; the note that it happened travels with the result, so the reader is
+ * not told a model answered that did not.
+ */
+async function translateWholePage(
+  text: string,
+  into: TranslateInto,
+  copy: PageCopy['translate']
+): Promise<{ translated?: string; note?: string; error?: string }> {
+  const provider = settings?.get().provider
+  if (!providerReady(provider)) return { error: copy.noProvider }
+  const models = translationModels(settings?.getAgentModels()?.translate, provider.model)
+  if (models.length === 0) return { error: copy.noProvider }
+
+  const chunks = chunkForTranslation(text)
+  let lastError = copy.failed
+  for (const [attempt, model] of models.entries()) {
+    const parts: string[] = []
+    let failed = false
+    for (const [index, chunk] of chunks.entries()) {
+      const outcome = await requestTranslation(provider, model, chunk, into, copy.noAnswer)
+      if (outcome.translated === undefined) {
+        const segment = fill(copy.chunkFailed, { index: index + 1, total: chunks.length })
+        lastError = outcome.error === undefined ? segment : `${segment} ${outcome.error}`
+        failed = true
+        break
+      }
+      parts.push(outcome.translated)
+    }
+    if (!failed) {
+      return attempt === 0
+        ? { translated: parts.join('\n\n') }
+        : { translated: parts.join('\n\n'), note: copy.fallback }
+    }
+  }
+  return { error: lastError }
+}
+
+async function translatePage(url: URL): Promise<string> {
+  const lang = pageLanguage()
+  const copy = pageCopy(lang).translate
+  const into = translateIntoFor(lang)
+  const style = PAGE_TOKENS + TRANSLATE_CSS
+  const text = url.searchParams.get('text') ?? ''
+  const state = url.searchParams.get('state') ?? ''
+  const retryHref = `aster://translate?state=pending&text=${encodeURIComponent(text)}`
+
+  const problem =
+    state === 'empty'
+      ? url.searchParams.get('reason') ?? copy.empty
+      : selectionProblem(text, undefined, { empty: copy.selectText, tooLong: copy.tooLong })
+  if (problem !== null) {
     return renderTranslatePage({
       state: 'error',
-      reason: `请求失败：${(error as Error).message}`,
+      reason: problem,
       escape: esc,
-      style: PAGE_TOKENS + TRANSLATE_CSS
+      style,
+      lang,
+      // Retrying an empty selection cannot produce a different answer; retrying a too-long one would
+      // send the same text. The link appears only when there is something that can change.
+      ...(text.trim() === '' ? {} : { retryHref })
     })
   }
+
+  // Asking a model to translate Chinese into Chinese spends a request to be told nothing. This is the
+  // one skip the app can decide without guessing (see `alreadyInTarget`), and it is said out loud.
+  if (alreadyInTarget(text, into)) {
+    return renderTranslatePage({
+      state: 'done',
+      translated: text.trim(),
+      note: copy.already,
+      escape: esc,
+      style,
+      lang
+    })
+  }
+
+  const provider = settings?.get().provider
+  const models = providerReady(provider)
+    ? translationModels(settings?.getAgentModels()?.translate, provider.model)
+    : []
+  if (!providerReady(provider) || models.length === 0) {
+    return renderTranslatePage({ state: 'error', reason: copy.noProvider, retryHref, escape: esc, style, lang })
+  }
+
+  let lastError = copy.failed
+  for (const [attempt, model] of models.entries()) {
+    const outcome = await requestTranslation(provider, model, text, into, copy.noAnswer)
+    if (outcome.translated !== undefined) {
+      return renderTranslatePage({
+        state: 'done',
+        translated: outcome.translated,
+        original: text,
+        ...(attempt === 0 ? {} : { note: copy.fallback }),
+        escape: esc,
+        style,
+        lang
+      })
+    }
+    lastError = outcome.error ?? copy.failed
+  }
+
+  return renderTranslatePage({ state: 'error', reason: lastError, retryHref, escape: esc, style, lang })
 }
 
 /**
@@ -2082,7 +2123,13 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       x: placement.left,
       y: placement.top,
       actions: [
-        { id: 'copy', label: english ? 'Copy' : '复制' },
+        { id: 'copy', label: english ? 'Copy' : '复制', text: message.text },
+        {
+          id: 'translate',
+          label: english ? 'Translate' : '翻译',
+          title: english ? 'Translate the selection' : '翻译选中的文字',
+          text: message.text
+        },
         { id: 'hide-site', label: '👁', title: english ? 'Hide the selection bar on this site' : '在本站隐藏选择工具条' }
       ]
     })
@@ -2193,29 +2240,52 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     if (url.hostname === 'translate' || url.pathname === '/translate') {
       const pageKey = Number(url.searchParams.get('page') ?? '')
       if (Number.isFinite(pageKey) && url.searchParams.get('page') !== null) {
+        const lang = pageLanguage()
+        const copy = pageCopy(lang).translate
+        const into = translateIntoFor(lang)
+        const style = PAGE_TOKENS + TRANSLATE_CSS
+        const retryHref = `aster://translate?page=${pageKey}`
         const article = browser?.readerSource(pageKey)
         if (article === undefined) {
           return new Response(
-            renderTranslatePage({
-              state: 'error',
-              reason: '这一页的内容已经回收了：重新点一次「翻译整页」。',
-              escape: esc,
-              style: PAGE_TOKENS + TRANSLATE_CSS
-            }),
+            renderTranslatePage({ state: 'error', reason: copy.expired, retryHref, escape: esc, style, lang }),
             { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }
           )
         }
-        const outcome = await translateWholePage(article.text)
-        const html =
-          outcome.translated === undefined
-            ? renderTranslatePage({ state: 'error', reason: outcome.error ?? '翻译失败', escape: esc, style: PAGE_TOKENS + TRANSLATE_CSS })
-            : renderTranslatePage({
-                state: 'done',
-                translated: outcome.translated,
-                original: article.text,
-                escape: esc,
-                style: PAGE_TOKENS + TRANSLATE_CSS
-              })
+        // The extraction can be in the target language already (a Chinese page read in a Chinese
+        // window). That is not a failure, and sending it to the model is not a translation.
+        let html: string
+        if (alreadyInTarget(article.text, into)) {
+          html = renderTranslatePage({
+            state: 'done',
+            translated: article.text,
+            note: copy.already,
+            escape: esc,
+            style,
+            lang
+          })
+        } else {
+          const outcome = await translateWholePage(article.text, into, copy)
+          html =
+            outcome.translated === undefined
+              ? renderTranslatePage({
+                  state: 'error',
+                  reason: outcome.error ?? copy.failed,
+                  retryHref,
+                  escape: esc,
+                  style,
+                  lang
+                })
+              : renderTranslatePage({
+                  state: 'done',
+                  translated: outcome.translated,
+                  original: article.text,
+                  ...(outcome.note === undefined ? {} : { note: outcome.note }),
+                  escape: esc,
+                  style,
+                  lang
+                })
+        }
         return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
       }
       const html = await translatePage(url)
