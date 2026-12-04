@@ -211,7 +211,7 @@ export function ProfilesSettings(): ReactElement {
         </button>
       </form>
 
-      {notice !== '' ? <p className="profiles-status" role="alert">{notice}</p> : null}
+      {notice !== '' ? <p className="chat-error" role="alert">{notice}</p> : null}
     </section>
   )
 }

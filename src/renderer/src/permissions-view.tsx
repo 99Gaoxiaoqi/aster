@@ -74,7 +74,7 @@ export function PermissionsView(): ReactElement {
         </div>
       ))}
 
-      {notice !== '' ? <p className="permissions-status">{notice}</p> : null}
+      {notice !== '' ? <p className="chat-error" role="alert">{notice}</p> : null}
     </section>
   )
 }

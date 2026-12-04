@@ -90,7 +90,7 @@ export function ScheduleView(): ReactElement {
       await window.aster.scheduled.set({ id: task.id, enabled: !task.enabled })
       await load()
     } catch {
-      setNotice(t('schedule.removeFailed'))
+      setNotice(t('schedule.toggleFailed'))
     }
   }
 
@@ -147,7 +147,7 @@ export function ScheduleView(): ReactElement {
       ) : null}
 
       {reason ? <p className="skills-status">{reason}</p> : null}
-      {notice ? <p className="skills-status">{notice}</p> : null}
+      {notice ? <p className="chat-error" role="alert">{notice}</p> : null}
       {!read ? <p className="skills-status">{t('schedule.reading')}</p> : null}
       {read && tasks.length === 0 ? <p className="skills-empty">{t('schedule.empty')}</p> : null}
 

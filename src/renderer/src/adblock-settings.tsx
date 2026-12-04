@@ -166,7 +166,7 @@ export function AdblockSettings(): ReactElement {
         {state.allowlist.length === 0 ? <li className="adblock-empty">{t('adblock.noExceptions')}</li> : null}
       </ul>
 
-      {notice !== '' ? <p className="adblock-status">{notice}</p> : null}
+      {notice !== '' ? <p className="chat-error" role="alert">{notice}</p> : null}
     </section>
   )
 }
