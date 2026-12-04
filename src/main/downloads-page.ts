@@ -120,16 +120,22 @@ export const DOWNLOADS_CSS = `
   .row {
     display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 12px;
     padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface);
+    transition: background-color var(--motion-hover) var(--motion-ease);
   }
+  .row:hover { background: var(--surface-secondary); }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
   .size, .state, .when { color: var(--ink-faint); font-size: 12px; white-space: nowrap; }
   .actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
   .row[data-state='failed'] .state { color: var(--danger-text); }
-  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; }
+  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px;
+            transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
-  .quiet { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); }
+  .quiet { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+           transition: color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease); }
   .quiet:hover { color: var(--ink); }
-  .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
+  .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface);
+            transition: border-color var(--motion-hover) var(--motion-ease); }
+  .danger:hover { border-color: var(--danger-text); }
   .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
   @media (max-width: 620px) { .row { grid-template-columns: 1fr; } }
 `

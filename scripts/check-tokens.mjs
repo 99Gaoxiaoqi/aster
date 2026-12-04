@@ -36,6 +36,82 @@ export const FONT_STEPS = ['12px', '13px', '14px', '15px', '22px', '32px']
 export const RADIUS_STEPS = ['2px', '4px', '6px', '8px', '10px', '12px']
 
 /**
+ * The motion vocabulary. A `transition` or `animation` duration must arrive through one of these
+ * tokens; a duration written inline is a rhythm that nobody decided on. `--motion-hold` is the one
+ * non-tier token: the quit prompt's fill has to end with the key's one-second hold, and a test keeps
+ * it equal to QUIT_HOLD_MS.
+ */
+export const MOTION_DURATION_TOKENS = {
+  transition: [
+    '--motion-instant',
+    '--motion-fast',
+    '--motion-hover',
+    '--motion-base',
+    '--motion-slow',
+    '--motion-off',
+  ],
+  animation: [
+    '--motion-instant',
+    '--motion-fast',
+    '--motion-hover',
+    '--motion-base',
+    '--motion-slow',
+    '--motion-off',
+    '--motion-hold',
+    '--motion-pulse',
+  ],
+}
+
+/**
+ * Properties a transition must not name. Animating any of these re-lays out the document on every
+ * frame: a long list drops frames, a text block reflows, and a dialog's contents jump. The list is
+ * deliberately property names rather than a CSS engine: a new shorthand that moves boxes belongs here
+ * the day somebody adds it, which is the same decision as registering a pill.
+ */
+export const MOTION_LAYOUT_PROPERTIES = [
+  'all',
+  'width',
+  'height',
+  'min-width',
+  'max-width',
+  'min-height',
+  'max-height',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'inset',
+  'inset-block',
+  'inset-inline',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'gap',
+  'row-gap',
+  'column-gap',
+  'font-size',
+  'line-height',
+  'flex-basis',
+  'grid-template-rows',
+  'grid-template-columns',
+]
+
+const DURATION_RE = /^-?(?:\d+|\d*\.\d+)(?:ms|s)$/
+
+/** `var(--motion-fast)` -> `--motion-fast`; anything else -> null. */
+const motionTokenOf = (token) => {
+  const match = /^var\(\s*(--[-\w]+)\s*\)$/.exec(token)
+  return match ? match[1] : null
+}
+
+/**
  * Selectors allowed to carry a pill radius. Registered on purpose: adding a selector is
  * a design decision that should be visible in a diff, not a number that sneaks in.
  */
@@ -400,6 +476,35 @@ export const checkCss = (css, lineOffset = 0) => {
     return resolved
   }
 
+  /**
+   * A motion shorthand names both a duration and a curve. This checks the named tokens against the
+   * vocabulary for the property: a typo (`--motion-hol`) renders as no transition at all, and
+   * `--motion-hold` on a transition would make every hover take a second.
+   */
+  const checkMotionTokens = (decl, kind) => {
+    const shorthand = decl.property === kind
+    const allowed = [...MOTION_DURATION_TOKENS[kind]]
+    if (shorthand) allowed.push('--motion-ease', '--motion-ease-in')
+    // An inline page's block borrows the shell's tokens and is checked on its own, so "not defined"
+    // is only meaningful when this stylesheet is the one that defines the vocabulary.
+    const definesVocabulary = tokens.has('--motion-fast')
+    for (const token of valueTokens(decl.value)) {
+      const name = motionTokenOf(token)
+      if (name === null || !name.startsWith('--motion-')) continue
+      if (allowed.includes(name) && (!definesVocabulary || tokens.has(name))) continue
+      violations.push({
+        rule: 'motion-duration',
+        line: decl.line,
+        selector: decl.selector,
+        property: decl.property,
+        value: decl.value,
+        detail: allowed.includes(name)
+          ? `${name} is not defined; a misspelled motion token renders as no motion`
+          : `${name} is not part of the ${kind} vocabulary (${allowed.join(' / ')})`,
+      })
+    }
+  }
+
   for (const decl of decls) {
     const isTokenDefinition = decl.property.startsWith('--')
 
@@ -485,6 +590,65 @@ export const checkCss = (css, lineOffset = 0) => {
               : `border-radius ${token} is not one of ${RADIUS_STEPS.join(' / ')}`,
         })
       }
+    }
+
+    // Motion. Two rules, both about what a change is made of rather than how it looks:
+    //   1. a duration comes from the vocabulary, never from a number typed at the rule;
+    //   2. a transition never names a property whose animation re-lays out the document.
+    // Keyframe blocks are parsed under their `from` / `to` / percentage selectors, so the second rule
+    // reaches them as well: a keyframe that animates width is the same jank with a different spelling.
+    if (decl.property === 'transition' || decl.property === 'transition-duration') {
+      checkMotionTokens(decl, 'transition')
+      for (const token of valueTokens(decl.value)) {
+        if (DURATION_RE.test(token)) {
+          violations.push({
+            rule: 'motion-duration',
+            line: decl.line,
+            selector: decl.selector,
+            property: decl.property,
+            value: decl.value,
+            detail: `transition duration ${token} is written inline; use var(--motion-*) so one change moves every surface`,
+          })
+        }
+      }
+    }
+    if (decl.property === 'animation' || decl.property === 'animation-duration') {
+      checkMotionTokens(decl, 'animation')
+      for (const token of valueTokens(decl.value)) {
+        if (!DURATION_RE.test(token)) continue
+        violations.push({
+          rule: 'motion-duration',
+          line: decl.line,
+          selector: decl.selector,
+          property: decl.property,
+          value: decl.value,
+          detail: `animation duration ${token} is written inline; use var(--motion-*) so one change moves every surface`,
+        })
+      }
+    }
+    if (decl.property === 'transition' || decl.property === 'transition-property' || decl.property === 'will-change') {
+      for (const token of valueTokens(decl.value)) {
+        if (MOTION_LAYOUT_PROPERTIES.includes(token)) {
+          violations.push({
+            rule: 'motion-layout',
+            line: decl.line,
+            selector: decl.selector,
+            property: decl.property,
+            value: decl.value,
+            detail: `${token} is not a composited property; animate transform/opacity instead`,
+          })
+        }
+      }
+    }
+    if (/^(from|to|\d+(?:\.\d+)?%)$/.test(decl.selector) && MOTION_LAYOUT_PROPERTIES.includes(decl.property)) {
+      violations.push({
+        rule: 'motion-layout',
+        line: decl.line,
+        selector: decl.selector,
+        property: decl.property,
+        value: decl.value,
+        detail: `keyframe animates ${decl.property}, which re-lays out every frame; animate transform/opacity`,
+      })
     }
   }
 

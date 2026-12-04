@@ -205,9 +205,13 @@ test('the page css reads only variables the app defines', () => {
     '--border',
     '--separator',
     '--surface',
+    '--surface-secondary',
     '--danger',
     '--danger-text',
-    '--danger-surface'
+    '--danger-surface',
+    // The shared page block now carries the motion vocabulary too; the row hover uses these.
+    '--motion-hover',
+    '--motion-ease'
   ])
   const unknown = [...used].filter((name) => !known.has(name))
   assert.deepEqual(unknown, [], 'these variables are not in the shared token block: ' + unknown.join(', '))
