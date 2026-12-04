@@ -207,7 +207,21 @@ export function AppearanceSettingsView() {
 
   return (
     <div className="overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
-      <div aria-label={t('settings.title')} aria-modal="true" className="dialog" role="dialog">
+      <div
+        aria-label={t('settings.title')}
+        aria-modal="true"
+        className="dialog"
+        onKeyDown={(event) => {
+          // Every other dialog in the window closes on Esc; a modal that cannot be dismissed from the
+          // keyboard is the one place that rule was missing. Inner editors stop the event, so Esc
+          // first cancels the thing being edited and only then closes the page.
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          close()
+        }}
+        role="dialog"
+      >
         <h2>{t('settings.title')}</h2>
 
         {/* First, because nothing else on this page matters until the agent has a model. */}

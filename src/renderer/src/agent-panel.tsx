@@ -39,6 +39,21 @@ function ChatListDialog() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // A modal owes the keyboard a way out. Esc first cancels a rename in progress, then closes the
+  // list; the capture phase is what keeps the key from reaching a page control under the dialog.
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (editingId !== null) setEditingId(null)
+      else setOpen(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [open, editingId, setOpen])
+
   useEffect(() => {
     if (!open) {
       setEditingId(null)

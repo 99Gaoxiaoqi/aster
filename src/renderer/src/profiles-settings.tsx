@@ -132,7 +132,12 @@ export function ProfilesSettings(): ReactElement {
                   value={editing.value}
                   onChange={(event) => setEditing({ id: profile.id, value: event.target.value })}
                   onKeyDown={(event) => {
-                    if (event.key === 'Escape') setEditing(null)
+                    if (event.key === 'Escape') {
+                      // Cancel the rename, not the whole settings dialog. Without this the one key
+                      // closes the page the editor lives on, and the edit is lost with it.
+                      event.stopPropagation()
+                      setEditing(null)
+                    }
                   }}
                 />
                 <button type="submit" className="profiles-button" disabled={busy}>
