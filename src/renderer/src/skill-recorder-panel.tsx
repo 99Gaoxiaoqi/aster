@@ -83,13 +83,13 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
   }
 
   const save = (): void => {
-    if (!canSave(state)) return
+    if (!canSave(state) || name.trim() === '') return
     const count = state.count
     setState({ status: 'saving', count })
     runPending(async () => {
       try {
-        const rendered = renderSteps(name, steps)
-        await window.aster.skills.save(name.trim() || t('skill.namePrompt'), rendered)
+        const rendered = renderSteps(name.trim(), steps)
+        await window.aster.skills.save(name.trim(), rendered)
         setNotice(t('skill.saved'))
         setState(IDLE)
         setSteps([])
@@ -105,7 +105,13 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
       <div className="skills-row">
         <span className="skills-status">{t(controls.status.key, controls.status.params)}</span>
         {controls.primary.op === 'start' && state.status === 'review' ? (
-          <button type="button" className="skills-input" disabled={pending} onClick={save}>
+          <button
+            type="button"
+            className="skills-input"
+            data-disabled-reason={name.trim() === '' ? t('skill.nameRequired') : undefined}
+            disabled={pending || name.trim() === ''}
+            onClick={save}
+          >
             {t('skill.save')}
           </button>
         ) : (
