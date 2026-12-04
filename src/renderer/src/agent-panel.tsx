@@ -1096,14 +1096,13 @@ function ReplyOfferCard({
         {t('suggestions.save')}
       </button>
       <button
-        className="reply-offer-dismiss"
+        className="skills-button"
         onClick={() => {
           void window.aster.skills.dismissSuggestion(offer.id).then((view) => onDismiss(view)).catch(() => undefined)
         }}
-        title={t('suggestions.dismiss')}
         type="button"
       >
-        ×
+        {t('suggestions.dismiss')}
       </button>
     </div>
   )

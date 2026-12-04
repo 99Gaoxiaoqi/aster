@@ -2152,7 +2152,6 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 /* Suggestions in a reply and in the address bar. */
 .reply-offer { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 6px 8px; border: 1px dashed var(--border); border-radius: 8px; }
 .reply-offer-why { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
-.reply-offer-dismiss { background: var(--surface); border: 0; color: var(--ink-faint); cursor: pointer; font-size: calc(13px * var(--font-scale)); }
 .address-offer { position: relative; }
 .address-offer-card { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 280px; padding: 10px; border-radius: 10px; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: 0 12px 32px var(--shadow-deep); }
 .address-offer-text { color: var(--ink-faint); margin: 4px 0 8px; }
