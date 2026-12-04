@@ -856,6 +856,7 @@ export function Topbar() {
   const suggestions = useShell((state) => state.suggestions)
   const setSuggestions = useShell((state) => state.setSuggestions)
   const [offerOpen, setOfferOpen] = useState(false)
+  const [offerBusy, setOfferBusy] = useState(false)
   const siteHost = (() => {
     try {
       return new URL(activeTab?.url ?? '').hostname.replace(/^www\./, '')
@@ -1160,17 +1161,26 @@ export function Topbar() {
   }
 
   const runSiteOffer = (): void => {
-    if (siteOffer === undefined) return
+    if (siteOffer === undefined || offerBusy) return
+    const offer = siteOffer
     setOfferOpen(false)
-    void window.aster.skills.markOffered(siteOffer.id).then((view) => {
-      if (view) setSuggestions(view)
-    }).catch(() => undefined)
-    // Running re-asks the request the person actually made, on the page they are on. The skill is not
-    // saved yet, so attaching a name the agent cannot read would be a chip that does nothing.
-    void window.aster.agent.prompt({
-      text: siteOffer.text,
-      ...(activeId == null ? {} : { activeTabId: activeId })
-    }).catch(() => undefined)
+    setOfferBusy(true)
+    // Run first, mark spent second. Marking an offer that then failed to run spends the one showing
+    // it had, and the person has to type the same request again with nothing on screen saying why.
+    // The run re-asks the request the person actually made, on the page they are on.
+    void window.aster.agent
+      .prompt({
+        text: offer.text,
+        ...(activeId == null ? {} : { activeTabId: activeId })
+      })
+      .then((result) => {
+        if (result?.accepted === false) return
+        return window.aster.skills.markOffered(offer.id).then((view) => {
+          if (view) setSuggestions(view)
+        })
+      })
+      .catch(() => showToast(t('suggestions.runFailed')))
+      .finally(() => setOfferBusy(false))
   }
 
   const chooseRow = (value: string) => {
@@ -1290,8 +1300,9 @@ export function Topbar() {
               <div className="address-offer">
                 <button
                   aria-expanded={offerOpen}
-                  aria-label={t('suggestions.save')}
+                  aria-label={t('sidebar.skillSuggestions')}
                   className="nav-button sparkle"
+                  disabled={offerBusy}
                   onClick={() => setOfferOpen((open) => !open)}
                   title={t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}
                   type="button"
@@ -1303,7 +1314,7 @@ export function Topbar() {
                     <p>{t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}</p>
                     <p className="address-offer-text">{siteOffer.text}</p>
                     <div className="address-offer-actions">
-                      <button className="skills-button" onClick={runSiteOffer} type="button">
+                      <button className="skills-button" disabled={offerBusy} onClick={runSiteOffer} type="button">
                         {t('suggestions.run')}
                       </button>
                       <button className="skills-button" onClick={dismissSiteOffer} type="button">
