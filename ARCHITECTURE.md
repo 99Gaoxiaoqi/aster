@@ -38,6 +38,26 @@ Shell renderer ── typed IPC ──▶ Main ── typed IPC/RPC ──▶ Ag
   It supports OpenAI Chat Completions and Anthropic Messages streaming with tool calls.
   It calls main through RPC; it has no direct Electron Browser API access.
 
+## Overlays and site icons
+
+Two things that must appear over a page live in main, because the shell's DOM is painted *under* every
+`WebContentsView`:
+
+- **Quick Look** (`main/quick-look-view.ts`, layout in `shared/quick-look.ts`): a link opened as a
+  card over its page - a second `WebContentsView` in the same profile session. It grows from the link's
+  box, the page behind steps back to 97% and is dimmed by a click-through stylesheet scrim, and two
+  controls (Close, Open as tab) live in a tiny transparent view served from `aster://quick-look`. The
+  card belongs to one tab: switching tabs, navigating that page, or closing it discards the card. Plain
+  link clicks keep opening tabs unless Settings › Behaviour turns Quick Look on; the link menu always
+  offers the row.
+- **Site icons** (`main/favicon-store.ts`): `page-favicon-updated` names an icon, and the store fetches
+  or decodes it, sniffs the format from the bytes, and writes `<sha256>.<ext>` under
+  `<userData>/favicons`. The index maps an origin to that file, so the same image declared by many
+  sites is stored once and an unchanged declaration costs no request. Limits are 400 origins and 24 MB,
+  oldest first, and a file is deleted only when no origin names it. `aster-favicon://icon/<name>` serves
+  the bytes; the shell and the generated history/bookmarks pages load them as images. Private tabs are
+  never recorded.
+
 ## Engines
 
 A conversation can run on more than one runner. An engine owns one model turn - wire format,
@@ -78,6 +98,14 @@ deletes the folder.
 Settings › Agent › Models can point non-conversation work at its own engine+model. Save-as-skill
 uses the background choice (an empty or stale one follows the conversation); translation is not
 wired to it.
+
+A conversation can branch from any reply: the new chat is a copy of the transcript and wire history
+up to that turn, with the source's engine, model and effort, and the original is left untouched. The
+two lists are paired message by message (`agent/chat-branch.ts`) because a turn with tools appends an
+assistant call, its results, and sometimes a screenshot's extra user entry, so a cut at the same index
+in both would split a turn. Engines receive the whole history per turn, so a branch is the same
+operation for every runner; a CLI engine's session is keyed by conversation id, so the branch starts a
+fresh session rather than resuming one that still contains the history after the cut.
 
 ## Data flow
 
