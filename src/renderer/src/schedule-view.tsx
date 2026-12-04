@@ -23,6 +23,7 @@ import type { ReactElement } from 'react'
 import type { ScheduledTaskRow } from '../../shared/ipc'
 import { useShell } from './store'
 import { describeNext, describeSpec, parseScheduleText, type NextLabel } from './schedule-text'
+import { undoOrReport } from './undo'
 import { useTranslate } from './use-i18n'
 
 /** A spec sentence with its numeric weekday replaced by this language's day name. */
@@ -101,13 +102,19 @@ export function ScheduleView(): ReactElement {
       await load()
       // One press, and the undo is beside the message for five seconds. A task is a spec that can be
       // stored again unchanged, so a confirmation step would be a step the system can take instead.
-      showToast(t('schedule.deleted', { label }), {
-        label: t('toast.undo'),
-        run: async () => {
-          await window.aster.scheduled.add({ spec: task.spec })
-          await load()
-        }
-      })
+      // A failed restore is reported through the same helper the other undoable lists use, rather
+      // than dismissing the toast as if the task had come back.
+      const run = (): Promise<void> =>
+        undoOrReport(
+          async () => {
+            const added = await window.aster.scheduled.add({ spec: task.spec })
+            if (added === null) return false
+            await load()
+            return true
+          },
+          () => showToast(t('toast.undoFailed'), { label: t('toast.retry'), run })
+        )
+      showToast(t('schedule.deleted', { label }), { label: t('toast.undo'), run })
     } catch {
       setNotice(t('schedule.removeFailed'))
     }

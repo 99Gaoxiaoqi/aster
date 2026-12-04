@@ -7,6 +7,7 @@ import { tabsToClose } from './tab-selection'
 import { tabMenuContext } from './context-menu'
 import { useShell } from './store'
 import { readableError } from './surface-error'
+import { undoOrReport } from './undo'
 import { useTranslate } from './use-i18n'
 
 /**
@@ -131,13 +132,23 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         if (targets.length === 1) return
         // One Undo for the whole set: the closed-tab stack is the same one Ctrl+Shift+T walks, and the
         // toast's action takes back exactly the entries this close added, in their original order.
-        const restore = async (): Promise<void> => {
+        const restore = async (): Promise<boolean> => {
           const tabs = useShell.getState().popClosedTabs(targets.length)
-          for (const tab of tabs) {
-            await window.aster.tabs.create({ url: tab.url, active: tab.id === activeId })
+          try {
+            for (const tab of tabs) {
+              await window.aster.tabs.create({ url: tab.url, active: tab.id === activeId })
+            }
+            return true
+          } catch {
+            // Put them back so a retry still has something to restore. A failed undo that empties the
+            // stack turns "try again" into a button that silently does nothing.
+            for (const tab of tabs) useShell.getState().pushClosedTab(tab)
+            return false
           }
         }
-        state.showToast(t('toast.tabsClosed', { count: targets.length }), { label: t('toast.undo'), run: restore })
+        const run = (): Promise<void> =>
+          undoOrReport(restore, () => state.showToast(t('toast.undoFailed'), { label: t('toast.retry'), run }))
+        state.showToast(t('toast.tabsClosed', { count: targets.length }), { label: t('toast.undo'), run })
         return
       }
       case 'tabs:closeOthers': {
