@@ -54,6 +54,8 @@ export function ExtensionsSettings(): ReactElement {
   const [state, setState] = useState<ExtensionState | null>(null)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  /** The extension whose Remove button has been pressed once. Removing deletes its data, so it asks. */
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -79,6 +81,7 @@ export function ExtensionsSettings(): ReactElement {
   const run = (work: () => Promise<ExtensionState>, id: string): void => {
     setBusy(id)
     setNotice('')
+    setConfirmRemoveId(null)
     void work()
       .then((next) => setState(next))
       .catch(() => setNotice(t('extension.actionFailed')))
@@ -87,12 +90,18 @@ export function ExtensionsSettings(): ReactElement {
 
   const list = state?.list ?? []
   const available = state?.available ?? false
+  /** Why the two add buttons are unavailable, in words, rather than a greyed control with no reason. */
+  const addUnavailableReason =
+    state === null || available
+      ? undefined
+      : t('extension.unavailable', { reason: state.error ?? t('extension.unavailableNoReason') })
 
   return (
     <section aria-label={t('extension.section')} className="extensions-settings">
       <div className="extensions-toolbar">
         <button
           className="extensions-button"
+          data-disabled-reason={addUnavailableReason}
           disabled={!available || busy !== null}
           onClick={() => run(() => window.aster.extensions.loadUnpacked(), 'load')}
           type="button"
@@ -101,6 +110,7 @@ export function ExtensionsSettings(): ReactElement {
         </button>
         <button
           className="extensions-button"
+          data-disabled-reason={addUnavailableReason}
           disabled={!available || busy !== null}
           onClick={() => run(() => window.aster.extensions.installFile(), 'file')}
           type="button"
@@ -180,14 +190,37 @@ export function ExtensionsSettings(): ReactElement {
                   {t('extension.reload')}
                 </button>
               )}
-              <button
-                className="extensions-remove"
-                disabled={busy !== null}
-                onClick={() => run(() => window.aster.extensions.remove(extension.id), extension.id)}
-                type="button"
-              >
-                {t('extension.remove')}
-              </button>
+              {confirmRemoveId === extension.id ? (
+                <>
+                  {/* Removing an extension deletes the data it stored; the second press is the one
+                      that does it, and the first only names what is about to go. */}
+                  <button
+                    className="extensions-remove"
+                    disabled={busy !== null}
+                    onClick={() => run(() => window.aster.extensions.remove(extension.id), extension.id)}
+                    type="button"
+                  >
+                    {t('extension.removeConfirm', { name: extension.name })}
+                  </button>
+                  <button
+                    className="extensions-button"
+                    disabled={busy !== null}
+                    onClick={() => setConfirmRemoveId(null)}
+                    type="button"
+                  >
+                    {t('extension.cancel')}
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="extensions-remove"
+                  disabled={busy !== null}
+                  onClick={() => setConfirmRemoveId(extension.id)}
+                  type="button"
+                >
+                  {t('extension.remove')}
+                </button>
+              )}
             </div>
           </li>
         ))}
