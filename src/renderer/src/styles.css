@@ -413,6 +413,10 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .brand-mark svg { width: 17px; height: 17px; }
 .brand-name { font-weight: 750; letter-spacing: -.035em; }
+/* The space switcher sits at the right of the sidebar-width head, on the same band as the window
+   controls. Its own bar styling (padding, rule) belongs to a sidebar row, not to this one. */
+.brand .spaces-bar { margin-left: auto; padding: 0; border: 0; }
+.brand .space-list { top: calc(100% + 6px); }
 
 .navbar {
   flex: 1 1 auto;

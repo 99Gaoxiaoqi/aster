@@ -612,10 +612,9 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
-      {/* Spaces sit above the tab list: switching one changes what the list below is showing. */}
-      <SpacesBar />
-      {/* Under the space switcher, above the list: both are rows of controls that act on the shell
-          rather than on one tab, so they read as one block. */}
+      {/* The space switcher lives in the topbar, aligned over this column: it names the set of tabs
+          the sidebar is showing, and putting it at the top of the workspace let it collide with the
+          window controls there. The toolbar starts the sidebar's own content. */}
       <SidebarToolbar />
       <div className={`sidebar-scroll${motionLive ? ' motion-live' : ''}`}>
         <GroupPanels />
@@ -1212,6 +1211,9 @@ export function Topbar() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3 17 14 6l7 7-11 11z" /><path d="M14 6 7 3l-4 4 11 3z" /></svg>
           </span>
           <span className="brand-name">Aster</span>
+          {/* The space switcher is the sidebar's header, not a workspace row: this column is the
+              sidebar's width, and the window controls sit on the same 46px band at the right. */}
+          <SpacesBar />
         </div>
 
         <div className="navbar">

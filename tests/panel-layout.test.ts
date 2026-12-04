@@ -61,9 +61,22 @@ test('the three topbar children have explicit cells: controls in row 1, pins in 
  */
 test('the space switcher is the space list\'s positioning context', () => {
   const css = read('src/renderer/src/styles.css').replace(/\/\*[\s\S]*?\*\//g, '')
-  const bar = /\.spaces-bar\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
-  const list = /\.space-list\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
+  const bar = /^\.spaces-bar\s*\{[^}]*\}/m.exec(css)?.[0] ?? ''
+  const list = /^\.space-list\s*\{[^}]*\}/m.exec(css)?.[0] ?? ''
   assert.match(list, /position:\s*absolute/, 'the list moved into the flow; this test no longer applies')
   assert.match(bar, /position:\s*relative/, 'the space list can resolve against the viewport again')
   assert.doesNotMatch(bar, /overflow(-x)?:\s*(auto|hidden|scroll)/, 'a scroll container clips the space list to the bar')
+})
+
+/**
+ * The space switcher names the set of tabs the sidebar shows, so it belongs in the sidebar-width
+ * head of the topbar (the same band as the window controls), not as the first row of the workspace.
+ * When it was a sidebar/workspace row it overlapped the Agent toggle after the topbar wrapped.
+ */
+test('the space switcher is rendered by the topbar, not inside the workspace sidebar', () => {
+  const chrome = read('src/renderer/src/chrome.tsx')
+  const topbar = /<header className="topbar">[\s\S]*?<\/header>/.exec(chrome)?.[0] ?? ''
+  const sidebar = /<aside className="sidebar">[\s\S]*?<\/aside>/.exec(chrome)?.[0] ?? ''
+  assert.ok(topbar.includes('<SpacesBar />'), 'the topbar no longer renders the space switcher')
+  assert.equal(sidebar.includes('<SpacesBar />'), false, 'the space switcher moved back into the workspace')
 })
