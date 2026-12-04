@@ -29,17 +29,21 @@ export interface PeekProps {
 export function Peek({ target, capture }: PeekProps): React.ReactElement | null {
   const t = useTranslate()
   const [image, setImage] = useState<string | null>(null)
+  /** The capture answered "nothing to show". A placeholder left saying "loading" is a lie. */
+  const [failed, setFailed] = useState(false)
   const askedFor = useRef<number | null>(null)
 
   useEffect(() => {
     if (target === null) {
       askedFor.current = null
       setImage(null)
+      setFailed(false)
       return
     }
     if (askedFor.current === target.id) return
     askedFor.current = target.id
     setImage(null)
+    setFailed(false)
 
     let cancelled = false
     void capture(target.id)
@@ -47,9 +51,13 @@ export function Peek({ target, capture }: PeekProps): React.ReactElement | null 
         // The answer is adopted only if this is still the tab being asked about: the mouse can move
         // to a different tab while a slow capture is in flight, and showing the wrong page's picture
         // next to the right page's title is the specific confusion this guards.
-        if (!cancelled && askedFor.current === target.id) setImage(result?.dataUrl ?? null)
+        if (cancelled || askedFor.current !== target.id) return
+        setImage(result?.dataUrl ?? null)
+        setFailed(result === null)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled && askedFor.current === target.id) setFailed(true)
+      })
 
     return () => {
       cancelled = true
@@ -67,7 +75,7 @@ export function Peek({ target, capture }: PeekProps): React.ReactElement | null 
       <div className="peek-title">{target.title}</div>
       <div className="peek-url">{target.url}</div>
       {image === null ? (
-        <div className="peek-placeholder">{t('peek.placeholder')}</div>
+        <div className="peek-placeholder">{failed ? t('peek.unavailable') : t('peek.placeholder')}</div>
       ) : (
         <img alt="" className="peek-image" src={image} />
       )}
