@@ -118,12 +118,15 @@ test('the link menu offers the card only when it was opened on a link', () => {
   assert.equal(noLink.some((item) => item.kind === 'quickLook'), false)
 })
 
-test('Esc and Ctrl/Cmd+W close the card, and nothing else does', () => {
+test('Esc and Ctrl/Cmd+W close the card, Ctrl/Cmd+O promotes it, and nothing else acts', () => {
   // `before-input-event` cannot be reached from a CDP key event, so this rule is where the keyboard
   // contract is actually pinned; the view only carries out the answer.
   assert.equal(quickLookKey({ key: 'Escape', control: false, meta: false }), 'close')
   assert.equal(quickLookKey({ key: 'w', control: true, meta: false }), 'close')
   assert.equal(quickLookKey({ key: 'W', control: false, meta: true }), 'close', 'Cmd+W on macOS')
+  assert.equal(quickLookKey({ key: 'o', control: true, meta: false }), 'promote', 'the control page advertises Ctrl+O')
+  assert.equal(quickLookKey({ key: 'O', control: false, meta: true }), 'promote', 'Cmd+O on macOS')
   assert.equal(quickLookKey({ key: 'w', control: false, meta: false }), null, 'a typed w is not a shortcut')
+  assert.equal(quickLookKey({ key: 'o', control: false, meta: false }), null, 'a typed o is not a shortcut')
   assert.equal(quickLookKey({ key: 'Enter', control: false, meta: false }), null)
 })

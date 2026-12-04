@@ -161,9 +161,11 @@ export class QuickLookView {
       if (input.type !== 'keyDown') return
       // The decision is in `quick-look.ts`, where a test can reach it: a CDP key event never passes
       // through `before-input-event`, so the one place this behaviour can be checked is its own rule.
-      if (quickLookKey({ key: input.key, control: input.control, meta: input.meta }) === null) return
+      const action = quickLookKey({ key: input.key, control: input.control, meta: input.meta })
+      if (action === null) return
       event.preventDefault()
-      this.close()
+      if (action === 'promote') this.promote()
+      else this.close()
     })
     wc.setWindowOpenHandler(({ url }) => {
       if (/^https?:/i.test(url)) this.host.openAsTab(url)
