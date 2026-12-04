@@ -63,8 +63,10 @@ export interface ContextMenuDeps {
   readonly runtime: MenuRuntime
   /** Passed through to `popup`, so the menu is modal to the right window. */
   readonly window?: unknown
-  /** Runs an action on the tab this attachment belongs to. */
-  readonly run: (id: ActionId) => void
+  /** Runs an action on the tab this attachment belongs to, with the menu's own context. */
+  readonly run: (id: ActionId, context: MenuContext) => void
+  /** Opens the link a link menu was opened on in the Quick Look card, when a row asks for it. */
+  readonly openLink?: (url: string) => void
   /** Clipboard writer, injected so this file does not import `electron.clipboard`. */
   readonly writeText: (text: string) => void
   /**
@@ -111,7 +113,10 @@ const ROLE_NAMES: Record<MenuRole, string> = {
  * first row of a menu never gets one, and a group that lost all its rows does not leave a stray
  * line behind.
  */
-export const templateFor = (items: readonly MenuItem[], deps: Pick<ContextMenuDeps, 'run' | 'writeText'>): TemplateItem[] => {
+export const templateFor = (
+  items: readonly MenuItem[],
+  deps: { run: (id: ActionId) => void; writeText: (text: string) => void; openLink?: () => void }
+): TemplateItem[] => {
   const template: TemplateItem[] = []
 
   for (const item of items) {
@@ -123,6 +128,10 @@ export const templateFor = (items: readonly MenuItem[], deps: Pick<ContextMenuDe
         ...(item.accelerator === null ? {} : { accelerator: item.accelerator }),
         click: () => deps.run(item.id)
       })
+      continue
+    }
+    if (item.kind === 'quickLook') {
+      template.push({ label: item.label, enabled: deps.openLink !== undefined, click: () => deps.openLink?.() })
       continue
     }
     if (item.kind === 'role') {
@@ -144,11 +153,16 @@ export const attachContextMenu = (host: ContextMenuHost, deps: ContextMenuDeps):
     if (host.isDestroyed?.() === true) return
     const kind = menuKindFor(params)
     const extra = typeof deps.context === 'function' ? deps.context() : deps.context
-    const items = menuItemsFor(kind, contextFor(params, extra))
+    const context = contextFor(params, extra)
+    const items = menuItemsFor(kind, context)
     if (items.length === 0) return
-    deps.runtime.buildFromTemplate(templateFor(items, deps)).popup(
-      deps.window === undefined ? {} : { window: deps.window }
-    )
+    deps.runtime.buildFromTemplate(
+      templateFor(items, {
+        run: (id) => deps.run(id, context),
+        writeText: deps.writeText,
+        ...(deps.openLink === undefined ? {} : { openLink: () => deps.openLink?.(context.linkUrl) })
+      })
+    ).popup(deps.window === undefined ? {} : { window: deps.window })
   }
 
   host.on('context-menu', listener)

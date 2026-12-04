@@ -128,8 +128,8 @@ const INLINE_UNITS: { block: number; members: string[] }[] = [
   { block: 2, members: ['form.search', '.danger', '.quiet'] },
 ];
 
-/** Inline height rules outside those units. Zero today; any new one moves this number. */
-const INLINE_UNJUDGED_RULES = 0;
+/** Inline height rules outside those units. One today: the history row's 16px site icon. */
+const INLINE_UNJUDGED_RULES = 1;
 
 /**
  * The height rules this gate does not judge (one per rule, not per selector). Recorded as a count, not as a list: the list is
@@ -149,7 +149,9 @@ const INLINE_UNJUDGED_RULES = 0;
 // its row.
 // 46 since the extension toolbar: `.extension-action` (30) is alone in its row, and its badge (12)
 // is positioned inside it - neither shares a baseline with another sized control.
-const UNJUDGED_HEIGHT_RULES = 46;
+// 50 since real site icons: `.tab-icon` / `.tab-favicon` (14) and `.pinned-icon` / `.pinned-favicon` (18)
+// are marks drawn over a tab's owner dot, not controls; each is alone inside the row it already had.
+const UNJUDGED_HEIGHT_RULES = 50;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

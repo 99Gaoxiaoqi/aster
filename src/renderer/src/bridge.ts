@@ -104,6 +104,8 @@ export interface AsterApi {
     chatOpen: (id: string) => Promise<AgentState>
     chatRename: (id: string, name: string) => Promise<AgentState>
     chatDelete: (id: string) => Promise<AgentState>
+    /** Copy this conversation up to one reply into a new chat; the original is unchanged. */
+    chatBranch: (messageId: string, chatId?: string) => Promise<AgentState>
     /** What the configured external MCP servers reported. */
     mcp: {
       states: () => Promise<McpState>

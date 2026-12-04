@@ -122,7 +122,9 @@ const api = {
     chatOpen: (id: string) => ipcRenderer.invoke('aster:agent:chatOpen', id) as Promise<AgentState>,
     chatRename: (id: string, name: string) =>
       ipcRenderer.invoke('aster:agent:chatRename', id, name) as Promise<AgentState>,
-    chatDelete: (id: string) => ipcRenderer.invoke('aster:agent:chatDelete', id) as Promise<AgentState>
+    chatDelete: (id: string) => ipcRenderer.invoke('aster:agent:chatDelete', id) as Promise<AgentState>,
+    chatBranch: (messageId: string, chatId?: string) =>
+      ipcRenderer.invoke('aster:agent:chatBranch', messageId, chatId) as Promise<AgentState>
   },
   /** Composer attachments on disk; the draft keeps the path this returns. */
   draftMedia: {

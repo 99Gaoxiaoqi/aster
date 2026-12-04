@@ -93,6 +93,7 @@ export const BEHAVIOUR_DEFAULTS: BehaviourSettings = {
   // should get without choosing it, because migrating a shared session logs sites out (localStorage and
   // IndexedDB do not move with the cookies).
   sessionLayout: 'shared',
+  openLinksInQuickLook: false,
   tidyTabTitles: false,
   tidyDownloadNames: false,
   warnBeforeQuit: true,

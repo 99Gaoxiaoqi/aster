@@ -98,6 +98,13 @@ export interface BehaviourSettings {
    * is the one that changes nothing.
    */
   sessionLayout: 'shared' | 'split'
+  /**
+   * Plain links open in a Quick Look card instead of navigating.
+   *
+   * Off by default: a browser that changes where a click takes you without being asked has broken the
+   * one gesture everybody already knows. The link menu's "open in quick look" row works either way.
+   */
+  openLinksInQuickLook: boolean
   /** Shorten tab titles that carry a site name and a notification count. */
   tidyTabTitles: boolean
   /** Clean up the filename a server proposes for a download. */
@@ -183,6 +190,13 @@ export interface TabInfo {
    * 用户点了之后不知道成功了没有。
    */
   muted?: boolean
+  /**
+   * 这一页的站点图标，指向本机缓存（`aster-favicon://`）。
+   *
+   * 省略表示本站还没有图标：侧栏此时用色点（标签行）或首字母（固定瓦片）占位。
+   * 只存本地地址，不存外链——否则侧栏每次重绘都会向站点发一次请求。
+   */
+  favicon?: string
   /**
    * 这一页浏览在哪个配置文件里；隐私标签页没有配置文件，省略。
    *

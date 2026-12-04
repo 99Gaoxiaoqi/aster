@@ -22,6 +22,7 @@ import { useTranslate } from './use-i18n'
 import { formatRouteLine, parseRouteLine, type RouteLineError, type RouteRule } from './route-lines'
 
 interface BehaviourState {
+  openLinksInQuickLook: boolean
   tidyTabTitles: boolean
   tidyDownloadNames: boolean
   warnBeforeQuit: boolean
@@ -40,6 +41,7 @@ export function BehaviourSettings(): ReactElement {
     if (next === null || typeof next !== 'object') return
     const state = next as BehaviourState
     setValues({
+      openLinksInQuickLook: state.openLinksInQuickLook === true,
       tidyTabTitles: state.tidyTabTitles === true,
       tidyDownloadNames: state.tidyDownloadNames === true,
       warnBeforeQuit: state.warnBeforeQuit !== false,
@@ -113,6 +115,19 @@ export function BehaviourSettings(): ReactElement {
   return (
     <div>
       <h3>{t('behaviour.title')}</h3>
+
+      <label className="field">
+        <span>{t('behaviour.quickLookLinks')}</span>
+        <select
+          aria-label={t('behaviour.quickLookLinks')}
+          onChange={(event) => void write({ openLinksInQuickLook: event.target.value === 'on' })}
+          value={values.openLinksInQuickLook ? 'on' : 'off'}
+        >
+          <option value="off">{t('behaviour.off')}</option>
+          <option value="on">{t('behaviour.on')}</option>
+        </select>
+        <small>{t('behaviour.quickLookLinksHint')}</small>
+      </label>
 
       <label className="field">
         <span>{t('behaviour.tidyTitles')}</span>

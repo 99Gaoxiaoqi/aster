@@ -16,6 +16,7 @@
 // produce no new log lines.
 
 import { installPageIdentity } from './page-identity';
+import { installLinkRelay, type LinkDocument } from './page-links';
 import { installSelectionRelay, type SelectionEnv } from './page-selection';
 
 interface ElectronForPage {
@@ -61,6 +62,13 @@ const install = (): void => {
   const windowLike = pageWindow();
   if (ipc !== undefined && windowLike !== null) {
     installSelectionRelay({ ipc, window: windowLike });
+  }
+
+  // Links are reported from the document, so the relay needs one; a page without a document (an
+  // extension's service worker) has no links to report either.
+  const document = (globalThis as { document?: LinkDocument }).document;
+  if (ipc !== undefined && document !== undefined && page !== undefined) {
+    installLinkRelay({ ipc, document, location: page });
   }
 };
 

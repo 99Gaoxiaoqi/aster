@@ -128,7 +128,21 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
       title={`${tab.title}\n${tab.displayUrl}`}
       type="button"
     >
-      <span className="tab-dot" style={{ backgroundColor: tab.color }} />
+      <span className="tab-icon">
+        <span className="tab-dot" style={{ backgroundColor: tab.color }} />
+        {tab.favicon === undefined ? null : (
+          <img
+            alt=""
+            className="tab-favicon"
+            src={tab.favicon}
+            // A file evicted since the list was drawn answers 404; the owner dot underneath is the
+            // honest fallback, and a broken-image glyph is not.
+            onError={(event) => {
+              event.currentTarget.style.display = 'none'
+            }}
+          />
+        )}
+      </span>
       <span className="tab-title">
         {tab.loading ? tab.title || t('chrome.loading') : tab.title || tab.displayUrl}
         {presence === undefined || presence.state === 'idle' ? null : (
@@ -232,7 +246,19 @@ function PinnedTile({ tab, active, selected, onActivate, onClose, onMenu, onDrag
       onDrop={onDrop}
       onDragEnd={onDragEnd}
     >
-      <span className="pinned-initial">{initial}</span>
+      <span className="pinned-icon">
+        <span className="pinned-initial">{initial}</span>
+        {tab.favicon === undefined ? null : (
+          <img
+            alt=""
+            className="pinned-favicon"
+            src={tab.favicon}
+            onError={(event) => {
+              event.currentTarget.style.display = 'none'
+            }}
+          />
+        )}
+      </span>
       <span className="pinned-dot" style={{ backgroundColor: tab.color }} />
     </button>
   )

@@ -438,7 +438,9 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // 78 since profiles: the space menu's profile line and choices paint no background (or a wash on hover /
 // the active accent wash), and Settings › Profiles' rename/create/delete buttons paint `transparent` over
 // the settings panel. Each is text on an unknown parent, which is what this count is for.
-const TRANSLUCENT_PAIRS = 78;
+// 80 since the branch control under agent replies: `.message-branch` paints no background at rest and
+// the hover wash on hover, the same counted-not-judged shape as the row verbs above.
+const TRANSLUCENT_PAIRS = 80;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

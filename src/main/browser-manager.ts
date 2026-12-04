@@ -7,6 +7,7 @@ import type {
   CreateTabOptions,
   ConfirmActionRequest,
   ConfirmActionResult,
+  BehaviourSettings,
   PermissionCard
 } from '../shared/types'
 import { HIGH_RISK_ACTIONS, REMEMBERABLE_ACTIONS } from '../shared/types'
@@ -26,6 +27,8 @@ import {
 import type { SessionSnapshot, SessionTab } from '../shared/tab-session'
 import { stepZoom } from './zoom'
 import { splitRects } from './split-layout'
+import { LINK_MODE_CHANNEL, QUICK_LOOK_CONTROLS_URL, behindRect } from '../shared/quick-look'
+import { QuickLookView } from './quick-look-view'
 import { LinkStatusView } from './link-status-view'
 import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
@@ -149,6 +152,9 @@ export class BrowserManager {
   private pageHidden = false
   /** The tab shown beside the active one. Null means one pane. */
   private splitId: number | null = null
+  /** The card over the page, and the tab it belongs to. One per window: switching tabs closes it. */
+  private quickLook: QuickLookView | null = null
+  private quickLookParentId: number | null = null
   private zoomStore: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number } | null = null
   /**
    * The behaviour settings, read through a function rather than held as a copy: a tidy rule or a
@@ -217,11 +223,7 @@ export class BrowserManager {
     return this.permissionStoreSource?.(profileId ?? DEFAULT_PROFILE_ID) ?? this.permissionStore
   }
 
-  private behaviourSource: (() => {
-    tidyTabTitles: boolean
-    cleanAfterMinutes: number
-    routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
-  }) | null = null
+  private behaviourSource: (() => BehaviourSettings) | null = null
   private saveTimer: NodeJS.Timeout | undefined
   private restored = false
   /** The link-address pill over the page's foot; created with the window, empty until a link is hovered. */
@@ -257,6 +259,23 @@ export class BrowserManager {
       (contents) => this.boundsOfPage(contents),
       () => this.activePageContents()?.focus()
     )
+  }
+
+  /** Where a page's site icon is read from, and where a page's declaration is recorded. Both injected. */
+  private faviconSource: ((pageUrl: string) => string | null) | null = null
+  private faviconSink: ((pageUrl: string, icons: readonly string[]) => void) | null = null
+
+  setFaviconSource(source: (pageUrl: string) => string | null): void {
+    this.faviconSource = source
+  }
+
+  setFaviconSink(sink: (pageUrl: string, icons: readonly string[]) => void): void {
+    this.faviconSink = sink
+  }
+
+  /** An icon finished downloading: redraw the tab list so the real one replaces the placeholder. */
+  refreshIcons(): void {
+    this.publish()
   }
 
   /** The box of a page that is on screen, or null. Split panes are already separate views. */
@@ -685,6 +704,10 @@ export class BrowserManager {
   activate(id: number): TabInfo | null {
     const record = this.tabs.get(id)
     if (!record) return null
+    // A card belongs to the page it was opened over. Switching tabs is leaving that page, so the card
+    // goes before the next page is put in front - a hidden card kept per tab would be six renderers for
+    // a glance, and the memory this browser is careful about.
+    this.discardQuickLook()
     for (const tab of this.tabs.values()) {
       if (tab.id !== id) this.win.contentView.removeChildView(tab.view)
     }
@@ -702,6 +725,123 @@ export class BrowserManager {
     this.publish()
     this.scheduleSave()
     return this.info(record)
+  }
+
+  /**
+   * The box a page occupies: the whole content area, or one half of a split.
+   *
+   * The card is laid out inside this rectangle rather than the window's: a card 80 % of the window wide
+   * over a pane that is half the window would cover its neighbour.
+   */
+  private pageAreaFor(id: number | null): Rect | null {
+    if (this.contentBounds === null) return null
+    const layout = this.splitId === null ? null : splitRects(this.contentBounds)
+    if (layout === null || id === null) return this.contentBounds
+    return this.tabs.get(this.splitId ?? -1)?.id === id ? layout.right : layout.left
+  }
+
+  /**
+   * Open `url` in a card over the page, instead of a tab.
+   *
+   * The page is the tab's own: same profile, same session, same login. The card is not in the tab list
+   * and the agent cannot see it - it exists for as long as somebody is glancing at it.
+   */
+  openQuickLook(url: string, options: { parentId?: number; origin?: Rect | null } = {}): boolean {
+    const parentId = options.parentId ?? this.activeId
+    const record = parentId === null ? undefined : this.tabs.get(parentId)
+    if (record === undefined || record === null || record.view.webContents.isDestroyed()) return false
+    if (!/^https?:/i.test(url)) return false
+    const area = this.pageAreaFor(record.id)
+    if (area === null) return false
+
+    this.discardQuickLook()
+    let created: QuickLookView
+    created = new QuickLookView(
+      {
+        window: this.win,
+        onClosed: () => {
+          // The animated close reports back here; a replaced card whose own close arrives late must not
+          // reclaim the state the newer one owns.
+          if (this.quickLook !== created) return
+          this.quickLook = null
+          this.quickLookParentId = null
+          const parent = this.tabs.get(record.id)
+          if (parent !== undefined) this.applyBounds(parent.view)
+          this.linkStatus.setCovered(this.pageHidden)
+          if (!this.pageHidden) this.activePageContents()?.focus()
+        },
+        openAsTab: (address) => {
+          this.createTab({ url: address, active: true })
+        }
+      },
+      {
+        url,
+        origin: options.origin ?? null,
+        area,
+        parent: record.view.webContents,
+        session: record.private ? privateSessionFor() : this.profileSession(record.profileId ?? DEFAULT_PROFILE_ID),
+        controlsUrl: QUICK_LOOK_CONTROLS_URL
+      }
+    )
+    this.quickLook = created
+    this.quickLookParentId = record.id
+    this.applyBounds(record.view)
+    this.linkStatus.setCovered(true)
+    return true
+  }
+
+  /** What the card's two controls ask for. Close and Open as tab both arrive from its controls page. */
+  quickLookAction(action: 'close' | 'promote'): void {
+    if (action === 'promote') this.quickLook?.promote()
+    else this.quickLook?.close()
+  }
+
+  /**
+   * A link was clicked in a tab: open the card, growing from the link's box.
+   *
+   * The box arrives in CSS pixels relative to the page's viewport, which is what a page can honestly
+   * report. A zoomed page's CSS pixel is more than one window pixel, so the box is scaled by the view's
+   * zoom factor before it becomes an origin; without that the card grows from a corner of the link.
+   */
+  openQuickLookFromClick(
+    tabId: number,
+    url: string,
+    rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  ): boolean {
+    const record = this.tabs.get(tabId)
+    if (!record || record.id !== this.activeId || !record.view.getVisible()) return false
+    const bounds = record.view.getBounds()
+    const zoom = record.view.webContents.isDestroyed() ? 1 : record.view.webContents.getZoomFactor()
+    return this.openQuickLook(url, {
+      parentId: tabId,
+      origin: {
+        x: bounds.x + rect.x * zoom,
+        y: bounds.y + rect.y * zoom,
+        width: rect.width * zoom,
+        height: rect.height * zoom
+      }
+    })
+  }
+
+  /** The "open links in a Quick Look" setting changed, or a page was just loaded: tell every page. */
+  refreshLinkMode(): void {
+    const enabled = this.behaviourSource?.().openLinksInQuickLook === true
+    for (const record of this.tabs.values()) {
+      const wc = record.view.webContents
+      if (!wc.isDestroyed()) wc.send(LINK_MODE_CHANNEL, enabled)
+    }
+  }
+
+  private discardQuickLook(): void {
+    const look = this.quickLook
+    if (look === null) return
+    const parentId = this.quickLookParentId
+    this.quickLook = null
+    this.quickLookParentId = null
+    look.discard()
+    const parent = parentId === null ? undefined : this.tabs.get(parentId)
+    if (parent !== undefined) this.applyBounds(parent.view)
+    this.linkStatus.setCovered(this.pageHidden)
   }
 
   /**
@@ -764,6 +904,7 @@ export class BrowserManager {
   closeTab(id: number): void {
     const record = this.tabs.get(id)
     if (!record) return
+    if (this.quickLookParentId === id) this.discardQuickLook()
     this.rememberClosed(record)
     if (!record.private && record.profileId === DEFAULT_PROFILE_ID) {
       extensionTabs?.removeTab(record.view.webContents)
@@ -1253,11 +1394,7 @@ export class BrowserManager {
   }
 
   /** Injected for the same reason the zoom store is: this class owns a window, not a settings file. */
-  setBehaviourSource(source: () => {
-    tidyTabTitles: boolean
-    cleanAfterMinutes: number
-    routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
-  }): void {
+  setBehaviourSource(source: () => BehaviourSettings): void {
     this.behaviourSource = source
   }
 
@@ -1386,6 +1523,8 @@ export class BrowserManager {
     this.contentBounds = bounds
     const active = this.activeId == null ? null : this.tabs.get(this.activeId)
     if (active) this.applyBounds(active.view)
+    const area = this.pageAreaFor(this.quickLookParentId)
+    if (area !== null) this.quickLook?.relayout(area)
     this.linkStatus.relayout()
   }
 
@@ -1806,8 +1945,16 @@ export class BrowserManager {
     // script with the document it belonged to. `dom-ready` rather than `did-finish-load` because a page
     // whose images never finish loading is still a page people select text on.
     wc.on('dom-ready', () => this.installSelectionBar(record.id))
+    // The page preload keeps the mode in memory, so every document needs it again after a navigation.
+    // The setting is read now rather than at tab creation: it can change while the app is open.
+    wc.on('dom-ready', () => {
+      if (!wc.isDestroyed()) wc.send(LINK_MODE_CHANNEL, this.behaviourSource?.().openLinksInQuickLook === true)
+    })
     wc.on('did-navigate', () => {
       refresh()
+      // The card was opened over *this* page. If the page navigates, the thing being glanced at is no
+      // longer there, and leaving the card over the new page would be showing yesterday's answer.
+      if (this.quickLookParentId === record.id) this.discardQuickLook()
       // A zoom level belongs to the site, so it has to be re-applied when the site changes - the
       // view keeps the last factor otherwise, and following a link out of a zoomed site would carry
       // the zoom with it.
@@ -1858,8 +2005,10 @@ export class BrowserManager {
       this.publish()
       void wc.loadURL(target.toString()).catch(() => undefined)
     })
-    wc.on('page-favicon-updated', () => {
-      // Favicons will be added to persistence in the next milestone.
+    wc.on('page-favicon-updated', (_event, favicons) => {
+      // A private page's icon would be a request to that site from a shared session, and a record on
+      // disk that the page was visited. Neither is something a private tab is allowed to cause.
+      if (!record.private && !wc.isDestroyed()) this.faviconSink?.(wc.getURL(), favicons)
       refresh()
     })
     wc.on('render-process-gone', () => {
@@ -1881,9 +2030,9 @@ export class BrowserManager {
       runtime: menuRuntime,
       window: this.win,
       run: (id) => {
-        // One row is answered here rather than forwarded: the selection lives in this page, and
-        // sending it to the renderer would mean it has to come back for the text. A row that a menu
-        // offers and nothing handles is the failure the menu gates exist to refuse.
+        // Rows answered here rather than forwarded: the page's own facts (the selection) are in this
+        // process. A row that a menu offers and nothing handles is the failure the menu gates exist to
+        // refuse.
         if (id === 'page:reader') {
           void this.openReader(record.id)
           return
@@ -1893,6 +2042,12 @@ export class BrowserManager {
           return
         }
         if (!this.win.isDestroyed()) this.win.webContents.send('aster:action', id)
+      },
+      // The link menu's own row: the address comes from the menu event, not from the tab, so it can
+      // only be opened from here. No box is known (a native menu has none), so the card grows from the
+      // page's middle.
+      openLink: (url) => {
+        this.openQuickLook(url, { parentId: record.id })
       },
       writeText: (text) => clipboard.writeText(text),
       context: () => ({
@@ -1947,6 +2102,9 @@ export class BrowserManager {
     if (id !== null && (id === this.activeId || !this.tabs.has(id))) return this.splitId
     this.splitId = id
     for (const record of this.tabs.values()) this.applyBounds(record.view)
+    // The card was laid out inside the active pane; a split moves that pane to the left half.
+    const area = this.pageAreaFor(this.quickLookParentId)
+    if (area !== null) this.quickLook?.relayout(area)
     this.linkStatus.relayout()
     this.publish()
     return this.splitId
@@ -1967,6 +2125,7 @@ export class BrowserManager {
   setPageHidden(hidden: boolean): void {
     this.pageHidden = hidden
     for (const record of this.tabs.values()) record.view.setVisible(!hidden)
+    this.quickLook?.setVisible(!hidden)
     this.linkStatus.setCovered(hidden)
   }
 
@@ -2018,30 +2177,45 @@ export class BrowserManager {
   private applyBounds(view: WebContentsView): void {
     if (!this.contentBounds) return
     view.setVisible(!this.pageHidden)
-    // Kaze's PANEL_RADIUS. Kept in step with --panel-radius in src/renderer/src/styles.css by
-    // tests/window-surface.test.ts, which reads both and fails when they disagree.
+    // PANEL_RADIUS, the same number as --panel-radius in src/renderer/src/styles.css; tests/window-surface.test.ts
+    // reads both and fails when they disagree.
     view.setBorderRadius(PANEL_RADIUS)
 
     const layout = this.splitId === null ? null : splitRects(this.contentBounds)
+    let rect: Rect
     if (layout === null) {
       const { x, y, width, height } = this.contentBounds
-      view.setBounds({
+      rect = {
         x: Math.max(0, Math.round(x)),
         y: Math.max(0, Math.round(y)),
         width: Math.max(1, Math.round(width)),
         height: Math.max(1, Math.round(height))
-      })
-      return
+      }
+    } else {
+      // Two panes. The right half belongs to the split tab, the left to the active one: reading order,
+      // and it keeps the active tab where the eye already is when the split opens.
+      const splitRecord = this.splitId === null ? undefined : this.tabs.get(this.splitId)
+      const pane = splitRecord !== undefined && view === splitRecord.view ? layout.right : layout.left
+      rect = { x: pane.x, y: pane.y, width: Math.max(1, pane.width), height: Math.max(1, pane.height) }
     }
 
-    // Two panes. The right half belongs to the split tab, the left to the active one: reading order,
-    // and it keeps the active tab where the eye already is when the split opens.
-    const splitRecord = this.splitId === null ? undefined : this.tabs.get(this.splitId)
-    const rect = splitRecord !== undefined && view === splitRecord.view ? layout.right : layout.left
-    view.setBounds({ x: rect.x, y: rect.y, width: Math.max(1, rect.width), height: Math.max(1, rect.height) })
+    // The page a card is over steps back to .97 of its place: the card has to read as a card over a page,
+    // and a page at the same size reads as a second tab in front of the first.
+    if (this.quickLook !== null && this.quickLookParentId !== null) {
+      const parent = this.tabs.get(this.quickLookParentId)
+      if (parent !== undefined && parent.view === view) rect = behindRect(rect)
+    }
+    view.setBounds(rect)
   }
 
+  /**
+   * One tab as the renderer reads it.
+   *
+   * The site icon is looked up by the page's current address rather than stored on the record: the
+   * cache knows an origin's icon, and a stored copy would go stale the moment the tab navigated.
+   */
   private info(record: TabRecord): TabInfo {
+    const icon = this.faviconSource?.(record.url) ?? undefined
     return {
       id: record.id,
       title: record.title,
@@ -2059,6 +2233,7 @@ export class BrowserManager {
       crashed: record.crashed,
       muted: record.muted,
       private: record.private,
+      ...(icon === undefined ? {} : { favicon: icon }),
       ...(record.profileId === null ? {} : { profileId: record.profileId })
     }
   }
