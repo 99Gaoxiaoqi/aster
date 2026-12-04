@@ -408,6 +408,16 @@ export function AgentPanel() {
       .catch((caught: unknown) => setActionError(readableError(caught)))
   }
 
+  const branchFrom = (messageId: string): void => {
+    void window.aster.agent
+      .chatBranch(messageId, agent.chatId)
+      .then((state) => {
+        setActionError(null)
+        if (state) setAgent(state)
+      })
+      .catch((caught: unknown) => setActionError(readableError(caught)))
+  }
+
   const submit = (): void => {
     const current = draftRef.current
     const typed = current.text.trim()
@@ -695,6 +705,20 @@ export function AgentPanel() {
                     </div>
                   ) : null}
                 </div>
+                {message.role === 'assistant' && message.status !== 'running' ? (
+                  // Under the reply, not beside every paragraph: a branch starts from the whole answer,
+                  // and a control inside the answer's own text would read as part of what was said.
+                  <div className="message-actions">
+                    <button
+                      className="message-branch"
+                      onClick={() => branchFrom(message.id)}
+                      title={t('agent.branchHint')}
+                      type="button"
+                    >
+                      {t('agent.branch')}
+                    </button>
+                  </div>
+                ) : null}
               </article>
             )
           })

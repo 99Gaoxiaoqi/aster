@@ -14,6 +14,7 @@ import {
 } from '../shared/engines'
 import { negotiateEffort } from '../shared/effort'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
+import { branchCut } from './chat-branch'
 import { decideScreenshot, shouldSendImage, type CaptureMeta } from './screenshot-policy'
 import { describeStop, stopWithin, type PendingWork } from './stop-timeout'
 import { fetchPage } from './fetch-page'
@@ -54,6 +55,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
   | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
+  | { type: 'call'; id: number; method: 'chatBranch'; params: { messageId: string; chatId?: string } }
   | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string } }
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
@@ -365,6 +367,8 @@ async function receive(message: MainToAgent): Promise<void> {
       result = renameChat(message.params.id, message.params.name)
     } else if (message.method === 'chatDelete') {
       result = deleteChat(message.params.id)
+    } else if (message.method === 'chatBranch') {
+      result = branchChat(message.params)
     } else {
       const unknownMessage = message as { method?: unknown }
       throw new Error(`Unknown agent method: ${String(unknownMessage.method)}`)
@@ -854,6 +858,48 @@ function deleteChat(id: string): AgentState {
     effortAdjusted = false
     status = 'idle'
   }
+  emitState()
+  return currentState()
+}
+
+/**
+ * Branch the open conversation at one of its replies.
+ *
+ * The copy is a new chat with the same engine, model and effort as the one it came from, holding the
+ * transcript and wire history up to that turn. The source is written first and left alone: a branch is
+ * a copy, so the original answer is still there to compare against. A CLI engine's session is keyed by
+ * conversation id, so the new chat starts a fresh one - it never resumes the old transcript's session,
+ * which would be history the copy does not contain.
+ */
+function branchChat(input: { messageId: string; chatId?: string }): AgentState {
+  if (status === 'running') throw new Error('Stop the current reply before branching.')
+  if (!chats) throw new Error('Chat storage is not configured.')
+  persistChat()
+  const source = input.chatId === undefined || input.chatId === chat?.id ? chat : chats.load(input.chatId)
+  if (!source) throw new Error('That chat does not exist.')
+  const cut = branchCut(source.messages, source.wireHistory, input.messageId)
+  if (cut === null) throw new Error('That reply is not a point in this conversation.')
+
+  const created = chats.create(source.name === 'New chat' ? 'New chat' : `${source.name} · 分支`)
+  chat = {
+    ...created,
+    messages: cut.messages,
+    wireHistory: cut.wireHistory,
+    ...(source.engineId === undefined ? {} : { engineId: source.engineId }),
+    ...(source.model === undefined ? {} : { model: source.model }),
+    ...(source.effort === undefined ? {} : { effort: source.effort })
+  }
+  chats.save(chat)
+  transcript = chat.messages
+  wireHistory = chat.wireHistory
+  selection =
+    selectionFromChat() ??
+    resolveSelection(engineCatalog, { engineId: DEFAULT_ENGINE_ID, model: provider?.model ?? '' }) ??
+    selection
+  queue = []
+  runtimeError = undefined
+  effortAdjusted = false
+  status = 'idle'
   emitState()
   return currentState()
 }

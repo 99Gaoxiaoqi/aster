@@ -252,6 +252,7 @@ export interface IpcContract {
   'aster:agent:chatOpen': (id: string) => Promise<AgentState>
   'aster:agent:chatRename': (id: string, name: string) => Promise<AgentState>
   'aster:agent:chatDelete': (id: string) => Promise<AgentState>
+  'aster:agent:chatBranch': (messageId: string, chatId?: string) => Promise<AgentState>
   // Composer attachments live on disk under `<userData>/draft-media/<chatId>/`; the draft keeps the path.
   'aster:draft:put': (input: { chatId: string; id: string; mediaType: string; data: string }) => Promise<string>
   'aster:draft:read': (path: string) => Promise<{ mediaType: string; data: string } | null>

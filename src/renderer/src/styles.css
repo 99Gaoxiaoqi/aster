@@ -833,6 +833,20 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .markdown code { font-family: "Cascadia Code", "SF Mono", Menlo, Consolas, monospace; font-size: calc(13px * var(--font-scale)); background: var(--hover); padding: .1em .3em; border-radius: var(--radius); }
 .markdown pre { overflow: auto; padding: var(--pad-row); background: var(--plate); border: 1px solid var(--separator); border-radius: var(--radius); }
 .markdown a { color: var(--accent); }
+/* The branch control sits under an answer, quiet until the pointer is on it: it is an offer about the
+   reply, not a third thing in the conversation. */
+.message-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.message-branch {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: calc(12px * var(--font-scale));
+  cursor: pointer;
+}
+.message-branch:hover { border-color: var(--separator); color: var(--ink); background: var(--hover); }
+.message-branch:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 
 .tool { margin: 2px 0; }
 .tool-details { border: 0; background: transparent; }

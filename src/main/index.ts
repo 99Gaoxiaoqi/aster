@@ -2728,6 +2728,10 @@ function registerIpc(): void {
     clearDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), id)
     return agent?.chatDelete(id)
   })
+  // A branch copies the conversation up to one reply into a new chat; the source keeps its own file.
+  ipcMain.handle('aster:agent:chatBranch', (_event, messageId: string, chatId?: string) =>
+    agent?.chatBranch(messageId, chatId)
+  )
   ipcMain.handle('aster:draft:put', (_event, input: { chatId: string; id: string; mediaType: string; data: string }) =>
     saveDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), input.chatId, input)
   )
