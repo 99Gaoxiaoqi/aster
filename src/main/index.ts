@@ -658,6 +658,15 @@ function createWindow(): BrowserWindow {
   // Tabs are WebContentsViews: each has its own webContents, and only the focused one sees the key.
   setShortcutBinder({ attach: shortcutBinding.attach })
 
+  // Two links in the shell (the market's source, the update feed) ask for a new window. Electron's
+  // default would open a second BrowserWindow that inherits this window's webPreferences - including
+  // the preload bridge - and hand `window.aster` to whatever site the link names. Opening the address
+  // as a tab keeps one navigation model and one trust boundary.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void browser?.createTab({ url, active: true })
+    return { action: 'deny' }
+  })
+
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) void win.loadURL(devUrl)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
