@@ -302,7 +302,9 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .shell {
   height: 100%;
   display: grid;
-  grid-template-rows: var(--top-height) minmax(0, 1fr);
+  /* The topbar can be two rows tall (address row, then pins), so the row is sized by content. A
+     fixed `--top-height` here clipped the pins or pushed the next row over them. */
+  grid-template-rows: auto minmax(0, 1fr);
   background: var(--backboard-side);
   isolation: isolate;
 }
@@ -310,8 +312,12 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .topbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  /* Row 1 is the address row; row 2 is the pins strip. Three children in a two-column grid with no
+     explicit rows is what put the window controls (and the Agent toggle) on an implicit row over the
+     sidebar. */
+  grid-template-rows: var(--top-height) auto;
   align-items: center;
-  gap: 12px;
+  gap: 0 12px;
   min-width: 0;
   padding: 0 12px;
   border-bottom: 1px solid var(--separator);
@@ -321,7 +327,9 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .topbar button, .topbar input { -webkit-app-region: no-drag; }
 
-.topbar-main { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.topbar-main { grid-row: 1; grid-column: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+/* Pins are a row of their own under the address bar, not a third column beside it. */
+.pins { grid-row: 2; grid-column: 1 / -1; }
 .brand {
   flex: 0 0 auto;
   display: flex;
@@ -383,7 +391,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .address input::placeholder { color: var(--ink-faint); }
 
-.top-actions { display: flex; align-items: center; gap: 8px; -webkit-app-region: no-drag; }
+.top-actions { grid-row: 1; grid-column: 2; display: flex; align-items: center; gap: 8px; -webkit-app-region: no-drag; }
 .agent-toggle {
   height: 34px; padding: 0 12px;
   display: inline-flex; align-items: center; gap: var(--panel-gap);
@@ -1417,12 +1425,16 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 /* .space-add is a circle rather than a pill: it is 24x24, so 50% is the exact shape and does not
    need a pill registration. .space-chip is 24px tall with a long label, so it is a registered pill. */
 .spaces-bar {
+  /* The space list is absolutely positioned against this bar (`top:100%`). Without a positioning
+     context it resolved against the viewport and opened below the window, off-screen. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--separator);
-  overflow-x: auto;
+  /* No overflow here: `overflow-x: auto` also computes `overflow-y: auto`, which clipped the
+     absolutely positioned space list to the bar's 43px and made its rows unhittable. */
 }
 
 .space-chip {

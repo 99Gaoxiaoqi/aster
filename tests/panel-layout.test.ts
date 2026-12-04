@@ -33,3 +33,37 @@ test('the gap between the panels is Kaze\'s 6, and the sidebar sits on the frame
   assert.match(css, /--panel-gap:\s*6px/, 'the panel gap moved away from 6')
   assert.match(css, /padding:\s*var\(--panel-gap\) var\(--panel-gap\) var\(--panel-gap\) 0/, 'the sidebar is no longer flush to the window edge')
 })
+
+/**
+ * The topbar emits three children - the address row, the pins strip, and the window controls. With a
+ * two-column grid and no explicit rows the third one wraps onto an implicit row, over the sidebar,
+ * and the window controls (including the Agent toggle) stop being where they look like they are.
+ * That happened on 2026-12-05: the Agent toggle sat at x=12,y=52 over the space switcher.
+ */
+test('the three topbar children have explicit cells: controls in row 1, pins in row 2', () => {
+  const css = read('src/renderer/src/styles.css')
+  const topbar = /\.topbar\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
+  assert.match(topbar, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/, 'the topbar lost its two columns')
+  assert.match(topbar, /grid-template-rows:\s*var\(--top-height\)\s+auto/, 'the topbar has no second row for the pins')
+  const topActions = /\.top-actions\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
+  assert.match(topActions, /grid-row:\s*1/, 'the window controls can wrap again')
+  assert.match(topActions, /grid-column:\s*2/, 'the window controls can land in the left column')
+  const pins = /\.pins\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
+  assert.match(pins, /grid-row:\s*2/, 'the pins strip is not in its own row')
+  assert.match(pins, /grid-column:\s*1\s*\/\s*-1/, 'the pins strip does not span the topbar')
+  assert.match(css, /\.shell\s*\{[^}]*grid-template-rows:\s*auto\s+minmax\(0,\s*1fr\)/, 'the shell still assumes a fixed-height topbar')
+})
+
+/**
+ * `.space-list` is absolutely positioned with `top:100%`; it only lands under the switcher when an
+ * ancestor is a positioning context. Without one it resolved against the viewport and opened below
+ * the window (observed 2026-12-05: y=924 in a 920px viewport).
+ */
+test('the space switcher is the space list\'s positioning context', () => {
+  const css = read('src/renderer/src/styles.css').replace(/\/\*[\s\S]*?\*\//g, '')
+  const bar = /\.spaces-bar\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
+  const list = /\.space-list\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
+  assert.match(list, /position:\s*absolute/, 'the list moved into the flow; this test no longer applies')
+  assert.match(bar, /position:\s*relative/, 'the space list can resolve against the viewport again')
+  assert.doesNotMatch(bar, /overflow(-x)?:\s*(auto|hidden|scroll)/, 'a scroll container clips the space list to the bar')
+})
