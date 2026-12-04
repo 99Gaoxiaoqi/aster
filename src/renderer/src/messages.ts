@@ -29,7 +29,7 @@ export const zhCN: Catalog = {
   'spaces.create': '新建空间',
   'spaces.profile': '配置文件',
   'spaces.profileTooltip': '配置文件：{name}',
-  'spaces.profileCost': '切换配置文件会重新打开这个空间的页面，并按该配置文件的登录状态显示。',
+  'spaces.profileCost': '换配置文件会按新配置文件的登录状态重新打开这个空间的页面。',
   'profiles.section': '配置文件',
   'profiles.hint': '每个配置文件有自己的登录、Cookie、站点数据、权限、历史和书签。所有现有数据都属于默认配置文件。',
   'profiles.reading': '正在读取配置文件…',
