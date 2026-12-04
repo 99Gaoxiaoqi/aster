@@ -204,3 +204,22 @@ test('the converted file list does not name a file that no longer exists', () =>
     assert.doesNotThrow(() => readFileSync(file, 'utf8'), `${file} is listed as converted but is gone`)
   }
 })
+
+/**
+ * Values that are Chinese in the English catalog on purpose.
+ *
+ * One entry, and the reason is in the value: `language.zh` is the name of Chinese written in Chinese,
+ * because someone looking for it in an English window should not have to infer it. Everything else in
+ * that table is read by an English speaker and must be English - a key-for-key match with the Chinese
+ * catalog says nothing about whether the value was translated or copied across.
+ */
+const CHINESE_ON_PURPOSE: Record<string, string> = {
+  'language.zh': 'a language is named in its own language, in every catalog'
+}
+
+test('the English catalog carries English, not Chinese copied across', () => {
+  const offenders = Object.entries(en)
+    .filter(([key, value]) => CHINESE_ON_PURPOSE[key] === undefined && /[\u4e00-\u9fff]/.test(value))
+    .map(([key, value]) => `${key}: ${value}`)
+  assert.deepEqual(offenders, [], 'these English entries are still Chinese:\n  ' + offenders.join('\n  '))
+})
