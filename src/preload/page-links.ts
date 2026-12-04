@@ -28,6 +28,8 @@ export interface LinkIpc {
 export interface ElementLike {
   closest: (selector: string) => ElementLike | null
   readonly href?: string
+  hasAttribute: (name: string) => boolean
+  getAttribute: (name: string) => string | null
   getBoundingClientRect: () => { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 }
 
@@ -74,6 +76,10 @@ export const installLinkRelay = (env: LinkRelayEnv): void => {
       const target = event.target as ElementLike | null
       const anchor = target === null ? null : target.closest('a[href]')
       if (anchor === null) return
+      // A download is a file, not a page; an in-page anchor is the same document. Neither is something
+      // a card can show, and swallowing the click would make the browser look broken.
+      if (anchor.hasAttribute('download')) return
+      if ((anchor.getAttribute('href') ?? '').startsWith('#')) return
       const url = anchor.href ?? ''
       if (!/^https?:\/\//i.test(url)) return
       const box = anchor.getBoundingClientRect()

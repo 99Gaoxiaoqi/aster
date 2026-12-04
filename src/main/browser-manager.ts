@@ -2085,6 +2085,9 @@ export class BrowserManager {
     if (id !== null && (id === this.activeId || !this.tabs.has(id))) return this.splitId
     this.splitId = id
     for (const record of this.tabs.values()) this.applyBounds(record.view)
+    // The card was laid out inside the active pane; a split moves that pane to the left half.
+    const area = this.pageAreaFor(this.quickLookParentId)
+    if (area !== null) this.quickLook?.relayout(area)
     this.linkStatus.relayout()
     this.publish()
     return this.splitId
