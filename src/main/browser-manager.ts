@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Menu, Notification, WebContentsView, clipboard, session, shell } from 'electron'
+import type { WebContents } from 'electron'
 import type {
   TabInfo,
   TabGroupInfo,
@@ -54,6 +55,7 @@ import { wakeTabView } from './wake-tab-view'
 import { isTranslatablePage, selectionProblem } from './translate'
 import { tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
+import { hasRecentInput, planWindowOpen } from './window-open'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
@@ -85,6 +87,28 @@ interface TabRecord {
   suspendedUrl: string | null
   /** Last time this tab was the active one, used by the idle sweep. */
   lastActiveAt: number
+}
+
+/** What `createTab` accepts in main: the IPC options plus a page's own contents to adopt. */
+interface CreateTabInput extends CreateTabOptions {
+  /** A webContents created by the page (window.open); the tab is built around it, not a new one. */
+  webContents?: WebContents
+}
+
+/**
+ * The contents Electron made for a page-opened window.
+ *
+ * Electron's docs say a `createWindow` response "should use passed `options`", and at runtime those
+ * options carry the `webContents` already created for the child - a field the constructor type does
+ * not declare. The shape is checked rather than believed: a version that stops passing it gets a
+ * normally-loaded tab instead of an adopted object that is not a webContents.
+ */
+const openedWebContents = (options: Electron.BrowserWindowConstructorOptions): WebContents | undefined => {
+  if (!('webContents' in options)) return undefined
+  const candidate: unknown = options.webContents
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+  if (!('isDestroyed' in candidate) || !('loadURL' in candidate) || !('getURL' in candidate)) return undefined
+  return candidate as WebContents
 }
 
   /**
@@ -153,6 +177,11 @@ export class BrowserManager {
   private readonly permissionTimers = new Map<string, NodeJS.Timeout>()
   private nextTabId = 1
   private nextGroupId = 1
+  /**
+   * When each page last received a real click or keypress. `WeakMap` so a closed tab's entry goes
+   * with its webContents instead of waiting for a sweep. Read by the popup guard in `window-open.ts`.
+   */
+  private readonly lastInputAt = new WeakMap<WebContents, number>()
   /** User-defined groups, in creation order. The tabs refer to these by id. */
   private readonly groups: TabGroupInfo[] = []
   private activeId: number | null = null
@@ -340,7 +369,7 @@ export class BrowserManager {
     this.nextGroupId = highest + 1
   }
 
-  createTab(options: CreateTabOptions = {}, profileIdOverride?: string): TabInfo {
+  createTab(options: CreateTabInput = {}, profileIdOverride?: string): TabInfo {
     const id = this.nextTabId++
     const url = options.url || NEW_TAB_URL
     const agent = options.agent === true
@@ -359,22 +388,31 @@ export class BrowserManager {
     // tabs it does not draw would be a lie in the only number the header carries.
     const pinned = options.pinned === true
     const groupId = pinned ? '' : options.groupId ?? ''
-    const view = new WebContentsView({
-      webPreferences: {
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        spellcheck: true,
-        autoplayPolicy: 'user-gesture-required',
-        // Private tabs get their own in-memory session; everything else gets the session of the space's
-        // profile. Passing it explicitly is what makes `split` reachable at all - a view without a
-        // session silently uses the default one, which is the thing both the split and profiles exist to stop.
-        session: tabSession,
-        // The page-side entry: one frozen name on internal pages and a selection relay, nothing at all on a real site. The
-        // whitelist is in the preload itself, so this line cannot widen the surface by being wrong.
-        preload: join(__dirname, '../preload/page.js')
-      }
-    })
+    // A page-opened window comes with its own contents, already in the opener's session and process.
+    // Adopting it is what keeps `window.opener` alive; the webPreferences below only apply to a view
+    // whose page has not been made yet. A destroyed one cannot be adopted, and falls through to a
+    // normal tab so the click still lands somewhere.
+    const adopted = options.webContents !== undefined && !options.webContents.isDestroyed()
+      ? options.webContents
+      : undefined
+    const view = adopted === undefined
+      ? new WebContentsView({
+          webPreferences: {
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            spellcheck: true,
+            autoplayPolicy: 'user-gesture-required',
+            // Private tabs get their own in-memory session; everything else gets the session of the space's
+            // profile. Passing it explicitly is what makes `split` reachable at all - a view without a
+            // session silently uses the default one, which is the thing both the split and profiles exist to stop.
+            session: tabSession,
+            // The page-side entry: one frozen name on internal pages and a selection relay, nothing at all on a real site. The
+            // whitelist is in the preload itself, so this line cannot widen the surface by being wrong.
+            preload: join(__dirname, '../preload/page.js')
+          }
+        })
+      : new WebContentsView({ webContents: adopted })
 
     // A tab's webContents is where the keyboard actually is: this view takes focus as soon as the
     // page is clicked, and before-input-event fires on the focused webContents, not on the window.
@@ -411,18 +449,55 @@ export class BrowserManager {
     // The contents are captured before loading: a tab or window closed mid-load leaves `view.webContents`
     // gone by the time this catch runs, and asking it whether it is destroyed throws instead of answering.
     const loading = view.webContents
-    void loading.loadURL(url).catch((error: unknown) => {
-      if (!loading.isDestroyed() && !String(error).includes('ERR_ABORTED')) {
-        record.crashed = true
-        record.loading = false
-        this.publish()
-      }
-    })
+    // An adopted page is already navigating, started by the window.open that asked for it; calling
+    // loadURL again would cancel that navigation and send the request twice.
+    if (adopted === undefined) {
+      void loading.loadURL(url).catch((error: unknown) => {
+        if (!loading.isDestroyed() && !String(error).includes('ERR_ABORTED')) {
+          record.crashed = true
+          record.loading = false
+          this.publish()
+        }
+      })
+    }
 
     if (options.active !== false) this.activate(id)
     this.publish()
     this.scheduleSave()
     return this.info(record)
+  }
+
+  /**
+   * The tab for a page-opened window: the page's own contents adopted into a view, in front when the
+   * disposition asked for it.
+   *
+   * It takes the opener rather than only its id because the new page is in the opener's world: the same
+   * profile and session (Electron made the contents from them), the same group, and the same owner - a
+   * page an agent's tab opened is part of the agent's work, not a stray tab of the user's. A missing or
+   * destroyed contents is not a failure: `createTab` then makes a normal tab and loads the url, so the
+   * click still lands somewhere instead of silently doing nothing.
+   */
+  private adoptOpenTab(
+    opener: TabRecord,
+    url: string,
+    active: boolean,
+    contents: WebContents | undefined
+  ): TabRecord {
+    const created = this.createTab(
+      {
+        url: url === '' ? 'about:blank' : url,
+        active,
+        private: opener.private,
+        agent: opener.agent,
+        group: opener.group,
+        groupId: opener.groupId,
+        ...(contents === undefined ? {} : { webContents: contents })
+      },
+      opener.profileId ?? DEFAULT_PROFILE_ID
+    )
+    const record = this.tabs.get(created.id)
+    if (record === undefined) throw new Error('The opened tab was created but not recorded.')
+    return record
   }
 
   /** Reload a suspended tab the moment it is looked at again. */
@@ -1929,6 +2004,13 @@ export class BrowserManager {
 
   private bindTab(record: TabRecord): void {
     const wc = record.view.webContents
+    // A popup may only be opened in answer to the person. Chromium's own gesture flag is not visible
+    // here, so the page's input is timed instead; see `hasRecentInput` for the window and why.
+    wc.on('input-event', (_event, input) => {
+      if (/^(mouseDown|keyDown|rawKeyDown|touchStart|gestureTap)$/.test(input.type ?? '')) {
+        this.lastInputAt.set(wc, Date.now())
+      }
+    })
     this.linkStatus.watch(wc)
     this.traceSink?.({
       kind: 'opened',
@@ -2094,9 +2176,29 @@ export class BrowserManager {
     // crash: a page can recover, and the state machine needs to hear that or the dialog outlives the hang.
     wc.on('unresponsive', () => this.noteHang(record.id, 'unresponsive'))
     wc.on('responsive', () => this.noteHang(record.id, 'responsive'))
-    wc.setWindowOpenHandler(({ url }) => {
-      this.createTab({ url, active: false })
-      return { action: 'deny' }
+    /**
+     * Every `window.open` in this page, sorted by what the person did to cause it.
+     *
+     * Returning `deny` and making a tab here loses the page's own webContents - and with it
+     * `window.opener`, which a sign-in popup posts its result back through. So the page's contents are
+     * adopted as the new tab's (`createWindow`), and the tab is made around them; the `active` flag
+     * comes from the disposition, because the old handler's every-request-is-background rule is what
+     * made a clicked link look like a dead click.
+     */
+    wc.setWindowOpenHandler((details) => {
+      const plan = planWindowOpen(details)
+      // A timer or a page with no click behind it may not open a sized popup; a link click never is one.
+      if (plan.popup && !hasRecentInput(this.lastInputAt.get(wc), Date.now())) return { action: 'deny' }
+      return {
+        action: 'allow',
+        // The opened page is a tab in its own right: closing the page that opened it must not close a
+        // sign-in flow that is still waiting on it.
+        outlivesOpener: true,
+        createWindow: (windowOptions) => {
+          const opened = openedWebContents(windowOptions)
+          return this.adoptOpenTab(record, details.url, plan.active, opened).view.webContents
+        }
+      }
     })
     // Bound here rather than in createTab: every tab gets one, and the context is computed per
     // popup so a tab that navigated says "can go back" only once it actually can.
