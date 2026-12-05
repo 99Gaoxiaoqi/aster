@@ -460,6 +460,7 @@ const api = {
     read: (name: string) => ipcRenderer.invoke('aster:skills:read', name) as Promise<string>,
     save: (name: string, content: string) =>
       ipcRenderer.invoke('aster:skills:save', { name, content }) as Promise<{ name: string; file: string; updatedAt: number }>,
+    remove: (name: string) => ipcRenderer.invoke('aster:skills:delete', name) as Promise<boolean>,
     /** The market as it stands: cached entries, when they were fetched, and why a fetch failed. */
     market: () => ipcRenderer.invoke('aster:skills:market') as Promise<MarketView>,
     marketRefresh: () => ipcRenderer.invoke('aster:skills:marketRefresh') as Promise<MarketView>,

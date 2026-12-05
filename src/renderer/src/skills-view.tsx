@@ -5,6 +5,7 @@ import { describeAge } from './relative-time'
 import { useTranslate } from './use-i18n'
 import { filterSkills, saveState, sortSkills } from './skills-list'
 import { usePendingAction } from './pending-action'
+import { useShell } from './store'
 import { SkillMarketView } from './skill-market-view'
 import type { SkillRow } from './skills-list'
 
@@ -26,6 +27,8 @@ export function SkillsView(): ReactElement {
   const [read, setRead] = useState(false)
   const [tab, setTab] = useState<'mine' | 'market'>('mine')
   const [reloadKey, setReloadKey] = useState(0)
+  /** The skill whose delete is waiting for its second click. */
+  const [confirming, setConfirming] = useState<string | null>(null)
 
   useEffect(() => {
     let mounted = true
@@ -82,9 +85,42 @@ export function SkillsView(): ReactElement {
             sortSkills(current.map((row) => (row.name === next.name ? { ...row, updatedAt: next.updatedAt, file: next.file } : row)))
           )
           setNotice(t('skills.saved'))
+          // The file may now declare different inputs or a new description; only a re-read knows.
+          setReloadKey((key) => key + 1)
         })
         .catch(() => setNotice(t('skills.saveFailed')))
     })
+  }
+
+  /** Running a skill is the composer's job: close this dialog so its card is visible. */
+  const runSkill = (row: SkillRow): void => {
+    useShell.getState().requestSkillRun({ skill: row.name })
+    useShell.getState().setSettingsOpen(false)
+    useShell.getState().setAgentOpen(true)
+  }
+
+  const deleteSkill = (row: SkillRow): void => {
+    setNotice('')
+    void window.aster.skills
+      .remove(row.name)
+      .then((removed) => {
+        setConfirming(null)
+        if (!removed) {
+          setNotice(t('skills.deleteFailed'))
+          return
+        }
+        setRows((current) => current.filter((entry) => entry.name !== row.name))
+        if (selected?.name === row.name) {
+          setSelected(null)
+          setDraft('')
+          setSaved(null)
+        }
+        setNotice(t('skills.deleted', { name: row.name }))
+      })
+      .catch(() => {
+        setConfirming(null)
+        setNotice(t('skills.deleteFailed'))
+      })
   }
 
   return (
@@ -135,7 +171,7 @@ export function SkillsView(): ReactElement {
 
       <ul className="skills-list">
         {visible.map((row) => (
-          <li key={row.name}>
+          <li className="skills-list-item" key={row.name}>
             <button
               type="button"
               className={selected?.name === row.name ? 'skills-item skills-item-active' : 'skills-item'}
@@ -144,6 +180,31 @@ export function SkillsView(): ReactElement {
               <span className="skills-name">{row.name}</span>
               <span className="skills-age">{describeAge(row.updatedAt, now, t)}</span>
             </button>
+            {confirming === row.name ? (
+              <div className="skills-confirm" role="alert">
+                <span>{t('skills.deleteConfirm', { name: row.name })}</span>
+                <div className="skills-confirm-actions">
+                  <button className="skills-action danger" onClick={() => deleteSkill(row)} type="button">
+                    {t('skills.deleteYes')}
+                  </button>
+                  <button className="skills-action" onClick={() => setConfirming(null)} type="button">
+                    {t('skills.cancel')}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="skills-item-actions">
+                <button className="skills-action" onClick={() => runSkill(row)} type="button">
+                  {t('skills.run')}
+                </button>
+                <button className="skills-action" onClick={() => setSelected(row)} type="button">
+                  {t('skills.edit')}
+                </button>
+                <button className="skills-action danger" onClick={() => setConfirming(row.name)} type="button">
+                  {t('skills.delete')}
+                </button>
+              </div>
+            )}
           </li>
         ))}
       </ul>

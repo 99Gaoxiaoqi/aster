@@ -19,6 +19,19 @@ export type GroupEdit =
   | { readonly kind: 'create'; readonly moveTabId?: number }
   | { readonly kind: 'rename'; readonly groupId: string }
 
+/**
+ * A request from another surface - the address bar's sparkle, the skills page - to open the
+ * composer's run card. The composer is component state, so the request crosses over in the store;
+ * `id` lets the composer tell a second request for the same skill from the one it just handled.
+ */
+export interface SkillRunRequest {
+  readonly id: number
+  readonly skill: string
+  /** Text the offer already carried, sent as the run's instruction context. */
+  readonly text?: string
+  readonly seed?: Record<string, string>
+}
+
 /** One tab's agent state, exactly as `aster:agent:presence` reports it. */
 export type TabPresence = PresenceView
 
@@ -38,6 +51,10 @@ interface ShellStore {
   quitWarning: boolean
   setQuitWarning: (warning: boolean) => void
   agentOpen: boolean
+  /** The run card another surface asked the composer to open, or null. */
+  skillRunRequest: SkillRunRequest | null
+  requestSkillRun: (request: Omit<SkillRunRequest, 'id'>) => void
+  clearSkillRunRequest: (id: number) => void
   /** The tab shown beside the active one, or null. Mirrors what the main process decided. */
   splitId: number | null
   setSplitId: (id: number | null) => void
@@ -161,6 +178,9 @@ function initialAccess(tabs: TabInfo[], id: number, map: Record<number, TabAcces
 /** How many closed tabs tabs:reopen can walk back. */
 export const CLOSED_TAB_LIMIT = 20
 
+/** Monotonic run-request ids: two clicks on the same skill must be two different requests. */
+let skillRunRequestSeq = 0
+
 const emptyAgent: AgentState = {
   status: 'idle',
   configured: false,
@@ -196,6 +216,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   maximized: false,
   quitWarning: false,
   agentOpen: true,
+  skillRunRequest: null,
   splitId: null,
   settingsOpen: false,
   firstRunOpen: false,
@@ -261,6 +282,12 @@ export const useShell = create<ShellStore>((set, get) => ({
   setMaximized: (maximized) => set({ maximized }),
   setQuitWarning: (quitWarning) => set({ quitWarning }),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
+  requestSkillRun: (request) => {
+    skillRunRequestSeq += 1
+    set({ skillRunRequest: { ...request, id: skillRunRequestSeq } })
+  },
+  clearSkillRunRequest: (id) =>
+    set((state) => (state.skillRunRequest?.id === id ? { skillRunRequest: null } : {})),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setFirstRunOpen: (firstRunOpen) => set({ firstRunOpen }),
   setExtensionPromptOpen: (extensionPromptOpen) => set({ extensionPromptOpen }),

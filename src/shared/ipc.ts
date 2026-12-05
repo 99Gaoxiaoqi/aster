@@ -320,6 +320,7 @@ export interface IpcContract {
   'aster:skills:list': () => Promise<SkillListRow[]>
   'aster:skills:read': (name: string) => Promise<string>
   'aster:skills:save': (input: { name: string; content: string }) => Promise<{ name: string; file: string; updatedAt: number } | null>
+  'aster:skills:delete': (name: string) => Promise<boolean>
   'aster:skills:market': () => Promise<MarketView>
   'aster:skills:marketRefresh': () => Promise<MarketView>
   'aster:skills:marketAdd': (id: string) => Promise<MarketMutation>

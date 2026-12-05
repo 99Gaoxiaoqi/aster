@@ -850,6 +850,7 @@ export function Topbar() {
   const maximized = useShell((state) => state.maximized)
   const agentOpen = useShell((state) => state.agentOpen)
   const setAgentOpen = useShell((state) => state.setAgentOpen)
+  const requestSkillRun = useShell((state) => state.requestSkillRun)
   const activeTab = tabs.find((tab) => tab.id === activeId)
   const [address, setAddress] = useState('')
   const [suggestRows, setSuggestRows] = useState<SuggestionRow[]>([])
@@ -1176,16 +1177,28 @@ export function Topbar() {
     // Run first, mark spent second. Marking an offer that then failed to run spends the one showing
     // it had, and the person has to type the same request again with nothing on screen saying why.
     // The run re-asks the request the person actually made, on the page they are on.
-    void window.aster.agent
-      .prompt({
-        text: offer.text,
-        ...(activeId == null ? {} : { activeTabId: activeId })
-      })
-      .then((result) => {
-        if (result?.accepted === false) return
-        return window.aster.skills.markOffered(offer.id).then((view) => {
-          if (view) setSuggestions(view)
-        })
+    //
+    // A saved skill with inputs cannot run from here: the fields need somewhere to be collected, so
+    // the composer's run card opens with the offer's request as context instead of sending directly.
+    void window.aster.skills
+      .list()
+      .then((rows) => {
+        const skill = rows.find((row) => row.name.toLowerCase() === offer.skillName.toLowerCase())
+        const markOffered = (): Promise<unknown> =>
+          window.aster.skills.markOffered(offer.id).then((view) => {
+            if (view) setSuggestions(view)
+          })
+        if (skill !== undefined && (skill.inputs?.length ?? 0) > 0) {
+          requestSkillRun({ skill: skill.name, text: offer.text })
+          setAgentOpen(true)
+          return markOffered()
+        }
+        return window.aster.agent
+          .prompt({
+            text: offer.text,
+            ...(activeId == null ? {} : { activeTabId: activeId })
+          })
+          .then((result) => (result?.accepted === false ? undefined : markOffered()))
       })
       .catch(() => showToast(t('suggestions.runFailed')))
       .finally(() => setOfferBusy(false))

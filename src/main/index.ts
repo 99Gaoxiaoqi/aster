@@ -3709,6 +3709,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) =>
     skills?.save(input.name, input.content)
   )
+  ipcMain.handle('aster:skills:delete', (_event, name: string) => skills?.remove(name) ?? false)
 
   // ── The market ──────────────────────────────────────────────────────────────────────────────
   const marketUrl = (): string => settings?.getSkillsSettings().skillsMarketUrl ?? ''

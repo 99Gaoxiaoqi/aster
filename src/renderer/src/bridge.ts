@@ -388,6 +388,7 @@ export interface AsterApi {
     list: () => Promise<SkillListRow[]>
     read: (name: string) => Promise<string>
     save: (name: string, content: string) => Promise<{ name: string; file: string; updatedAt: number }>
+    remove: (name: string) => Promise<boolean>
     market: () => Promise<MarketView>
     marketRefresh: () => Promise<MarketView>
     marketAdd: (id: string) => Promise<MarketMutation>

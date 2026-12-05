@@ -9,10 +9,13 @@ import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
 import type { AgentMessage, AgentState } from '../../shared/types'
 import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
-import { coversHost, type SkillInputSpec } from '../../shared/skill-file'
+import { coversHost } from '../../shared/skill-file'
+import { missingRequiredInputs, openSkillRun, reduceSkillRun, runInFlight, skillInputPairs, type SkillRunEvent, type SkillRunState } from '../../shared/skill-run'
 import { offerForReply, welcomeModel, type SkillSuggestionsView, type SuggestionOffer } from '../../shared/skill-suggestions'
+import type { SkillListRow } from '../../shared/ipc'
 import { effortLabelKey } from '../../shared/effort'
 import { PersistedToolRow } from './tool-row'
+import { SkillRunCard } from './skill-run-card'
 import { arrivalsFor, type ArrivalState } from './message-arrival'
 import {
   emptyDraft,
@@ -236,7 +239,12 @@ export function AgentPanel() {
   const [draft, setDraft] = useState<ComposerDraft>(() => loadDraft(chatKey, storage))
   const draftRef = useRef(draft)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
-  const [skills, setSkills] = useState<Array<{ name: string; description?: string; sites?: string[]; inputs?: SkillInputSpec[]; icon?: string }>>([])
+  const [skills, setSkills] = useState<SkillListRow[]>([])
+  const [skillsRead, setSkillsRead] = useState(false)
+  const [run, setRun] = useState<SkillRunState | null>(null)
+  const runRef = useRef<SkillRunState | null>(null)
+  const skillRunRequest = useShell((state) => state.skillRunRequest)
+  const clearSkillRunRequest = useShell((state) => state.clearSkillRunRequest)
   const [composerError, setComposerError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const suggestions = useShell((state) => state.suggestions)
@@ -266,6 +274,18 @@ export function AgentPanel() {
   const applyDraft = (next: ComposerDraft): void => {
     draftRef.current = next
     setDraft(next)
+  }
+
+  // The card and its mirror are updated together so an event fired from a push (which sees the
+  // previous render) reduces against the state the last event left, not against a stale one.
+  const applyRun = (next: SkillRunState | null): void => {
+    runRef.current = next
+    setRun(next)
+  }
+
+  const dispatchRun = (event: SkillRunEvent): void => {
+    const current = runRef.current
+    if (current !== null) applyRun(reduceSkillRun(current, event))
   }
 
   const commitDraft = (patch: Partial<ComposerDraft>): void => {
@@ -344,8 +364,12 @@ export function AgentPanel() {
   useEffect(() => {
     let cancelled = false
     void window.aster.skills.list().then((list) => {
-      if (!cancelled) setSkills(list)
-    }).catch(() => undefined)
+      if (cancelled) return
+      setSkills(list)
+      setSkillsRead(true)
+    }).catch(() => {
+      if (!cancelled) setSkillsRead(true)
+    })
     return () => {
       cancelled = true
     }
@@ -353,6 +377,78 @@ export function AgentPanel() {
     // dialog closing is when a new one has certainly been written, and the composer's dropdown has
     // to show it without waiting for the next message.
   }, [agent.messages.length, settingsOpen])
+
+  // A card belongs to the conversation it was opened for; switching chats hides it rather than
+  // leaving a run's status beside a different transcript. Declared before the restore so a saved
+  // draft's card is the one opened for the chat now on screen.
+  useEffect(() => {
+    applyRun(null)
+  }, [agent.chatId])
+
+  // Another surface asked for a card (the address bar's sparkle, the skills page). The request is
+  // consumed once its row arrived: a panel opened by that click mounts before the skill list does.
+  useEffect(() => {
+    if (skillRunRequest === null || !skillsRead) return
+    const request = skillRunRequest
+    clearSkillRunRequest(request.id)
+    const open = (row: SkillListRow): void => {
+      commitDraft({ skill: row.name, ...(request.text === undefined ? {} : { text: request.text }) })
+      applyRun(openSkillRun(row, request.seed))
+    }
+    const row = skills.find((entry) => entry.name === request.skill)
+    if (row !== undefined) {
+      open(row)
+      return
+    }
+    // The list can be one render behind a skill just written (the market, the recorder): ask again
+    // rather than telling the person a skill they are looking at does not exist.
+    void window.aster.skills
+      .list()
+      .then((list) => {
+        setSkills(list)
+        const found = list.find((entry) => entry.name === request.skill)
+        if (found === undefined) setActionError(t('runCard.missingSkill', { name: request.skill }))
+        else open(found)
+      })
+      .catch(() => setActionError(t('runCard.missingSkill', { name: request.skill })))
+  }, [skillRunRequest, skillsRead, skills])
+
+  // A draft saved while a skill with inputs was selected comes back as the same card, with the values
+  // it had. Without this, reopening the panel would show the skill chip and a form-less send.
+  useEffect(() => {
+    if (!skillsRead || runRef.current !== null) return
+    const name = draftRef.current.skill
+    if (name === null) return
+    const row = skills.find((entry) => entry.name === name)
+    if (row === undefined || (row.inputs?.length ?? 0) === 0) return
+    applyRun(openSkillRun(row, draftRef.current.inputs))
+  }, [skillsRead, skills, agent.chatId])
+
+  // The agent's state is the run's progress. An idle state before the run was ever seen running
+  // belongs to the previous turn, so it is ignored; that ordering is the reason the card has a
+  // `sawRunning` flag rather than treating every idle push as completion.
+  useEffect(() => {
+    const current = runRef.current
+    if (current === null) return
+    if (current.phase === 'running') {
+      if (agent.status === 'running') {
+        dispatchRun({ type: 'running' })
+        return
+      }
+      if (!current.sawRunning) {
+        if (agent.error !== undefined && agent.error !== '') dispatchRun({ type: 'failed', error: agent.error })
+        return
+      }
+      const reply = [...agent.messages.slice(current.startIndex)]
+        .reverse()
+        .find((message) => message.role === 'assistant' && message.kind === undefined && message.status !== 'running')
+      dispatchRun({ type: 'settled', result: reply?.text ?? '' })
+      return
+    }
+    if (current.phase === 'cancelling' && agent.status !== 'running') {
+      dispatchRun({ type: 'stopped' })
+    }
+  }, [agent.status, agent.messages, agent.error])
 
   const onScroll = (): void => {
     const element = scrollRef.current
@@ -374,8 +470,7 @@ export function AgentPanel() {
       return ''
     }
   })()
-  const selectedSkillRow = draft.skill === null ? undefined : skills.find((entry) => entry.name === draft.skill)
-  const missingRequired = (selectedSkillRow?.inputs ?? []).some((input) => input.required === true && (draft.inputs[input.name] ?? '').trim() === '')
+  const missingRunInputs = run?.phase === 'collecting' ? missingRequiredInputs(run.inputs, run.values) : []
   const welcome = welcomeModel({
     host: activeHost,
     skills: skills.map((entry) => ({
@@ -463,7 +558,93 @@ export function AgentPanel() {
       .catch((caught: unknown) => setActionError(readableError(caught)))
   }
 
+  const chooseSkill = (name: string): void => {
+    // The card owns a run once it starts; switching the dropdown away would hide it mid-run.
+    if (runRef.current !== null && runInFlight(runRef.current.phase)) return
+    if (name === '') {
+      commitDraft({ skill: null, inputs: {} })
+      applyRun(null)
+      return
+    }
+    commitDraft({ skill: name, inputs: {} })
+    const row = skills.find((entry) => entry.name === name)
+    applyRun(row === undefined || (row.inputs?.length ?? 0) === 0 ? null : openSkillRun(row))
+  }
+
+  /**
+   * Start the card's run.
+   *
+   * The prompt carries the skill by name (the agent reads its file) plus the filled fields as an input
+   * block; typed text, when present, becomes the opening instruction. The composer is cleared only
+   * after the prompt was accepted, so a refused start leaves what the person typed where it was.
+   */
+  const startRun = (): void => {
+    const current = runRef.current
+    if (current === null || current.phase !== 'collecting' || !agent.configured || agent.status === 'running') return
+    const started = reduceSkillRun(current, { type: 'start', startIndex: agent.messages.length })
+    if (started.phase !== 'running') return
+    applyRun(started)
+    const typed = draftRef.current.text.trim()
+    const pairs = skillInputPairs(started.inputs, started.values)
+    const opening = typed === '' ? t('runCard.prompt', { name: started.skill }) : typed
+    const text =
+      pairs.length === 0
+        ? opening
+        : `${opening}\n\n${t('agent.skillInputsHeader')}\n${pairs.map((entry) => `- ${entry.name}: ${entry.value}`).join('\n')}`
+    const attachment = draftRef.current
+    setComposerError(null)
+    void window.aster.agent
+      .prompt({
+        text,
+        skill: started.skill,
+        ...(activeId == null ? {} : { activeTabId: activeId }),
+        ...(attachment.images.length === 0
+          ? {}
+          : { images: attachment.images.map(({ mediaType, data }) => ({ mediaType, data })) }),
+        ...(attachment.references.length === 0 ? {} : { references: attachment.references })
+      })
+      .then((result) => {
+        if (result?.accepted === false) {
+          dispatchRun({ type: 'failed', error: t('runCard.startFailed') })
+          return
+        }
+        void window.aster.draftMedia.clear(chatKeyRef.current ?? 'new').catch(() => undefined)
+        const next = { ...emptyDraft(), scrollTop: scrollRef.current?.scrollTop ?? 0 }
+        saveDraft(chatKeyRef.current, next, storage)
+        applyDraft(next)
+        stickRef.current = true
+      })
+      .catch((caught: unknown) => dispatchRun({ type: 'failed', error: readableError(caught) }))
+  }
+
+  /** Stop, or put the card away while it is still collecting. */
+  const cancelRun = (): void => {
+    const current = runRef.current
+    if (current === null) return
+    if (current.phase === 'collecting') {
+      closeRun()
+      return
+    }
+    if (current.phase !== 'running') return
+    dispatchRun({ type: 'cancel' })
+    void window.aster.agent.stop().catch(() => setActionError(t('runCard.stopFailed')))
+    // The stop may have found nothing to stop (it just finished); the card still ends cancelled.
+    if (agent.status !== 'running') dispatchRun({ type: 'stopped' })
+  }
+
+  /** Put the card away. Refused mid-run: hiding it would leave a run with no way back. */
+  const closeRun = (): void => {
+    const current = runRef.current
+    if (current !== null && (current.phase === 'running' || current.phase === 'cancelling')) return
+    applyRun(null)
+    if (draftRef.current.skill !== null) commitDraft({ skill: null, inputs: {} })
+  }
+
   const submit = (): void => {
+    if (runRef.current?.phase === 'collecting') {
+      startRun()
+      return
+    }
     const current = draftRef.current
     const typed = current.text.trim()
     if (!typed) return
@@ -648,7 +829,7 @@ export function AgentPanel() {
                     <button
                       className="welcome-chip"
                       key={skill.name}
-                      onClick={() => commitDraft({ skill: skill.name, inputs: {} })}
+                      onClick={() => chooseSkill(skill.name)}
                       title={skill.description}
                       type="button"
                     >
@@ -837,10 +1018,37 @@ export function AgentPanel() {
               {draft.skill !== null ? (
                 <span className="attachment chip">
                   <span>{t('agent.skillChip', { name: draft.skill })}</span>
-                  <button aria-label={t('agent.removeAttachment')} onClick={() => commitDraft({ skill: null })} type="button">×</button>
+                  <button
+                    aria-label={t('agent.removeAttachment')}
+                    onClick={() => {
+                      commitDraft({ skill: null, inputs: {} })
+                      applyRun(null)
+                    }}
+                    type="button"
+                  >
+                    ×
+                  </button>
                 </span>
               ) : null}
             </div>
+          ) : null}
+          {run !== null ? (
+            <SkillRunCard
+              disabledReason={
+                !agent.configured
+                  ? t('agent.connectFirst')
+                  : agent.status === 'running'
+                    ? t('runCard.busy')
+                    : sending
+                      ? t('runCard.starting')
+                      : undefined
+              }
+              dispatch={dispatchRun}
+              onCancel={cancelRun}
+              onClose={closeRun}
+              onRun={startRun}
+              run={run}
+            />
           ) : null}
           <textarea
             onChange={(event) => commitDraft({ text: event.target.value })}
@@ -853,20 +1061,6 @@ export function AgentPanel() {
             placeholder={agent.configured ? t('agent.composer') : t('agent.composerFirst')}
             value={draft.text}
           />
-          {selectedSkillRow !== undefined && (selectedSkillRow.inputs ?? []).length > 0 ? (
-            <div className="composer-inputs">
-              {(selectedSkillRow.inputs ?? []).map((input) => (
-                <label className="composer-input" key={input.name}>
-                  <span>{input.label ?? input.name}{input.required === true ? ' *' : ''}</span>
-                  <input
-                    onChange={(event) => commitDraft({ inputs: { ...draftRef.current.inputs, [input.name]: event.target.value } })}
-                    placeholder={input.placeholder ?? input.example ?? ''}
-                    value={draft.inputs[input.name] ?? ''}
-                  />
-                </label>
-              ))}
-            </div>
-          ) : null}
           <div className="composer-tools">
             <button className="tool-button" onClick={() => fileRef.current?.click()} type="button">{t('agent.attachImage')}</button>
             <button
@@ -881,7 +1075,8 @@ export function AgentPanel() {
             <select
               aria-label={t('agent.skill')}
               className="skill-select"
-              onChange={(event) => commitDraft({ skill: event.target.value === '' ? null : event.target.value })}
+              disabled={run !== null && runInFlight(run.phase)}
+              onChange={(event) => chooseSkill(event.target.value)}
               value={draft.skill ?? ''}
             >
               <option value="">{t('agent.skillNone')}</option>
@@ -914,13 +1109,19 @@ export function AgentPanel() {
               data-disabled-reason={
                 !agent.configured
                   ? t('agent.connectFirst')
-                  : !draft.text.trim()
-                    ? t('agent.typeFirst')
-                    : missingRequired
+                  : run?.phase === 'collecting'
+                    ? missingRunInputs.length > 0
                       ? t('agent.skillInputsMissing')
                       : undefined
+                    : !draft.text.trim()
+                      ? t('agent.typeFirst')
+                      : undefined
               }
-              disabled={!draft.text.trim() || !agent.configured || sending || missingRequired}
+              disabled={
+                !agent.configured ||
+                sending ||
+                (run?.phase === 'collecting' ? missingRunInputs.length > 0 : !draft.text.trim())
+              }
               onClick={submit}
               type="button"
             >{agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}</button>

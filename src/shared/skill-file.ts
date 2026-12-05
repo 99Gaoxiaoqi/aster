@@ -12,13 +12,30 @@
  * to type by hand; anything else is ignored rather than guessed at.
  */
 
+/** The shapes the run card knows how to draw. An unknown one is read as `text`. */
+export const SKILL_INPUT_TYPES = ['text', 'multiline', 'number', 'url'] as const
+
+export type SkillInputType = (typeof SKILL_INPUT_TYPES)[number]
+
+/**
+ * One field a skill needs before it can run.
+ *
+ * `name` is both the label a person sees and the key the agent receives, so a field cannot be renamed
+ * without changing what the instructions refer to. `label` overrides only the display name.
+ */
 export interface SkillInputSpec {
-  /** The name a user will see and the key the agent receives. */
+  /** The key the agent receives; also the display name when `label` is absent. */
   name: string
   label?: string
+  /** One sentence under the field, for what the key alone does not say. */
+  description?: string
+  /** How the run card draws the field. Absent means `text`, so files written before this existed still work. */
+  type?: SkillInputType
   placeholder?: string
   /** A value the form starts with; shown as the suggestion when the skill is opened. */
   example?: string
+  /** The value the run card starts with; unlike `example` it is sent unless the person changes it. */
+  default?: string
   required?: boolean
 }
 
@@ -111,11 +128,18 @@ const readInputs = (value: string): SkillInputSpec[] => {
     const record = entry as Record<string, unknown>
     const name = typeof record.name === 'string' ? record.name.trim() : ''
     if (name === '' || inputs.some((input) => input.name === name)) continue
+    const type =
+      typeof record.type === 'string' && (SKILL_INPUT_TYPES as readonly string[]).includes(record.type)
+        ? (record.type as SkillInputType)
+        : undefined
     inputs.push({
       name,
       ...(typeof record.label === 'string' && record.label !== '' ? { label: record.label } : {}),
+      ...(typeof record.description === 'string' && record.description !== '' ? { description: record.description } : {}),
+      ...(type === undefined ? {} : { type }),
       ...(typeof record.placeholder === 'string' ? { placeholder: record.placeholder } : {}),
       ...(typeof record.example === 'string' ? { example: record.example } : {}),
+      ...(typeof record.default === 'string' ? { default: record.default } : {}),
       ...(record.required === true ? { required: true } : {})
     })
   }

@@ -866,6 +866,12 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skills-textarea { min-height: 160px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-family: ui-monospace, monospace; font-size: calc(12px * var(--font-scale)); resize: vertical; }
 .skills-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .skills-button:disabled { color: var(--ink-faint); }
+.skills-list-item { display: flex; flex-direction: column; gap: 2px; }
+.skills-item-actions { display: flex; gap: 4px; padding: 0 8px 2px; }
+.skills-action { padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.skills-action.danger { color: var(--danger-text); }
+.skills-confirm { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 6px; color: var(--ink); font-size: calc(12px * var(--font-scale)); }
+.skills-confirm-actions { display: flex; gap: 4px; }
 
 /* Remembered site permissions: a list of origins, each with the actions it was granted. Rows reuse the
    same spacing rhythm as the adblock list so the settings page reads as one surface. */
@@ -2231,9 +2237,23 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .welcome-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; /* pill: registered in scripts/check-tokens.mjs */ background: var(--surface-secondary); color: var(--ink); padding: 4px 10px; cursor: pointer; font: inherit; }
 .welcome-icon { width: 16px; aspect-ratio: 1; border-radius: 4px; }
 
-/* The composer's skill inputs and the in-chat skill cards. */
-.composer-inputs { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; }
-.composer-input { display: flex; flex-direction: column; gap: 4px; font-size: calc(12px * var(--font-scale)); }
+/* The run card: one form that becomes the run's status once it starts. In-chat skill cards follow. */
+.run-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-secondary); }
+.run-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.run-card-title { margin: 0; font-weight: 600; }
+.run-card-phase { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); white-space: nowrap; }
+.run-card-description { margin: 2px 0 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.run-card-fields { display: flex; flex-direction: column; gap: 6px; }
+.run-card-field { display: flex; flex-direction: column; gap: 4px; font-size: calc(12px * var(--font-scale)); }
+.run-card-label { font-weight: 600; }
+.run-card-required { color: var(--danger-text); }
+.run-card-field input, .run-card-field textarea { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; }
+.run-card-field textarea { resize: vertical; }
+.run-card-missing { margin: 0; color: var(--danger-text); font-size: calc(12px * var(--font-scale)); }
+.run-card-result { margin: 0; padding: 8px; border-radius: var(--radius-sm); background: var(--surface); font-size: calc(12px * var(--font-scale)); max-height: 220px; overflow: auto; }
+.run-card-result-text { margin: 0; white-space: pre-wrap; }
+.run-card-error { color: var(--danger-text); }
+.run-card-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .skill-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
 .skill-card-title { margin: 0 0 6px; }
 .skill-card-answer { display: flex; gap: 8px; align-items: center; margin-top: 8px; }

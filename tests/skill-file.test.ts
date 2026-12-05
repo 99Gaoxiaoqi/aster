@@ -58,3 +58,41 @@ test('the description falls back to the first prose line', () => {
   assert.equal(skillDescription('---\ndescription: "Stated"\n---\nbody'), 'Stated')
   assert.equal(skillDescription('# Heading\n\n- Do **the** thing'), 'Do the thing')
 })
+
+test('an input can say how to draw it, what it means, and what it starts with', () => {
+  const meta = {
+    sites: ['example.com'],
+    inputs: [
+      { name: 'topic', label: 'Topic', description: 'What the digest is about.', type: 'text' as const, default: 'AI', required: true },
+      { name: 'notes', type: 'multiline' as const, default: '' },
+      { name: 'url', type: 'url' as const, placeholder: 'https://…' }
+    ]
+  }
+  const parsed = parseSkillFile(renderSkillFile(meta, 'body'))
+  assert.deepEqual(parsed.meta.inputs, meta.inputs)
+})
+
+test('a type this version does not know is read as no type, and the rest of the input survives', () => {
+  // A newer file, or one written by hand: refusing the whole input would lose the field it declares.
+  const text = '---\ninputs: [{"name":"when","type":"date","default":"today"}]\n---\nbody'
+  assert.deepEqual(parseSkillFile(text).meta.inputs, [{ name: 'when', default: 'today' }])
+})
+
+test('an input written before types and defaults existed still parses unchanged', () => {
+  // The shape wave 3 wrote; this must keep working after the extension, byte for byte.
+  const text = '---\ninputs: [{"name":"topic","label":"Topic","example":"AI","required":true}]\n---\nbody'
+  assert.deepEqual(parseSkillFile(text).meta.inputs, [
+    { name: 'topic', label: 'Topic', example: 'AI', required: true }
+  ])
+})
+
+test('a hand-typed input line is accepted, like the serializer output', () => {
+  const text = '---\ninputs: [{"name":"query", "type":"text", "description":"What to search", "default":"aster"}]\n---\nbody'
+  const [input] = parseSkillFile(text).meta.inputs
+  assert.deepEqual(input, { name: 'query', type: 'text', description: 'What to search', default: 'aster' })
+})
+
+test('two inputs with one name keep the first: a form cannot post one key twice', () => {
+  const text = '---\ninputs: [{"name":"q","label":"First"},{"name":"q","label":"Second"}]\n---\nbody'
+  assert.deepEqual(parseSkillFile(text).meta.inputs.map((input) => input.label), ['First'])
+})

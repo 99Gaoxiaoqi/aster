@@ -1,4 +1,4 @@
-import { mkdirSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
 
 export interface SkillInfo {
@@ -42,6 +42,14 @@ export class SkillsStore {
     const file = join(this.directory, `${safeName}.md`)
     writeFileSync(file, content.endsWith('\n') ? content : `${content}\n`, { encoding: 'utf8' })
     return { name: safeName, file: `${safeName}.md`, updatedAt: statSync(file).mtimeMs }
+  }
+
+  /** Remove one skill file. Missing is false rather than an error: two clicks must not fail the second. */
+  remove(name: string): boolean {
+    const file = this.resolve(name)
+    if (!existsSync(file)) return false
+    rmSync(file)
+    return true
   }
 
   private resolve(name: string): string {
