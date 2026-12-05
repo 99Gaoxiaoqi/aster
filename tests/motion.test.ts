@@ -159,3 +159,88 @@ test('the vocabulary itself passes the gate', async () => {
   ].join('\n')
   assert.deepEqual(await motionViolations(css), [])
 })
+
+/**
+ * The change type -> token map, checked against the rules that actually do the work.
+ *
+ * `docs/motion.md` names a token for each kind of change. That table used to be prose: the agent panel
+ * said `slow` in the document and `base` in the stylesheet, and nothing failed. This gate reads the
+ * declaration out of the rule that owns the change, so a token cannot move in one file alone.
+ */
+const declarationsFor = (css: string, selector: string): string[] => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
+  const wanted = selector.replace(/\s+/g, ' ').trim()
+  const blocks = [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  return blocks
+    .filter((block) =>
+      (block[1] ?? '')
+        .split(',')
+        .map((part) => part.trim().replace(/\s+/g, ' '))
+        .includes(wanted)
+    )
+    .map((block) => block[2] ?? '')
+}
+
+const CHANGE_TO_TOKEN: ReadonlyArray<{
+  readonly change: string
+  readonly selector: string
+  readonly needle: string
+}> = [
+  { change: 'hover / release', selector: 'button', needle: 'transform var(--motion-hover)' },
+  { change: 'press down', selector: 'button:not(:disabled):active', needle: 'transition-duration: var(--motion-instant)' },
+  { change: 'row slide', selector: '.sidebar-scroll.motion-live .tab', needle: 'transform var(--motion-hover)' },
+  { change: 'row fade', selector: '.sidebar-scroll.motion-live .tab', needle: 'opacity var(--motion-base)' },
+  { change: 'dialog enter', selector: '.dialog', needle: 'animation: motion-pop var(--motion-base)' },
+  { change: 'layer enter', selector: '.agent-panel', needle: 'animation: motion-panel var(--motion-slow)' },
+  { change: 'palette enter', selector: '.palette', needle: 'animation: motion-palette var(--motion-slow)' },
+  { change: 'settings row fade', selector: '.motion-live .skills-item', needle: 'opacity var(--motion-base)' },
+  { change: 'exit duration', selector: '.toast.leaving', needle: 'transition-duration: var(--motion-fast)' },
+  { change: 'exit curve', selector: '.toast.leaving', needle: 'transition-timing-function: var(--motion-ease-in)' },
+  { change: 'status loop', selector: '.status-dot.running', needle: 'animation: motion-pulse var(--motion-pulse)' }
+]
+
+test('every kind of change uses the token the contract names for it', () => {
+  const css = readStyles()
+  for (const rule of CHANGE_TO_TOKEN) {
+    const blocks = declarationsFor(css, rule.selector)
+    assert.ok(blocks.length > 0, `${rule.change}: no rule for ${rule.selector} - the map is stale`)
+    assert.ok(
+      blocks.some((block) => block.replace(/\s+/g, ' ').includes(rule.needle)),
+      `${rule.change}: ${rule.selector} does not use ${rule.needle}`
+    )
+  }
+})
+
+/**
+ * Every list that opens with content is gated by its first paint.
+ *
+ * The sidebar's gate was not enough: a settings page opens with its permissions/extensions/profiles
+ * rows already present, and an animation rule that starts matching when an ancestor appears would
+ * replay "all of these just arrived" on every open. These selectors use the same transition +
+ * `@starting-style` pair, so only rows inserted after the first frame move.
+ */
+test('settings lists arrive only after the dialog has painted', () => {
+  const css = readStyles()
+  const settings = readFileSync(path.join(REPO_ROOT, 'src', 'renderer', 'src', 'settings.tsx'), 'utf8')
+  assert.match(settings, /useMotionLive\(\)/, 'the settings dialog must ask for the gate')
+  assert.match(settings, /motion-live/, 'the gate must reach the dialog element')
+
+  const gated = [
+    '.skills-item',
+    '.skills-market-row',
+    '.extensions-item',
+    '.permissions-item',
+    '.adblock-item',
+    '.profiles-row'
+  ]
+  const startingStyle = /@starting-style\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+  for (const selector of gated) {
+    assert.ok(startingStyle.includes(`.motion-live ${selector}`), `${selector} has no starting-style entry`)
+    const unconditional = declarationsFor(css, selector).filter((block) => block.includes('animation:'))
+    assert.deepEqual(unconditional, [], `${selector} still animates on every mount`)
+    assert.ok(
+      declarationsFor(css, `.motion-live ${selector}`).some((block) => block.includes('opacity var(--motion-base)')),
+      `${selector} is not transition-gated`
+    )
+  }
+})

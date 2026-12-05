@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
+import { useMotionLive } from './motion-live'
 import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
@@ -90,6 +91,8 @@ export function AppearanceSettingsView() {
   const t = useTranslate()
   const open = useShell((state) => state.settingsOpen)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  /** Lists in this dialog animate rows added after it opened, not the rows it opened with. */
+  const motionLive = useMotionLive()
   const [values, setValues] = useState<AppearanceSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
@@ -210,7 +213,7 @@ export function AppearanceSettingsView() {
       <div
         aria-label={t('settings.title')}
         aria-modal="true"
-        className="dialog"
+        className={`dialog${motionLive ? ' motion-live' : ''}`}
         onKeyDown={(event) => {
           // Every other dialog in the window closes on Esc; a modal that cannot be dismissed from the
           // keyboard is the one place that rule was missing. Inner editors stop the event, so Esc
@@ -221,8 +224,7 @@ export function AppearanceSettingsView() {
           close()
         }}
         role="dialog"
-      >
-        <h2>{t('settings.title')}</h2>
+      >        <h2>{t('settings.title')}</h2>
 
         {/* First, because nothing else on this page matters until the agent has a model. */}
         <ProviderSettings />

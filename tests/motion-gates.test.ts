@@ -116,10 +116,10 @@ test('the history gate is wired to real message ids, not to CSS alone', () => {
   assert.match(css, /\.message\.message-enter\s*\{[^}]*animation:/)
 })
 
-test('the toast exit belongs to one message, and the entrance event cannot end it', () => {
-  assert.equal(shouldDismissToast(false, 'motion-toast-out'), false, 'the entrance fires animationend too')
-  assert.equal(shouldDismissToast(true, 'motion-rise'), false)
-  assert.equal(shouldDismissToast(true, 'motion-toast-out'), true)
+test('the toast exit belongs to one message, and the entrance transition cannot end it', () => {
+  assert.equal(shouldDismissToast(false, 'opacity'), false, 'the entrance transition also ends on opacity')
+  assert.equal(shouldDismissToast(true, 'transform'), false)
+  assert.equal(shouldDismissToast(true, 'opacity'), true)
 
   assert.equal(isToastLeaving(null, 2), false)
   assert.equal(isToastLeaving(1, 1), true)
@@ -177,7 +177,7 @@ test('reduced motion keeps the 1ms floor, not zero', () => {
 })
 
 test(
-  'under reduced motion the toast is removed by the real animationend',
+  'a toast told to leave mid-entrance continues from what is on screen, and reduced motion still removes it',
   { skip: chromePath() === null ? 'no Chrome installed; the browser half of this check cannot run' : false },
   () => {
     const script = path.join(REPO_ROOT, 'scripts', 'motion-probe.mjs')
@@ -186,10 +186,52 @@ test(
       encoding: 'utf8',
       timeout: 120_000
     })
-    const result = JSON.parse(output.trim()) as { ok: boolean; removed: boolean; duration: string }
-    assert.equal(result.ok, true, 'the toast was not removed under reduced motion')
-    assert.equal(result.removed, true)
-    assert.equal(result.duration, '0.001s', 'the reduced-motion exit is the 1ms floor')
+    const result = JSON.parse(output.trim()) as {
+      ok: boolean
+      interruption: { removed: boolean; noJump: boolean; during: number; after: number }
+      reduced: { removed: boolean; duration: string }
+    }
+    assert.equal(result.interruption.removed, true, 'the early exit never finished')
+    assert.equal(
+      result.interruption.noJump,
+      true,
+      `opacity jumped from ${result.interruption.during} to ${result.interruption.after} when leaving interrupted the entrance`
+    )
+    assert.equal(result.ok, true)
+    assert.equal(result.reduced.removed, true, 'the toast was not removed under reduced motion')
+    assert.equal(result.reduced.duration, '0.001s', 'the reduced-motion exit is the 1ms floor')
+  }
+)
+
+test(
+  'the probe is a gate: the real stylesheet runs under its thresholds',
+  { skip: chromePath() === null ? 'no Chrome installed; the browser half of this check cannot run' : false },
+  () => {
+    const script = path.join(REPO_ROOT, 'scripts', 'motion-probe.mjs')
+    let output: string
+    try {
+      output = execFileSync(process.execPath, [script, '--json'], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        timeout: 180_000
+      })
+    } catch (error) {
+      const failure = error as { stdout?: string; stderr?: string }
+      assert.fail(`the motion probe failed its thresholds:\n${failure.stdout ?? ''}\n${failure.stderr ?? ''}`)
+    }
+    const report = JSON.parse(output) as {
+      ok: boolean
+      failures: string[]
+      thresholds: { p95: number; over20Ratio: number; longTasks: number }
+      results: Record<string, { p95: number; frames: number; over20: number; longTasks: number; hovered?: { count: number } }>
+    }
+    assert.equal(report.ok, true, report.failures.join('; '))
+    for (const [name, metric] of Object.entries(report.results)) {
+      assert.ok(metric.p95 <= report.thresholds.p95, `${name}: p95 ${metric.p95}ms`)
+      assert.ok(metric.over20 / Math.max(1, metric.frames) <= report.thresholds.over20Ratio, `${name}: too many slow frames`)
+      assert.equal(metric.longTasks, report.thresholds.longTasks, `${name}: long task`)
+    }
+    assert.equal(report.results.hover?.hovered?.count, 1, 'the hover scenario did not leave a real :hover under the pointer')
   }
 )
 
@@ -203,10 +245,44 @@ test(
       encoding: 'utf8',
       timeout: 120_000
     })
-    const result = JSON.parse(output.trim()) as { ok: boolean; before: string; guarded: string; after: string }
+    const result = JSON.parse(output.trim()) as {
+      ok: boolean
+      before: Record<string, string>
+      guarded: Record<string, string>
+      after: Record<string, string>
+    }
+    const surfaces = Object.keys(result.before)
+    assert.deepEqual(surfaces.sort(), ['address', 'row', 'status', 'tab'], 'every surface with a colour transition must be sampled')
     assert.equal(result.ok, true)
-    assert.equal(result.guarded, 'none', 'a control still has a transition while the palette is switching')
-    assert.notEqual(result.before, 'none', 'the guard would be meaningless if controls had no transition to begin with')
-    assert.notEqual(result.after, 'none', 'the guard must come off again')
+    for (const surface of surfaces) {
+      assert.equal(result.guarded[surface], 'none', `${surface} still transitions while the palette is switching`)
+      assert.notEqual(result.before[surface], 'none', `${surface} has no transition for the guard to suppress`)
+      assert.notEqual(result.after[surface], 'none', `${surface} did not get its transition back`)
+    }
+  }
+)
+
+test(
+  'computed styles under reduced motion: the exceptions are really off and the floor is 1ms',
+  { skip: chromePath() === null ? 'no Chrome installed; the browser half of this check cannot run' : false },
+  () => {
+    const script = path.join(REPO_ROOT, 'scripts', 'motion-probe.mjs')
+    const output = execFileSync(process.execPath, [script, '--check', 'reduced'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 120_000
+    })
+    const result = JSON.parse(output.trim()) as {
+      ok: boolean
+      fillAnimation: string
+      dotAnimation: string
+      tabTransition: string
+      toastTransition: string
+    }
+    assert.equal(result.fillAnimation, 'none', 'the quit fill still runs an animation after the reduced-motion rule')
+    assert.equal(result.dotAnimation, 'none', 'the running dot still pulses under reduced motion')
+    assert.equal(result.tabTransition, '0.001s', 'the universal reduced-motion duration is not the 1ms floor')
+    assert.equal(result.toastTransition, '0.001s')
+    assert.equal(result.ok, true)
   }
 )

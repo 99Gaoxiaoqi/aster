@@ -14,11 +14,16 @@
  *
  *   node scripts/motion-probe.mjs            # human table
  *   node scripts/motion-probe.mjs --json     # the same numbers on stdout
+ *   node scripts/motion-probe.mjs --check toast|theme|reduced
  *   CHROME_PATH=... node scripts/motion-probe.mjs
  *
- * It is not a gate: a headless run is a lower bound (software compositing, no GPU), and a number
- * that only ever passes is a number nobody reads. The gate for the *rules* is
- * `tests/motion.test.ts`; this exists so a delivered number can be re-measured.
+ * It is a gate. A run fails (exit 1 and a `failures` list) when any scenario's p95 is over 20ms, more
+ * than 5% of its frames are over 20ms, or it records a long task; the check modes exit 1 when the
+ * interaction they ask about does not hold. `tests/motion-gates.test.ts` runs all four in `npm test`,
+ * so a regression fails the suite. The limits are loose enough for a software-composited headless
+ * run (the real numbers sit at 16.7ms and zero long tasks) and tight enough to catch a transition
+ * that re-lays out. A headless run is still a lower bound for GPU headroom: the Electron window
+ * remains the final on-device check.
  *
  * No Electron: the browser instance a person sees is never started, which is the same constraint the
  * rest of the motion work is verified under.
@@ -49,13 +54,18 @@ const chromePath = () => {
   throw new Error('no Chrome found; set CHROME_PATH')
 }
 
-/** The page: real class names, no app, no preload, nothing that can answer anything. */
-const html = () => `<!doctype html>
+/** The page: real class names, no app, no preload, nothing that can answer anything.
+ *  STYLES is user-shaped content (the real stylesheet): backticks and `${` inside it would
+ *  terminate this template literal early and turn the rest of the page into broken script,
+ *  so both are escaped before interpolation. */
+const html = () => {
+  const styles = STYLES.replace(/`/g, '\\`').replace(/\$\{/g, '\\${')
+  return `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><style>${STYLES}</style></head>
+<head><meta charset="utf-8"><style>${styles}</style></head>
 <body>
 <div class="shell">
-  <header class="topbar"><div class="topbar-main"></div></header>
+  <header class="topbar"><div class="topbar-main"><label class="address"><input id="address" /></label></div></header>
   <div class="workspace">
     <aside class="sidebar"><div class="sidebar-scroll motion-live" id="tabs"></div></aside>
     <div class="page-wrap"><div class="page" id="scroller"></div></div>
@@ -66,6 +76,7 @@ const html = () => `<!doctype html>
   </div>
 </div>
 <div id="layer"></div>
+<a class="newtab-row" id="row-sample" href="#">Sample row</a>
 <script>
   const tabList = document.getElementById('tabs')
   const chat = document.getElementById('chat')
@@ -210,65 +221,188 @@ const html = () => `<!doctype html>
    * transition must compute to none. That is what stops a whole-palette swap from cross-fading.
    */
   window.checkThemeSwitch = () => {
-    const tab = tabList.querySelector('.tab')
-    const of = () => getComputedStyle(tab).transitionProperty
-    const before = of()
+    const samples = {
+      tab: tabList.querySelector('.tab'),
+      address: document.querySelector('.address'),
+      row: document.getElementById('row-sample'),
+      status: document.querySelector('.status-dot')
+    }
+    const properties = () => Object.fromEntries(
+      Object.entries(samples).map(([name, node]) => [name, getComputedStyle(node).transitionProperty])
+    )
+    const before = properties()
     document.documentElement.setAttribute('data-theme-switching', '')
-    const guarded = of()
+    const guarded = properties()
     document.documentElement.removeAttribute('data-theme-switching')
-    const after = of()
+    const after = properties()
     return { before, guarded, after }
   }
 
   /**
-   * The reduced-motion toast path: the stylesheet collapses the exit to 1ms, and this resolves only
-   * if the animationend that removes the row actually fires. A duration of 0 would leave the toast
-   * on screen; a missing animation would time out.
+   * Early exit, with motion: the toast is told to leave while its entrance is still interpolating.
+   * A replacing keyframe would restart from the underlying style (fully visible) and jump up; a
+   * transition retargets from the value on screen; noJump is that assertion.
+   */
+  window.checkToastInterruption = () => new Promise((resolve) => {
+    const el = document.createElement('div')
+    el.className = 'toast'
+    el.textContent = 'Undo'
+    layer.appendChild(el)
+    const started = performance.now()
+    let during = null
+    let after = null
+    let ended = false
+    let sampled = false
+    let settled = false
+    const done = (result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeout)
+      el.remove()
+      resolve(result)
+    }
+    const finish = () => {
+      if (!ended || !sampled) return
+      // A jump means the exit started above where the entrance had got to.
+      done({ removed: true, during, after, noJump: after <= during + 0.06, ms: Math.round(performance.now() - started) })
+    }
+    const timeout = setTimeout(() => done({ removed: false, during, after, noJump: false }), 1500)
+    el.addEventListener('transitionend', (event) => {
+      if (event.propertyName !== 'opacity') return
+      ended = true
+      finish()
+    })
+    const interrupt = () => {
+      el.classList.add('leaving')
+      requestAnimationFrame(() => {
+        after = Number(getComputedStyle(el).opacity)
+        sampled = true
+        finish()
+      })
+    }
+    // The entrance is sampled on every frame until it is visibly under way: reading it at a fixed
+    // frame can land on 0 (nothing has painted yet) or 1 (a loaded machine skipped the whole 180ms),
+    // and both would make a correct transition look like a jump.
+    const waitForEntrance = () => {
+      if (settled) return
+      const value = Number(getComputedStyle(el).opacity)
+      if (value > 0.02 && value < 0.95) {
+        during = value
+        interrupt()
+        return
+      }
+      if (performance.now() - started > 2000) {
+        done({ removed: false, during, after, noJump: false })
+        return
+      }
+      requestAnimationFrame(waitForEntrance)
+    }
+    requestAnimationFrame(waitForEntrance)
+  })
+
+  /**
+   * The reduced-motion exit: the stylesheet collapses the transition to 1ms, and this resolves only
+   * if the transitionend that removes the row actually fires. A duration of 0 would leave the toast
+   * on screen; a missing transition would time out.
    */
   window.checkToastRemoval = () => new Promise((resolve) => {
     const el = document.createElement('div')
-    el.className = 'toast leaving'
+    el.className = 'toast'
     el.textContent = 'Undo'
     layer.appendChild(el)
-    const duration = getComputedStyle(el).animationDuration
     const started = performance.now()
-    const finish = (removed) => resolve({ removed, duration, ms: Math.round(performance.now() - started) })
-    const timeout = setTimeout(() => {
-      el.remove()
-      finish(false)
-    }, 5000)
-    el.addEventListener('animationend', (event) => {
-      if (event.animationName !== 'motion-toast-out') return
-      clearTimeout(timeout)
-      el.remove()
-      finish(document.querySelector('.toast.leaving') === null)
-    })
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.classList.add('leaving')
+      const duration = getComputedStyle(el).transitionDuration
+      const timeout = setTimeout(() => {
+        el.remove()
+        resolve({ removed: false, duration })
+      }, 5000)
+      el.addEventListener('transitionend', (event) => {
+        if (event.propertyName !== 'opacity') return
+        clearTimeout(timeout)
+        el.remove()
+        resolve({ removed: document.querySelector('.toast.leaving') === null, duration, ms: Math.round(performance.now() - started) })
+      })
+    }))
   })
+  /**
+   * The reduced-motion exceptions in computed style. The quit fill and the running dot must have no
+   * animation name at all; the universal 1ms floor alone would leave them running invisibly, which
+   * is why ordering and !important are part of the contract.
+   */
+  window.reducedStyles = () => {
+    const fill = document.createElement('span')
+    fill.className = 'quit-warning-fill'
+    const toast = document.createElement('div')
+    toast.className = 'toast'
+    document.body.appendChild(fill)
+    document.body.appendChild(toast)
+    const tab = tabList.querySelector('.tab')
+    const dot = document.querySelector('.status-dot')
+    const result = {
+      fillAnimation: getComputedStyle(fill).animationName,
+      dotAnimation: getComputedStyle(dot).animationName,
+      tabTransition: getComputedStyle(tab).transitionDuration,
+      toastTransition: getComputedStyle(toast).transitionDuration
+    }
+    fill.remove()
+    toast.remove()
+    return result
+  }
   window.ready = true
 </script>
 </body>
 </html>`
+}
 
-/** A tiny CDP client: one socket, sequential ids, promise per reply. */
+/**
+ * A tiny CDP client: one socket, sequential ids, promise per reply.
+ *
+ * The failure mode this guards against is a dead socket: a Chrome crash or a closed connection used
+ * to leave every pending `Runtime.evaluate` waiting forever, so the probe hung instead of failing.
+ * A close or error now rejects all pending calls, and every send has its own timeout.
+ */
 class Cdp {
-  constructor(socket) {
+  constructor(socket, timeoutMs = 15_000) {
     this.socket = socket
+    this.timeoutMs = timeoutMs
     this.next = 1
     this.pending = new Map()
+    this.closed = null
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data)
       if (message.id === undefined) return
       const waiter = this.pending.get(message.id)
       if (waiter === undefined) return
       this.pending.delete(message.id)
+      clearTimeout(waiter.timer)
       if (message.error) waiter.reject(new Error(message.error.message))
       else waiter.resolve(message.result)
     })
+    socket.addEventListener('close', () => this.fail(new Error('DevTools websocket closed')))
+    socket.addEventListener('error', () => this.fail(new Error('DevTools websocket errored')))
+  }
+  fail(error) {
+    if (this.closed !== null) return
+    this.closed = error
+    for (const waiter of this.pending.values()) {
+      clearTimeout(waiter.timer)
+      waiter.reject(error)
+    }
+    this.pending.clear()
   }
   send(method, params = {}) {
+    if (this.closed !== null) return Promise.reject(this.closed)
     const id = this.next++
     this.socket.send(JSON.stringify({ id, method, params }))
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }))
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`${method} did not answer within ${this.timeoutMs}ms`))
+      }, this.timeoutMs)
+      this.pending.set(id, { resolve, reject, timer })
+    })
   }
   close() {
     this.socket.close()
@@ -372,8 +506,8 @@ const CHECK = (() => {
 })()
 
 const main = async () => {
-  if (CHECK !== '' && CHECK !== 'toast' && CHECK !== 'theme') {
-    throw new Error(`unknown check ${JSON.stringify(CHECK)}; the checks are "toast" and "theme"`)
+  if (CHECK !== '' && CHECK !== 'toast' && CHECK !== 'theme' && CHECK !== 'reduced') {
+    throw new Error(`unknown check ${JSON.stringify(CHECK)}; the checks are "toast", "theme" and "reduced"`)
   }
   const dir = mkdtempSync(path.join(os.tmpdir(), 'aster-motion-'))
   const page = path.join(dir, 'probe.html')
@@ -420,25 +554,60 @@ const main = async () => {
     await new Promise((resolve) => setTimeout(resolve, 300))
 
     if (CHECK === 'toast') {
-      // The reduced-motion path is the one that can silently break: a zero duration would never fire
-      // animationend, and the toast would stay on screen forever.
+      // Early exit first, with motion: that is where a replacing keyframe would show its jump.
+      const interruption = await evaluate(cdp, 'window.checkToastInterruption()')
+      // Then the reduced-motion path, which must still fire transitionend at the 1ms floor.
       await cdp.send('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
       })
-      const result = await evaluate(cdp, 'window.checkToastRemoval()')
-      report = { check: 'toast', ok: result.removed === true, ...result }
+      const reduced = await evaluate(cdp, 'window.checkToastRemoval()')
+      const ok = interruption.removed === true && interruption.noJump === true && reduced.removed === true
+      report = { check: 'toast', ok, interruption, reduced }
     } else if (CHECK === 'theme') {
       const result = await evaluate(cdp, 'window.checkThemeSwitch()')
-      const ok = result.before !== 'none' && result.guarded === 'none' && result.after !== 'none'
+      const names = Object.keys(result.before)
+      const ok =
+        names.length > 0 &&
+        names.every((name) => result.before[name] !== 'none' && result.guarded[name] === 'none' && result.after[name] !== 'none')
       report = { check: 'theme', ok, ...result }
+    } else if (CHECK === 'reduced') {
+      await cdp.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+      })
+      const result = await evaluate(cdp, 'window.reducedStyles()')
+      const ok =
+        result.fillAnimation === 'none' &&
+        result.dotAnimation === 'none' &&
+        result.tabTransition === '0.001s' &&
+        result.toastTransition === '0.001s'
+      report = { check: 'reduced', ok, ...result }
     } else {
       const measured = await runScenarios(cdp)
+      /*
+       * The probe is a gate, not a printout. These are the limits a regression has to cross to fail;
+       * they are loose enough for a software-composited headless run (p95 sits at 16.7ms, long tasks
+       * at 0) and strict enough that a layout-animating transition or a per-frame reflow shows up.
+       */
+      const thresholds = { p95: 20, over20Ratio: 0.05, longTasks: 0 }
+      const failures = []
+      for (const [name, metric] of Object.entries(measured.results)) {
+        if (metric.p95 > thresholds.p95) failures.push(`${name}: p95 ${metric.p95}ms > ${thresholds.p95}ms`)
+        if (metric.frames > 0 && metric.over20 / metric.frames > thresholds.over20Ratio) {
+          failures.push(`${name}: ${metric.over20}/${metric.frames} frames over 20ms (limit ${thresholds.over20Ratio * 100}%)`)
+        }
+        if (metric.longTasks > thresholds.longTasks) {
+          failures.push(`${name}: ${metric.longTasks} long task(s) (limit ${thresholds.longTasks})`)
+        }
+      }
       report = {
         browser: await evaluate(cdp, 'navigator.userAgent'),
         viewport: await evaluate(cdp, '({ width: innerWidth, height: innerHeight })'),
         tabs: TAB_COUNT,
         rows: ROW_COUNT,
-        ...measured
+        ...measured,
+        thresholds,
+        failures,
+        ok: failures.length === 0
       }
     }
     cdp.close()
@@ -458,14 +627,17 @@ const main = async () => {
     })
   })
   let cleanupFailure = null
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  // Chrome can keep a dictionary file mapped for a moment after the process tree is gone. That is an
+  // OS lock, not a measurement result: retry long enough for it to clear, then leave the directory
+  // and say so rather than failing an otherwise valid run.
+  for (let attempt = 0; attempt < 40; attempt += 1) {
     try {
       rmSync(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 })
       cleanupFailure = null
       break
     } catch (error) {
       cleanupFailure = error
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      await new Promise((resolve) => setTimeout(resolve, 250))
     }
   }
   if (failure !== null) {
@@ -473,27 +645,32 @@ const main = async () => {
     if (cleanupFailure !== null) console.error(`motion-probe: cleanup also failed: ${cleanupFailure.message}`)
     throw failure
   }
-  if (cleanupFailure !== null) throw new Error(`temporary directory was not removed: ${cleanupFailure.message}`)
+  if (cleanupFailure !== null) {
+    console.error(`motion-probe: temporary directory left behind (${cleanupFailure.message}); results are unaffected`)
+  }
 
   if (CHECK !== '') {
     console.log(JSON.stringify(report))
     if (report.ok !== true) process.exitCode = 1
     return
   }
+  const failures = Array.isArray(report.failures) ? report.failures : []
   if (JSON_OUT) {
     console.log(JSON.stringify(report, null, 2))
-    return
+  } else {
+    const line = (name, m) =>
+      `${name.padEnd(9)} frames ${String(m.frames).padStart(3)}  p50 ${String(m.p50).padStart(5)}ms  p95 ${String(m.p95).padStart(5)}ms  max ${String(m.max).padStart(5)}ms  >20ms ${String(m.over20).padStart(2)}  >50ms ${String(m.over50).padStart(2)}  longtasks ${m.longTasks} (${m.longTaskMs}ms)`
+    console.log(`Aster motion probe - headless Chrome, software compositing (a lower bound)\n`)
+    console.log(`stylesheet: src/renderer/src/styles.css, ${TAB_COUNT} tabs, ${ROW_COUNT} rows\n`)
+    for (const [name, m] of Object.entries(report.results)) console.log(line(name, m))
+    console.log(`\ncomputed durations: ${JSON.stringify(report.motion)}`)
+    console.log(`entrance sample:    ${JSON.stringify(report.entrance)} (opacity one frame in, after 260ms)`)
+    console.log(`hovered rows:       ${report.results.hover.hovered.count} under the pointer (element ${JSON.stringify(report.results.hover.hovered.under)}), real :hover`)
+    console.log(`reduced motion:     ${JSON.stringify(report.reduced.durations)}`)
+    console.log(line('reduced', report.reduced.measurements))
   }
-  const line = (name, m) =>
-    `${name.padEnd(9)} frames ${String(m.frames).padStart(3)}  p50 ${String(m.p50).padStart(5)}ms  p95 ${String(m.p95).padStart(5)}ms  max ${String(m.max).padStart(5)}ms  >20ms ${String(m.over20).padStart(2)}  >50ms ${String(m.over50).padStart(2)}  longtasks ${m.longTasks} (${m.longTaskMs}ms)`
-  console.log(`Aster motion probe - headless Chrome, software compositing (a lower bound)\n`)
-  console.log(`stylesheet: src/renderer/src/styles.css, ${TAB_COUNT} tabs, ${ROW_COUNT} rows\n`)
-  for (const [name, m] of Object.entries(report.results)) console.log(line(name, m))
-  console.log(`\ncomputed durations: ${JSON.stringify(report.motion)}`)
-  console.log(`entrance sample:    ${JSON.stringify(report.entrance)} (opacity one frame in, after 260ms)`)
-  console.log(`hovered rows:       ${report.results.hover.hovered.count} under the pointer (element ${JSON.stringify(report.results.hover.hovered.under)}), real :hover`)
-  console.log(`reduced motion:     ${JSON.stringify(report.reduced.durations)}`)
-  console.log(line('reduced', report.reduced.measurements))
+  for (const item of failures) console.error(`motion-probe: ${item}`)
+  if (failures.length > 0) process.exitCode = 1
 }
 
 main().catch((error) => {

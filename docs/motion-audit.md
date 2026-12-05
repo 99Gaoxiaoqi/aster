@@ -25,10 +25,10 @@ small surfaces) and is interruptible by construction.
 | 市场卡片 | 拉取完成出现 | 行 rise ↑180 | 进 rise ↑180 | 是 | 列表短 |
 | 建议 offer（回复内） | 出现 | rise ↑180 | 进 rise ↑180 | 是 | 单块 |
 | 建议 offer（地址栏） | 出现 | drop ↓120 | 进 4px + fade，↓120（从锚点来） | 是 | 单块 |
-| 撤销 toast | 出现 / 消失 / 替换 | 进 rise ↑180，出 fade ↓120 + `--motion-ease-in`（等 `animationend`），5s 自动；新 id 取消旧出 | 进 6px + fade；出 4px + 加速离开 | 是（按 id 隔离） | 单块 |
+| 撤销 toast | 出现 / 消失 / 替换 | 进：transition opacity/transform + `@starting-style` ↑180；出：`.leaving` 从当前值加速 120 离开，`transitionend`（opacity）移除，4s 兜底；新 id 隔离旧出 | 进 6px + fade；出 4px + 加速离开；中途打断不跳回 | 是（transition 从当前计算值重定向） | 单块 |
 | 书签 mini-bar（星标保存确认） | 出现 | drop ↓120；2.5s 后瞬时消失 | 进 drop ↓120；出可加 fade | 是 | 单块 |
 | Quick Look | 打开 / 关闭 | 原生卡片 bounds：260ms 进 / 180ms 出，ease-out；页面 scrim 260/180 淡入淡出；reduced → 0；打开中关闭从当前 bounds 反向（新动画先停旧计时器） | 从链接矩形长出/缩回；scrim 同步 | 是（每步读当前 bounds，旧步骤按 generation 作废） | 原生 bounds + 一次 CSS opacity |
-| 设置弹窗 | 打开 / 关闭 | scrim fade ↑180 + dialog pop ↑180；关闭瞬时 | 层进；关瞬时（返回页面已是反馈） | 是 | 单层 |
+| 设置弹窗 | 打开 / 关闭 | scrim fade ↑180 + dialog pop ↑180；关闭瞬时；dialog 加 `motion-live`，权限/扩展/profile/市场行首帧不播、之后插入的行才进 | 层进；关瞬时（返回页面已是反馈）；列表不以"全部刚到达"开场 | 是 | 单层 |
 | 命令 palette | 打开 / 关闭 | scrim fade ↑180 + panel 平移/缩放 260；关闭瞬时 | 从顶部进入，↑260 | 是 | 单层 |
 | 错误页 | 出现 | 页面加载瞬时 | 瞬时（整页，不是状态切换） | — | 无 |
 | agent 回复块 | 新回复出现 | 仅增量消息 rise ↑180（`message-arrival.ts`：首载/切换会话视为历史，不播）；流式文本更新不动 | 进 rise ↑180；历史不重复入场 | 是 | 不会为整段历史建层；40 块实测 0 long task |
@@ -112,8 +112,11 @@ small surfaces) and is interruptible by construction.
   notice rules; `motion-live` gate so the first paint does not animate fifty rows.
 - `shared/motion.ts` + `quick-look-view.ts`: the card arrives on the slow tier and leaves on the
   base tier, follows the system reduced-motion setting, and the page scrim fades in and out.
-- `toast.tsx`: exit animation, removed on `animationend` (so reduced motion takes the same path).
-- `context-menu.tsx`, `chrome.tsx`: the menu's class; favicon keyed remount; `motion-live`.
+- `toast.tsx`: transition-based entrance and exit, removed on the `opacity` `transitionend` (so reduced
+  motion takes the same path), with a timer backstop when leaving is requested before any frame.
+- `motion-live.ts` + `chrome.tsx` + `settings.tsx`: the first-paint gate, shared by the sidebar and
+  the settings dialog.
+- `context-menu.tsx`, `chrome.tsx`: the menu's class; favicon keyed remount.
 - Internal pages (`index.ts`, `bookmarks-page.ts`, `downloads-page.ts`): motion tokens and the
   reduced-motion floor; 150ms hover on rows, actions and links.
 
@@ -132,12 +135,13 @@ small surfaces) and is interruptible by construction.
    `--motion-ease-in`; `.agent-panel` uses `--motion-slow` like `docs/motion.md` says.
 5. **Reduced motion had no end-to-end proof.** `--motion-off` must be exactly `1ms` (>0), and
    `npm test` runs `motion-probe --check toast` in headless Chrome: under emulated reduce the row
-   is removed by its real `animationend` (measured 18ms, duration 0.001s).
+   is removed 18ms after insertion, duration 0.001s. (The third pass replaced this animation with
+   a transition; the event is now `transitionend`, and the same `--check` covers it.)
 6. **Interruption races had no regression guard.** Quick Look's phase rules now live in
    `shared/quick-look.ts` (`quickLookClosePhase` / `quickLookSettlePhase`); `animate` stops the
    previous timer and tags each step with a generation, so a close during the opening cannot leave
-   two intervals writing bounds. The toast exit is scoped by toast id (`isToastLeaving`) and only
-   the exit animation name may dismiss (`shouldDismissToast`).
+   two intervals writing bounds. The toast exit is scoped by toast id (`isToastLeaving`); the event
+   is narrowed to the exit (`shouldDismissToast`, now the `opacity` transition).
 7. **The hover number was not a hover.** The probe now dispatches trusted
    `Input.dispatchMouseEvent` moves across the visible rows and ends with one `.tab:hover` under
    the pointer; a continuous frame clock means driver round-trips are not counted as dropped
@@ -145,6 +149,33 @@ small surfaces) and is interruptible by construction.
 8. **The probe swallowed errors.** The ready loop propagates evaluation errors, and the temporary
    directory is removed with retries whose failure is raised (or reported beside the primary error,
    never instead of it).
+
+## Review fixes (deepseek-v4.1-flash, third pass)
+
+1. **A theme switch guarded only some surfaces.** The probe now samples a tab, the address field, a
+   new-tab row and a status dot; `--check theme` requires each to have a transition before, `none`
+   while `data-theme-switching` is set, and the same transition back after.
+2. **Reduced-motion exceptions were dead rules.** The block is last in `styles.css`; the quit fill
+   and running dot carry `animation: none !important`; `--check reduced` reads computed styles
+   (`animation-name: none`, every duration `0.001s`).
+3. **A toast leaving during its entrance jumped.** The two keyframes became one transition with
+   `@starting-style`; `.leaving` retargets from the on-screen opacity and removal is on the
+   `opacity` `transitionend`, with a 400ms backstop. `--check toast` measures opacity before and
+   after the interruption (`noJump`).
+4. **Settings lists animated every row on open.** `useMotionLive()` and `.motion-live` now gate
+   skills/market/extensions/permissions/adblock/profiles rows with transitions plus
+   `@starting-style`; the test fails if any such selector keeps an unconditional animation.
+5. **The change→token map was prose.** A table-driven test reads the declaration out of the rule
+   that owns each change (press, hover, slide, fade, layers, toast exit, status loop) and fails when
+   it stops using the token `docs/motion.md` names.
+6. **A dead DevTools socket hung the probe.** `Cdp` rejects every pending call on `close`/`error`,
+   rejects immediately when already closed, and times out each send at 15s.
+7. **The probe printed numbers but could not fail.** It now computes per-scenario thresholds
+   (p95 ≤ 20ms, >20ms ≤ 5% of frames, 0 long tasks), prints `failures`, exits 1, and
+   `tests/motion-gates.test.ts` runs the full probe inside `npm test`.
+8. **Cleanup could fail the suite for an OS lock.** Chrome sometimes still maps a dictionary file
+   after its process tree exits; the probe now retries for ~10s and, if the lock remains, reports
+   the directory and exits with the measurement result instead of throwing.
 
 ## Needs an owner decision
 

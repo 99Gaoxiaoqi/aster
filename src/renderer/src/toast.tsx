@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useShell } from './store'
-import { TOAST_MS, isToastLeaving, shouldDismissToast } from './toast-model'
+import { TOAST_EXIT_FALLBACK_MS, TOAST_MS, isToastLeaving, shouldDismissToast } from './toast-model'
 import { useTranslate } from './use-i18n'
 
 /**
@@ -34,8 +34,17 @@ export function Toast(): ReactElement | null {
     return () => window.clearTimeout(timer)
   }, [toast?.id])
 
+  const leaving = toast !== null && isToastLeaving(leavingId, toast.id)
+
+  // The exit normally ends on `transitionend`; this is the backstop for a leave requested before the
+  // entrance ever produced a value to interpolate from.
+  useEffect(() => {
+    if (!leaving || toast === null) return
+    const timer = window.setTimeout(() => dismiss(toast.id), TOAST_EXIT_FALLBACK_MS)
+    return () => window.clearTimeout(timer)
+  }, [leaving, toast?.id])
+
   if (toast === null) return null
-  const leaving = isToastLeaving(leavingId, toast.id)
 
   const runAction = (): void => {
     const action = toast.action
@@ -47,10 +56,10 @@ export function Toast(): ReactElement | null {
     <div
       className={`toast${leaving ? ' leaving' : ''}`}
       role="status"
-      onAnimationEnd={(event) => {
-        // Only the exit ends the slot. The entrance also fires animationend, and acting on that would
-        // dismiss a toast the moment it appeared.
-        if (shouldDismissToast(leaving, event.animationName)) dismiss(toast.id)
+      onTransitionEnd={(event) => {
+        // Only the exit ends the slot. The entrance also fires transitionend, and acting on that
+        // would dismiss a toast the moment it appeared.
+        if (shouldDismissToast(leaving, event.propertyName)) dismiss(toast.id)
       }}
     >
       <span className="toast-text">{toast.text}</span>

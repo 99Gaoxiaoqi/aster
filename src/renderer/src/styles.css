@@ -313,36 +313,6 @@ html[data-theme-switching] *::after {
   transition: none !important;
 }
 
-/* ------------------------------------------------------------------
-   Reduced motion.
-
-   The system setting is not a suggestion: every transition and
-   animation collapses to the 1ms floor, which leaves the end state
-   identical and fires its end event so JS-driven removals still run.
-   One thing is not collapsed: the quit prompt's fill is the only
-   surface that *is* the elapsed time. Removing it would leave a
-   warning with no progress, so it becomes a static wash instead -
-   the prompt still says what is happening, and the key still quits.
-   ------------------------------------------------------------------ */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: var(--motion-off) !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: var(--motion-off) !important;
-    scroll-behavior: auto !important;
-  }
-  .quit-warning-fill {
-    animation: none;
-    transform: scaleX(1);
-    opacity: 0.4;
-  }
-  .status-dot.running {
-    animation: none;
-  }
-}
-
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
@@ -2296,7 +2266,6 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 @keyframes motion-pop { from { opacity: 0; transform: scale(.97); } }
 @keyframes motion-palette { from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(.985); } }
 @keyframes motion-panel { from { opacity: 0; transform: translateX(8px); } }
-@keyframes motion-toast-out { to { opacity: 0; transform: translateY(4px); } }
 @keyframes motion-pulse { 50% { opacity: .35; } }
 
 /* Layers over the window: the scrim fades, the card it holds settles. */
@@ -2321,12 +2290,58 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .message.tool.message-enter { animation: motion-fade var(--motion-fast) var(--motion-ease); }
 .tool-details[open] .tool-body { animation: motion-fade var(--motion-fast) var(--motion-ease); }
 .reply-offer, .queue-item, .attachment, .chat-row { animation: motion-rise var(--motion-base) var(--motion-ease); }
-.skills-item, .skills-market-row, .extensions-item, .permissions-item, .adblock-item, .profiles-row {
-  animation: motion-rise var(--motion-base) var(--motion-ease);
+/* Lists that are not the sidebar get the same first-paint gate: settings opens with its rows already
+   there, so those rows must not "arrive". `@starting-style` only applies to rows inserted after the
+   dialog's first frame (a new permission, a market entry, a profile). */
+.motion-live .skills-item,
+.motion-live .skills-market-row,
+.motion-live .extensions-item,
+.motion-live .permissions-item,
+.motion-live .adblock-item,
+.motion-live .profiles-row {
+  transition:
+    transform var(--motion-hover) var(--motion-ease),
+    opacity var(--motion-base) var(--motion-ease),
+    background-color var(--motion-hover) var(--motion-ease),
+    border-color var(--motion-hover) var(--motion-ease),
+    color var(--motion-hover) var(--motion-ease);
+}
+.motion-live .skills-item:not(:disabled):active,
+.motion-live .extensions-item:not(:disabled):active,
+.motion-live .permissions-item:not(:disabled):active,
+.motion-live .adblock-item:not(:disabled):active,
+.motion-live .profiles-row:not(:disabled):active {
+  transition-duration: var(--motion-instant), var(--motion-base), var(--motion-hover), var(--motion-hover), var(--motion-hover);
+}
+@starting-style {
+  .motion-live .skills-item,
+  .motion-live .skills-market-row,
+  .motion-live .extensions-item,
+  .motion-live .permissions-item,
+  .motion-live .adblock-item,
+  .motion-live .profiles-row {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 .find-bar, .hang-bar, .agent-queue { animation: motion-fade var(--motion-fast) var(--motion-ease); }
-.toast { animation: motion-rise var(--motion-base) var(--motion-ease); }
-.toast.leaving { animation: motion-toast-out var(--motion-fast) var(--motion-ease-in) forwards; }
+/* A toast enters and leaves by transition, not by two replacing keyframes: the early-exit case is a
+   toast that becomes `.leaving` before its entrance has finished, and a transition retargets from the
+   value on screen instead of restarting from the underlying style. */
+.toast {
+  transition:
+    opacity var(--motion-base) var(--motion-ease),
+    transform var(--motion-base) var(--motion-ease);
+}
+@starting-style {
+  .toast { opacity: 0; transform: translateY(6px); }
+}
+.toast.leaving {
+  opacity: 0;
+  transform: translateY(4px);
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease-in);
+}
 
 /* Rows. The list is marked `motion-live` one frame after it first paints, so the window's own
    opening does not animate fifty rows at once; after that, a tab or a tile that joins the list
@@ -2371,4 +2386,41 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 /* A tab's own hover is already a button's hover; the new-tab page's rows are anchors, so they need
    the same 150ms in their own right. */
 .newtab-row { transition: background-color var(--motion-hover) var(--motion-ease); }
+
+/* ------------------------------------------------------------------
+   Reduced motion. Last on purpose.
+
+   The system setting is not a suggestion: every transition and
+   animation collapses to the 1ms floor, which leaves the end state
+   identical and fires its end event so JS-driven removals still run.
+   This block sits after every base rule because a same-specificity
+   `animation: none` written earlier is overwritten by the later
+   `animation: quit-hold …` / `animation: motion-pulse …`; both
+   exceptions below would then be dead rules. `!important` makes them
+   win regardless of where a future rule is added.
+
+   One thing is not collapsed: the quit prompt's fill is the only
+   surface that *is* the elapsed time. Removing the animation leaves a
+   static wash, so the prompt still says what is happening and the key
+   still quits.
+   ------------------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: var(--motion-off) !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: var(--motion-off) !important;
+    scroll-behavior: auto !important;
+  }
+  .quit-warning-fill {
+    animation: none !important;
+    transform: scaleX(1);
+    opacity: 0.4;
+  }
+  .status-dot.running {
+    animation: none !important;
+  }
+}
+
 

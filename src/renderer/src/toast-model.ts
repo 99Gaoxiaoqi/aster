@@ -25,23 +25,32 @@ export interface Toast {
 /** How long a toast stays before it dismisses itself. */
 export const TOAST_MS = 5000
 
-/** The exit animation's name; the component removes the row when this one ends. */
-export const TOAST_EXIT_ANIMATION = 'motion-toast-out'
+/** The exit property whose `transitionend` removes the row. Opacity is the one that always runs. */
+export const TOAST_EXIT_PROPERTY = 'opacity'
 
 /**
- * Whether this `animationend` is the one that ends the slot.
+ * Whether this `transitionend` is the one that ends the slot.
  *
- * The entrance animation fires the same event, so the name is checked, not just `leaving`. Kept as a
- * pure function because a second toast replacing the first is exactly the case a browser test would
- * need a window for: the new id is not the leaving id, so the old exit can never dismiss the new
- * message.
+ * The entrance transition fires the same event, so `leaving` is checked; the property is checked
+ * because transform also ends on the same frame. Kept as a pure function because a second toast
+ * replacing the first is exactly the case a browser test would need a window for: the new id is not
+ * the leaving id, so the old exit can never dismiss the new message.
  */
-export const shouldDismissToast = (leaving: boolean, animationName: string): boolean =>
-  leaving && animationName === TOAST_EXIT_ANIMATION
+export const shouldDismissToast = (leaving: boolean, propertyName: string): boolean =>
+  leaving && propertyName === TOAST_EXIT_PROPERTY
 
 /** The exit belongs to one toast id. A replacement is a different message, even in the same slot. */
 export const isToastLeaving = (leavingId: number | null, toastId: number): boolean =>
   leavingId !== null && leavingId === toastId
+
+/**
+ * A backstop for an exit that never transitions.
+ *
+ * If a toast is told to leave in the same frame it mounts, its computed opacity may already be 0 (the
+ * starting style) and no property changes, so no `transitionend` arrives. The timer is longer than
+ * the exit but short enough that a stuck notice is not left on screen.
+ */
+export const TOAST_EXIT_FALLBACK_MS = 400
 
 /**
  * The next toast in the one slot. A pure function so the replacement rule can be tested without a
