@@ -17,7 +17,7 @@ import { negotiateEffort } from '../shared/effort'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
 import { branchCut } from './chat-branch'
 import { decideScreenshot, shouldSendImage, type CaptureMeta } from './screenshot-policy'
-import { describeStop, stopWithin, type PendingWork } from './stop-timeout'
+import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
@@ -36,8 +36,13 @@ import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './
 import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
 import { planSkillUndo, savedSkillCard } from './skill-undo'
-import { exclusiveWorkConflict, skillWriteIsCurrent } from './skill-write-gate'
-import { turnScope } from './turn-scope'
+import {
+  exclusiveWorkConflict,
+  skillWriteIsCurrent,
+  type ExclusiveAction,
+  type ExclusivityState
+} from './skill-write-gate'
+import { turnScope, type TurnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
@@ -308,6 +313,27 @@ let selection: EngineSelection | null = null
 let selectionProvisional = false
 /** Bumped by every explicit selection change; a discovery answer only applies when it has not. */
 let selectionRevision = 0
+/** A discovery answer that arrived during a run; applied when the agent is idle again. */
+let engineRefreshPending = false
+/** Set while a Stop is waiting for tool work. Status is already idle then, so the gate needs this. */
+let stopping = false
+/** The non-run operation currently holding the files/selection (card edit, Undo, skill write). */
+let exclusiveAction: ExclusiveAction | null = null
+
+const exclusivityState = (): ExclusivityState => ({ stopping, busy: exclusiveAction !== null })
+
+/**
+ * Hold the exclusivity gate for an action that awaits the filesystem. The lock is set before the
+ * first await and released in `finally`, so an edit and a skill generation cannot interleave.
+ */
+async function withExclusive<T>(action: ExclusiveAction, run: () => Promise<T>): Promise<T> {
+  exclusiveAction = action
+  try {
+    return await run()
+  } finally {
+    if (exclusiveAction === action) exclusiveAction = null
+  }
+}
 /** What the last send was negotiated to; shown only as "adjusted", never written back to the chat. */
 let effortAdjusted = false
 /** Messages waiting behind the running reply, oldest first. */
@@ -414,6 +440,27 @@ function rememberSelection(next: EngineSelection | null): void {
   chats?.save(chat)
 }
 
+/** Resolve the open chat's stored pair against the current catalog and adopt it. */
+function applyEngineSelectionFromChat(): void {
+  if (chat === null) return
+  const resolved = resolveStoredSelection(engineCatalog, storedPair(chat))
+  if (resolved.selection === null) return
+  selection = resolved.selection
+  selectionProvisional = (storedPair(chat).engineId ?? '') !== '' && !resolved.matched
+  if (!selectionProvisional) rememberSelection(resolved.selection)
+}
+
+/**
+ * Apply a discovery answer that arrived while a run was in flight. It is dropped if the user has
+ * chosen something since (that choice cleared the flag), and never applied mid-run.
+ */
+function applyPendingEngineRefresh(): void {
+  if (!engineRefreshPending || status === 'running' || status === 'starting') return
+  engineRefreshPending = false
+  applyEngineSelectionFromChat()
+  emitState()
+}
+
 /**
  * Point the runtime at what this chat asked for, and leave the stored pair alone when that pair
  * cannot run yet (CLI detection still probing, provider changed, model removed).
@@ -423,6 +470,7 @@ function rememberSelection(next: EngineSelection | null): void {
  * discovery answer still has a chance to match it.
  */
 function selectForChat(record: ChatRecord): void {
+  engineRefreshPending = false
   const wanted = storedPair(record)
   const resolved = resolveStoredSelection(engineCatalog, wanted)
   const fallback = resolveStoredSelection(engineCatalog, {
@@ -486,6 +534,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
   engineCatalog = built.catalog
   const generation = ++engineGeneration
   selectionProvisional = false
+  engineRefreshPending = false
   if (chat) {
     selectForChat(chat)
   } else {
@@ -545,11 +594,12 @@ async function refreshEngines(
   engines = rebuilt.engines
   engineCatalog = catalogWithModels(rebuilt.facts, discovered)
   if (selectionRevision === revisionAtStart && chat !== null) {
-    const resolved = resolveStoredSelection(engineCatalog, storedPair(chat))
-    if (resolved.selection !== null) {
-      selection = resolved.selection
-      selectionProvisional = (storedPair(chat).engineId ?? '') !== '' && !resolved.matched
-      if (!selectionProvisional) rememberSelection(resolved.selection)
+    if (status === 'running' || status === 'starting') {
+      // The run owns the pair it started with (see `run`); changing the global underneath it would
+      // still change the header mid-answer. Apply the answer once the run is idle again.
+      engineRefreshPending = true
+    } else {
+      applyEngineSelectionFromChat()
     }
   }
   emitState()
@@ -617,6 +667,9 @@ function startPrompt(request: PromptRequest): void {
   runtimeError = undefined
   effortAdjusted = false
   ensureChat()
+  // The whole run - every model/tool round - uses the pair that was current when it started.
+  // A later discovery answer may change the selection for the next run, never this one.
+  const scope = selection === null ? null : turnScope(selection, chat?.id ?? 'new')
   if (chat && chat.name === 'New chat' && transcript.length === 0) {
     chat = { ...chat, name: request.text.trim().slice(0, 80) }
   }
@@ -640,7 +693,7 @@ function startPrompt(request: PromptRequest): void {
   })
   persistChat()
   emitState()
-  void run(token).catch((error: unknown) => {
+  void run(token, scope).catch((error: unknown) => {
     if (token !== generationToken) return
     status = 'error'
     runtimeError = error instanceof Error ? error.message : String(error)
@@ -684,14 +737,20 @@ function sendNowHost(): SendNowHost<AgentState> {
       generation++
       abortController?.abort()
       status = 'idle'
+      stopping = true
       markStopped()
       return generation
     },
     settleStop: async () => {
-      await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+      try {
+        await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+      } finally {
+        stopping = false
+      }
       runtimeError = undefined
       persistChat()
       emitState()
+      applyPendingEngineRefresh()
     },
     generation: () => generation,
     start: startPrompt,
@@ -736,6 +795,7 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
   selection = next
   selectionProvisional = false
   selectionRevision++
+  engineRefreshPending = false
   effortAdjusted = false
   ensureChat()
   if (chat) {
@@ -798,12 +858,19 @@ async function stop(): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-
   abortController?.abort()
   status = 'idle'
   markStopped()
-  const outcome = await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+  let outcome: StopOutcome
+  stopping = true
+  try {
+    outcome = await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+  } finally {
+    stopping = false
+  }
   // The sentence says which calls are still running, because 'stopped' followed by a spinning capture is
   // the kind of claim that makes every other status in the app distrustful.
   runtimeError = describeStop(outcome)
   persistChat()
   emitState()
+  applyPendingEngineRefresh()
   return { stopped: true, status: outcome.status, text: describeStop(outcome) }
 }
 
@@ -884,7 +951,7 @@ function newChat(): AgentState {
 }
 
 function openChat(id: string): AgentState {
-  const conflict = exclusiveWorkConflict(status, 'switch-chat')
+  const conflict = exclusiveWorkConflict(status, 'switch-chat', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   if (!chats) throw new Error('Chat storage is not configured.')
   persistChat()
@@ -977,7 +1044,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   return currentState()
 }
 
-async function run(token: string): Promise<void> {
+async function run(token: string, scope: TurnScope | null): Promise<void> {
   if (!provider) throw new Error('Configure a model provider first.')
   let modelTurns = 0
 
@@ -992,7 +1059,7 @@ async function run(token: string): Promise<void> {
 
     status = 'running'
     emitState()
-    const request = await streamCompletion(token)
+    const request = await streamCompletion(token, scope)
     if (token !== generationToken) return
 
     if (request.content.trim()) {
@@ -1016,6 +1083,7 @@ async function run(token: string): Promise<void> {
       runtimeError = undefined
       persistChat()
       emitState()
+      applyPendingEngineRefresh()
       // A reply that finished normally releases the queue. Stopping or failing does not: those are
       // deliberate pauses, and firing the backlog afterwards would override the user's stop.
       continueQueue()
@@ -1106,12 +1174,11 @@ interface CompletionResult {
  * is appended by `run`. If the turn is stopped, that placeholder stays - marked stopped by `markStopped`
  * - which is how "the part already written is kept" is true rather than a sentence in a changelog.
  */
-async function streamCompletion(token: string): Promise<CompletionResult> {
+async function streamCompletion(token: string, scope: TurnScope | null): Promise<CompletionResult> {
   if (!provider) throw new Error('Configure a model provider first.')
-  if (!selection) throw new Error('Configure a model provider first.')
-  // One snapshot for the whole turn. Discovery may replace the global selection while the skill
-  // catalog is being read; using the global after that await mixed the old engine with the new model.
-  const scope = turnScope(selection, chat?.id ?? 'new')
+  // The run froze this before its first round. Reading `selection` again here is what let a discovery
+  // answer mix engines/models between tool rounds.
+  if (!scope) throw new Error('Configure a model provider first.')
   const engine = engines.get(scope.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
   const modelInfo = modelInfoOf(engineCatalog, { engineId: scope.engineId, model: scope.model })
@@ -1410,8 +1477,9 @@ async function describeExistingSkills(): Promise<{ text: string; names: string[]
  * while one is running is refused at `beginSkillWrite` rather than answering over the top of it.
  */
 function beginSkillWrite(): string {
-  const conflict = exclusiveWorkConflict(status, 'skill-write')
+  const conflict = exclusiveWorkConflict(status, 'skill-write', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
+  exclusiveAction = 'skill-write'
   generation++
   generationToken = generation.toString()
   abortController = new AbortController()
@@ -1555,7 +1623,11 @@ async function writeSkillFromChat(chatId: string, answer?: string): Promise<Agen
   if (!chats) throw new Error('Chat storage is not configured.')
   if (chats.load(chatId) === null) throw new Error('找不到这段对话。')
   const token = beginSkillWrite()
-  return runSkillWrite(chatId, answer, token)
+  try {
+    return await runSkillWrite(chatId, answer, token)
+  } finally {
+    if (exclusiveAction === 'skill-write') exclusiveAction = null
+  }
 }
 
 /** Writes one skill file, creating the folder if this is the first one. */
@@ -1568,7 +1640,7 @@ async function saveSkillFile(name: string, content: string): Promise<void> {
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(status, 'skill-write')
+  const conflict = exclusiveWorkConflict(status, 'skill-write', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
   if (message === undefined) throw new Error('这个问题已经不在对话里了。')
@@ -1585,7 +1657,11 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
   emitState()
   const chatId = chat.id
   const token = beginSkillWrite()
-  return runSkillWrite(chatId, text, token)
+  try {
+    return await runSkillWrite(chatId, text, token)
+  } finally {
+    if (exclusiveAction === 'skill-write') exclusiveAction = null
+  }
 }
 
 /**
@@ -1594,22 +1670,24 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
  * `card.previous`, and Undo writes that, never `content` back again.
  */
 async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(status, 'skill-edit')
+  const conflict = exclusiveWorkConflict(status, 'skill-edit', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
-  const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
-  if (message === undefined || typeof message.result !== 'object' || message.result === null) {
-    throw new Error('这张卡片已经不在对话里了。')
-  }
-  const card = message.result as Partial<SkillSavedCard>
-  if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可编辑的技能。')
-  if (content.trim() === '') throw new Error('技能不能是空的。')
-  await saveSkillFile(card.name, content)
-  transcript = transcript.map((entry) =>
-    entry.id === messageId ? { ...entry, result: { ...card, content, edited: true } } : entry
-  )
-  persistChat()
-  emitState()
-  return currentState()
+  return withExclusive('skill-edit', async () => {
+    const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
+    if (message === undefined || typeof message.result !== 'object' || message.result === null) {
+      throw new Error('这张卡片已经不在对话里了。')
+    }
+    const card = message.result as Partial<SkillSavedCard>
+    if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可编辑的技能。')
+    if (content.trim() === '') throw new Error('技能不能是空的。')
+    await saveSkillFile(card.name, content)
+    transcript = transcript.map((entry) =>
+      entry.id === messageId ? { ...entry, result: { ...card, content, edited: true } } : entry
+    )
+    persistChat()
+    emitState()
+    return currentState()
+  })
 }
 
 /**
@@ -1618,51 +1696,53 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
  * the card is marked undone - "undone" is a claim about the file, not about the attempt.
  */
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(status, 'skill-undo')
+  const conflict = exclusiveWorkConflict(status, 'skill-undo', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
-  const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
-  if (message === undefined || typeof message.result !== 'object' || message.result === null) {
-    throw new Error('这张卡片已经不在对话里了。')
-  }
-  const card = message.result as Partial<SkillSavedCard>
-  if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可撤销的技能。')
-  const current = await readSkill(card.name).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  })
-  const plan = planSkillUndo(
-    {
-      action: card.action === 'updated' ? 'updated' : 'created',
-      name: card.name,
-      content: card.content,
-      previous: typeof card.previous === 'string' ? card.previous : null,
-      ...(card.undone === true ? { undone: true } : {})
-    },
-    current
-  )
-  if (plan.kind === 'already-undone') return currentState()
-  if (plan.kind === 'refused') {
-    throw new Error(
-      plan.reason === 'changed'
-        ? '这个技能在保存后又改过，先别撤销。'
-        : plan.reason === 'missing'
-          ? '这个技能已经不在了。'
-          : '这张卡片没有可恢复的旧内容。'
-    )
-  }
-  if (plan.kind === 'delete') {
-    await unlink(join(skillsDirectory, `${basename(card.name)}.md`)).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  return withExclusive('skill-undo', async () => {
+    const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
+    if (message === undefined || typeof message.result !== 'object' || message.result === null) {
+      throw new Error('这张卡片已经不在对话里了。')
+    }
+    const card = message.result as Partial<SkillSavedCard>
+    if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可撤销的技能。')
+    const current = await readSkill(card.name).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
     })
-  } else if (plan.kind === 'restore') {
-    await saveSkillFile(card.name, plan.content)
-  }
-  transcript = transcript.map((entry) =>
-    entry.id === messageId ? { ...entry, result: { ...card, undone: true } } : entry
-  )
-  persistChat()
-  emitState()
-  return currentState()
+    const plan = planSkillUndo(
+      {
+        action: card.action === 'updated' ? 'updated' : 'created',
+        name: card.name,
+        content: card.content,
+        previous: typeof card.previous === 'string' ? card.previous : null,
+        ...(card.undone === true ? { undone: true } : {})
+      },
+      current
+    )
+    if (plan.kind === 'already-undone') return currentState()
+    if (plan.kind === 'refused') {
+      throw new Error(
+        plan.reason === 'changed'
+          ? '这个技能在保存后又改过，先别撤销。'
+          : plan.reason === 'missing'
+            ? '这个技能已经不在了。'
+            : '这张卡片没有可恢复的旧内容。'
+      )
+    }
+    if (plan.kind === 'delete') {
+      await unlink(join(skillsDirectory, `${basename(card.name)}.md`)).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      })
+    } else if (plan.kind === 'restore') {
+      await saveSkillFile(card.name, plan.content)
+    }
+    transcript = transcript.map((entry) =>
+      entry.id === messageId ? { ...entry, result: { ...card, undone: true } } : entry
+    )
+    persistChat()
+    emitState()
+    return currentState()
+  })
 }
 
 async function executeTool(name: string, args: Record<string, unknown>): Promise<unknown> {
