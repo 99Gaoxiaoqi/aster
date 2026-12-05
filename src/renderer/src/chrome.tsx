@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { resolveOwnership, useShell, type TabAccess, type TabPresence } from './store'
 import { useAction } from './command-palette'
+import { actionById } from '../../shared/actions'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
-import { Star } from 'lucide-react'
+import { History, Pin as PinIcon, Settings2, Sparkles, Star } from 'lucide-react'
 import { undoOrReport } from './undo'
 import { Peek, type PeekTarget } from './peek'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
@@ -611,6 +612,9 @@ export function Sidebar() {
           window controls there. The toolbar starts the sidebar's own content. */}
       <SidebarToolbar />
       <div className={`sidebar-scroll${motionLive ? ' motion-live' : ''}`}>
+        {/* Saved pages sit on top of the tab list: the sidebar's own column is where the reviews put
+            them, and the empty strip under the address bar is gone (see pins.tsx). */}
+        <Pins />
         <GroupPanels />
 
         {/* Pinned tabs: live tabs drawn as tiles. The strip is a drop target even when empty, because
@@ -755,57 +759,74 @@ export function Sidebar() {
         </button>
       </div>
 
+      {/* One 32px row instead of three label/value rows: the three things are entry points, not
+          statistics, and a status row each made the foot heavier than the list above it. */}
       <footer className="sidebar-foot">
-        {suggestionCount > 0 ? (
-          <button className="foot-row" onClick={() => setSettingsOpen(true)} type="button">
-            <span className="foot-label">{t('sidebar.skillSuggestions')}</span>
-            <span className="model-chip suggestion-count">{suggestionCount}</span>
-          </button>
-        ) : null}
         {testHooks ? (
-          <TabRow
-            tab={{
-              id: DEBUG_TAB_ID,
-              title: 'debug: \u89e6\u53d1\u63a5\u7ba1\u5931\u8d25',
-              url: '',
-              displayUrl: 'aster://debug',
-              loading: false,
-              canGoBack: false,
-              canGoForward: false,
-              agent: false,
-              group: '',
-              color: 'transparent',
-              crashed: false
-            }}
-            active={false}
-            selected={false}
-            access={tabAccess[DEBUG_TAB_ID] ?? null}
-            presence={undefined}
-            onActivate={triggerDebugFailure}
-            onClose={() => setTabAccess(DEBUG_TAB_ID, { busy: false, error: null })}
-            onToggleOwnership={triggerDebugFailure}
-            onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
-            onPeek={setPeek}
-          />
+          <div className="sidebar-debug">
+            <TabRow
+              tab={{
+                id: DEBUG_TAB_ID,
+                title: 'debug: \u89e6\u53d1\u63a5\u7ba1\u5931\u8d25',
+                url: '',
+                displayUrl: 'aster://debug',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                agent: false,
+                group: '',
+                color: 'transparent',
+                crashed: false
+              }}
+              active={false}
+              selected={false}
+              access={tabAccess[DEBUG_TAB_ID] ?? null}
+              presence={undefined}
+              onActivate={triggerDebugFailure}
+              onClose={() => setTabAccess(DEBUG_TAB_ID, { busy: false, error: null })}
+              onToggleOwnership={triggerDebugFailure}
+              onMenu={(event, target) => tabMenu.open(event, { tabId: target.id, context: tabMenuContext(target) })}
+              onPeek={setPeek}
+            />
+          </div>
         ) : null}
-        <button
-          className="foot-row"
-          onClick={() => {
-            const existing = tabs.find((tab) => !tab.agent && tab.displayUrl.startsWith('aster://history'))
-            if (existing) void window.aster.tabs.activate(existing.id)
-            else void window.aster.tabs.create({ url: 'aster://history', active: true })
-          }}
-          type="button"
-        >
-          <span className="foot-label">{t('chrome.history')}</span>
-          <span className="model-chip">{t('chrome.localVisits')}</span>
-        </button>
-        <button className="foot-row" onClick={() => setSettingsOpen(true)} type="button">
-          <span className="foot-label">{t('chrome.agentModel')}</span>
-          <span className="model-chip">
+        <div className="foot-bar">
+          <button
+            className="foot-icon"
+            onClick={() => setSettingsOpen(true)}
+            title={t('sidebar.skillSuggestions')}
+            aria-label={t('sidebar.skillSuggestions')}
+            type="button"
+          >
+            <Sparkles aria-hidden="true" size={16} strokeWidth={1.8} />
+            {suggestionCount > 0 ? <span className="foot-badge">{suggestionCount}</span> : null}
+          </button>
+          <button
+            className="foot-icon"
+            onClick={() => {
+              const existing = tabs.find((tab) => !tab.agent && tab.displayUrl.startsWith('aster://history'))
+              if (existing) void window.aster.tabs.activate(existing.id)
+              else void window.aster.tabs.create({ url: 'aster://history', active: true })
+            }}
+            title={t('chrome.history')}
+            aria-label={t('chrome.history')}
+            type="button"
+          >
+            <History aria-hidden="true" size={16} strokeWidth={1.8} />
+          </button>
+          <button className="foot-model" onClick={() => setSettingsOpen(true)} title={t('chrome.agentModel')} type="button">
             {settings?.provider.model || t('chrome.notConnected')}
-          </span>
-        </button>
+          </button>
+          <button
+            className="foot-icon"
+            onClick={() => setSettingsOpen(true)}
+            title={t('settings.title')}
+            aria-label={t('settings.title')}
+            type="button"
+          >
+            <Settings2 aria-hidden="true" size={16} strokeWidth={1.8} />
+          </button>
+        </div>
       </footer>
 
       {/**
@@ -853,6 +874,7 @@ export function Topbar() {
   const setAgentOpen = useShell((state) => state.setAgentOpen)
   const requestSkillRun = useShell((state) => state.requestSkillRun)
   const activeTab = tabs.find((tab) => tab.id === activeId)
+  const run = useAction()
   const [address, setAddress] = useState('')
   const [suggestRows, setSuggestRows] = useState<SuggestionRow[]>([])
   const [suggestIndex, setSuggestIndex] = useState(-1)
@@ -1224,6 +1246,27 @@ export function Topbar() {
           <SpacesBar />
         </div>
 
+        {/* One control, not a strip: pinning is a tab action, so it reuses the action table's
+            `tabs:pin` / `tabs:unpin` (the same rows the tab menu and the palette run). */}
+        <button
+          aria-label={actionById(activeTab?.pinned === true ? 'tabs:unpin' : 'tabs:pin')?.label}
+          aria-pressed={activeTab?.pinned === true}
+          className={`nav-button pin-tab${activeTab?.pinned === true ? ' on' : ''}`}
+          data-disabled-reason={
+            activeTab === undefined
+              ? t('menu.reason.noTab')
+              : activeTab.agent
+                ? t('menu.reason.agentTab')
+                : undefined
+          }
+          disabled={activeTab === undefined || activeTab.agent === true}
+          onClick={() => run(activeTab?.pinned === true ? 'tabs:unpin' : 'tabs:pin')}
+          title={actionById(activeTab?.pinned === true ? 'tabs:unpin' : 'tabs:pin')?.label}
+          type="button"
+        >
+          <PinIcon aria-hidden="true" fill={activeTab?.pinned === true ? 'currentColor' : 'none'} size={15} strokeWidth={1.8} />
+        </button>
+
         <div className="navbar">
           <button
             aria-label={t('chrome.back')}
@@ -1430,9 +1473,8 @@ export function Topbar() {
         </div>
       </div>
 
-      {/* Pins sit under the address row: one click away, and out of the tab list's business. */}
-      <Pins />
-
+      {/* Pins moved into the sidebar's own column (see pins.tsx). This row used to be a second
+          toolbar here: one dashed "pin this page" button in a full-width strip. */}
       <div className="top-actions">
         {windowKind === 'regular' ? (
           <button className={`agent-toggle${agentOpen ? ' on' : ''}`} aria-label={t('chrome.agentPanelToggle')} onClick={() => setAgentOpen(!agentOpen)} type="button">

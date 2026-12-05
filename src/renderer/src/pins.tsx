@@ -1,6 +1,8 @@
 /**
- * Pins: pages the user wants one click away, in a strip under the address bar.
+ * Pins: pages the user wants one click away, as compact chips at the top of the sidebar list.
  *
+ * They used to be a strip of their own under the address bar. That row was 90% empty and read as a
+ * second toolbar, so the chips moved into the column that already lists what the user keeps close.
  * A pin is a url plus the title it had when it was pinned. It is **not** a live tab: clicking one opens
  * that page, and closing the tab does not remove the pin. That is the whole difference between a pin and
  * a bookmark is not clear yet, so this file does not pretend otherwise - a pin is a shortcut the user put
@@ -88,15 +90,15 @@ export function Pins(): ReactElement | null {
   }
 
   return (
-    <div className="pins" role="list" aria-label={t('pins.label')}>
+    <div className="sidebar-pins" role="list" aria-label={t('pins.label')}>
       {pins.map((pin) => (
-        <span key={pin.id} className="pin">
-          <button type="button" className="pin-open" title={pin.url} onClick={() => open(pin.url)}>
+        <span key={pin.id} className="sidebar-pin">
+          <button type="button" className="sidebar-pin-open" title={pin.url} onClick={() => open(pin.url)}>
             {pin.title}
           </button>
           <button
             type="button"
-            className="pin-remove"
+            className="sidebar-pin-remove"
             aria-label={t('pins.unpinLabel', { title: pin.title })}
             onClick={() => {
               void bridge()?.remove(pin.id).then(() => refresh())
@@ -108,16 +110,21 @@ export function Pins(): ReactElement | null {
       ))}
       <button
         type="button"
-        className="pin-add"
+        className="sidebar-pin-add"
         aria-label={t('pins.pinCurrent')}
+        title={t('pins.pinCurrent')}
         data-disabled-reason={activeTab === null ? t('pins.noPage') : undefined}
         disabled={activeTab === null}
         onClick={() => void pinCurrent()}
       >
-        {t('pins.pin')}
+        <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24">
+          <path d="M9 4h6l-1 6 4 4H6l4-4z" />
+          <path d="M12 14v6" />
+        </svg>
+        {t('pins.pinShort')}
       </button>
       {refused === null ? null : (
-        <span className="pin-note" role="status">
+        <span className="sidebar-pin-note" role="status">
           {refused === 'already' ? t('pins.alreadyPinned') : t('pins.refused')}
         </span>
       )}

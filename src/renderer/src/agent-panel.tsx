@@ -499,6 +499,37 @@ export function AgentPanel() {
     })
   }
 
+  /**
+   * The page the composer was opened on becomes a reference chip by itself.
+   *
+   * The same reference `addReference` writes: the chip says what the agent will be handed, and its ×
+   * removes the page from this message. One chip per message - removing it sticks (the flag is in
+   * the draft) until the draft is sent and cleared, so an unquoted page does not come back on the
+   * next render.
+   */
+  useEffect(() => {
+    if (draft.contextSeeded) return
+    if (activeTab === undefined || !/^https?:/i.test(activeTab.url)) return
+    const references = draftRef.current.references
+    if (references.some((reference) => reference.url === activeTab.url)) {
+      commitDraft({ contextSeeded: true })
+      return
+    }
+    commitDraft({
+      contextSeeded: true,
+      references: [
+        ...references,
+        {
+          ...(activeTab.id === undefined ? {} : { tabId: activeTab.id }),
+          title: activeTab.title.trim() === '' ? activeTab.url : activeTab.title,
+          url: activeTab.url
+        }
+      ]
+    })
+    // `commitDraft` is recreated each render on purpose (it reads the mirror); the three facts that
+    // decide a seed are the draft's flag and which page is in front.
+  }, [draft.contextSeeded, activeTab?.id, activeTab?.url])
+
   const pickImages = async (files: FileList | null): Promise<void> => {
     if (!files || files.length === 0) return
     const room = MAX_ATTACHED_IMAGES - draftRef.current.images.length
@@ -711,33 +742,19 @@ export function AgentPanel() {
         <span className={`status-dot ${agent.status}`} />
         <div className="agent-title">
           <strong>{agent.chatName ?? t('agent.panelLabel')}</strong>
-          {settings?.provider.hasKey ? (
-            <span>
-              <button
-                aria-expanded={modelMenuOpen}
-                className="agent-model-link"
-                onClick={() => setModelMenuOpen((open) => !open)}
-                title={t('agent.modelMenu')}
-                type="button"
-              >
-                {agent.engineName ?? agent.engineId ?? t('agent.engineNone')} · {agent.model || settings.provider.model}
+          <span>
+            {settings?.provider.hasKey ? (
+              statusText
+            ) : (
+              <button className="agent-model-link" onClick={() => setSettingsOpen(true)} type="button">
+                {statusText}
               </button>
-              {agent.effort === undefined ? null : unknownEffort ? (
-                <span className="effort-chip">{agent.effort}</span>
-              ) : (
-                ` · ${labelForEffort(agent.effort)}`
-              )}
-              {agent.effortAdjusted ? <small className="effort-note">{t('agent.effortAdjusted')}</small> : null}
-              {currentModel !== undefined && currentModel.effortLevels.length === 0 && agent.effort !== undefined ? (
-                <small className="effort-note">{t('agent.effortUnsupported')}</small>
-              ) : null}
-              {' · '}{statusText}
-            </span>
-          ) : (
-            <button className="agent-model-link" onClick={() => setSettingsOpen(true)} type="button">
-              {statusText}
-            </button>
-          )}
+            )}
+            {agent.effortAdjusted ? <small className="effort-note">{t('agent.effortAdjusted')}</small> : null}
+            {currentModel !== undefined && currentModel.effortLevels.length === 0 && agent.effort !== undefined ? (
+              <small className="effort-note">{t('agent.effortUnsupported')}</small>
+            ) : null}
+          </span>
         </div>
         <button
           aria-label={t('agent.conversations')}
@@ -757,63 +774,6 @@ export function AgentPanel() {
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.82-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.82-2.82l.06.06A1.7 1.7 0 0 0 8.9 4.6 1.7 1.7 0 0 0 10 3.05V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.82l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.57.8.96 1.42 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" /></svg>
         </button>
-        {modelMenuOpen ? (
-          <div className="engine-menu" role="menu">
-            {(agent.engines ?? []).map((engine) => (
-              <div className="engine-group" key={engine.id}>
-                <div className="engine-group-head">
-                  <strong>{engine.name}</strong>
-                  {engine.state === 'ready' ? null : (
-                    <small>{engine.state === 'unavailable' ? t('agent.engineUnavailable') : t('agent.engineNeedsConfig')}</small>
-                  )}
-                </div>
-                {engine.models.map((model) => {
-                  const active = agent.engineId === engine.id && agent.model === model.id
-                  return (
-                    <div key={model.id}>
-                      <button
-                        className={`engine-model${active ? ' active' : ''}`}
-                        disabled={engine.state !== 'ready' || !canSwitchEngine(agent.status)}
-                        onClick={() => switchTo(engine.id, model.id)}
-                        type="button"
-                      >
-                        {model.name}
-                        {active ? ' ✓' : ''}
-                      </button>
-                      {active && model.effortLevels.length > 0 ? (
-                        <div className="effort-row">
-                          <button
-                            className={`effort-option${agent.effort === undefined ? ' active' : ''}`}
-                            onClick={() => switchTo(engine.id, model.id, null)}
-                            type="button"
-                          >
-                            {t('agent.effortDefault')}
-                          </button>
-                          {model.effortLevels.map((level) => (
-                            <button
-                              className={`effort-option${agent.effort === level ? ' active' : ''}`}
-                              key={level}
-                              onClick={() => switchTo(engine.id, model.id, level)}
-                              type="button"
-                            >
-                              {labelForEffort(level)}
-                            </button>
-                          ))}
-                          {unknownEffort && agent.effort !== undefined ? (
-                            <span className="effort-chip" title={t('agent.effortUnsupported')}>
-                              {agent.effort}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  )
-                })}
-              </div>
-            ))}
-            {!canSwitchEngine(agent.status) ? <p className="hint">{t('agent.switchWhileRunning')}</p> : null}
-          </div>
-        ) : null}
       </header>
 
       <div className="chat" onScroll={onScroll} ref={scrollRef}>
@@ -954,8 +914,6 @@ export function AgentPanel() {
       </div>
 
       <PermissionCardView />
-      {/* The record control sits under the transcript: recording starts when the run just watched is worth repeating. */}
-      <SkillRecorderPanel available={agent.messages.length > 0} />
 
       {agent.queue && agent.queue.length > 0 ? (
         <section aria-label={t('agent.queueLabel')} className="agent-queue">
@@ -985,7 +943,34 @@ export function AgentPanel() {
       {actionError ? <div className="agent-error">{actionError}</div> : null}
       <div className="composer-wrap">
         <div className="composer">
-          {draft.images.length > 0 || draft.references.length > 0 || draft.skill !== null ? (
+          {/* The page this message quotes, at the top of the card: the agent is handed these facts,
+              so they are what the card shows first. */}
+          {draft.references.length > 0 ? (
+            <div className="composer-context">
+              {draft.references.map((reference) => {
+                const icon = tabs.find((tab) => tab.url === reference.url || tab.id === reference.tabId)?.favicon
+                return (
+                  <span className="context-chip" key={reference.url}>
+                    {icon === undefined ? (
+                      <span className="context-dot" aria-hidden="true" />
+                    ) : (
+                      <img alt="" className="context-icon" src={icon} />
+                    )}
+                    <span className="context-title" title={reference.url}>{reference.title}</span>
+                    <button
+                      aria-label={t('agent.removeAttachment')}
+                      className="chip-remove"
+                      onClick={() => commitDraft({ references: draftRef.current.references.filter((entry) => entry.url !== reference.url) })}
+                      type="button"
+                    >
+                      ×
+                    </button>
+                  </span>
+                )
+              })}
+            </div>
+          ) : null}
+          {draft.images.length > 0 || draft.skill !== null ? (
             <div className="composer-attachments">
               {draft.images.map((image) => (
                 <span className="attachment" key={image.id}>
@@ -997,18 +982,6 @@ export function AgentPanel() {
                   <button
                     aria-label={t('agent.removeAttachment')}
                     onClick={() => commitDraft({ images: draftRef.current.images.filter((entry) => entry.id !== image.id) })}
-                    type="button"
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-              {draft.references.map((reference) => (
-                <span className="attachment chip" key={reference.url}>
-                  <span title={reference.url}>{reference.title}</span>
-                  <button
-                    aria-label={t('agent.removeAttachment')}
-                    onClick={() => commitDraft({ references: draftRef.current.references.filter((entry) => entry.url !== reference.url) })}
                     type="button"
                   >
                     ×
@@ -1061,32 +1034,48 @@ export function AgentPanel() {
             placeholder={agent.configured ? t('agent.composer') : t('agent.composerFirst')}
             value={draft.text}
           />
+          {/* One chip row at 24px: attach, quote, skill, record. The record control used to be a
+              full-width bar of its own between the transcript and this card. */}
           <div className="composer-tools">
-            <button className="tool-button" onClick={() => fileRef.current?.click()} type="button">{t('agent.attachImage')}</button>
             <button
-              className="tool-button"
+              aria-label={t('agent.attachImage')}
+              className="tool-button tool-icon"
+              onClick={() => fileRef.current?.click()}
+              title={t('agent.attachImage')}
+              type="button"
+            >
+              <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><rect height="14" rx="3" width="16" x="4" y="5" /><path d="m5 16 4-4 3 3 3-4 4 5" /><circle cx="9" cy="9.5" r="1.2" /></svg>
+            </button>
+            <button
+              aria-label={t('agent.referenceTab')}
+              className="tool-button tool-icon"
               data-disabled-reason={activeTab === undefined ? t('pins.noPage') : undefined}
               disabled={activeTab === undefined}
               onClick={addReference}
+              title={t('agent.referenceTab')}
               type="button"
             >
-              {t('agent.referenceTab')}
+              <span aria-hidden="true" className="tool-at">@</span>
             </button>
-            <select
-              aria-label={t('agent.skill')}
-              className="skill-select"
-              disabled={run !== null && runInFlight(run.phase)}
-              onChange={(event) => chooseSkill(event.target.value)}
-              value={draft.skill ?? ''}
-            >
-              <option value="">{t('agent.skillNone')}</option>
-              {draft.skill !== null && !skills.some((entry) => entry.name === draft.skill) ? (
-                <option value={draft.skill}>{draft.skill}</option>
-              ) : null}
-              {skills.map((entry) => (
-                <option key={entry.name} value={entry.name}>{entry.name}</option>
-              ))}
-            </select>
+            <span className="skill-pill">
+              <select
+                aria-label={t('agent.skill')}
+                className="skill-select"
+                disabled={run !== null && runInFlight(run.phase)}
+                onChange={(event) => chooseSkill(event.target.value)}
+                value={draft.skill ?? ''}
+              >
+                <option value="">{t('agent.skillNone')}</option>
+                {draft.skill !== null && !skills.some((entry) => entry.name === draft.skill) ? (
+                  <option value={draft.skill}>{draft.skill}</option>
+                ) : null}
+                {skills.map((entry) => (
+                  <option key={entry.name} value={entry.name}>{entry.name}</option>
+                ))}
+              </select>
+              <svg aria-hidden="true" className="skill-caret" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+            </span>
+            <SkillRecorderPanel available={agent.messages.length > 0} />
             <input
               accept="image/*"
               hidden
@@ -1099,32 +1088,116 @@ export function AgentPanel() {
               type="file"
             />
           </div>
+          {/* One baseline: the keyboard hint on the left, the model picker and the round send on the
+              right. The picker is the header's old link, moved to where the message is written. */}
           <div className="composer-actions">
             <span className="hint">{t('agent.hint')}</span>
-            {agent.status === 'running' ? (
-              <button className="stop" onClick={() => void window.aster.agent.stop()} type="button">{t('agent.stop')}</button>
-            ) : null}
-            <button
-              className="send"
-              data-disabled-reason={
-                !agent.configured
-                  ? t('agent.connectFirst')
-                  : run?.phase === 'collecting'
-                    ? missingRunInputs.length > 0
-                      ? t('agent.skillInputsMissing')
-                      : undefined
-                    : !draft.text.trim()
-                      ? t('agent.typeFirst')
-                      : undefined
-              }
-              disabled={
-                !agent.configured ||
-                sending ||
-                (run?.phase === 'collecting' ? missingRunInputs.length > 0 : !draft.text.trim())
-              }
-              onClick={submit}
-              type="button"
-            >{agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}</button>
+            <div className="composer-submit">
+              {agent.status === 'running' ? (
+                <button className="stop" onClick={() => void window.aster.agent.stop()} type="button">{t('agent.stop')}</button>
+              ) : null}
+              {settings?.provider.hasKey ? (
+                <span className="composer-model">
+                  <button
+                    aria-expanded={modelMenuOpen}
+                    aria-label={t('agent.modelMenu')}
+                    className="model-pill"
+                    onClick={() => setModelMenuOpen((open) => !open)}
+                    title={t('agent.modelMenu')}
+                    type="button"
+                  >
+                    <span className="model-name">
+                      {currentModel?.name ?? (agent.model || settings.provider.model)}
+                    </span>
+                    {agent.effort === undefined ? null : (
+                      <span className="model-effort">{unknownEffort ? agent.effort : labelForEffort(agent.effort)}</span>
+                    )}
+                  </button>
+                  {modelMenuOpen ? (
+                    <div className="engine-menu" role="menu">
+                      {(agent.engines ?? []).map((engine) => (
+                        <div className="engine-group" key={engine.id}>
+                          <div className="engine-group-head">
+                            <strong>{engine.name}</strong>
+                            {engine.state === 'ready' ? null : (
+                              <small>{engine.state === 'unavailable' ? t('agent.engineUnavailable') : t('agent.engineNeedsConfig')}</small>
+                            )}
+                          </div>
+                          {engine.models.map((model) => {
+                            const active = agent.engineId === engine.id && agent.model === model.id
+                            return (
+                              <div key={model.id}>
+                                <button
+                                  className={`engine-model${active ? ' active' : ''}`}
+                                  disabled={engine.state !== 'ready' || !canSwitchEngine(agent.status)}
+                                  onClick={() => switchTo(engine.id, model.id)}
+                                  type="button"
+                                >
+                                  {model.name}
+                                  {active ? ' ✓' : ''}
+                                </button>
+                                {active && model.effortLevels.length > 0 ? (
+                                  <div className="effort-row">
+                                    <button
+                                      className={`effort-option${agent.effort === undefined ? ' active' : ''}`}
+                                      onClick={() => switchTo(engine.id, model.id, null)}
+                                      type="button"
+                                    >
+                                      {t('agent.effortDefault')}
+                                    </button>
+                                    {model.effortLevels.map((level) => (
+                                      <button
+                                        className={`effort-option${agent.effort === level ? ' active' : ''}`}
+                                        key={level}
+                                        onClick={() => switchTo(engine.id, model.id, level)}
+                                        type="button"
+                                      >
+                                        {labelForEffort(level)}
+                                      </button>
+                                    ))}
+                                    {unknownEffort && agent.effort !== undefined ? (
+                                      <span className="effort-chip" title={t('agent.effortUnsupported')}>
+                                        {agent.effort}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      ))}
+                      {!canSwitchEngine(agent.status) ? <p className="hint">{t('agent.switchWhileRunning')}</p> : null}
+                    </div>
+                  ) : null}
+                </span>
+              ) : null}
+              <button
+                aria-label={agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}
+                className="send"
+                data-disabled-reason={
+                  !agent.configured
+                    ? t('agent.connectFirst')
+                    : run?.phase === 'collecting'
+                      ? missingRunInputs.length > 0
+                        ? t('agent.skillInputsMissing')
+                        : undefined
+                      : !draft.text.trim()
+                        ? t('agent.typeFirst')
+                        : undefined
+                }
+                disabled={
+                  !agent.configured ||
+                  sending ||
+                  (run?.phase === 'collecting' ? missingRunInputs.length > 0 : !draft.text.trim())
+                }
+                onClick={submit}
+                title={agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}
+                type="button"
+              >
+                <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="M12 19V6m0 0-6 6m6-6 6 6" /></svg>
+              </button>
+            </div>
           </div>
         </div>
         {composerError ? <p className="chat-error">{composerError}</p> : null}

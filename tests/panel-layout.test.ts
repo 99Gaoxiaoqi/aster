@@ -35,23 +35,31 @@ test('the gap between the panels is one ladder step, and the sidebar sits on the
 })
 
 /**
- * The topbar emits three children - the address row, the pins strip, and the window controls. With a
- * two-column grid and no explicit rows the third one wraps onto an implicit row, over the sidebar,
- * and the window controls (including the Agent toggle) stop being where they look like they are.
- * That happened on 2026-12-05: the Agent toggle sat at x=12,y=52 over the space switcher.
+ * The topbar emits two children - the address row and the window controls - on one explicit row.
+ * With a two-column grid and no explicit rows the second one wraps onto an implicit row, over the
+ * sidebar, and the window controls (including the Agent toggle) stop being where they look like
+ * they are. That happened on 2026-12-05: the Agent toggle sat at x=12,y=52 over the space switcher.
+ *
+ * The pins row that once needed a second explicit row is gone: saved pages are chips inside the
+ * sidebar now, so the topbar must stay one row and must not mount the strip again.
  */
-test('the three topbar children have explicit cells: controls in row 1, pins in row 2', () => {
+test('the topbar is one explicit row, and the pins strip is not part of it', () => {
   const css = read('src/renderer/src/styles.css')
   const topbar = /\.topbar\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
   assert.match(topbar, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/, 'the topbar lost its two columns')
-  assert.match(topbar, /grid-template-rows:\s*var\(--top-height\)\s+auto/, 'the topbar has no second row for the pins')
+  assert.match(topbar, /grid-template-rows:\s*var\(--top-height\)/, 'the topbar is no longer one 46px row')
+  assert.doesNotMatch(topbar, /grid-template-rows:[^;]*auto/, 'a second topbar row came back')
   const topActions = /\.top-actions\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
   assert.match(topActions, /grid-row:\s*1/, 'the window controls can wrap again')
   assert.match(topActions, /grid-column:\s*2/, 'the window controls can land in the left column')
-  const pins = /\.pins\s*\{[^}]*\}/.exec(css)?.[0] ?? ''
-  assert.match(pins, /grid-row:\s*2/, 'the pins strip is not in its own row')
-  assert.match(pins, /grid-column:\s*1\s*\/\s*-1/, 'the pins strip does not span the topbar')
+  assert.equal(/\.pins\s*\{/.test(css), false, 'the removed pins strip still has a rule')
   assert.match(css, /\.shell\s*\{[^}]*grid-template-rows:\s*auto\s+minmax\(0,\s*1fr\)/, 'the shell still assumes a fixed-height topbar')
+
+  const chrome = read('src/renderer/src/chrome.tsx')
+  const topbarMarkup = /<header className="topbar">[\s\S]*?<\/header>/.exec(chrome)?.[0] ?? ''
+  const sidebarMarkup = /<aside className="sidebar">[\s\S]*?<\/aside>/.exec(chrome)?.[0] ?? ''
+  assert.equal(topbarMarkup.includes('<Pins />'), false, 'the pins strip is back inside the topbar')
+  assert.ok(sidebarMarkup.includes('<Pins />'), 'the pin chips left the sidebar, so nothing renders them')
 })
 
 /**

@@ -66,7 +66,7 @@ const SURFACE = {
  * stays green - the claim is what goes stale, not the arithmetic.
  */
 const UNREACHABLE: Record<string, string> = {
-  'faint@foot': 'the sidebar footer renders only .foot-label and .model-chip (--ink-muted) plus a debug TabRow (--ink); no faint text there',
+  'faint@foot': 'the sidebar footer renders only .foot-model and .foot-icon (--ink-muted) plus a debug TabRow (--ink); no faint text there',
   'faint@backboard': 'body paints --backboard and .shell (styles.css:117) paints --backboard-side over all of it; nothing renders on the body colour itself',
 };
 
@@ -75,13 +75,9 @@ const UNREACHABLE: Record<string, string> = {
  * seen. `check-tokens` cannot see it (it judges values, not repetition). Recorded rather than hidden,
  * because removing them is the file owner's call - but a new one must be added here deliberately.
  */
-const KNOWN_DUPLICATE_PROPERTIES: Record<string, { count: number; why: string }> = {
-  'src/renderer/src/styles.css::.topbar|background': {
-    count: 2,
-    why: 'L134 --backboard-top then L135 --scrim-top. Not a fallback: both are var() references, and a var() that fails to resolve invalidates its own declaration instead of falling back to the earlier one - so L134 is dead. Removal is Walter\'s call; recorded so it stays visible.',
-  },
-
-};
+// Empty on purpose: the one recorded duplicate (`.topbar`'s dead --backboard-top) was removed with
+// the topbar rewrite, and the table is kept so the next one is recorded rather than explained away.
+const KNOWN_DUPLICATE_PROPERTIES: Record<string, { count: number; why: string }> = {};
 
 /** Three tiers x seven surfaces. Adding either kind of key must change this number on purpose. */
 const EXPECTED_CELLS = 21;
@@ -206,8 +202,12 @@ const REACHABLE: Record<string, { selectors: string[]; why: string }> = {
     why: 'their containers .sidebar / .agent-panel paint --backboard-side and every layer between stays transparent',
   },
   'faint@panel': {
-    selectors: ['.permission-rows dt', '.composer textarea'],
-    why: 'a card and the composer paint --surface-secondary; both place faint text on it',
+    selectors: ['.permission-rows dt'],
+    why: 'the permission card paints --surface-secondary and puts faint labels on it',
+  },
+  'faint@window': {
+    selectors: ['.composer textarea', '.model-effort'],
+    why: 'the composer card now paints a raised surface (white in light; it used to be grey inside a white band), and its placeholder plus the model pill effort are faint there',
   },
   'faint@plate': {
     selectors: ['.markdown pre'],
@@ -446,7 +446,11 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // 81 since the selected-state language was unified: `.tab:hover` and `.tab.active` now paint
 // `--surface-secondary` (opaque) instead of `--hover` / `--hover-strong`, so two rows moved out of the
 // counted set. The remaining rows are unchanged; this is the same decision, one number smaller.
-const TRANSLUCENT_PAIRS = 81;
+// 86 since the chrome/composer pass: the sidebar pins row replaced the topbar strip (three transparent
+// pill controls in, three out), and the footer's three label rows became `.foot-icon` / `.foot-model`
+// with their hover washes, plus the model pill's hover - each is text over a parent it does not paint,
+// which is what this count is for rather than a judgement.
+const TRANSLUCENT_PAIRS = 86;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

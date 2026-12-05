@@ -53,7 +53,8 @@ test('text, page references, skill and scroll position survive a reload', () => 
       references: [{ tabId: 3, title: 'Example', url: 'https://example.com' }],
       skill: 'summarise',
       inputs: { topic: 'asteroids' },
-      scrollTop: 420
+      scrollTop: 420,
+      contextSeeded: true
     },
     store
   )
@@ -64,6 +65,7 @@ test('text, page references, skill and scroll position survive a reload', () => 
   assert.deepEqual(restored.references, [{ tabId: 3, title: 'Example', url: 'https://example.com' }])
   assert.equal(restored.skill, 'summarise')
   assert.equal(restored.scrollTop, 420)
+  assert.equal(restored.contextSeeded, true, 'a chip the person removed must stay removed after a reload')
 })
 
 test('images keep their bytes in memory and their path in storage, so a reload can read them back', () => {

@@ -164,7 +164,16 @@ const INLINE_UNJUDGED_RULES = 1;
 // row - there is no sibling whose height it must match.
 // 53 since `.effort-chip` became a 24px inline box: it is a status mark inside a text line, not a
 // control beside another, so there is no row for the table to hold together.
-const UNJUDGED_HEIGHT_RULES = 53;
+// 73 since the chrome/composer pass: the composer's chips (`.tool-button`, `.skill-select`,
+// `.attachment.chip`, `.context-chip`, `.recorder-input`, `.model-pill`) are 24px, the send row's
+// `.send`/`.stop` pair is 28px, the footer's `.foot-icon`/`.foot-model` are 28px, and the icon
+// rules (`.context-icon`, `.sidebar-pin-add svg`, `.tool-icon svg`, `.send svg`) plus `.foot-badge`
+// are marks inside those controls. They do not form row units because each height is declared once
+// on a shared class that every member of the row already uses - a unit would pin the same number a
+// second time. `.sidebar-toolbar .icon-button` is the narrower 28px declaration for the toolbar row,
+// and the four pin-chip rules (`.sidebar-pin`, its two children at height:100%, `.sidebar-pin-add`)
+// are one 24px row declared on the chip classes themselves.
+const UNJUDGED_HEIGHT_RULES = 73;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

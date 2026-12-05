@@ -117,6 +117,44 @@ coordinator 的视觉模型逐张看完 6 张图，结论「需迭代（一轮�
   `max-width` 居中产生，不再出现左侧固定、右侧随宽度变化的观感。
 - **header 行内间距**：状态点与标题、与 meta 行都是 8px（`gap: 8px` + 0 外边距）。
 
+## 第三轮：顶部副栏 / 侧栏底部 / 输入区（2026-12-05）
+
+红框三处按「删掉一条副栏、页脚收成一行、输入区并成一张卡」重做。数字是 `npm run dev` +
+CDP 在隔离目录（`ASTER_USER_DATA`）里读到的 `getBoundingClientRect`，不是估算：
+
+| 区域 | before | after | 变化 |
+|---|---|---|---|
+| `.topbar` 高 | 82px（46 主栏 + 35 pins 行 + 1 hairline） | **47px** | −35px |
+| `.sidebar-toolbar` 高 | 47px（30px 按钮 + 8px 上下） | **37px**（28px 按钮 + 4px） | −10px |
+| `.sidebar-foot` 高 | 89px（两行 32px + 24px 内边距；有技能建议时 121px） | **41px**（一行 32px + 4px 内边距） | −48px（有建议时 −80px） |
+| pins 行高 | 35px（整条副栏） | **24px**（侧栏内 chip 行，单行） | −11px |
+| 输入卡 padding / gap | 16px / 12px | **12px / 8px** | — |
+| chip 高（附图、@、技能） | 26px（`padding: 4px 8px`） | **24px** | — |
+| 发送键 | 58×32 文字按钮 | **28×28 圆形** | — |
+| 模型选择器 | 头部文字链 | **composer 底行 24px pill**，菜单向上开（实测 `menuBottom 848 ≤ pillTop 860`） | — |
+
+结构变化：
+
+- **顶部**：`.pins` 整条副栏删除，`.topbar` 回到单行；保存页面的 chip 移到侧栏列表顶部，
+  「固定」动作留在 chip 行；当前标签的 pin/unpin 复用既有 `tabs:pin` / `tabs:unpin`，作为主栏
+  「空间 1」右侧一个图标按钮。
+- **侧栏工具栏**：默认项去掉 `tabs:create`（列表底部已有新建按钮、组头已有 `+`），只留
+  历史 / 设置 / 添加，28px 按钮、12px 间距、12px 左缘，和列表同一条栅格。
+- **侧栏底部**：三行 label/value 收成一行：技能建议（计数进 `--accent` 圆角徽章）、历史、
+  模型名（`--ink-muted`，不再是蓝色链接）、设置；行高 32px，分隔线不变。
+- **输入区**：录制控件从独立横条变成卡内 chip 行；上下文 chip（favicon + 标题 + ×）在卡片
+  顶部；占位行 → chip 行行距 8px；底行左侧键盘提示、右侧模型 pill + 圆形发送，实测两者中心
+  同在 y=872。
+
+截图：`sidebar-{light,dark}.png`、`agent-{light,dark}.png` 已按本轮 DOM 重拍；
+上一版（`bd8a21e`）的同名截图放在 `before/`，可直接对照。设置页本轮未改，`settings-*.png`
+未重拍。
+
+未验证：真窗口里 CDP `Page.captureScreenshot` 在这台机器上返回黑帧（1440×920 里 99% 为
+`#000`），`window.aster.life.preview()` 也返回 `null`，`PrintWindow` 只拿到窗口背景色，所以
+截图来自 `node scripts/visual-shots.mjs` 的静态 fixture（同样的 `styles.css` + 组件类名）；
+三处布局数字来自真实 dev 实例的 DOM，但「肉眼看到的最终像素」仍需一次 owner 复看。
+
 ## 遗留
 
 - 内部页面（`src/main/index.ts`、`bookmarks-page.ts`）的字号仍是未缩放字面量，圆角已并入

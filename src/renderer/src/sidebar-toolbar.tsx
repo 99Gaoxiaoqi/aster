@@ -20,7 +20,12 @@ import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, remove
  * across a restart. That degrades in the direction a user can see ("my pin did not survive") rather
  * than silently pretending to save.
  */
-const DEFAULT_PINNED: string[] = ['tabs:create', 'history:open', 'settings:open']
+/**
+ * The bar's default contents. New-tab is deliberately absent: the list already ends with a
+ * "new tab" button and each group header carries a "+", so a third plus in the toolbar read as a
+ * duplicate rather than a shortcut.
+ */
+const DEFAULT_PINNED: string[] = ['history:open', 'settings:open']
 
 /** Every action may be pinned; the label is what the button shows and what a screen reader reads. */
 const knownIds = (): Set<string> => new Set(ACTIONS.map((action) => action.id))

@@ -36,6 +36,13 @@ export interface ComposerDraft {
   /** Values for the selected skill's declared inputs; keyed by the input name. */
   inputs: Record<string, string>
   scrollTop: number
+  /**
+   * Whether this draft has already offered the page it was opened on as a reference.
+   *
+   * Seeding is one-shot per message: removing the chip has to stay removed, including across a
+   * reload, or the same page would come back and the person would have to remove it again.
+   */
+  contextSeeded: boolean
 }
 
 export interface DraftStorage {
@@ -49,7 +56,8 @@ export const emptyDraft = (): ComposerDraft => ({
   references: [],
   skill: null,
   inputs: {},
-  scrollTop: 0
+  scrollTop: 0,
+  contextSeeded: false
 })
 
 export const draftKey = (chatId: string | undefined): string => `aster.composer.${chatId ?? 'new'}`
@@ -113,6 +121,7 @@ export const parseDraft = (raw: string | null): ComposerDraft => {
       references: referencesOf(parsed.references),
       skill: typeof parsed.skill === 'string' && parsed.skill !== '' ? parsed.skill : null,
       inputs: inputsOf(parsed.inputs),
+      contextSeeded: parsed.contextSeeded === true,
       scrollTop:
         typeof parsed.scrollTop === 'number' && Number.isFinite(parsed.scrollTop)
           ? Math.max(0, parsed.scrollTop)
@@ -152,6 +161,7 @@ export const saveDraft = (chatId: string | undefined, draft: ComposerDraft, stor
       references: draft.references,
       skill: draft.skill,
       inputs: draft.inputs,
+      contextSeeded: draft.contextSeeded,
       scrollTop: draft.scrollTop
     })
   )

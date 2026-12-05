@@ -60,7 +60,7 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
   // A recording that is already running stays visible even after the transcript is cleared, because
   // hiding a running recorder would lose the stop button.
   if (!available && state.status === 'idle' && notice === '') {
-    return <p className="hint skills-idle-hint">{t('skill.idleHint')}</p>
+    return <span className="recorder-hint">{t('skill.idleHint')}</span>
   }
 
   const send = (op: 'start' | 'stop' | 'cancel'): void => {
@@ -101,46 +101,44 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
   }
 
   return (
-    <section className="skills-view" aria-label={t('skill.section')}>
-      <div className="skills-row">
-        <span className="skills-status">{t(controls.status.key, controls.status.params)}</span>
-        {controls.primary.op === 'start' && state.status === 'review' ? (
-          <button
-            type="button"
-            className="skills-input"
-            data-disabled-reason={name.trim() === '' ? t('skill.nameRequired') : undefined}
-            disabled={pending || name.trim() === ''}
-            onClick={save}
-          >
-            {t('skill.save')}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="skills-input"
-            disabled={pending || state.status === 'saving'}
-            onClick={() => send(controls.primary.op)}
-          >
-            {t(controls.primary.key)}
-          </button>
-        )}
-        {controls.secondary ? (
-          <button type="button" className="skills-input" disabled={pending} onClick={() => send('cancel')}>
-            {t(controls.secondary.key)}
-          </button>
-        ) : null}
-      </div>
+    <div className="recorder" role="group" aria-label={t('skill.section')}>
+      <span className="recorder-status">{t(controls.status.key, controls.status.params)}</span>
+      {controls.primary.op === 'start' && state.status === 'review' ? (
+        <button
+          type="button"
+          className="tool-button"
+          data-disabled-reason={name.trim() === '' ? t('skill.nameRequired') : undefined}
+          disabled={pending || name.trim() === ''}
+          onClick={save}
+        >
+          {t('skill.save')}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="tool-button"
+          disabled={pending || state.status === 'saving'}
+          onClick={() => send(controls.primary.op)}
+        >
+          {t(controls.primary.key)}
+        </button>
+      )}
+      {controls.secondary ? (
+        <button type="button" className="tool-button" disabled={pending} onClick={() => send('cancel')}>
+          {t(controls.secondary.key)}
+        </button>
+      ) : null}
 
       {state.status === 'review' ? (
         <input
-          className="skills-input"
+          className="recorder-input"
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder={t('skill.namePrompt')}
         />
       ) : null}
 
-      {notice ? <p className="skills-status">{notice}</p> : null}
-    </section>
+      {notice ? <span className="recorder-note">{notice}</span> : null}
+    </div>
   )
 }

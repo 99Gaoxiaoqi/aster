@@ -91,7 +91,7 @@ const surfaceBody = (surface) => {
         <span class="status-dot running"></span>
         <div class="agent-title">
           <strong>Agent</strong>
-          <span>DeepSeek · v4.1 <span class="effort-chip">high</span> · 正在工作</span>
+          <span>正在工作</span>
         </div>
         <button class="icon-button" type="button" aria-label="会话">≡</button>
         <button class="icon-button" type="button" aria-label="设置">⚙</button>
@@ -112,19 +112,40 @@ const surfaceBody = (surface) => {
         <article class="message assistant"><div class="message-body"><div class="markdown"><p>还需要我把它用在标签页上吗？</p></div></div></article>
       </div>
       <div class="composer-wrap"><div class="composer">
+        <div class="composer-context">
+          <span class="context-chip"><span class="context-dot"></span><span class="context-title">Example Domain</span><button class="chip-remove" type="button">×</button></span>
+        </div>
         <textarea placeholder="问点什么，或者让我去改……"></textarea>
         <div class="composer-tools">
-          <button class="tool-button" type="button">附图</button>
-          <button class="tool-button" type="button">引用当前标签</button>
-          <select class="skill-select"><option>不使用技能</option></select>
+          <button class="tool-button tool-icon" type="button" aria-label="图片"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="m5 16 4-4 3 3 3-4 4 5"/></svg></button>
+          <button class="tool-button tool-icon" type="button" aria-label="引用当前标签"><span class="tool-at">@</span></button>
+          <span class="skill-pill">
+            <select class="skill-select"><option>不使用技能</option></select>
+            <svg class="skill-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+          <div class="recorder"><span class="recorder-status">没有在录制</span><button class="tool-button" type="button">开始录制</button></div>
         </div>
-        <div class="composer-actions"><span class="hint">Enter 发送 · Shift+Enter 换行</span><button class="send" type="button">发送</button></div>
+        <div class="composer-actions"><span class="hint">Enter 发送 · Shift+Enter 换行</span>
+          <div class="composer-submit">
+            <span class="composer-model"><button class="model-pill" type="button"><span class="model-name">deepseek-v4.1-flash</span><span class="model-effort">高</span></button></span>
+            <button class="send" type="button" aria-label="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V6m0 0-6 6m6-6 6 6"/></svg></button>
+          </div>
+        </div>
       </div></div>
     </aside></div>`
   }
   if (surface === 'sidebar') {
     return `<div class="shot shot-sidebar"><aside class="sidebar">
+      <div class="sidebar-toolbar">
+        <button class="icon-button" type="button" aria-label="历史记录">◷</button>
+        <button class="icon-button" type="button" aria-label="设置">⚙</button>
+        <button class="icon-button" type="button" aria-label="添加">+</button>
+      </div>
       <div class="sidebar-scroll motion-live">
+        <div class="sidebar-pins">
+          <span class="sidebar-pin"><button class="sidebar-pin-open" type="button">Linear · 本周</button><button class="sidebar-pin-remove" type="button">×</button></span>
+          <button class="sidebar-pin-add" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4h6l-1 6 4 4H6l4-4z"/><path d="M12 14v6"/></svg>固定</button>
+        </div>
         <div class="pinned-strip">${tiles([['G', 'active'], ['N'], ['Y'], ['M'], ['D']])}</div>
         <div class="group-label">未分组</div>
         <div class="tab-list">${tabs([
@@ -153,8 +174,12 @@ const surfaceBody = (surface) => {
         <button class="new-tab" type="button">＋ 新建标签页</button>
       </div>
       <footer class="sidebar-foot">
-        <button class="foot-row" type="button"><span class="foot-label">技能建议</span></button>
-        <button class="foot-row" type="button"><span class="foot-label">设置</span><span class="model-chip">DeepSeek v4.1</span></button>
+        <div class="foot-bar">
+          <button class="foot-icon" type="button" aria-label="技能建议">✦<span class="foot-badge">3</span></button>
+          <button class="foot-icon" type="button" aria-label="历史记录">◷</button>
+          <button class="foot-model" type="button">deepseek-v4.1-flash</button>
+          <button class="foot-icon" type="button" aria-label="设置">⚙</button>
+        </div>
       </footer>
     </aside></div>`
   }
