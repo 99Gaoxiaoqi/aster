@@ -440,7 +440,10 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // the settings panel. Each is text on an unknown parent, which is what this count is for.
 // 80 since the branch control under agent replies: `.message-branch` paints no background at rest and
 // the hover wash on hover, the same counted-not-judged shape as the row verbs above.
-const TRANSLUCENT_PAIRS = 80;
+// 83 since Settings' pane list: the pane row's hover (--hover) and chosen row (--accent-wash), and the
+// narrow-layout select (--wash). Each is text over a wash whose parent it does not paint, so the same
+// counted-not-judged case - not three new colour decisions the matrix could measure.
+const TRANSLUCENT_PAIRS = 83;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

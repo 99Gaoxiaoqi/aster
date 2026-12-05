@@ -3,7 +3,7 @@ import { AgentPanel } from './agent-panel'
 import { Sidebar, Topbar } from './chrome'
 import { CommandPalette, useActionRunner } from './command-palette'
 import { FindBar } from './find-bar'
-import { AppearanceSettingsView } from './settings'
+import { SettingsPage } from './settings'
 import { FirstRunWizard } from './first-run'
 import { CpuBanner } from './cpu-banner'
 import { PageHangPrompt } from './page-hang-prompt'
@@ -221,7 +221,7 @@ export default function App() {
         thing that should be. */}
       <FirstRunWizard />
       <ExtensionInstallPrompt />
-      <AppearanceSettingsView />
+      <SettingsPage />
       <CommandPalette onRun={runAction} />
       <Toast />
       <QuitWarning />

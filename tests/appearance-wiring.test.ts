@@ -130,8 +130,8 @@ const source = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 
 test('the settings surface is mounted where a user can reach it', () => {
   const app = source('src/renderer/src/App.tsx');
   const missing: string[] = [];
-  if (!app.includes('AppearanceSettingsView')) {
-    missing.push('App.tsx never renders <AppearanceSettingsView />, so the five keys are saved but unreachable');
+  if (!app.includes('SettingsPage')) {
+    missing.push('App.tsx never renders <SettingsPage />, so the five keys are saved but unreachable');
   }
   if (!app.includes('useApplyAppearance')) {
     missing.push('App.tsx never calls useApplyAppearance(), so a stored scale only applies after visiting the page');

@@ -18,6 +18,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useTranslate } from './use-i18n'
+import { Toggle } from './setting-controls'
 
 import { formatRouteLine, parseRouteLine, type RouteLineError, type RouteRule } from './route-lines'
 
@@ -118,53 +119,41 @@ export function BehaviourSettings(): ReactElement {
 
       <label className="field">
         <span>{t('behaviour.quickLookLinks')}</span>
-        <select
-          aria-label={t('behaviour.quickLookLinks')}
-          onChange={(event) => void write({ openLinksInQuickLook: event.target.value === 'on' })}
-          value={values.openLinksInQuickLook ? 'on' : 'off'}
-        >
-          <option value="off">{t('behaviour.off')}</option>
-          <option value="on">{t('behaviour.on')}</option>
-        </select>
+        <Toggle
+          checked={values.openLinksInQuickLook}
+          label={t('behaviour.quickLookLinks')}
+          onChange={(on) => void write({ openLinksInQuickLook: on })}
+        />
         <small>{t('behaviour.quickLookLinksHint')}</small>
       </label>
 
       <label className="field">
         <span>{t('behaviour.tidyTitles')}</span>
-        <select
-          aria-label={t('behaviour.tidyTitles')}
-          onChange={(event) => void write({ tidyTabTitles: event.target.value === 'on' })}
-          value={values.tidyTabTitles ? 'on' : 'off'}
-        >
-          <option value="off">{t('behaviour.off')}</option>
-          <option value="on">{t('behaviour.on')}</option>
-        </select>
+        <Toggle
+          checked={values.tidyTabTitles}
+          label={t('behaviour.tidyTitles')}
+          onChange={(on) => void write({ tidyTabTitles: on })}
+        />
         <small>{t('behaviour.tidyTitlesHint')}</small>
       </label>
 
       <label className="field">
         <span>{t('behaviour.tidyDownloads')}</span>
-        <select
-          aria-label={t('behaviour.tidyDownloads')}
-          onChange={(event) => void write({ tidyDownloadNames: event.target.value === 'on' })}
-          value={values.tidyDownloadNames ? 'on' : 'off'}
-        >
-          <option value="off">{t('behaviour.off')}</option>
-          <option value="on">{t('behaviour.on')}</option>
-        </select>
+        <Toggle
+          checked={values.tidyDownloadNames}
+          label={t('behaviour.tidyDownloads')}
+          onChange={(on) => void write({ tidyDownloadNames: on })}
+        />
         <small>{t('behaviour.tidyDownloadsHint')}</small>
       </label>
 
       <label className="field">
         <span>{t('behaviour.warnQuit')}</span>
-        <select
-          aria-label={t('behaviour.warnQuit')}
-          onChange={(event) => void write({ warnBeforeQuit: event.target.value === 'on' })}
-          value={values.warnBeforeQuit ? 'on' : 'off'}
-        >
-          <option value="off">{t('behaviour.off')}</option>
-          <option value="on">{t('behaviour.on')}</option>
-        </select>
+        <Toggle
+          checked={values.warnBeforeQuit}
+          label={t('behaviour.warnQuit')}
+          onChange={(on) => void write({ warnBeforeQuit: on })}
+        />
         <small>{t('behaviour.warnQuitHint')}</small>
       </label>
 
