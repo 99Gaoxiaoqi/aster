@@ -35,7 +35,7 @@ import { probeCliEngines } from './cli-detect'
 import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './engines/cli'
 import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
-import { planSkillUndo } from './skill-undo'
+import { planSkillUndo, savedSkillCard } from './skill-undo'
 import { exclusiveWorkConflict, skillWriteIsCurrent } from './skill-write-gate'
 import { turnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
@@ -1491,7 +1491,13 @@ async function runSkillWrite(chatId: string, answer: string | undefined, token: 
       : existing.names.find((entry) => entry.toLowerCase() === name.toLowerCase())
     showChatForSkill(record.id)
     const folder = replaces ?? suggestionSkillName(name)
-    const previous = replaces === undefined ? null : await readSkill(replaces).catch(() => null)
+    // The replacement branch is not the only way to land on an existing file: a suggestion slug can
+    // collide with a skill the model never mentioned. Reading the folder itself is what makes the
+    // card's `previous` true, so Undo restores that file instead of deleting it.
+    const previous = await readSkill(folder).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    })
     const previousMeta = previous === null ? null : parseSkillFile(previous).meta
     const sites = Array.isArray(fields.sites)
       ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
@@ -1516,10 +1522,7 @@ async function runSkillWrite(chatId: string, answer: string | undefined, token: 
       text: '',
       kind: 'skill-saved',
       result: {
-        action: replaces === undefined ? 'created' : 'updated',
-        name: folder,
-        content,
-        previous,
+        ...savedSkillCard(folder, previous, content),
         ...(typeof fields.explanation === 'string' && fields.explanation.trim() !== ''
           ? { explanation: fields.explanation.trim() }
           : {})

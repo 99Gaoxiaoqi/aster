@@ -26,7 +26,39 @@ export type SkillUndoPlan =
   | { kind: 'refused'; reason: 'missing' | 'changed' | 'no-snapshot' }
 
 const sameFile = (current: string, written: string): boolean =>
-  current === written || current === `${written}\n`
+  normalizeSkillText(current) === normalizeSkillText(written)
+
+/**
+ * The text a skill file holds, without writing it. CRLF and trailing whitespace are not content for
+ * this comparison: `saveSkillFile` adds a final newline, a card edit may not, and treating that as
+ * "someone else changed the file" would refuse a legitimate Undo.
+ */
+export const normalizeSkillText = (text: string): string =>
+  text.replace(/\r\n/g, '\n').replace(/\s+$/, '')
+
+/** What a save did to a folder, decided from the content that was already there. */
+export interface SavedSkillCardSeed {
+  action: 'created' | 'updated'
+  name: string
+  content: string
+  previous: string | null
+}
+
+/**
+ * A created suggestion can land on an existing file name (`suggestionSkillName` slugifies a name
+ * the model wrote). Recording that as "created" with no snapshot told Undo to delete a file this
+ * save never created. The folder's prior content decides the action, not which branch picked it.
+ */
+export const savedSkillCard = (
+  folder: string,
+  existing: string | null,
+  written: string
+): SavedSkillCardSeed => ({
+  action: existing === null ? 'created' : 'updated',
+  name: folder,
+  content: written,
+  previous: existing
+})
 
 export const planSkillUndo = (card: SkillUndoCard, current: string | null): SkillUndoPlan => {
   if (card.undone === true) return { kind: 'already-undone' }

@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { planSkillUndo, type SkillUndoCard } from '../src/agent/skill-undo'
+import { normalizeSkillText, planSkillUndo, savedSkillCard, type SkillUndoCard } from '../src/agent/skill-undo'
 
 const created = (over: Partial<SkillUndoCard> = {}): SkillUndoCard => ({
   action: 'created',
@@ -57,4 +57,48 @@ test('an updated card without a snapshot cannot claim to restore anything', () =
 
 test('an already-undone card is a no-op', () => {
   assert.deepEqual(planSkillUndo(created({ undone: true }), '# saved\n'), { kind: 'already-undone' })
+})
+
+test('a trailing newline or CRLF is not a foreign edit', () => {
+  assert.deepEqual(
+    planSkillUndo(updated({ content: '# new' }), '# new\n'),
+    { kind: 'restore', content: '# old\n' },
+    'the file on disk has the newline saveSkillFile adds'
+  )
+  assert.deepEqual(
+    planSkillUndo(updated({ content: '# new\r\n' }), '# new\n'),
+    { kind: 'restore', content: '# old\n' },
+    'line endings do not make the card stale'
+  )
+  assert.deepEqual(
+    planSkillUndo(updated({ content: '# new\n\n\n' }), '# new'),
+    { kind: 'restore', content: '# old\n' },
+    'extra trailing blank lines are not content'
+  )
+})
+
+test('a save onto an existing suggestion name is an update with a snapshot, not a creation', () => {
+  const card = savedSkillCard('existing-skill', '# old skill\n', '# new skill\n')
+  assert.deepEqual(card, {
+    action: 'updated',
+    name: 'existing-skill',
+    content: '# new skill\n',
+    previous: '# old skill\n'
+  })
+  assert.deepEqual(planSkillUndo(card, '# new skill\n'), { kind: 'restore', content: '# old skill\n' })
+})
+
+test('a save onto an empty name is a creation with no snapshot', () => {
+  assert.deepEqual(savedSkillCard('fresh', null, '# new\n'), {
+    action: 'created',
+    name: 'fresh',
+    content: '# new\n',
+    previous: null
+  })
+})
+
+test('normalisation only removes line-ending and trailing-whitespace differences', () => {
+  assert.equal(normalizeSkillText('# a\r\n'), '# a')
+  assert.equal(normalizeSkillText('# a\n\n'), '# a')
+  assert.notEqual(normalizeSkillText('# a'), normalizeSkillText('# b'))
 })
