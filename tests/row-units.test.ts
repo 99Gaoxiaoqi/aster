@@ -159,7 +159,12 @@ const INLINE_UNJUDGED_RULES = 1;
 // are marks drawn over a tab's owner dot, not controls; each is alone inside the row it already had.
 // 51 since Settings' two-column surface: `.settings-dialog` (min(86vh, 880px)) is the container, not a
 // control in a row - the pane it holds scrolls inside that height, which is the point of the number.
-const UNJUDGED_HEIGHT_RULES = 51;
+// 52 since the agent header's two icon buttons were put on the 36px grid: `.agent-head .icon-button`
+// is a narrower declaration than the standalone `.icon-button` (30px) and is judged alone, not as a
+// row - there is no sibling whose height it must match.
+// 53 since `.effort-chip` became a 24px inline box: it is a status mark inside a text line, not a
+// control beside another, so there is no row for the table to hold together.
+const UNJUDGED_HEIGHT_RULES = 53;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

@@ -1842,7 +1842,7 @@ function unknownInternalPage(url: URL): string {
     --surface: #ffffff;
     --border: #d6d9dd;
     --ink: #2e445e;
-    --ink-muted: #46596f;
+    --ink-muted: #3a4c62;
     --ink-faint: #5c6e83;
     --accent: #0485f7;
     --accent-ink: #ffffff;
@@ -1929,7 +1929,7 @@ const PAGE_TOKENS = `
     --border: #d6d9dd;
     --separator: #dfe1e5;
     --ink: #2e445e;
-    --ink-muted: #46596f;
+    --ink-muted: #3a4c62;
     --ink-faint: #5c6e83;
     --accent: #0485f7;
     --accent-ink: #ffffff;
@@ -2337,7 +2337,7 @@ function historyPage(url: URL): string {
     --border: #d6d9dd;
     --separator: #dfe1e5;
     --ink: #2e445e;
-    --ink-muted: #46596f;
+    --ink-muted: #3a4c62;
     --ink-faint: #5c6e83;
     --accent: #0485f7;
     --accent-ink: #ffffff;

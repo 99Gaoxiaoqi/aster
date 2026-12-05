@@ -125,7 +125,7 @@ const surfaceBody = (surface) => {
   if (surface === 'sidebar') {
     return `<div class="shot shot-sidebar"><aside class="sidebar">
       <div class="sidebar-scroll motion-live">
-        <div class="pinned-strip">${tiles([['G', 'active'], ['N'], ['Y'], ['M', 'selected'], ['D']])}</div>
+        <div class="pinned-strip">${tiles([['G', 'active'], ['N'], ['Y'], ['M'], ['D']])}</div>
         <div class="group-label">未分组</div>
         <div class="tab-list">${tabs([
           ['GitHub · aster', { active: true, color: 'sky' }],
