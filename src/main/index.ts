@@ -263,6 +263,37 @@ let siteSearch: SiteSearchStore | null = null
  */
 let webSession: Electron.Session | null = null
 const pageSession = (): Electron.Session => webSession ?? electronSession.defaultSession
+/**
+ * The two handlers that answer `aster://` and the icon scheme, assigned during `bootstrap()`.
+ *
+ * They live behind these names because the protocols belong to a **session**, and a tab does not always
+ * browse in the default one: a profile's tab runs in its own partition, a private window in an in-memory
+ * one, a split layout in the web partition. `protocol.handle` on the default session answers none of
+ * those - the tab then gets an ERR_UNKNOWN_URL_SCHEME and paints a white page, which looks exactly like a
+ * renderer bug and is not one.
+ */
+let serveInternalRequest: ((request: Request) => Promise<Response>) | null = null
+let serveIconRequest: ((request: Request) => Promise<Response>) | null = null
+/** Sessions already served; a second `protocol.handle` for one scheme throws, and every call is a no-op. */
+const protocolSessions = new WeakSet<Electron.Session>()
+
+/**
+ * Serve the app's own pages in `target`.
+ *
+ * Called for every session a tab can be created in, before that session loads anything: the default one at
+ * bootstrap, the page session (a partition in a split layout), the shared private session, each private
+ * window's own in-memory session, and each profile's partition as it is made. Registering on the default
+ * session alone is the bug this exists to prevent.
+ */
+function installInternalProtocols(target: Electron.Session): void {
+  if (protocolSessions.has(target)) return
+  const page = serveInternalRequest
+  const icon = serveIconRequest
+  if (page === null || icon === null) throw new Error('the internal protocol handlers are not installed yet')
+  protocolSessions.add(target)
+  target.protocol.handle('aster', page)
+  target.protocol.handle(ICON_SCHEME, icon)
+}
 let skills: SkillsStore | null = null
 let market: SkillMarket | null = null
 let suggestions: SkillSuggestions | null = null
@@ -438,6 +469,8 @@ function profileSessionFor(profileId: string): Electron.Session {
   const made = profileSessions.get(profileId)
   if (made !== undefined) return made
   const madeSession = electronSession.fromPartition(partitionOf(profileId))
+  // Its pages are the same aster:// pages Default's are; a partition without the handler shows a white tab.
+  installInternalProtocols(madeSession)
   applyBrowserIdentity(madeSession)
   installAdblock(nextProfileBucket++, madeSession, null)
   installSitePermissions(madeSession, profileId)
@@ -610,6 +643,7 @@ function createWindow(options: {
   // chrome would write its storage to disk while the page it shows claimed to be private.
   const privateSession =
     kind === 'private' ? inMemorySessionFor(privatePartitionFor(randomUUID())) : null
+  if (privateSession !== null) installInternalProtocols(privateSession)
 
   const win = new BrowserWindow({
     ...frameBounds,
@@ -2685,7 +2719,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     })
   })
 
-  protocol.handle('aster', async (request: Request) => {
+  serveInternalRequest = async (request: Request) => {
     const url = new URL(request.url)
     if (url.hostname === 'quick-look') {
       // The card's controls are two links to this address. A link is answered where the state lives -
@@ -3026,9 +3060,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     return new Response(unknownInternalPage(url), {
       headers: { 'content-type': 'text/html; charset=utf-8' }
     })
-  })
+  }
 
-  protocol.handle(ICON_SCHEME, async (request: Request) => {
+  serveIconRequest = async (request: Request) => {
     // The path is the store's file name and nothing else: no directory is assembled from the request,
     // so a crafted `../../` cannot name a file outside the cache. `pathFor` is the same rule as a test.
     const name = decodeURIComponent(new URL(request.url).pathname.replace(/^\//, ''))
@@ -3049,7 +3083,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     } catch {
       return new Response(null, { status: 404 })
     }
-  })
+  }
+
+  installInternalProtocols(electronSession.defaultSession)
 
   // Before the first window paints a page: a handler installed after a page loads is a page that was
   // already allowed to ask.
@@ -3082,6 +3118,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   dnr = new DnrManager(pageSession(), join(app.getPath('userData'), 'dnr'))
   dnr.install()
   pageSessions.forEach((target, index) => {
+    // A split layout's page session is a partition; the shared private one is in memory. Neither is
+    // the default session, so neither would answer `aster://` without this line.
+    installInternalProtocols(target)
     applyBrowserIdentity(target)
     installAdblock(index, target, index === 0 ? dnr : null)
   })
