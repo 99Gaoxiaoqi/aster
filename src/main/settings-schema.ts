@@ -57,6 +57,7 @@ export const SETTINGS_SCHEMA: Schema = {
   agentModels: { kind: 'custom', default: DEFAULT_AGENT_MODELS, parse: sanitizeAgentModels },
   skillsMarketUrl: { kind: 'string', default: '' },
   hiddenSelectionSites: { kind: 'stringArray', default: [], limit: 500 },
+  activityExcludedSites: { kind: 'stringArray', default: [], limit: 500 },
   // Remote access is off until Settings › Remote access turns it on. The Profile is stored here
   // rather than in the secrets file because it is a choice, not a secret; the key and tunnel token
   // are encrypted separately (main/remote-secrets.ts) and never appear in settings.json.

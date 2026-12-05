@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { AgentModelsSettings, AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
+import { normalizeSiteInput } from './activity-filter'
 import { DEFAULT_REMOTE_AUTO_OFF } from '../shared/remote'
 
 // Re-exported so every existing importer keeps its path; the definitions moved to break a cycle with
@@ -31,6 +32,7 @@ const DEFAULTS: Settings = {
   agentModels: DEFAULT_AGENT_MODELS,
   skillsMarketUrl: '',
   hiddenSelectionSites: [],
+  activityExcludedSites: [],
   remoteAccess: false,
   remoteProfileId: '',
   remoteOwnProfileId: '',
@@ -231,6 +233,24 @@ export class SettingsStore {
     this.data = { ...this.data, language: next }
     this.write()
     return next
+  }
+
+  /** Sites activity never records. Read as a copy: the recorder must not hold a stale list. */
+  getActivityExcludedSites(): string[] {
+    return [...this.data.activityExcludedSites]
+  }
+
+  setActivityExcludedSites(sites: readonly string[]): string[] {
+    const kept = [...new Set(sites.map(normalizeSiteInput).filter((site) => site !== ''))].slice(0, 500)
+    this.data = { ...this.data, activityExcludedSites: kept }
+    this.write()
+    return [...kept]
+  }
+
+  addActivityExcludedSite(site: string): string[] {
+    const host = normalizeSiteInput(site)
+    if (host === '') return this.getActivityExcludedSites()
+    return this.setActivityExcludedSites([...this.data.activityExcludedSites, host])
   }
 
   /** The skills market URL and the list of sites whose selection bar is off. */

@@ -84,6 +84,34 @@ export interface PageCopy {
     readonly permission: string
     readonly download: string
     readonly noticeCleared: string
+    readonly overview: string
+    readonly threads: string
+    readonly notes: string
+    readonly log: string
+    readonly overviewEmpty: string
+    readonly threadsEmpty: string
+    readonly notesEmpty: string
+    readonly pending: string
+    readonly summarizeNow: string
+    readonly summarizeStarted: string
+    readonly waiting: string
+    readonly failedBlock: string
+    readonly summaryFailed: string
+    readonly tryAgain: string
+    readonly openModelSettings: string
+    readonly exclude: string
+    readonly excludedNotice: string
+    readonly retryNotice: string
+    readonly statusDone: string
+    readonly statusOngoing: string
+    readonly statusAbandoned: string
+    readonly statusShelved: string
+    readonly notesCount: string
+    readonly threadsCount: string
+    readonly pagesCount: string
+    readonly observerWorking: string
+    readonly observerQueued: string
+    readonly olderHidden: string
   }
   readonly unknown: {
     readonly title: string
@@ -235,7 +263,35 @@ const zh: PageCopy = {
     navigate: '导航',
     permission: '权限',
     download: '下载',
-    noticeCleared: '记录已清空'
+    noticeCleared: '记录已清空',
+    overview: '概览',
+    threads: '线程',
+    notes: '摘要',
+    log: '操作',
+    overviewEmpty: '最近还没有可以汇总的浏览记录。',
+    threadsEmpty: '还没有成形的线程。一段浏览积累到足够注意力后，这里会出现它的去向。',
+    notesEmpty: '还没有摘要。后台模型整理完一段活动后，这里会有一句话说明它在做什么。',
+    pending: '待整理 · {pages} 个页面',
+    summarizeNow: '立即整理',
+    summarizeStarted: '已开始整理这一段活动',
+    waiting: '等待整理',
+    failedBlock: '整理失败',
+    summaryFailed: '摘要没能生成：',
+    tryAgain: '重试',
+    openModelSettings: '打开模型设置',
+    exclude: '不再记录此站',
+    excludedNotice: '已排除 {site}，之后的记录不再包含它',
+    retryNotice: '已把失败的整理重新排队',
+    statusDone: '完成',
+    statusOngoing: '进行中',
+    statusAbandoned: '搁置',
+    statusShelved: '暂放',
+    notesCount: '{count} 条笔记',
+    threadsCount: '{count} 个线程',
+    pagesCount: '{count} 个页面',
+    observerWorking: '正在整理…',
+    observerQueued: '{count} 段等待整理',
+    olderHidden: '还有更早的记录没有显示'
   },
   unknown: {
     title: '未知页面',
@@ -385,7 +441,35 @@ const en: PageCopy = {
     navigate: 'Navigation',
     permission: 'Permission',
     download: 'Download',
-    noticeCleared: 'The log was cleared'
+    noticeCleared: 'The log was cleared',
+    overview: 'Overview',
+    threads: 'Threads',
+    notes: 'Notes',
+    log: 'Log',
+    overviewEmpty: 'Nothing recent to summarise yet.',
+    threadsEmpty: 'No threads yet. When a stretch of browsing earns enough attention, where it was heading shows up here.',
+    notesEmpty: 'No notes yet. After the background model reads a block of activity, a sentence about it appears here.',
+    pending: 'Waiting to be read · {pages} pages',
+    summarizeNow: 'Summarise now',
+    summarizeStarted: 'Started reading this stretch of activity',
+    waiting: 'Waiting',
+    failedBlock: 'Write-up failed',
+    summaryFailed: 'The summary could not be written: ',
+    tryAgain: 'Try again',
+    openModelSettings: 'Open model settings',
+    exclude: 'Stop recording this site',
+    excludedNotice: '{site} will no longer be recorded',
+    retryNotice: 'The failed write-ups were put back in the queue',
+    statusDone: 'Done',
+    statusOngoing: 'Ongoing',
+    statusAbandoned: 'Abandoned',
+    statusShelved: 'Set aside',
+    notesCount: '{count} notes',
+    threadsCount: '{count} threads',
+    pagesCount: '{count} pages',
+    observerWorking: 'Reading…',
+    observerQueued: '{count} blocks waiting',
+    olderHidden: 'Older activity is not shown'
   },
   unknown: {
     title: 'Unknown page',

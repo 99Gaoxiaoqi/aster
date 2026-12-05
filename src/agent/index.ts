@@ -69,6 +69,12 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatBranch'; params: { messageId: string; chatId?: string } }
   | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string } }
+  | {
+      type: 'call'
+      id: number
+      method: 'activityInterpret'
+      params: { system: string; prompt: string; maxTokens: number }
+    }
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
   | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
@@ -386,6 +392,8 @@ async function receive(message: MainToAgent): Promise<void> {
       result = { states: mcp.states(), problem: mcpProblem }
     } else if (message.method === 'writeSkill') {
       result = await writeSkillFromChat(message.params.chatId)
+    } else if (message.method === 'activityInterpret') {
+      result = await activityInterpret(message.params)
     } else if (message.method === 'answerSkill') {
       result = await answerSkillQuestion(message.params.messageId, message.params.answer)
     } else if (message.method === 'editSkill') {
@@ -1454,6 +1462,54 @@ async function skillWriterTurn(
       onText: () => undefined
     })
     return firstJsonObject(result.content)
+  } finally {
+    forgetCliSession(job.engineId, conversationId)
+  }
+}
+
+/**
+ * One background turn for Activity's notes.
+ *
+ * It uses Settings › Agent › Models' background choice (following the conversation
+ * when empty or stale), runs on the lowest effort the model declares, and starts
+ * a fresh conversation id so a CLI runner cannot answer from an unrelated session.
+ * It is deliberately outside the conversation's run state: Activity's summary is
+ * not a reply, must not appear in the transcript, and must not stop the chat.
+ */
+async function activityInterpret(input: {
+  system: string
+  prompt: string
+  maxTokens: number
+}): Promise<{ text: string; model: string }> {
+  if (!provider || !selection) throw new Error('Configure a model provider first.')
+  const job = resolveJobSelection(
+    engineCatalog,
+    selection,
+    agentModels?.background ?? { engineId: '', model: '' }
+  )
+  if (!job) throw new Error('The selected engine is not available.')
+  const engine = engines.get(job.engineId)
+  if (!engine) throw new Error('The selected engine is not available.')
+  const modelInfo = modelInfoOf(engineCatalog, job)
+  // "minimal" is a request for the lowest level this model offers, not a promise it has that
+  // level: negotiation picks the lowest supported one when the ladder starts higher.
+  const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
+  const conversationId = `activity-${crypto.randomUUID()}`
+  forgetCliSession(job.engineId, conversationId)
+  try {
+    const result = await engine.completeTurn({
+      history: [{ role: 'user', content: input.prompt }],
+      systemPrompt: input.system,
+      tools: [],
+      model: job.model,
+      conversationId,
+      effort: decision.effort,
+      budgetTokens: contextBudgetTokens,
+      signal: new AbortController().signal,
+      onText: () => undefined
+    })
+    if (result.content.trim() === '') throw new Error('The model returned no answer.')
+    return { text: result.content, model: job.model }
   } finally {
     forgetCliSession(job.engineId, conversationId)
   }

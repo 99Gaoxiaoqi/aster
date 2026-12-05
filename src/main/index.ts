@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -128,8 +128,10 @@ import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { RECALL_CSS, renderRecallPage } from './recall-page'
 import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
-import { ACTIVITY_CSS, renderActivityPage } from './activity-page'
-import { ACTIVITY_WINDOW, filterActivity } from './activity-filter'
+import { ACTIVITY_CSS, renderActivityPage, type ActivityView } from './activity-page'
+import { ACTIVITY_WINDOW, filterActivity, normalizeSiteInput } from './activity-filter'
+import { ActivityRuntime } from './activity-runtime'
+import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
@@ -539,6 +541,7 @@ function sweepRemovedProfileFiles(): void {
 
 let scheduled: ScheduledStore | null = null
 let activity: ActivityStore | null = null
+let activityRuntime: ActivityRuntime | null = null
 let recorder: SkillRecorderSession | null = null
 
 function createWindow(): BrowserWindow {
@@ -2390,12 +2393,39 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
     if (url.hostname === 'activity' || url.pathname === '/activity') {
+      const lang = pageLanguage()
+      const copy = pageCopy(lang).activity
+      const requested = url.searchParams.get('view') ?? 'overview'
+      const view: ActivityView =
+        requested === 'threads' || requested === 'notes' || requested === 'log' ? requested : 'overview'
       let notice = ''
-      if (url.searchParams.get('action') === 'clear') {
+      const action = url.searchParams.get('action') ?? ''
+      if (action === 'clear') {
         clearedActivity.keep(activity?.list(MAX_ACTIVITY_ENTRIES) ?? [])
         activity?.clear()
-        notice = pageCopy(pageLanguage()).activity.noticeCleared
+        activityRuntime?.clear()
+        notice = copy.noticeCleared
         broadcast({ type: 'ux', notice: { kind: 'activity-cleared', count: clearedActivity.current.length } })
+      } else if (action === 'retry') {
+        activityRuntime?.retryFailed()
+        notice = copy.retryNotice
+      } else if (action === 'flush') {
+        activityRuntime?.flush()
+        notice = copy.summarizeStarted
+      } else if (action === 'settings') {
+        // Settings is a dialog in the shell, not a document; the page is a WebContentsView and the
+        // shell already owns one action channel for exactly this kind of hand-off.
+        mainWindow?.webContents.send('aster:action', 'settings:open')
+      } else if (action === 'exclude') {
+        const site = normalizeSiteInput(url.searchParams.get('site') ?? '')
+        if (site !== '') {
+          settings?.addActivityExcludedSite(site)
+          // Exclusion covers the past too: a row kept after the user excluded the site would still
+          // be a record of the visit they asked to forget.
+          activity?.forgetSite(site)
+          activityRuntime?.forgetSite(site)
+          notice = fill(copy.excludedNotice, { site })
+        }
       }
       // The filters come from the url, so the page stays a static document: a link is a filter, and
       // reloading the page keeps it. `filterActivity` decides; this only reads the two parameters.
@@ -2406,19 +2436,28 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       // reported as one fact. The window is 300 rows because a page nobody scrolls past that is a log.
       const all = activity?.list(1000) ?? []
       const shown = all.slice(0, ACTIVITY_WINDOW)
+      const overview = view === 'overview' ? activityRuntime?.overview() : undefined
+      const threads = view === 'threads' ? activityRuntime?.threads() : undefined
+      const notes = view === 'notes' ? activityRuntime?.notes() : undefined
+      const observer = overview?.observer ?? activityRuntime?.observer.status()
       const html = renderActivityPage({
         entries: filterActivity(shown, { kind, query }),
         filter: { kind, query },
         total: all.length,
         window: shown.length,
         notice,
+        view,
+        overview,
+        threads,
+        notes,
+        observer,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
             return map[char] ?? char
           }),
         style: PAGE_TOKENS + ACTIVITY_CSS,
-        lang: pageLanguage()
+        lang
       })
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
@@ -2727,6 +2766,58 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // Remote access is set up before the IPC layer so Settings' first read finds it ready, and it is
   // never started by a page: only the settings handlers below turn it on.
   if (settings === null || profiles === null) throw new Error('the settings and profiles stores are not ready')
+  const activitySettings = settings
+  activityRuntime = new ActivityRuntime(join(app.getPath('userData'), 'activity-trace.db'), {
+    settings: () => ({ excludedSites: activitySettings.getActivityExcludedSites() }),
+    frontTab: () => browser?.frontTabId() ?? null,
+    tab: (id) => browser?.traceTab(id) ?? null,
+    agentDriven: (id) => browser?.agentDriven(id) ?? false,
+    idleSeconds: () => powerMonitor.getSystemIdleTime(),
+    execute: async (tabId, code) => {
+      const contents = browser?.webContentsOf(tabId)
+      if (contents === undefined || contents === null || contents.isDestroyed()) return null
+      return contents.executeJavaScriptInIsolatedWorld(ACTIVITY_WORLD, [{ code }])
+    },
+    interpret: async (request) => {
+      if (agent === null) throw new Error('Configure a model provider first.')
+      return agent.activityInterpret(request)
+    },
+    locale: () => pageLanguage(),
+    // Notes arrive while the Activity page may be open. The page is a static document, so there is
+    // nothing to push into it; reloading under a reader would lose their scroll. They reload when ready.
+    changed: () => undefined
+  })
+  browser.traceSink = (event) => {
+    if (event.kind === 'opened') {
+      activityRuntime?.opened({
+        id: event.tabId,
+        url: event.url,
+        title: event.title,
+        private: event.private,
+        agent: event.agent
+      })
+    } else if (event.kind === 'title') {
+      activityRuntime?.title(event.tabId, event.title)
+    } else if (event.kind === 'dom-ready') {
+      activityRuntime?.domReady(event.tabId)
+    } else if (event.kind === 'navigate') {
+      activityRuntime?.navigation({
+        tabId: event.tabId,
+        url: event.url,
+        isSameDocument: event.isSameDocument,
+        rendererInitiated: false,
+        index: event.index,
+        length: event.length
+      })
+    } else {
+      activityRuntime?.closed(event.tabId)
+    }
+  }
+  // The system's own idle signal, not a heuristic: suspend and lock-screen end the session at the
+  // moment attention stops, so the time spent away is not attributed to the last page.
+  powerMonitor.on('suspend', () => activityRuntime?.suspend())
+  powerMonitor.on('lock-screen', () => activityRuntime?.suspend())
+  activityRuntime.start()
   const remoteSettings = settings
   const remoteProfiles = profiles
   auditLog = new AuditLog(join(app.getPath('userData'), AUDIT_LOG_FILE))
@@ -3462,6 +3553,7 @@ function registerIpc(): void {
       }
       if (kind === 'activity') {
         activity?.clear()
+        activityRuntime?.clear()
         done.push(kind)
         continue
       }
@@ -3639,6 +3731,8 @@ function registerIpc(): void {
     // The agent process holds the choices, so a save must reach it now rather than on the next
     // provider change - the next skill save is exactly the turn the choice was made for.
     if (kept !== null && settings) void agent?.configure(settings.get().provider).catch(() => undefined)
+    // A block may have failed because no model was set up; a choice is the moment to try again.
+    activityRuntime?.modelsChanged()
     return kept
   })
 
@@ -3825,6 +3919,7 @@ app.on('second-instance', () => {
 app.on('will-quit', () => {
   // Without this the -wal and -shm files stay behind: no data is lost (the next open recovers them), but a user
   // or a cleanup script sees two files that look like leftovers.
+  activityRuntime?.stop()
   activity?.close()
   // A tunnel and its MCP server must not outlive the window that owns them.
   void remote?.close()
