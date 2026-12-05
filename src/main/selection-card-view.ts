@@ -86,7 +86,9 @@ export class SelectionCardView {
     try {
       await this.view.webContents.loadURL(url)
     } catch {
-      // A card that cannot load is a card that does not appear; the manager closes it.
+      // A card that cannot load is a blank native view over somebody's page; that is worse than no
+      // card at all. The manager's onClosed clears its state.
+      this.close()
     }
   }
 }
