@@ -295,6 +295,8 @@ let engineGeneration = 0
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
 let agentModels: AgentModelsSettings | null = null
 let cliHost: CliHost | null = null
+/** The tools the CLI turn currently running may execute. Empty outside a turn. */
+let cliAllowedTools: readonly string[] = []
 /** The pair the open chat asked for; re-resolved once CLI detection has answered. */
 let requestedSelection: Partial<EngineSelection> | null = null
 let selection: EngineSelection | null = null
@@ -406,12 +408,17 @@ async function configure(input: AgentConfiguration): Promise<void> {
   }
 
   agentModels = input.agentModels ?? null
+  cliAllowedTools = []
   cliHost =
     input.cliRuntimeDirectory !== undefined &&
     input.cliBridgePath !== undefined &&
     input.cliExecPath !== undefined
       ? {
           tools: TOOL_FUNCTIONS,
+          allowedTools: () => cliAllowedTools,
+          setAllowedTools: (names) => {
+            cliAllowedTools = [...names]
+          },
           call: (name, args) => executeTool(name, args),
           runtimeDirectory: input.cliRuntimeDirectory,
           bridgePath: input.cliBridgePath,
