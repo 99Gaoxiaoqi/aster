@@ -2861,8 +2861,8 @@ function registerIpc(): void {
   ipcMain.handle('aster:draft:put', (_event, input: { chatId: string; id: string; mediaType: string; data: string }) =>
     saveDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), input.chatId, input)
   )
-  ipcMain.handle('aster:draft:read', (_event, path: string) =>
-    readDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), path)
+  ipcMain.handle('aster:draft:read', (_event, chatId: string, path: string) =>
+    readDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), chatId, path)
   )
   ipcMain.handle('aster:draft:clear', (_event, chatId: string) =>
     clearDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), chatId)

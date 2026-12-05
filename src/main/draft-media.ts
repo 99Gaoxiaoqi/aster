@@ -11,7 +11,7 @@
  * of unrelated drafts, and a `new` draft that is never sent keeps its own folder until it becomes a
  * chat (or the app is cleaned).
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 
 export const DRAFT_MEDIA_ROOT = 'draft-media'
@@ -51,6 +51,21 @@ const inside = (root: string, path: string): boolean => {
 }
 
 /**
+ * Whether the *resolved* path is still under the *resolved* folder. A junction/symlink inside the
+ * chat folder can point anywhere while its lexical path looks contained; `realpath` is what sees
+ * the difference. Null means the root or file does not exist (a cleaned-up draft, not an attack).
+ */
+const insideResolved = (folder: string, path: string): boolean | null => {
+  try {
+    const base = realpathSync(folder)
+    const target = realpathSync(path)
+    return target === base || target.startsWith(`${base}${sep}`)
+  } catch {
+    return null
+  }
+}
+
+/**
  * Write one attachment and answer its path. The path is absolute and already inside the root; the
  * draft stores exactly this string.
  */
@@ -72,12 +87,21 @@ export const saveDraftMedia = (
   return file
 }
 
-/** Read an attachment back. A path outside the draft root is refused, not followed. */
-export const readDraftMedia = (root: string, path: string): DraftMediaFile | null => {
-  if (!inside(root, path)) throw new Error('That path is not a draft image.')
+/**
+ * Read an attachment back. The caller names the conversation it is restoring, and the path must
+ * resolve under that conversation's folder - both lexically and after following links. A draft file
+ * is user-editable, so "read whatever path this JSON names, if it looks inside the root" is a file
+ * disclosure: a symlinked `.png` inside the folder would pass the lexical check and read outside.
+ */
+export const readDraftMedia = (root: string, chatId: string, path: string): DraftMediaFile | null => {
+  const folder = folderFor(root, chatId)
+  if (!inside(folder, path)) throw new Error('That path is not a draft image for this conversation.')
   const extension = extname(path).replace(/^\./, '').toLowerCase()
   const mediaType = MEDIA_TYPES[extension]
   if (mediaType === undefined) throw new Error('That draft file is not an image.')
+  const resolvedInside = insideResolved(folder, path)
+  if (resolvedInside === null) return null
+  if (!resolvedInside) throw new Error('That draft file resolves outside its conversation folder.')
   try {
     return { mediaType, data: readFileSync(path).toString('base64') }
   } catch {

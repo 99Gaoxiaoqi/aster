@@ -303,7 +303,7 @@ export function AgentPanel() {
       missing.map(async (image) => {
         const path = image.path
         if (path === undefined) return null
-        const file = await window.aster.draftMedia.read(path).catch(() => null)
+        const file = await window.aster.draftMedia.read(chatKey ?? 'new', path).catch(() => null)
         return file === null ? null : { id: image.id, file }
       })
     ).then((loaded) => {
