@@ -412,6 +412,7 @@ export interface AsterApi {
   /** Recording: the session lives in main, and the finished markdown is saved through `skills.save`. */
   skill: {
     record: (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => Promise<{ recording: boolean; steps: unknown[] }>
+    toggle: () => Promise<{ recording: boolean; steps: unknown[] }>
   }
   /**
    * The certificate panel's one question. `null` means the tab has not answered yet - a loading page,

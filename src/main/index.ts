@@ -48,7 +48,7 @@ import {
   type SitePermission,
   type SitePermissionDecision
 } from '../shared/site-permissions'
-import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind } from '../shared/window-model'
+import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind, type WindowOpenTarget } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
@@ -221,6 +221,8 @@ interface WindowContext {
 const windows = new WindowRegistry<WindowContext>()
 /** The primary regular window and its manager, kept for the parts of the app that still have one boss. */
 let mainWindow: BrowserWindow | null = null
+/** Rebuilds the application menu when a state it renders changes (the recording row's label). */
+let refreshAppMenu: (() => void) | null = null
 let browser: BrowserManager | null = null
 /** The regular windows as the agent, remote access and activity see them. Created with the first window. */
 let browserRouter: BrowserRouter | null = null
@@ -810,6 +812,21 @@ function createWindow(options: {
   return context
 }
 
+/** Build the one application menu; a row acts on the focused window, and the recorder row is current. */
+function installAppMenu(): void {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      buildAppMenuTemplate({
+        run: (id) => {
+          const win = BrowserWindow.getFocusedWindow() ?? mainWindow
+          if (win !== null && !win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
+        },
+        recording: () => recorder?.handle('state').recording === true
+      }) as unknown as Electron.MenuItemConstructorOptions[]
+    )
+  )
+}
+
 /** The window a renderer's IPC came from, if it is one of ours. */
 function contextOfWindow(win: BrowserWindow | null): WindowContext | null {
   if (win === null) return null
@@ -858,20 +875,43 @@ const newWindowTarget = (): NewWindowTarget =>
  * A regular window honours the setting; a private window keeps the popup in its own session; a Little
  * Window replaces its single page. The decision itself is pure (`shared/window-model`).
  */
-function handleWindowOpen(context: WindowContext, url: string, disposition: string): void {
-  const target = routeWindowOpen(context.kind, disposition, newWindowTarget())
-  if (target.kind === 'ignore') return
-  if (target.kind === 'little') {
+function windowOpenTarget(context: WindowContext, disposition: string): WindowOpenTarget {
+  return routeWindowOpen(context.kind, disposition, newWindowTarget())
+}
+
+/**
+ * The browser manager's half: it answers by window kind and performs nothing. A `tab` lets the manager
+ * adopt the page's own contents (so `window.opener` survives); the other answers are carried out by
+ * `performWindowOpen` after the manager's popup guard has run.
+ */
+function decideWindowOpen(context: WindowContext, disposition: string): 'tab' | 'little' | 'same' | 'deny' {
+  const target = windowOpenTarget(context, disposition)
+  if (target.kind === 'ignore') return 'deny'
+  if (target.kind === 'little') return 'little'
+  if (target.kind === 'same') return 'same'
+  return 'tab'
+}
+
+/** Open the page into a Little Window, or replace a Little Window's single page. */
+function performWindowOpen(context: WindowContext, kind: 'little' | 'same', url: string): void {
+  if (kind === 'little') {
     openLittleWindow(url)
     return
   }
-  if (target.kind === 'same') {
-    const active = context.browser.activeTab()
-    if (active === null) context.browser.createTab({ url, active: true })
-    else context.browser.navigate(active.id, url)
+  const active = context.browser.activeTab()
+  if (active === null) context.browser.createTab({ url, active: true })
+  else context.browser.navigate(active.id, url)
+}
+
+/** The shell's half (market/update links): there is no page to adopt, so a tab is made directly. */
+function handleWindowOpen(context: WindowContext, url: string, disposition: string): void {
+  const target = windowOpenTarget(context, disposition)
+  if (target.kind === 'tab') {
+    context.browser.createTab({ url, active: target.active })
     return
   }
-  context.browser.createTab({ url, active: target.active })
+  const decision = decideWindowOpen(context, disposition)
+  if (decision === 'little' || decision === 'same') performWindowOpen(context, decision, url)
 }
 
 /** The first tabs a window shows: a saved snapshot for regular windows, one page otherwise. */
@@ -941,7 +981,8 @@ function configureBrowser(context: WindowContext): void {
   }
   manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
   manager.hangSink = (dialog) => sendTo(context, { type: 'hang', dialog })
-  manager.windowOpenSink = (url, disposition) => handleWindowOpen(context, url, disposition)
+  manager.windowOpenSink = (url, disposition) => decideWindowOpen(context, disposition)
+  manager.windowOpenAct = (kind, url) => performWindowOpen(context, kind, url)
   manager.setShortcutBinder(context.shortcuts)
   if (zoomStore !== null) manager.setZoomStore(zoomStore)
 }
@@ -3061,18 +3102,11 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   if (primary === undefined) throw new Error('The Aster window could not be created.')
   mainWindow = primary.win
   browser = primary.browser
-  // One menu for the process. A row sends its action to the focused window, so Window > New tab acts on
-  // the window a person is using rather than on whichever window was created first.
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate(
-      buildAppMenuTemplate({
-        run: (id) => {
-          const win = BrowserWindow.getFocusedWindow() ?? mainWindow
-          if (win !== null && !win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
-        }
-      }) as unknown as Electron.MenuItemConstructorOptions[]
-    )
-  )
+  // One menu for the process. A row sends its action to the focused window, so File > New tab acts on
+  // the window a person is using rather than on whichever window was created first. `refreshAppMenu`
+  // rebuilds it when the recorder changes the File row's label.
+  refreshAppMenu = installAppMenu
+  installAppMenu()
   // The shell draws the extension buttons, and their icons are crx:// urls on the *shell's* session;
   // registering only the page session's left every icon a 404 in split layout.
   ElectronChromeExtensions.handleCRXProtocol(primary.win.webContents.session)
@@ -3132,7 +3166,13 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // The recorder is not a second navigation listener: the manager already sees every load, and a step is what
   // `recordStep` says it is. Connecting them here keeps both modules free of each other's vocabulary.
   recorder = new SkillRecorderSession()
-  recorder.sink = (event) => broadcast(event)
+  // The panel follows the same event; the menu's label is a second reader, so it is told too. The
+  // manager's per-window recording sink is configured in `configureBrowser`, not here: a single
+  // global sink would send a second regular window's steps to the same recorder by accident.
+  recorder.sink = (event) => {
+    broadcast(event)
+    refreshAppMenu?.()
+  }
   for (const context of regularContexts) openInitial(context)
   // The window that had the keyboard last launch answers "most recent regular" for the first routed
   // link, rather than whichever window happened to be constructed last.
@@ -3144,6 +3184,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // runtime is safe: the router reads the registry on every call, so a window opened later is visible.
   browserRouter = new BrowserRouter(windows, () => ensureRegularWindow().browser)
   const router = browserRouter
+  // The menu's recording row is built after the recorder exists; `refreshAppMenu` keeps it current.
+  refreshAppMenu?.()
 
   // The idle sweep asks each page whether it holds unsent input first: that condition lives in the DOM,
   // and a sweep that cannot see it either spares every tab with a chat box or closes over the one field
@@ -4246,6 +4288,12 @@ function registerIpc(): void {
   ipcMain.handle('aster:skill:record', (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
     recorder?.handle(request?.op) ?? { recording: false, steps: [] }
   )
+  // The menu's and palette's one row: recording if it is not, stopping it if it is. A `start` that
+  // resets a recording already open would silently throw away the steps the person just took.
+  ipcMain.handle('aster:skills:record', () => {
+    const recording = recorder?.handle('state').recording === true
+    return recorder?.handle(recording ? 'stop' : 'start') ?? { recording: false, steps: [] }
+  })
   ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) =>
     skills?.save(input.name, input.content)
   )

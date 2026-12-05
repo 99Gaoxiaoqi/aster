@@ -88,3 +88,28 @@ test('the window installs the menu, and rows go out on the event the renderer li
 function code(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
 }
+
+/**
+ * The recording row is one row whose label follows the recorder.
+ *
+ * Two facts are asserted because both were wrong in the first shape: the label says what pressing it
+ * will do (record, or stop the recording open), and the click is the table's `skills:record` id, so
+ * the menu and the palette reach the same channel. A menu row with a private handler would start a
+ * second recorder that the panel knows nothing about.
+ */
+test('the File menu has one recording row, labelled by the recorder state', () => {
+  const rowsFor = (recording: boolean): AppMenuItem[] =>
+    flatten(buildAppMenuTemplate({ run: () => undefined, recording: () => recording })).filter(
+      (item) => item.click !== undefined && (item.label ?? '').includes('录制')
+    )
+
+  assert.deepEqual(rowsFor(false).map((item) => item.label), ['录制技能…'])
+  assert.deepEqual(rowsFor(true).map((item) => item.label), ['停止录制'])
+
+  const ran: ActionId[] = []
+  const row = flatten(buildAppMenuTemplate({ run: (id) => ran.push(id) })).find(
+    (item) => (item.label ?? '').includes('录制')
+  )
+  row?.click?.()
+  assert.deepEqual(ran, ['skills:record'], 'the row must send the table id the channel is named after')
+})

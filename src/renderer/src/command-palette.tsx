@@ -317,6 +317,13 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'settings:open':
         state.setSettingsOpen(true)
         return
+      case 'skills:record':
+        // The recorder lives in main; its panel is where a recording is stopped and named, so the
+        // panel is opened with it. Starting from the menu and then hunting for the stop button in a
+        // closed panel is the shape of a feature that looks broken.
+        state.setAgentOpen(true)
+        void window.aster.skill.toggle().catch((error: unknown) => state.showToast(readableError(error)))
+        return
     }
   }, [t])
 }

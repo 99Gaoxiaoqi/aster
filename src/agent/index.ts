@@ -1,5 +1,6 @@
-import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
-import { basename, extname, join, resolve } from 'node:path'
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { SKILL_FILE_NAME, skillDirectory, skillFilePath, skillId } from '../main/skill-path'
 import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 import type { EngineInfo, EngineModelInfo, EngineSelection } from '../shared/engines'
 import {
@@ -1686,13 +1687,17 @@ async function writeSkillFromChat(chatId: string, answer?: string): Promise<Agen
   }
 }
 
-/** Writes one skill file, creating the folder if this is the first one. */
+/** Writes one skill's `SKILL.md`, creating its folder if this is the first one. */
 async function saveSkillFile(name: string, content: string): Promise<void> {
   if (!skillsDirectory) throw new Error('Local skills are not configured.')
-  const safe = basename(name.trim()).replace(/\.md$/i, '')
-  if (safe === '' || /[<>:"|?*\0]/.test(safe)) throw new Error('技能名不能作为文件名。')
-  await mkdir(skillsDirectory, { recursive: true })
-  await writeFile(join(skillsDirectory, `${safe}.md`), content.endsWith('\n') ? content : `${content}\n`, 'utf8')
+  let id: string
+  try {
+    id = skillId(name)
+  } catch {
+    throw new Error('技能名不能作为文件夹名。')
+  }
+  await mkdir(skillDirectory(skillsDirectory, id), { recursive: true })
+  await writeFile(skillFilePath(skillsDirectory, id), content.endsWith('\n') ? content : `${content}\n`, 'utf8')
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
@@ -1786,9 +1791,8 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
       )
     }
     if (plan.kind === 'delete') {
-      await unlink(join(skillsDirectory, `${basename(card.name)}.md`)).catch((error: unknown) => {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      })
+      // The whole folder, like the store: a removed skill's supporting files go with it.
+      await rm(skillDirectory(skillsDirectory, card.name), { recursive: true, force: true })
     } else if (plan.kind === 'restore') {
       await saveSkillFile(card.name, plan.content)
     }
@@ -1853,12 +1857,18 @@ async function listSkills(): Promise<Array<{ name: string; file: string; updated
   const entries = await readdir(skillsDirectory, { withFileTypes: true })
   const skills = []
   for (const entry of entries) {
-    if (!entry.isFile() || !/\.md$/i.test(entry.name)) continue
-    const file = join(skillsDirectory, entry.name)
-    const stats = await stat(file)
+    // A skill is a folder holding SKILL.md; a stray Markdown file is what the store migrates, not a skill.
+    if (!entry.isDirectory()) continue
+    const file = join(skillsDirectory, entry.name, SKILL_FILE_NAME)
+    let stats
+    try {
+      stats = await stat(file)
+    } catch {
+      continue
+    }
     skills.push({
-      name: basename(entry.name, extname(entry.name)),
-      file: entry.name,
+      name: entry.name,
+      file: `${entry.name}/${SKILL_FILE_NAME}`,
       updatedAt: stats.mtimeMs
     })
   }
@@ -1867,12 +1877,8 @@ async function listSkills(): Promise<Array<{ name: string; file: string; updated
 
 async function readSkill(name: string): Promise<string> {
   if (!skillsDirectory) throw new Error('Local skills are not configured.')
-  const requested = resolve(skillsDirectory, `${basename(name)}.md`)
-  const root = resolve(skillsDirectory)
-  if (requested !== root && !requested.startsWith(`${root}\\`)) {
-    throw new Error('Skill names may not leave the skills folder.')
-  }
-  return readFile(requested, 'utf8')
+  // `skillId` refuses the separators itself, so the path cannot leave the folder by construction.
+  return readFile(skillFilePath(skillsDirectory, name), 'utf8')
 }
 
 function updateToolMessage(

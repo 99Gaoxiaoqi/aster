@@ -32,7 +32,11 @@ const HOSTS = ['App.tsx', 'settings.tsx', 'chrome.tsx'];
  * two mounts different places rather than the same place twice.
  */
 const MOUNTED_TWICE: Array<{ component: string; places: number; why: string }> = [
-  // Empty on purpose today. An entry here is a decision someone made, not a formality.
+  {
+    component: 'Toggle',
+    places: 5,
+    why: 'one switch control, rendered once beside each of five boolean settings; five rows need the same switch, which is not five copies of one surface'
+  }
 ];
 
 const tsxFiles = (): string[] =>

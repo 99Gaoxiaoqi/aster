@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import type { ReactElement, ReactNode } from 'react'
+import { Compass, Keyboard, Puzzle, ScrollText, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
@@ -20,14 +22,20 @@ import { RemoteSettings } from './remote-settings'
 import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
+import { Toggle } from './setting-controls'
+import { matchSettingsSections, resolveSettingsSection } from './settings-sections'
 import { readableError } from './surface-error'
 import type { AppearanceSettings, ThemeColor } from '../../shared/types'
 
-/** Whether the operating system is in dark mode right now. */
-const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
-
 /**
- * The five preferences this surface owns, and nothing else.
+ * The settings surface, arranged the way a settings surface is read: a list of sections on the left,
+ * one section's controls on the right, and a search over the list.
+ *
+ * The shape before this was one scroll: eighteen sections stacked in a modal, so "where are the shortcuts"
+ * and "where is the font size" were the same question - scroll and look. The sections are now panes,
+ * chosen by name, mounted one at a time (which also means a pane's data is read when it is opened,
+ * not on every visit to the page), and the search filters the list; when one section matches it is
+ * opened directly.
  *
  * It renders inside the shell rather than its own BrowserWindow: a second window would need its own
  * bounds, its own close path and its own position memory, and none of that is what "settings" means
@@ -37,13 +45,10 @@ const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dar
  * fields show the saved value, not the typed one. A field that silently keeps a value the store
  * refused is the failure this shape exists to prevent - the same reason `setAppearance` returns the
  * sanitised result instead of void.
- *
- * The font size is a list of presets rather than a range input on purpose. A range needs a minimum and
- * a maximum, and those live in the store (which clamps); a renderer copy of them would be a second
- * source for one number, and the day they disagree the slider offers a value that is corrected on save
- * without saying so. Presets inside the offered range cannot drift, and the store still clamps anything
- * a hand-edited file contains.
  */
+
+/** Whether the operating system is in dark mode right now. */
+const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
 
 /** Percentages within the range the store accepts; picking one cannot produce an out-of-range value. */
 const SCALE_OPTIONS = [80, 90, 100, 110, 120, 130, 140]
@@ -87,12 +92,28 @@ const LANGUAGE_OPTIONS: ReadonlyArray<{ value: 'system' | 'zh-CN' | 'en'; label:
 const resolveLanguageOption = (stored: string): 'system' | 'zh-CN' | 'en' =>
   stored === 'zh-CN' || stored === 'en' ? stored : 'system'
 
-export function AppearanceSettingsView() {
+/**
+ * One group of settings, drawn as a card whose rows are separated by a hairline.
+ *
+ * Kaze's settings panes are cards of rows with the control at the right end; the same shape here keeps
+ * "which control belongs to which sentence" answerable without reading a sentence first. The card is
+ * only presentation - each block still owns its own state and its own bridge.
+ */
+function SettingsCard(props: { children: ReactNode }): ReactElement {
+  return <div className="settings-card">{props.children}</div>
+}
+
+/**
+ * The five preferences this surface owns, and nothing else.
+ *
+ * The font size is a list of presets rather than a range input on purpose. A range needs a minimum and
+ * a maximum, and those live in the store (which clamps); a renderer copy of them would be a second
+ * source for one number, and the day they disagree the slider offers a value that is corrected on save
+ * without saying so. Presets inside the offered range cannot drift, and the store still clamps anything
+ * a hand-edited file contains.
+ */
+function AppearancePane(): ReactElement {
   const t = useTranslate()
-  const open = useShell((state) => state.settingsOpen)
-  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
-  /** Lists in this dialog animate rows added after it opened, not the rows it opened with. */
-  const motionLive = useMotionLive()
   const [values, setValues] = useState<AppearanceSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
@@ -106,7 +127,6 @@ export function AppearanceSettingsView() {
   const [language, setLanguageValue] = useState<'system' | 'zh-CN' | 'en'>('system')
 
   useEffect(() => {
-    if (!open) return
     let cancelled = false
     void (async () => {
       try {
@@ -137,29 +157,15 @@ export function AppearanceSettingsView() {
     return () => {
       cancelled = true
     }
-  }, [open])
-
-  if (!open) return null
+  }, [t])
 
   // Nothing is guessed before the store answers: an empty form with real-looking defaults is a form
   // that shows five values the app does not have.
-  if (values === null) {
-    return (
-      <div className="overlay" role="presentation">
-        <div aria-label={t('settings.title')} aria-modal="true" className="dialog" role="dialog">
-          <h2>{t('settings.title')}</h2>
-          <p className="hint">{error ?? t('settings.reading')}</p>
-          <div className="dialog-actions">
-            <button className="ghost" onClick={() => setSettingsOpen(false)} type="button">{t('settings.close')}</button>
-          </div>
-        </div>
-      </div>
-    )
-  }
+  if (values === null) return <p className="hint">{error ?? t('settings.reading')}</p>
 
   /**
    * Writes one key and adopts whatever comes back. Only the changed key is sent: sending the whole
-   * object would overwrite a value another surface changed while this dialog was open.
+   * object would overwrite a value another surface changed while this pane was open.
    */
   const write = async (patch: Partial<AppearanceSettings>) => {
     setValues((current) => (current === null ? current : { ...current, ...patch }))
@@ -188,8 +194,6 @@ export function AppearanceSettingsView() {
     }
   }
 
-  const close = () => setSettingsOpen(false)
-
   /**
    * Writing the language is not an optimistic update: the store answers with the value it actually wrote, and
    * that answer is what both the select and the running interface adopt. Falling back silently (an
@@ -209,11 +213,257 @@ export function AppearanceSettingsView() {
   }
 
   return (
+    <SettingsCard>
+      {/*
+        The theme row is absent, not disabled, while THEME_ENABLED is false: there is no
+        [data-theme=...] rule in the stylesheet yet, so a control here would save a value and
+        change nothing. A disabled control still says "this exists and is off"; the honest version
+        of "not built yet" is that it is not on the page.
+      */}
+      {THEME_ENABLED ? (
+      <label className="field">
+        <span>{t('settings.theme')}</span>
+        <select value={values.theme} onChange={(event) => void write({ theme: event.target.value as AppearanceSettings['theme'] })}>
+          {THEME_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>{t(option.label)}</option>
+          ))}
+        </select>
+        <small>{t('settings.themeHint')}</small>
+      </label>
+      ) : null}
+
+      <label className="field">
+        <span>{t('settings.themeColor')}</span>
+        <select
+          aria-label={t('settings.themeColor')}
+          onChange={(event) => void write({ themeColor: event.target.value as ThemeColor })}
+          value={values.themeColor}
+        >
+          {THEME_COLOR_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>{t(option.label)}</option>
+          ))}
+        </select>
+        <small>{t('settings.themeColorHint')}</small>
+      </label>
+
+      <label className="field">
+        <span>{t('settings.language')}</span>
+        <select
+          aria-label={t('settings.language')}
+          onChange={(event) => void chooseLanguage(resolveLanguageOption(event.target.value))}
+          value={language}
+        >
+          {LANGUAGE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {t(option.label)}
+            </option>
+          ))}
+        </select>
+        <small>{t('settings.languageHint')}</small>
+      </label>
+
+      <label className="field">
+        <span>{t('settings.fontScale')}</span>
+        <select
+          aria-label={t('settings.fontScale')}
+          onChange={(event) => void write({ fontScale: Number(event.target.value) / 100 })}
+          value={String(Math.round(values.fontScale * 100))}
+        >
+          {SCALE_OPTIONS.map((percent) => (
+            <option key={percent} value={String(percent)}>{percent}%</option>
+          ))}
+        </select>
+        <small>{t('settings.fontScaleHint')}</small>
+      </label>
+
+      <label className="field">
+        <span>{t('settings.newTab')}</span>
+        <input
+          aria-label={t('settings.newTab')}
+          onBlur={() => draft && draft.newTabUrl !== values.newTabUrl && void write({ newTabUrl: draft.newTabUrl })}
+          onChange={(event) => setDraft({ newTabUrl: event.target.value, homepageUrl: draft?.homepageUrl ?? values.homepageUrl })}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') event.currentTarget.blur()
+          }}
+          placeholder={t('settings.newTabPlaceholder')}
+          spellCheck={false}
+          type="text"
+          value={draft?.newTabUrl ?? values.newTabUrl}
+        />
+        <small>{t('settings.newTabHint')}</small>
+      </label>
+
+      <label className="field">
+        <span>{t('settings.homepage')}</span>
+        <input
+          aria-label={t('settings.homepage')}
+          onBlur={() => draft && draft.homepageUrl !== values.homepageUrl && void write({ homepageUrl: draft.homepageUrl })}
+          onChange={(event) => setDraft({ newTabUrl: draft?.newTabUrl ?? values.newTabUrl, homepageUrl: event.target.value })}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') event.currentTarget.blur()
+          }}
+          placeholder={t('settings.homepagePlaceholder')}
+          spellCheck={false}
+          type="text"
+          value={draft?.homepageUrl ?? values.homepageUrl}
+        />
+      </label>
+
+      <div className="field">
+        <span>{t('settings.agentPanel')}</span>
+        <Toggle
+          checked={values.agentPanelOpen}
+          label={t('settings.agentPanelLabel')}
+          onChange={(open) => void write({ agentPanelOpen: open })}
+        />
+        <small>{t('settings.agentPanelHint')}</small>
+      </div>
+
+      {error ? <p className="chat-error" role="alert">{error}</p> : null}
+      {!error && savedAt > 0 ? <p className="hint">{t('settings.saved')}</p> : null}
+    </SettingsCard>
+  )
+}
+
+/**
+ * The panes, and the words the search looks through.
+ *
+ * `keywords` holds both languages on purpose: someone who reads English but runs a Chinese interface
+ * (or the reverse) should still find "keys" or "快捷键". The label comes from the catalog so a pane
+ * cannot be called one thing in the list and another in its header.
+ */
+const PANES: ReadonlyArray<{
+  id: string
+  label: string
+  /** A catalog key holding the words a search may find, in both languages: one string per language. */
+  words: string
+  Icon: typeof Settings2
+  Pane: () => ReactElement
+}> = [
+  {
+    id: 'general',
+    label: 'settings.pane.general',
+    Icon: Compass,
+    words: 'settings.words.general',
+    Pane: () => (
+      <>
+        <SettingsCard><AppearancePane /></SettingsCard>
+        <SettingsCard><DefaultBrowserSettings /></SettingsCard>
+        <SettingsCard><UpdateSettings /></SettingsCard>
+        <SettingsCard><ImportSettings /></SettingsCard>
+      </>
+    )
+  },
+  {
+    id: 'browsing',
+    label: 'settings.pane.browsing',
+    Icon: Settings2,
+    words: 'settings.words.browsing',
+    Pane: () => (
+      <>
+        <SettingsCard><BehaviourSettings /></SettingsCard>
+        <SettingsCard><SelectionSettings /></SettingsCard>
+      </>
+    )
+  },
+  {
+    id: 'agent',
+    label: 'settings.pane.agent',
+    Icon: Sparkles,
+    words: 'settings.words.agent',
+    Pane: () => (
+      <>
+        <SettingsCard><ProviderSettings /></SettingsCard>
+        <SettingsCard><AgentModelsSettingsView /></SettingsCard>
+        <SettingsCard><McpSettings /></SettingsCard>
+      </>
+    )
+  },
+  {
+    id: 'profiles',
+    label: 'settings.pane.profiles',
+    Icon: UserRound,
+    words: 'settings.words.profiles',
+    Pane: () => (
+      <>
+        <SettingsCard><ProfilesSettings /></SettingsCard>
+        <SettingsCard><RemoteSettings /></SettingsCard>
+      </>
+    )
+  },
+  {
+    id: 'privacy',
+    label: 'settings.pane.privacy',
+    Icon: ShieldCheck,
+    words: 'settings.words.privacy',
+    Pane: () => (
+      <>
+        <SettingsCard><AdblockSettings /></SettingsCard>
+        <SettingsCard><PermissionsView /></SettingsCard>
+        <SettingsCard><ClearDataSettings /></SettingsCard>
+      </>
+    )
+  },
+  {
+    id: 'extensions',
+    label: 'settings.pane.extensions',
+    Icon: Puzzle,
+    words: 'settings.words.extensions',
+    Pane: () => (
+      <SettingsCard><ExtensionsSettings /></SettingsCard>
+    )
+  },
+  {
+    id: 'skills',
+    label: 'settings.pane.skills',
+    Icon: ScrollText,
+    words: 'settings.words.skills',
+    Pane: () => (
+      <>
+        <SettingsCard><SkillsView /></SettingsCard>
+        <SettingsCard><ScheduleView /></SettingsCard>
+      </>
+    )
+  },
+  {
+    id: 'keys',
+    label: 'settings.pane.keys',
+    Icon: Keyboard,
+    words: 'settings.words.keys',
+    Pane: () => (
+      <SettingsCard><KeybindingSettings /></SettingsCard>
+    )
+  }
+]
+
+export function SettingsPage(): ReactElement | null {
+  const t = useTranslate()
+  const open = useShell((state) => state.settingsOpen)
+  /** Lists in this dialog animate rows added after it opened, not the rows it opened with. */
+  const motionLive = useMotionLive()
+  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const [pane, setPane] = useState<string>('general')
+  const [query, setQuery] = useState('')
+
+  // A search belongs to the visit that typed it: reopening the surface starts from the whole list,
+  // not from a filter that would look like a missing section.
+  useEffect(() => {
+    if (open) setQuery('')
+  }, [open])
+
+  if (!open) return null
+
+  const close = (): void => setSettingsOpen(false)
+  const shown = matchSettingsSections(PANES, query, (candidate) => `${t(candidate.label)} ${t(candidate.words)}`)
+  const current = resolveSettingsSection(shown, pane)
+  const currentPane = shown.find((candidate) => candidate.id === current)
+
+  return (
     <div className="overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
       <div
         aria-label={t('settings.title')}
         aria-modal="true"
-        className={`dialog${motionLive ? ' motion-live' : ''}`}
+        className={`dialog settings-dialog${motionLive ? ' motion-live' : ''}`}
         onKeyDown={(event) => {
           // Every other dialog in the window closes on Esc; a modal that cannot be dismissed from the
           // keyboard is the one place that rule was missing. Inner editors stop the event, so Esc
@@ -224,195 +474,66 @@ export function AppearanceSettingsView() {
           close()
         }}
         role="dialog"
-      >        <h2>{t('settings.title')}</h2>
-
-        {/* First, because nothing else on this page matters until the agent has a model. */}
-        <ProviderSettings />
-
-        {/* Which model the jobs that are not the visible conversation use; defaults follow it. */}
-        <AgentModelsSettingsView />
-
-        <div>
-          {/*
-            The theme row is absent, not disabled, while THEME_ENABLED is false: there is no
-            [data-theme=...] rule in the stylesheet yet, so a control here would save a value and
-            change nothing. A disabled control still says "this exists and is off"; the honest version
-            of "not built yet" is that it is not on the page.
-          */}
-          {THEME_ENABLED ? (
-          <label className="field">
-            <span>{t('settings.theme')}</span>
-            <select value={values.theme} onChange={(event) => void write({ theme: event.target.value as AppearanceSettings['theme'] })}>
-              {THEME_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{t(option.label)}</option>
-              ))}
-            </select>
-            <small>{t('settings.themeHint')}</small>
-          </label>
-          ) : null}
-
-          <label className="field">
-            <span>{t('settings.themeColor')}</span>
-            <select
-              aria-label={t('settings.themeColor')}
-              onChange={(event) => void write({ themeColor: event.target.value as ThemeColor })}
-              value={values.themeColor}
-            >
-              {THEME_COLOR_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{t(option.label)}</option>
-              ))}
-            </select>
-            <small>{t('settings.themeColorHint')}</small>
-          </label>
-
-          <label className="field">
-            <span>{t('settings.language')}</span>
-            <select
-              aria-label={t('settings.language')}
-              onChange={(event) => void chooseLanguage(resolveLanguageOption(event.target.value))}
-              value={language}
-            >
-              {LANGUAGE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {t(option.label)}
-                </option>
-              ))}
-            </select>
-            <small>{t('settings.languageHint')}</small>
-          </label>
-
-          <label className="field">
-            <span>{t('settings.fontScale')}</span>
-            <select
-              aria-label={t('settings.fontScale')}
-              onChange={(event) => void write({ fontScale: Number(event.target.value) / 100 })}
-              value={String(Math.round(values.fontScale * 100))}
-            >
-              {SCALE_OPTIONS.map((percent) => (
-                <option key={percent} value={String(percent)}>{percent}%</option>
-              ))}
-            </select>
-            <small>{t('settings.fontScaleHint')}</small>
-          </label>
-
-          <label className="field">
-            <span>{t('settings.newTab')}</span>
-            <input
-              aria-label={t('settings.newTab')}
-              onBlur={() => draft && draft.newTabUrl !== values.newTabUrl && void write({ newTabUrl: draft.newTabUrl })}
-              onChange={(event) => setDraft({ newTabUrl: event.target.value, homepageUrl: draft?.homepageUrl ?? values.homepageUrl })}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur()
-              }}
-              placeholder={t('settings.newTabPlaceholder')}
-              spellCheck={false}
-              type="text"
-              value={draft?.newTabUrl ?? values.newTabUrl}
-            />
-            <small>{t('settings.newTabHint')}</small>
-          </label>
-
-          <label className="field">
-            <span>{t('settings.homepage')}</span>
-            <input
-              aria-label={t('settings.homepage')}
-              onBlur={() => draft && draft.homepageUrl !== values.homepageUrl && void write({ homepageUrl: draft.homepageUrl })}
-              onChange={(event) => setDraft({ newTabUrl: draft?.newTabUrl ?? values.newTabUrl, homepageUrl: event.target.value })}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur()
-              }}
-              placeholder={t('settings.homepagePlaceholder')}
-              spellCheck={false}
-              type="text"
-              value={draft?.homepageUrl ?? values.homepageUrl}
-            />
-          </label>
-
-          {/*
-            A two-option select rather than a checkbox: `.field input` styles every input as a 37px
-            full-width control, so a checkbox inside `.field` renders as a stretched box. Reusing the
-            select keeps this surface to classes that already exist, instead of asking the stylesheet's
-            owner for one more rule.
-          */}
-          <label className="field">
-            <span>{t('settings.agentPanel')}</span>
-            <select
-              aria-label={t('settings.agentPanelLabel')}
-              onChange={(event) => void write({ agentPanelOpen: event.target.value === 'open' })}
-              value={values.agentPanelOpen ? 'open' : 'closed'}
-            >
-              <option value="open">{t('settings.agentOpen')}</option>
-              <option value="closed">{t('settings.agentClosed')}</option>
-            </select>
-          </label>
-        </div>
-
-        {/*
-          The ad-blocker's own block, mounted here rather than inside this component's state: its bridge is a
-          separate one (adblock:*), and this surface's five preferences have nothing to do with it. Owning the
-          mount point while somebody else owns the block keeps both files editable without a merge.
-        */}
-        <BehaviourSettings />
-
-        {/* Profiles: the sessions sign-ins and lists live in. Next to the permission list because
-            both answer "who may see this", one for sites and one for browsing data. */}
-        <ProfilesSettings />
-
-        {/*
-          Remote access sits under the Profiles list because it is a decision about who may see which
-          Profile. The block owns its own state (remote:*) and its own lifecycle; mounting it here
-          keeps "which Profile is exposed" one screen away from "which Profiles exist".
-        */}
-        <RemoteSettings />
-
-        <SelectionSettings />
-
-        <AdblockSettings />
-
-        {/* Extensions: their own block for the same reason the ad-blocker has one - the list and its
-            install paths are a separate conversation from the five appearance preferences above. */}
-        <ExtensionsSettings />
-
-        {/*
-          The remembered site permissions. Mounted here rather than on a page of its own: a permission is
-          something you look up after a site behaves unexpectedly, and "settings" is where people look for
-          that. The component reads `window.aster.permission` and renders its own empty state, so an empty
-          list says "nothing remembered yet" instead of leaving a blank block.
-        */}
-        <PermissionsView />
-
-        {/*
-          Skills are edited here rather than on a page of their own for now: there is one list, it is short,
-          and a page would need a route, a back path and a place in the sidebar - three decisions nobody has
-          made yet. When that page exists this section moves, and the render-once gate will still hold it to
-          one mount.
-        */}
-        <SkillsView />
-
-        {/*
-          Scheduled tasks sit next to skills because they are the same idea one step further: a skill
-          is something the agent does when asked, and a scheduled task is that thing happening on its
-          own. Keeping them apart would put "what can be replayed" and "what replays itself" in two
-          different places.
-        */}
-        <ScheduleView />
-
-        <McpSettings />
-
-        <KeybindingSettings />
-
-        <DefaultBrowserSettings />
-
-        <UpdateSettings />
-
-        <ImportSettings />
-        <ClearDataSettings />
-
-        {error ? <p className="chat-error" role="alert">{error}</p> : null}
-        {!error && savedAt > 0 ? <p className="hint">{t('settings.saved')}</p> : null}
-
-        <div className="dialog-actions">
+      >
+        <header className="settings-head">
+          <h2>{t('settings.title')}</h2>
           <button className="primary" onClick={close} type="button">{t('settings.done')}</button>
+        </header>
+
+        <div className="settings-body">
+          <nav aria-label={t('settings.paneLabel')} className="settings-nav">
+            <input
+              aria-label={t('settings.search')}
+              autoFocus
+              className="settings-search"
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('settings.search')}
+              type="search"
+              value={query}
+            />
+            <div className="settings-nav-list">
+              {shown.map(({ id, label, Icon }) => (
+                <button
+                  aria-current={id === current ? 'page' : undefined}
+                  className="settings-nav-item"
+                  key={id}
+                  onClick={() => setPane(id)}
+                  type="button"
+                >
+                  <Icon aria-hidden size={16} />
+                  <span>{t(label)}</span>
+                </button>
+              ))}
+            </div>
+            {/* Narrow: the same list as one compact control, so the pane keeps the page's width. */}
+            <select
+              aria-label={t('settings.paneLabel')}
+              className="settings-nav-select"
+              onChange={(event) => setPane(event.target.value)}
+              value={current ?? ''}
+            >
+              {shown.map(({ id, label }) => (
+                <option key={id} value={id}>{t(label)}</option>
+              ))}
+            </select>
+            {shown.length === 0 ? <p className="hint">{t('settings.noMatches')}</p> : null}
+          </nav>
+
+          <div
+            aria-label={currentPane === undefined ? undefined : t(currentPane.label)}
+            className="settings-panes"
+            role={currentPane === undefined ? undefined : 'region'}
+          >
+            {currentPane === undefined ? (
+              <p className="hint">{t('settings.noMatches')}</p>
+            ) : (
+              // Keyed: each pane mounts afresh as it is chosen, so its data is read now rather than
+              // whenever the surface was first opened.
+              <div className="settings-pane" key={currentPane.id}>
+                <currentPane.Pane />
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

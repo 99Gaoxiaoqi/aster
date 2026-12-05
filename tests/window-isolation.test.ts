@@ -49,7 +49,7 @@ test('link dispositions go through the shared routing rule', () => {
   assert.match(main, /routeWindowOpen\(context\.kind, disposition, newWindowTarget\(\)\)/, 'the window sensor bypasses the routing rule')
   assert.match(
     read('src/main/browser-manager.ts'),
-    /this\.windowOpenSink\(details\.url, details\.disposition, details\.features\)/,
+    /this\.windowOpenSink\?\.\(details\.url, details\.disposition, details\.features\)/,
     'the page handler discards the disposition, so a foreground link becomes a background tab again'
   )
 })

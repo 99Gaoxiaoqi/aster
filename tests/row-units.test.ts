@@ -49,6 +49,12 @@ const ROW_UNITS: Record<string, string[]> = {
   '.permission-actions': ['.ghost', '.primary', '.danger-solid'],
   '.field': ['input', 'select'],
   '.grant-section': ['.ghost'],
+  // Settings' left column: the search field, the pane rows and the narrow-layout select are one
+  // stack, so one height; the select stands in for the list at a narrow width and must not jump.
+  '.settings-nav': ['.settings-search', '.settings-nav-item', '.settings-nav-select'],
+  // A settings row's control is 32px, not the 37px dialog default: the row is a label and a control
+  // on one line, and the taller default would make every description sit beside a stretched field.
+  '.settings-pane': ['.field > input', '.field > select'],
 };
 
 /**
@@ -151,7 +157,9 @@ const INLINE_UNJUDGED_RULES = 1;
 // is positioned inside it - neither shares a baseline with another sized control.
 // 50 since real site icons: `.tab-icon` / `.tab-favicon` (14) and `.pinned-icon` / `.pinned-favicon` (18)
 // are marks drawn over a tab's owner dot, not controls; each is alone inside the row it already had.
-const UNJUDGED_HEIGHT_RULES = 50;
+// 51 since Settings' two-column surface: `.settings-dialog` (min(86vh, 880px)) is the container, not a
+// control in a row - the pane it holds scrolls inside that height, which is the point of the number.
+const UNJUDGED_HEIGHT_RULES = 51;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

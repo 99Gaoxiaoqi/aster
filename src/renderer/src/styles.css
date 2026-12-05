@@ -2514,3 +2514,112 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   flex: 1;
   min-height: 0;
 }
+
+/* --- settings: one pane at a time ------------------------------------------
+   The section list on the left, the chosen section on the right, and a search over the list.
+   Before this the page was one scroll of every section at once, so "where is the proxy" and
+   "where is the font size" were the same answer: scroll and look.
+
+   Rows follow the shape a settings row reads in: the sentence and its explanation on the left,
+   the control at the right end, one hairline between rows inside a card. The card is the unit a
+   section's controls belong to, which is what keeps "which control belongs to which sentence"
+   answerable without reading the sentence first.
+
+   Tokens are the existing ones - surface, separator, wash, accent-wash, radius - not a new palette. */
+.settings-dialog {
+  width: min(980px, 100%);
+  height: min(86vh, 880px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  padding: 0;
+}
+.settings-head {
+  display: flex; align-items: center; gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--separator);
+}
+.settings-head h2 { margin: 0 auto 0 0; }
+.settings-body {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 0;
+}
+.settings-nav {
+  display: flex; flex-direction: column; gap: 8px;
+  min-height: 0;
+  padding: 12px 10px;
+  border-right: 1px solid var(--separator);
+}
+.settings-nav .settings-search {
+  width: 100%; height: 32px; padding: 0 10px;
+  border: 1px solid var(--separator); border-radius: var(--radius);
+  background: var(--wash); outline: 0;
+  font-size: calc(12px * var(--font-scale));
+}
+.settings-nav .settings-search:focus { border-color: var(--accent-line); }
+.settings-nav-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
+.settings-nav .settings-nav-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; height: 32px; padding: 0 8px;
+  border: 0; border-radius: var(--radius);
+  background: transparent; color: var(--ink-muted);
+  font-size: calc(13px * var(--font-scale)); text-align: left;
+}
+.settings-nav .settings-nav-item:hover { background: var(--hover); color: var(--ink); }
+.settings-nav .settings-nav-item[aria-current='page'] { background: var(--accent-wash); color: var(--ink); font-weight: 700; }
+.settings-nav .settings-nav-item[aria-current='page'] svg { color: var(--accent); }
+.settings-nav .settings-nav-select {
+  display: none;
+  width: 100%; height: 32px; padding: 0 8px;
+  border: 1px solid var(--separator); border-radius: var(--radius);
+  background: var(--wash);
+  font-size: calc(13px * var(--font-scale));
+}
+.settings-panes { min-height: 0; overflow-y: auto; padding: 16px 24px 24px; }
+.settings-pane { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
+.settings-card {
+  padding: 4px 16px;
+  border: 1px solid var(--separator); border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.settings-card h3 {
+  margin: 16px 0 4px;
+  font-size: calc(13px * var(--font-scale)); letter-spacing: .01em;
+}
+/* One row: the label and its explanation stay a label, not a heading over a full-width box. */
+.settings-pane .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 220px);
+  align-items: center; column-gap: 24px;
+  margin: 0; padding: 12px 0;
+}
+.settings-pane .field + .field { border-top: 1px solid var(--separator); }
+.settings-pane .field > span {
+  grid-column: 1; margin: 0;
+  color: var(--ink); font-size: calc(13px * var(--font-scale));
+  font-weight: 600; letter-spacing: 0; text-transform: none;
+}
+.settings-pane .field > small { grid-column: 1; margin-top: 4px; }
+.settings-pane .field > input,
+.settings-pane .field > select {
+  grid-column: 2; grid-row: 1 / span 2;
+  width: 100%; height: 32px;
+}
+.settings-pane .field > textarea { grid-column: 2; grid-row: 1 / span 2; width: 100%; }
+.settings-pane .field > .switch { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
+/* The last row before the card's edge needs no extra padding from the card's own bottom. */
+.settings-card > :last-child { margin-bottom: 0; }
+
+@media (max-width: 860px) {
+  .settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settings-nav {
+    flex-direction: row; align-items: center; gap: 8px;
+    padding: 10px 12px;
+    border-right: 0; border-bottom: 1px solid var(--separator);
+  }
+  .settings-nav-list { display: none; }
+  .settings-nav .settings-nav-select { display: block; width: auto; flex: 1; }
+  .settings-nav .settings-search { flex: 1; width: auto; }
+  .settings-pane .field { grid-template-columns: minmax(0, 1fr) minmax(0, 180px); column-gap: 16px; }
+}
