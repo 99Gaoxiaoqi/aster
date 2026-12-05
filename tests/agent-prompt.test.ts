@@ -43,7 +43,7 @@ const readSource = (): string => {
   return readFileSync(SOURCE_PATH, 'utf8');
 };
 
-/** Returns the text between `const SYSTEM_PROMPT = ` + backtick and the closing backtick. */
+/** Returns the prompt surface: the base literal plus the function that composes it conditionally. */
 const extractPrompt = (source: string): string => {
   const marker = 'const SYSTEM_PROMPT = ';
   const at = source.indexOf(marker);
@@ -58,7 +58,14 @@ const extractPrompt = (source: string): string => {
     break;
   }
   assert.notEqual(close, -1, 'unterminated SYSTEM_PROMPT template literal');
-  return source.slice(open + 1, close);
+  // Some tools are named only when they exist: `web_search` has no key on many installs, and a
+  // prompt that names it anyway teaches the model to call a tool the function table does not hold.
+  // The conditional sentence lives in `systemPrompt`, so that function is part of what the model sees.
+  const fnAt = source.indexOf('function systemPrompt(');
+  assert.notEqual(fnAt, -1, 'systemPrompt not found - did it get renamed?');
+  const fnEnd = source.indexOf('\n}', fnAt);
+  assert.notEqual(fnEnd, -1, 'could not find the end of systemPrompt');
+  return source.slice(open + 1, close) + '\n' + source.slice(fnAt, fnEnd);
 };
 
 /** Returns the text between `const TOOL_FUNCTIONS ... = [` and its closing `]`. */
