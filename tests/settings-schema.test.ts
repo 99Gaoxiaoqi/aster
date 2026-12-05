@@ -68,6 +68,7 @@ const COMPLETE: Settings = {
   },
   skillsMarketUrl: 'https://example.com/skills/index.json',
   hiddenSelectionSites: ['news.example.com'],
+  activityExcludedSites: ['bank.example.com'],
   remoteAccess: false,
   remoteProfileId: '',
   remoteOwnProfileId: '',

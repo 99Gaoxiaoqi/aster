@@ -317,6 +317,27 @@ export class ActivityStore {
     }
   }
 
+  /**
+   * Drop every row that mentions a site.
+   *
+   * Exclusion is a promise about the past as well as the future: a page kept in
+   * the log after the user excluded the site is still a record of them visiting
+   * it. `detail` holds the scrubbed URL and `label` often the title, so both are
+   * searched.
+   */
+  forgetSite(host: string): void {
+    const database = this.open()
+    if (!database) return
+    const site = host.toLowerCase()
+    try {
+      database
+        .prepare('DELETE FROM activity WHERE lower(detail) LIKE ? OR lower(label) LIKE ?')
+        .run(`%${site}%`, `%${site}%`)
+    } catch (error) {
+      this.runtimeError = `清除站点记录失败：${messageOf(error)}`
+    }
+  }
+
   /** What the UI needs to tell "nothing happened" from "I could not read what happened". */
   health(): ActivityHealth {
     const loadedDriver = driver() !== null

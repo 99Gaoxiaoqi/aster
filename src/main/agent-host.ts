@@ -38,6 +38,12 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatBranch'; params: { messageId: string; chatId?: string } }
   | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string } }
+  | {
+      type: 'call'
+      id: number
+      method: 'activityInterpret'
+      params: { system: string; prompt: string; maxTokens: number }
+    }
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
   | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
@@ -180,6 +186,20 @@ export class AgentHost {
     return this.call('chatBranch', chatId === undefined ? { messageId } : { messageId, chatId }) as Promise<AgentState>
   }
 
+  /**
+   * One background model turn for Activity's notes.
+   *
+   * The agent process owns the runners, so it is also the only place that can honour
+   * Settings › Agent › Models and the model's own effort levels. The reply is plain
+   * text; a model that is not configured rejects with the provider's own reason.
+   */
+  activityInterpret(input: { system: string; prompt: string; maxTokens: number }): Promise<{
+    text: string
+    model: string
+  }> {
+    return this.call('activityInterpret', input) as Promise<{ text: string; model: string }>
+  }
+
   /** Write a skill from the whole conversation, or ask the one question only the user can answer. */
   writeSkill(chatId: string): Promise<AgentState> {
     return this.call('writeSkill', { chatId }) as Promise<AgentState>
@@ -221,6 +241,7 @@ export class AgentHost {
       | 'chatDelete'
       | 'chatBranch'
       | 'writeSkill'
+      | 'activityInterpret'
       | 'answerSkill'
       | 'editSkill'
       | 'undoSkill'

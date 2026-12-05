@@ -14,7 +14,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { ActivityEntry } from '../src/main/activity-log';
-import { filterActivity, normaliseFilter } from '../src/main/activity-filter';
+import {
+  filterActivity,
+  isExcluded,
+  normaliseFilter,
+  normalizeSiteInput,
+  searchQuery
+} from '../src/main/activity-filter';
 
 const entry = (overrides: Partial<ActivityEntry> & { label: string }): ActivityEntry => ({
   at: Date.UTC(2026, 0, 2, 3, 4, 5),
@@ -59,3 +65,28 @@ test('kind and query combine instead of one overriding the other', () => {
   assert.deepEqual(filterActivity(entries, { kind: 'tool', query: 'github' }).map((item) => item.label), ['fetch_page']);
   assert.deepEqual(filterActivity(entries, { kind: 'tool', query: 'example' }), []);
 });
+
+test('a private or sensitive page is never recorded, before anything reaches disk', () => {
+  assert.equal(isExcluded('aster://newtab'), true)
+  assert.equal(isExcluded('http://localhost:3000/'), true)
+  assert.equal(isExcluded('https://paypal.com/checkout'), true)
+  assert.equal(isExcluded('https://mail.google.com/'), false)
+  // A sign-in path is the same sensitive fact on an otherwise ordinary site.
+  assert.equal(isExcluded('https://example.com/account/security'), true)
+  assert.equal(isExcluded('https://example.com/pricing'), false)
+})
+
+test('the user exclusion covers subdomains and accepts a pasted address', () => {
+  assert.equal(isExcluded('https://docs.example.com/a', ['example.com']), true)
+  assert.equal(isExcluded('https://notexample.com/a', ['example.com']), false)
+  assert.equal(normalizeSiteInput('https://WWW.Example.com/path'), 'example.com')
+  assert.equal(isExcluded('https://example.com/a', ['https://example.com/x']), true)
+})
+
+test('a search is recognised from the address for the engines people actually use', () => {
+  assert.equal(searchQuery('https://www.google.com/search?q=aster+activity'), 'aster activity')
+  assert.equal(searchQuery('https://www.bing.com/search?q=activity'), 'activity')
+  assert.equal(searchQuery('https://duckduckgo.com/?q=notes'), 'notes')
+  assert.equal(searchQuery('https://www.example.com/search?q=shoes'), 'shoes')
+  assert.equal(searchQuery('https://example.com/products'), null)
+})

@@ -48,6 +48,8 @@ export interface Settings {
   skillsMarketUrl: string
   /** Sites where the person turned the selection bar off with its eye button. Lower-case hosts. */
   hiddenSelectionSites: string[]
+  /** Sites the activity recorder never touches. Lower-case hosts, subdomains included. */
+  activityExcludedSites: string[]
   /** Remote access (shared/remote.ts) is on. Off until Settings turns it on. */
   remoteAccess: boolean
   /** The Profile remote agents may drive; '' until one is chosen. */

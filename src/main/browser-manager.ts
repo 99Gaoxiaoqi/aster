@@ -94,6 +94,14 @@ interface TabRecord {
    */
 export type RestorableTab = SessionTab
 
+/** One event the activity recorder needs, in the manager's own terms. */
+export type ActivityTraceEvent =
+  | { kind: 'opened'; tabId: number; url: string; title: string; private: boolean; agent: boolean }
+  | { kind: 'title'; tabId: number; title: string }
+  | { kind: 'dom-ready'; tabId: number }
+  | { kind: 'navigate'; tabId: number; url: string; isSameDocument: boolean; index: number; length: number }
+  | { kind: 'closed'; tabId: number }
+
 /** The answer to the unresponsive dialog. Refusals are values so a click that does nothing can say why. */
 export type HangActionResult =
   | { stopped: true; tabId: number }
@@ -1113,6 +1121,29 @@ export class BrowserManager {
     return active ? this.info(active) : null
   }
 
+  /** The active tab of the focused window, or null: attention is only attention while the browser is in front. */
+  frontTabId(): number | null {
+    if (!this.win.isFocused() || this.win.isMinimized()) return null
+    return this.activeId
+  }
+
+  /** The facts the recorder needs about one tab, read now rather than copied at creation. */
+  traceTab(id: number): { id: number; url: string; title: string; private: boolean; agent: boolean } | null {
+    const record = this.tabs.get(id)
+    if (record === undefined) return null
+    return {
+      id: record.id,
+      url: record.suspendedUrl ?? record.url,
+      title: record.title,
+      private: record.private,
+      agent: record.agent
+    }
+  }
+
+  agentDriven(id: number): boolean {
+    return this.tabs.get(id)?.agent === true
+  }
+
   /**
    * Close every tab that browses in a profile, returning the user tabs' urls so they can open again in
    * Default. Used when a profile is deleted: a page cannot change session, so the only honest way to move
@@ -1226,6 +1257,15 @@ export class BrowserManager {
    * each other's job, the same shape as `presenceSink` above.
    */
   recordingSink: ((url: string) => void) | null = null
+
+  /**
+   * Set by index.ts: every navigation that can become a recorded visit.
+   *
+   * The manager owns the event (it has the `webContents` and the history); the
+   * recorder owns what a visit is. A sink keeps the two from learning each
+   * other's vocabulary, the same shape as `recordingSink`.
+   */
+  traceSink: ((event: ActivityTraceEvent) => void) | null = null
 
   /**
    * Set by index.ts: the unresponsive dialog as the shell should draw it, or null when it should go away.
@@ -1890,6 +1930,15 @@ export class BrowserManager {
   private bindTab(record: TabRecord): void {
     const wc = record.view.webContents
     this.linkStatus.watch(wc)
+    this.traceSink?.({
+      kind: 'opened',
+      tabId: record.id,
+      url: record.url,
+      title: record.title,
+      private: record.private,
+      agent: record.agent
+    })
+    wc.once('destroyed', () => this.traceSink?.({ kind: 'closed', tabId: record.id }))
 
     const refresh = () => {
       if (wc.isDestroyed()) return
@@ -1897,6 +1946,7 @@ export class BrowserManager {
       // The site's own title is what the tab strip is for; tidying it is opt-in, because it edits
       // text the user did not write.
       record.title = this.behaviourSource?.().tidyTabTitles === true ? tidyTitle(raw) : raw
+      this.traceSink?.({ kind: 'title', tabId: record.id, title: record.title })
       // A suspended tab has been navigated to about:blank on purpose; taking that as its address would
       // write a blank page into the session file and restore a blank tab next launch.
       if (record.suspendedUrl === null) {
@@ -1944,7 +1994,10 @@ export class BrowserManager {
     // The bar goes in once the document is there, on every load: a tab that navigates loses the injected
     // script with the document it belonged to. `dom-ready` rather than `did-finish-load` because a page
     // whose images never finish loading is still a page people select text on.
-    wc.on('dom-ready', () => this.installSelectionBar(record.id))
+    wc.on('dom-ready', () => {
+      this.installSelectionBar(record.id)
+      this.traceSink?.({ kind: 'dom-ready', tabId: record.id })
+    })
     // The page preload keeps the mode in memory, so every document needs it again after a navigation.
     // The setting is read now rather than at tab creation: it can change while the app is open.
     wc.on('dom-ready', () => {
@@ -1952,6 +2005,15 @@ export class BrowserManager {
     })
     wc.on('did-navigate', () => {
       refresh()
+      const history = wc.navigationHistory
+      this.traceSink?.({
+        kind: 'navigate',
+        tabId: record.id,
+        url: wc.getURL(),
+        isSameDocument: false,
+        index: history.getActiveIndex(),
+        length: history.length()
+      })
       // The card was opened over *this* page. If the page navigates, the thing being glanced at is no
       // longer there, and leaving the card over the new page would be showing yesterday's answer.
       if (this.quickLookParentId === record.id) this.discardQuickLook()
@@ -1984,7 +2046,19 @@ export class BrowserManager {
         this.onActivity?.({ kind: 'navigate', label: wc.getTitle() || navigatedTo, detail: navigatedTo })
       }
     })
-    wc.on('did-navigate-in-page', refresh)
+    wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      refresh()
+      if (!isMainFrame) return
+      const history = wc.navigationHistory
+      this.traceSink?.({
+        kind: 'navigate',
+        tabId: record.id,
+        url,
+        isSameDocument: true,
+        index: history.getActiveIndex(),
+        length: history.length()
+      })
+    })
     /**
      * The failure path, for every tab including the agent's.
      *
