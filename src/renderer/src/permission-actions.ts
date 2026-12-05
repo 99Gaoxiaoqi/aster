@@ -12,5 +12,6 @@ export const ACTION_KEY: Record<ConfirmAction, string> = {
   submit: 'permission.action.submit',
   pay: 'permission.action.pay',
   delete: 'permission.action.delete',
-  upload: 'permission.action.upload'
+  upload: 'permission.action.upload',
+  run: 'permission.action.run'
 }

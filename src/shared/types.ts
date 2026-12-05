@@ -2,6 +2,7 @@ import type { EngineInfo } from './engines'
 import type { ExtensionResult, ExtensionState } from './extensions'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { MarketView } from './skill-market'
+import type { MediaToolsState } from './media'
 import type { RemoteTunnel } from './remote'
 
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
@@ -390,6 +391,8 @@ export type AsterEvent =
   | { type: 'settings'; settings: Omit<Settings, 'provider'> & { provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean } } }
   | { type: 'suggestions'; state: SkillSuggestionsView }
   | { type: 'market'; view: MarketView }
+  | { type: 'media'; tabId: number; count: number }
+  | { type: 'media-tools'; state: MediaToolsState }
 
 export type BrowserApiMethodName =
   | 'list_tabs'
@@ -399,8 +402,11 @@ export type BrowserApiMethodName =
   | 'navigate_tab'
   | 'close_tab'
   | 'confirm_action'
+  | 'list_media'
+  | 'download_video'
+  | 'media'
 
-export type ConfirmAction = 'send' | 'post' | 'submit' | 'pay' | 'delete' | 'upload'
+export type ConfirmAction = 'send' | 'post' | 'submit' | 'pay' | 'delete' | 'upload' | 'run'
 
 /** Actions for which a per-origin yes is safe to offer. High-risk actions always ask. */
 export const REMEMBERABLE_ACTIONS: readonly ConfirmAction[] = ['send', 'post', 'submit']
@@ -410,6 +416,20 @@ export const REMEMBERABLE_ACTIONS: readonly ConfirmAction[] = ['send', 'post', '
  * behind: a remembered yes there would let a later page repeat the act without anyone watching.
  */
 export const HIGH_RISK_ACTIONS: readonly ConfirmAction[] = ['pay', 'delete', 'upload']
+
+/**
+ * An external media command, as the card must describe it.
+ *
+ * Kept with the request rather than in the card's generic fields: the command is one string that must be
+ * shown verbatim, and the risks are why the card exists. `rememberable` is decided by the owner of the
+ * grants (a folder too wide to allow, or an option that runs another program, makes it false).
+ */
+export interface MediaRunRequest {
+  program: string
+  command: string
+  risks: Array<{ kind: 'unsandboxed' | 'outside'; detail: string; folder?: string }>
+  rememberable: boolean
+}
 
 export interface ConfirmActionRequest {
   action: ConfirmAction
@@ -425,6 +445,8 @@ export interface ConfirmActionRequest {
   merchant?: string
   item?: string
   details?: string[]
+  /** Present for `action: 'run'`: the command and the reasons it needs a yes. */
+  media?: MediaRunRequest
 }
 
 export interface PermissionCard {
@@ -442,6 +464,8 @@ export interface PermissionCard {
   merchant?: string
   item?: string
   details?: string[]
+  /** A command shown verbatim (the media tool's card). */
+  command?: string
   rememberable: boolean
   destructive: boolean
   createdAt: number

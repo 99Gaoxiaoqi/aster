@@ -321,6 +321,18 @@ export class BrowserManager {
     return this.profileSessionSource?.(profileId) ?? this.webSession()
   }
 
+  /** Media sniffing hooks: a regular tab is watched, and its title follows for the downloads page. */
+  private mediaWatchSink: ((tabId: number, webContents: WebContents, title: string) => void) | null = null
+  private mediaTitleSink: ((tabId: number, title: string) => void) | null = null
+
+  setMediaWatch(
+    watch: (tabId: number, webContents: WebContents, title: string) => void,
+    title: (tabId: number, title: string) => void
+  ): void {
+    this.mediaWatchSink = watch
+    this.mediaTitleSink = title
+  }
+
   /**
    * The profile the space on screen browses in.
    *
@@ -533,6 +545,9 @@ export class BrowserManager {
     }
     this.tabs.set(id, record)
     this.bindTab(record)
+    // Private tabs are outside media sniffing for the same reason they are outside the agent: a list of
+    // what a private page loaded is the page.
+    if (!isPrivate) this.mediaWatchSink?.(id, view.webContents, record.title)
     // Chrome extension bookkeeping, for the Default profile only: extensions live in that profile's
     // session and must not be able to name (or read) a page that is signed in somewhere else.
     if (this.extensionVisible && !isPrivate && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
@@ -2090,8 +2105,11 @@ export class BrowserManager {
     const web = parsedUrl?.protocol === 'http:' || parsedUrl?.protocol === 'https:'
     const site = web ? parsedUrl?.hostname ?? '' : ''
     const permissionStore = this.permissionStoreFor(record?.profileId ?? null)
-    const rememberable = Boolean(site && permissionStore && REMEMBERABLE_ACTIONS.includes(request.action))
-    const remembered = web && site && permissionStore
+    const media = request.media
+    const rememberable = media === undefined
+      ? Boolean(site && permissionStore && REMEMBERABLE_ACTIONS.includes(request.action))
+      : media.rememberable
+    const remembered = media === undefined && web && site && permissionStore
       ? permissionStore.isRemembered(site, request.action)
       : false
     if (remembered) return { allowed: true, remembered: true }
@@ -2115,6 +2133,7 @@ export class BrowserManager {
       ...(request.merchant ? { merchant: request.merchant } : {}),
       ...(request.item ? { item: request.item } : {}),
       ...(request.details && request.details.length > 0 ? { details: request.details.slice(0, 12) } : {}),
+      ...(media !== undefined ? { command: media.command.slice(0, 3_000) } : {}),
       rememberable,
       destructive: HIGH_RISK_ACTIONS.includes(request.action),
       createdAt: Date.now()
@@ -2215,6 +2234,7 @@ export class BrowserManager {
       // text the user did not write.
       record.title = this.behaviourSource?.().tidyTabTitles === true ? tidyTitle(raw) : raw
       this.traceSink?.({ kind: 'title', tabId: record.id, title: record.title })
+      this.mediaTitleSink?.(record.id, record.title)
       // A suspended tab has been navigated to about:blank on purpose; taking that as its address would
       // write a blank page into the session file and restore a blank tab next launch.
       if (record.suspendedUrl === null) {

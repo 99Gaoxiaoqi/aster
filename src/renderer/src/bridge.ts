@@ -17,6 +17,7 @@ import type {
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
 import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
+import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../../shared/media'
 import type { MarketView } from '../../shared/skill-market'
 import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
 import type { ExtensionState } from '../../shared/extensions'
@@ -275,6 +276,11 @@ export interface AsterApi {
   downloads: {
     list: () => Promise<DownloadRow[]>
     open: () => Promise<unknown>
+  }
+  media: {
+    list: (tabId?: number) => Promise<MediaItem[]>
+    download: (tabId: number, itemId: string, quality: MediaQuality) => Promise<MediaDownloadResult>
+    tools: () => Promise<MediaToolsState>
   }
   bookmarks: {
     list: () => Promise<BookmarkEntry[]>

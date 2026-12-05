@@ -7,6 +7,7 @@ import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../shared/ipc'
 import type { SearchProviderId, SearchState } from '../shared/search'
+import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../shared/media'
 import type { ExtensionState } from '../shared/extensions'
 import type { MarketView } from '../shared/skill-market'
 import type { SkillSuggestionsView } from '../shared/skill-suggestions'
@@ -421,6 +422,12 @@ const api = {
   downloads: {
     list: () => ipcRenderer.invoke('aster:downloads:list') as Promise<DownloadRow[]>,
     open: () => ipcRenderer.invoke('aster:downloads:open') as Promise<TabInfo | null>
+  },
+  media: {
+    list: (tabId?: number) => ipcRenderer.invoke('aster:media:list', tabId) as Promise<MediaItem[]>,
+    download: (tabId: number, itemId: string, quality: MediaQuality) =>
+      ipcRenderer.invoke('aster:media:download', tabId, itemId, quality) as Promise<MediaDownloadResult>,
+    tools: () => ipcRenderer.invoke('aster:media:tools') as Promise<MediaToolsState>
   },
   bookmarks: {
     list: () => ipcRenderer.invoke('aster:bookmarks:list') as Promise<BookmarkEntry[]>,

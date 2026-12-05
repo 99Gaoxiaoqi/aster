@@ -7,6 +7,7 @@ import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 import type { SearchConfig } from '../shared/search'
 import type { SelectionTaskRequest } from '../shared/selection-card'
+import type { MediaQuality } from '../shared/media'
 
 export interface AgentConfig {
   provider: ProviderConfig
@@ -363,6 +364,31 @@ export class AgentHost {
         return this.browser.navigateAgentTab(requiredNumber(args.tabId), requiredString(args.url))
       case 'close_tab':
         return this.browser.closeAgentTab(requiredNumber(args.tabId))
+      case 'list_media':
+        return this.browser.mediaList(optionalNumber(args.tabId))
+      case 'download_video': {
+        const quality =
+          args.quality === '1080' || args.quality === '720' || args.quality === '480' || args.quality === 'audio'
+            ? (args.quality as MediaQuality)
+            : 'best'
+        const itemId = optionalString(args.itemId)
+        const url = optionalString(args.url)
+        return this.browser.mediaDownload(optionalNumber(args.tabId), {
+          ...(itemId !== undefined ? { itemId } : {}),
+          ...(url !== undefined ? { url } : {}),
+          quality
+        })
+      }
+      case 'media': {
+        const program = args.program
+        if (program !== 'yt-dlp' && program !== 'ffmpeg' && program !== 'ffprobe') {
+          throw new Error('media.program must be yt-dlp, ffmpeg or ffprobe.')
+        }
+        if (!Array.isArray(args.args) || !args.args.every((entry) => typeof entry === 'string')) {
+          throw new Error('media.args must be an array of strings.')
+        }
+        return this.browser.mediaRun(optionalNumber(args.tabId), program, args.args as string[])
+      }
       case 'confirm_action': {
         const detail = optionalString(args.detail)
         const recipient = optionalString(args.recipient)

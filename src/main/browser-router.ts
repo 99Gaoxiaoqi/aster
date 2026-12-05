@@ -17,6 +17,7 @@ import type {
   ConfirmActionResult,
   TabInfo
 } from '../shared/types'
+import type { MediaItem, MediaQuality } from '../shared/media'
 import type { AgentEvent } from '../shared/agent-presence'
 import type {
   BrowserManager,
@@ -32,6 +33,20 @@ export interface BrowserWindowValue {
   readonly browser: BrowserManager
 }
 
+/** The media work the agent may ask for. Implemented by main's MediaManager, not by a window. */
+export interface BrowserMediaHost {
+  list(tabId: number): MediaItem[]
+  download(
+    tabId: number | undefined,
+    input: { itemId?: string; url?: string; quality?: MediaQuality }
+  ): Promise<{ filename?: string; message: string }>
+  run(
+    tabId: number | undefined,
+    program: 'yt-dlp' | 'ffmpeg' | 'ffprobe',
+    args: string[]
+  ): Promise<{ code: number | null; stdout: string; stderr: string; command: string }>
+}
+
 export interface AgentBrowser {
   currentProfileId(): string
   activeTab(): TabInfo | null
@@ -42,9 +57,26 @@ export interface AgentBrowser {
   navigateAgentTab(id: number, url: string): Promise<TabInfo>
   closeAgentTab(id: number): Promise<{ closed: boolean }>
   confirmAction(request: ConfirmActionRequest): Promise<ConfirmActionResult>
+  mediaList(tabId?: number): MediaItem[]
+  mediaDownload(
+    tabId: number | undefined,
+    input: { itemId?: string; url?: string; quality?: MediaQuality }
+  ): Promise<{ filename?: string; message: string }>
+  mediaRun(
+    tabId: number | undefined,
+    program: 'yt-dlp' | 'ffmpeg' | 'ffprobe',
+    args: string[]
+  ): Promise<{ code: number | null; stdout: string; stderr: string; command: string }>
 }
 
 export class BrowserRouter implements AgentBrowser {
+  private media: BrowserMediaHost | null = null
+
+  /** main's MediaManager; set once at startup, before any agent turn. */
+  setMediaHost(host: BrowserMediaHost): void {
+    this.media = host
+  }
+
   constructor(
     private readonly windows: WindowRegistry<BrowserWindowValue>,
     /** Makes a regular window when the agent asks for a tab and none exists. */
@@ -150,6 +182,31 @@ export class BrowserRouter implements AgentBrowser {
       )
     }
     return browser.confirmAction(request)
+  }
+
+  mediaList(tabId?: number): MediaItem[] {
+    const id = tabId ?? this.frontTabId()
+    return id === null ? [] : (this.media?.list(id) ?? [])
+  }
+
+  async mediaDownload(
+    tabId: number | undefined,
+    input: { itemId?: string; url?: string; quality?: MediaQuality }
+  ): Promise<{ filename?: string; message: string }> {
+    if (!this.media) throw new Error('Media downloads are not available.')
+    const id = tabId ?? this.frontTabId() ?? undefined
+    const tab = id === undefined ? this.activeTab() : this.listTabs().find((entry) => entry.id === id)
+    const url = input.url ?? tab?.url ?? ''
+    return this.media.download(id, { ...input, ...(url !== '' ? { url } : {}) })
+  }
+
+  async mediaRun(
+    tabId: number | undefined,
+    program: 'yt-dlp' | 'ffmpeg' | 'ffprobe',
+    args: string[]
+  ): Promise<{ code: number | null; stdout: string; stderr: string; command: string }> {
+    if (!this.media) throw new Error('Media tools are not available.')
+    return this.media.run(tabId ?? this.frontTabId() ?? undefined, program, args)
   }
 
   /** Presence is per tab and the manager owns it; the router only finds the right one. */
