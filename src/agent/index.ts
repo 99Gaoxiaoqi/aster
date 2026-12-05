@@ -7,6 +7,7 @@ import {
   DIRECT_ENGINE,
   PI_ENGINE,
   engineById,
+  imageInputProblem,
   modelInfoOf,
   planEngineSwitch,
   resolveJobSelection,
@@ -34,8 +35,9 @@ import { probeCliEngines } from './cli-detect'
 import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './engines/cli'
 import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
-import { planSkillUndo } from './skill-undo'
-import { canStartSkillWrite, skillWriteIsCurrent } from './skill-write-gate'
+import { planSkillUndo, savedSkillCard } from './skill-undo'
+import { exclusiveWorkConflict, skillWriteIsCurrent } from './skill-write-gate'
+import { turnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
@@ -563,6 +565,8 @@ async function refreshEngines(
 function beginPrompt(request: PromptRequest): { accepted: boolean; queued: boolean } {
   if (!provider) throw new Error('Configure a model provider first.')
   if (!request.text.trim()) throw new Error('The prompt is empty.')
+  const imageProblem = imageInputProblem(engineCatalog, selection, request.images?.length ?? 0)
+  if (imageProblem !== null) throw new Error(imageProblem)
   if (status === 'running' || status === 'starting') {
     const added = enqueueMessage(queue, request)
     queue = added.items
@@ -648,6 +652,16 @@ function startPrompt(request: PromptRequest): void {
 /** Start the oldest queued message, if the agent is idle. Called only after a reply finished. */
 function continueQueue(): void {
   if (status !== 'idle' || queue.length === 0) return
+  const imageProblem = imageInputProblem(engineCatalog, selection, queue[0]?.request.images?.length ?? 0)
+  if (imageProblem !== null) {
+    // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
+    // instead of starting a turn that would silently lose the attachment.
+    status = 'error'
+    runtimeError = imageProblem
+    persistChat()
+    emitState()
+    return
+  }
   const next = takeNextMessage(queue)
   if (!next) return
   queue = next.items
@@ -710,6 +724,9 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
   }
   const target = engineById(engineCatalog, input.engineId)!
   const model = target.models.find((entry) => entry.id === input.model)!
+  const queuedImages = queue.reduce((count, item) => count + (item.request.images?.length ?? 0), 0)
+  const imageProblem = imageInputProblem([target], { engineId: target.id }, queuedImages)
+  if (imageProblem !== null) throw new Error(`${imageProblem} Answer or remove the queued messages first.`)
   const next: EngineSelection = {
     engineId: target.id,
     model: model.id,
@@ -867,7 +884,8 @@ function newChat(): AgentState {
 }
 
 function openChat(id: string): AgentState {
-  if (status === 'running') throw new Error('Stop the current run before switching chats.')
+  const conflict = exclusiveWorkConflict(status, 'switch-chat')
+  if (conflict !== null) throw new Error(conflict)
   if (!chats) throw new Error('Chat storage is not configured.')
   persistChat()
   const loaded = chats.load(id)
@@ -1091,10 +1109,13 @@ interface CompletionResult {
 async function streamCompletion(token: string): Promise<CompletionResult> {
   if (!provider) throw new Error('Configure a model provider first.')
   if (!selection) throw new Error('Configure a model provider first.')
-  const engine = engines.get(selection.engineId)
+  // One snapshot for the whole turn. Discovery may replace the global selection while the skill
+  // catalog is being read; using the global after that await mixed the old engine with the new model.
+  const scope = turnScope(selection, chat?.id ?? 'new')
+  const engine = engines.get(scope.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, selection)
-  const decision = negotiateEffort(selection.effort, modelInfo?.effortLevels ?? [])
+  const modelInfo = modelInfoOf(engineCatalog, { engineId: scope.engineId, model: scope.model })
+  const decision = negotiateEffort(scope.effort, modelInfo?.effortLevels ?? [])
   effortAdjusted = decision.adjusted
 
   const streaming: { id: string | null } = { id: null }
@@ -1121,12 +1142,14 @@ async function streamCompletion(token: string): Promise<CompletionResult> {
     emitState()
   }
 
+  const prompt = systemPrompt(await skillCatalog())
+  if (token !== generationToken) throw new Error('Stopped by the user.')
   const result = await engine.completeTurn({
     history: wireHistory,
-    systemPrompt: systemPrompt(await skillCatalog()),
+    systemPrompt: prompt,
     tools: engineTools(),
-    model: selection.model,
-    conversationId: chat?.id ?? 'new',
+    model: scope.model,
+    conversationId: scope.conversationId,
     effort: decision.effort,
     budgetTokens: contextBudgetTokens,
     signal: abortController?.signal ?? new AbortController().signal,
@@ -1387,7 +1410,8 @@ async function describeExistingSkills(): Promise<{ text: string; names: string[]
  * while one is running is refused at `beginSkillWrite` rather than answering over the top of it.
  */
 function beginSkillWrite(): string {
-  if (!canStartSkillWrite(status)) throw new Error('Stop the current reply before writing a skill.')
+  const conflict = exclusiveWorkConflict(status, 'skill-write')
+  if (conflict !== null) throw new Error(conflict)
   generation++
   generationToken = generation.toString()
   abortController = new AbortController()
@@ -1467,7 +1491,13 @@ async function runSkillWrite(chatId: string, answer: string | undefined, token: 
       : existing.names.find((entry) => entry.toLowerCase() === name.toLowerCase())
     showChatForSkill(record.id)
     const folder = replaces ?? suggestionSkillName(name)
-    const previous = replaces === undefined ? null : await readSkill(replaces).catch(() => null)
+    // The replacement branch is not the only way to land on an existing file: a suggestion slug can
+    // collide with a skill the model never mentioned. Reading the folder itself is what makes the
+    // card's `previous` true, so Undo restores that file instead of deleting it.
+    const previous = await readSkill(folder).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    })
     const previousMeta = previous === null ? null : parseSkillFile(previous).meta
     const sites = Array.isArray(fields.sites)
       ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
@@ -1492,10 +1522,7 @@ async function runSkillWrite(chatId: string, answer: string | undefined, token: 
       text: '',
       kind: 'skill-saved',
       result: {
-        action: replaces === undefined ? 'created' : 'updated',
-        name: folder,
-        content,
-        previous,
+        ...savedSkillCard(folder, previous, content),
         ...(typeof fields.explanation === 'string' && fields.explanation.trim() !== ''
           ? { explanation: fields.explanation.trim() }
           : {})
@@ -1541,7 +1568,8 @@ async function saveSkillFile(name: string, content: string): Promise<void> {
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
-  if (!canStartSkillWrite(status)) throw new Error('Stop the current reply before writing a skill.')
+  const conflict = exclusiveWorkConflict(status, 'skill-write')
+  if (conflict !== null) throw new Error(conflict)
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
   if (message === undefined) throw new Error('这个问题已经不在对话里了。')
   const text = answer.trim()
@@ -1566,6 +1594,8 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
  * `card.previous`, and Undo writes that, never `content` back again.
  */
 async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {
+  const conflict = exclusiveWorkConflict(status, 'skill-edit')
+  if (conflict !== null) throw new Error(conflict)
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
   if (message === undefined || typeof message.result !== 'object' || message.result === null) {
     throw new Error('这张卡片已经不在对话里了。')
@@ -1588,6 +1618,8 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
  * the card is marked undone - "undone" is a claim about the file, not about the attempt.
  */
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
+  const conflict = exclusiveWorkConflict(status, 'skill-undo')
+  if (conflict !== null) throw new Error(conflict)
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
   if (message === undefined || typeof message.result !== 'object' || message.result === null) {
     throw new Error('这张卡片已经不在对话里了。')

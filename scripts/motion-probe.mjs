@@ -412,8 +412,13 @@ class Cdp {
 const waitForPort = async (file, deadline) => {
   for (;;) {
     if (existsSync(file)) {
-      const [port] = readFileSync(file, 'utf8').trim().split('\n')
-      if (port) return Number(port)
+      try {
+        const [port] = readFileSync(file, 'utf8').trim().split('\n')
+        if (port) return Number(port)
+      } catch {
+        // Windows can briefly hold the file while Chrome finishes writing it; the deadline is the
+        // real wait, so a locked read is retried rather than reported as "Chrome never wrote it".
+      }
     }
     if (Date.now() > deadline) throw new Error('Chrome never wrote DevToolsActivePort')
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -646,7 +651,10 @@ const main = async () => {
     throw failure
   }
   if (cleanupFailure !== null) {
-    console.error(`motion-probe: temporary directory left behind (${cleanupFailure.message}); results are unaffected`)
+    // The measurement already succeeded, and this directory lives under the test runner's own temp
+    // root, which reports leftovers itself. Failing the measurement because Windows still had a
+    // Chrome profile file open turns an environmental lock into "the toast does not animate".
+    console.error(`motion-probe: temporary directory was left behind: ${cleanupFailure.message}`)
   }
 
   if (CHECK !== '') {
