@@ -125,3 +125,14 @@ test('a new CLI session is fed the transcript; a resumed one gets only the newes
   assert.match(transcript, /TOOL RESULT:\nDocs text/)
   assert.equal(latestUserPrompt(history), 'now summarise it', 'resume already has the rest')
 })
+
+test('an image the CLI runner cannot carry is named as omitted, not silently counted', () => {
+  const history: StoredWireMessage[] = [
+    { role: 'user', content: 'what is in this screenshot?', images: [{ mediaType: 'image/png', data: 'AAAA' }] }
+  ]
+  for (const prompt of [transcriptPrompt(history), latestUserPrompt(history)]) {
+    assert.match(prompt, /\[1 image\(s\) omitted/, 'the model is told the picture is not there')
+    assert.match(prompt, /Do not describe their contents/, 'and what not to do about it')
+    assert.doesNotMatch(prompt, /attached by the user/, 'the old phrasing implied it had received them')
+  }
+})

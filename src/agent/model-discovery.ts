@@ -10,6 +10,7 @@
  * The cache is per process and five minutes: providers change their list rarely, while a settings
  * page opened twice in a minute must not pay the network twice.
  */
+import { createHash } from 'node:crypto'
 import type { ProviderConfig } from '../shared/types'
 import type { DiscoveredModel } from '../shared/engines'
 
@@ -90,6 +91,15 @@ export const parseModelList = (raw: unknown): DiscoveredModel[] => {
   return models
 }
 
+/** The same endpoint can be a different account: the key is part of what a list belongs to. */
+const cacheKey = (provider: ProviderConfig): string => {
+  const credential = createHash('sha256')
+    .update(`${provider.protocol}\u0000${provider.apiKey}`)
+    .digest('hex')
+    .slice(0, 24)
+  return `${provider.protocol}\u0000${provider.baseUrl.trim().replace(/\/+$/, '')}\u0000${credential}`
+}
+
 /**
  * The provider's models, from the last five minutes when there is one. Never throws: a failure
  * returns an empty list so the caller keeps the configured model.
@@ -104,7 +114,7 @@ export const discoverProviderModels = async (
   } = {}
 ): Promise<DiscoveredModel[]> => {
   if (provider.baseUrl.trim() === '' || provider.apiKey.trim() === '') return []
-  const key = `${provider.protocol}\u0000${provider.baseUrl.trim().replace(/\/+$/, '')}`
+  const key = cacheKey(provider)
   const now = options.now?.() ?? Date.now()
   const kept = cache.get(key)
   if (!options.fresh && kept !== undefined && now - kept.at < CACHE_TTL_MS) return kept.models

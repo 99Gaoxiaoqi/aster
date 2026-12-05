@@ -98,6 +98,9 @@ export const catalogWithModels = (
 /** What the CLI runners need from the agent process to expose its tools over MCP. */
 export interface CliHost {
   tools: readonly ToolFunctionSpec[]
+  /** The tools the turn currently running may execute; the endpoint enforces it per call. */
+  allowedTools(): readonly string[]
+  setAllowedTools(names: readonly string[]): void
   call(name: string, args: Record<string, unknown>): Promise<unknown>
   /** Where the MCP config files and the bridge script live. */
   runtimeDirectory: string
@@ -123,6 +126,7 @@ export const buildEngineSet = async (
   engines.set(DIRECT_ENGINE, createDirectEngine(provider))
   if (piSupport.available) engines.set(PI_ENGINE, createPiEngine(provider))
   const launches = options.cli ?? []
+  const runnableLaunches = options.cliHost === undefined ? [] : launches
   if (options.cliHost !== undefined) {
     for (const launch of launches) {
       if (!launch.fact.available || launch.command === undefined) continue
@@ -139,7 +143,9 @@ export const buildEngineSet = async (
     hasKey: provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== '',
     piAvailable: piSupport.available,
     ...(piSupport.problem ? { piProblem: piSupport.problem } : {}),
-    ...(launches.length > 0 ? { cli: launches.map((launch) => launch.fact) } : {})
+    // A CLI without a host would be a catalog row with no engine behind it. Do not offer it at all:
+    // "ready" that `engines.get()` cannot answer is the failure P2.11 describes.
+    ...(runnableLaunches.length > 0 ? { cli: runnableLaunches.map((launch) => launch.fact) } : {})
   }
   return { engines, catalog: engineCatalog(facts), facts }
 }

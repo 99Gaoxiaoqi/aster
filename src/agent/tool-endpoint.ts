@@ -26,6 +26,13 @@ export interface ToolEndpointTool {
 
 export interface ToolEndpointHost {
   tools: readonly ToolEndpointTool[]
+  /**
+   * The tools the turn currently running may call. The endpoint is the authority: Claude's
+   * `--allowedTools` only hides tools from its own menu, while this list decides what `/call`
+   * executes. Empty means no tool at all, which is what a job with `tools: []` gets.
+   */
+  allowedTools(): readonly string[]
+  setAllowedTools(names: readonly string[]): void
   call(name: string, args: Record<string, unknown>): Promise<unknown>
 }
 
@@ -69,12 +76,15 @@ export const startToolEndpoint = async (host: ToolEndpointHost): Promise<ToolEnd
         return
       }
       if (request.method === 'GET' && url.pathname === '/tools') {
+        const allowed = new Set(host.allowedTools())
         reply(200, {
-          tools: host.tools.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.parameters
-          }))
+          tools: host.tools
+            .filter((tool) => allowed.has(tool.name))
+            .map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              inputSchema: tool.parameters
+            }))
         })
         return
       }
@@ -89,6 +99,13 @@ export const startToolEndpoint = async (host: ToolEndpointHost): Promise<ToolEnd
               : {}
           if (name === '') {
             reply(400, { error: 'a tool name is required' })
+            return
+          }
+          if (!host.allowedTools().includes(name)) {
+            reply(200, {
+              content: [{ type: 'text', text: `The tool "${name}" is not enabled for this turn.` }],
+              isError: true
+            })
             return
           }
           reply(200, toolResult(await host.call(name, args)))

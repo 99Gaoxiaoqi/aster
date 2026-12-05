@@ -25,7 +25,9 @@ import {
   planEngineSwitch,
   resolveJobSelection,
   resolveSelection,
-  usableEngines
+  resolveStoredSelection,
+  usableEngines,
+  withConfiguredModel
 } from '../src/shared/engines'
 import { EFFORT_LEVELS, negotiateEffort } from '../src/shared/effort'
 import {
@@ -329,4 +331,62 @@ test('a job choice that still runs is used; a stale or empty one follows the con
     conversation
   )
   assert.equal(resolveJobSelection(engines, null, { engineId: '', model: '' }), null)
+})
+
+// ---------------------------------------------------------------- configured model capabilities
+
+test('the provider declaration for the configured model is merged, not skipped', () => {
+  const merged = withConfiguredModel(
+    'gpt-6.1-sol',
+    [
+      { id: 'gpt-6.1-sol', name: 'Sol from provider', effortLevels: ['low', 'high'], defaultEffort: 'high' },
+      { id: 'gpt-6.1-terra', name: 'Terra', effortLevels: ['low'] }
+    ],
+    []
+  )
+  assert.deepEqual(merged, [
+    { id: 'gpt-6.1-sol', name: 'Sol from provider', effortLevels: ['low', 'high'], defaultEffort: 'high' },
+    { id: 'gpt-6.1-terra', name: 'Terra', effortLevels: ['low'] }
+  ])
+})
+
+test('a configured model the provider did not list keeps its fallback capabilities and comes first', () => {
+  const merged = withConfiguredModel(
+    'configured',
+    [{ id: 'other', name: 'Other', effortLevels: [] }],
+    ['low', 'high']
+  )
+  assert.deepEqual(merged.map((model) => model.id), ['configured', 'other'])
+  assert.deepEqual(merged[0]?.effortLevels, ['low', 'high'])
+})
+
+// ---------------------------------------------------------------- stored selection during discovery
+
+test('a stored CLI pair is not matched while the CLI is still undetected, and is matched once it appears', () => {
+  const before = resolveStoredSelection(catalog(), { engineId: CLAUDE_ENGINE, model: 'sonnet' })
+  assert.equal(before.selection?.engineId, PI_ENGINE, 'the fallback is what can actually run')
+  assert.equal(before.matched, false, 'the fallback must not be persisted over the stored pair')
+
+  const withCli = engineCatalog({
+    model: 'gpt-4.1-mini',
+    hasKey: true,
+    piAvailable: true,
+    cli: [
+      {
+        id: CLAUDE_ENGINE,
+        name: 'Claude Code',
+        available: true,
+        models: [{ id: 'sonnet', name: 'Sonnet', effortLevels: [] }]
+      }
+    ]
+  })
+  const after = resolveStoredSelection(withCli, { engineId: CLAUDE_ENGINE, model: 'sonnet' })
+  assert.deepEqual(after.selection, { engineId: CLAUDE_ENGINE, model: 'sonnet' })
+  assert.equal(after.matched, true)
+})
+
+test('a conversation that never chose has no preference to protect', () => {
+  const resolved = resolveStoredSelection(catalog(), { engineId: '', model: 'gpt-4.1-mini' })
+  assert.equal(resolved.matched, true, 'the first usable pair is the real answer, not a stand-in')
+  assert.equal(resolved.selection?.engineId, PI_ENGINE)
 })

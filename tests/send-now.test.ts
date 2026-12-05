@@ -67,6 +67,15 @@ class FakeAgent implements SendNowHost<FakeState> {
     this.started.push(request.text)
   }
 
+  /** What `continueQueue()` does: start the oldest message only while nothing is running. */
+  resumeQueue(): void {
+    if (this.runStatus !== 'idle') return
+    const next = this.items[0]
+    if (!next) return
+    this.items = this.items.slice(1)
+    this.start(next.request)
+  }
+
   emit(): void {}
 
   state(): FakeState {
@@ -76,10 +85,7 @@ class FakeAgent implements SendNowHost<FakeState> {
   /** What `run()` does when a reply finishes normally: go idle, then start the oldest queued message. */
   finishRun(): void {
     this.runStatus = 'idle'
-    const next = this.items[0]
-    if (!next) return
-    this.items = this.items.slice(1)
-    this.start(next.request)
+    this.resumeQueue()
   }
 
   /** What `beginPrompt` does with a message typed while a reply is running. */
@@ -146,6 +152,28 @@ test('a prompt typed during the stop window runs first and keeps the pressed mes
 
   agent.finishRun()
   assert.deepEqual(agent.started, ['typed', 'queued'])
+})
+
+test('a competing run that already finished during the stop wait still answers the pressed message', async () => {
+  const agent = new FakeAgent()
+  agent.runStatus = 'running'
+  const queued = enqueueMessage(agent.items, { text: 'pressed' })
+  agent.items = queued.items
+
+  const answering = sendQueuedNow(agent, queued.item.id)
+  assert.equal(agent.runStatus, 'idle', 'the send-now is inside its stop wait')
+
+  // A prompt typed in the window starts, runs, and finishes before the stop settles. The send-now
+  // had already taken its message out of the queue, so `finishRun` had nothing to continue.
+  agent.prompt({ text: 'typed' })
+  agent.finishRun()
+  assert.deepEqual(agent.started, ['typed'])
+  assert.deepEqual(agent.items, [], 'the pressed message is still out of the queue during the wait')
+
+  agent.releaseStop()
+  await answering
+  assert.deepEqual(agent.started, ['typed', 'pressed'], 'the requeued message has no later event to wait for')
+  assert.deepEqual(agent.items, [])
 })
 
 test('a requeued message keeps its arrival position ahead of messages that arrived later', () => {

@@ -30,6 +30,8 @@ export interface SendNowHost<State> {
   settleStop(): Promise<void>
   generation(): number
   start(request: PromptRequest): void
+  /** Start the oldest queued message when no run is active; a no-op while one is. */
+  resumeQueue(): void
   emit(): void
   state(): State
 }
@@ -47,6 +49,10 @@ export const sendQueuedNow = async <State>(host: SendNowHost<State>, id: string)
       // starting a second run over the top of it; it is answered when that run finishes normally.
       host.setQueue(requeueMessage(host.queue(), taken.item))
       host.emit()
+      // ...unless that run already finished during the wait. Then no completion event will ever
+      // fire again, and without this the pressed message would sit in the queue until the user
+      // typed something else. A no-op while a run is still active.
+      host.resumeQueue()
       return host.state()
     }
   }
