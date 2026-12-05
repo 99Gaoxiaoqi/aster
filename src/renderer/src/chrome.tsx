@@ -28,6 +28,7 @@ import { pickTab } from './tab-selection'
 // slash-less spelling silently fails. Both spellings are new-tab pages; nothing else is.
 const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
+import { useMotionLive } from './motion-live'
 import { useTranslate } from './use-i18n'
 
 const PlusIcon = () => (
@@ -597,18 +598,11 @@ export function Sidebar() {
   // The preview is state, not a portal: it lives beside the list it describes and disappears with it.
   const [peek, setPeek] = useState<PeekTarget | null>(null)
   /**
-   * Rows animate in only after the sidebar's first paint.
-   *
-   * Without this flag, opening the window would play the entrance on all fifty rows at once - motion
-   * that explains nothing, on a list the person has not touched. One frame later the class lands, and
-   * from then on a tab, a pin or a group's rows that joins the list slides in. Group expansion and a
-   * space switch both go through this path.
+   * Rows animate in only after the sidebar's first paint (see motion-live.ts): opening the window
+   * must not play the entrance on all fifty rows, while a tab, a pin or a group's rows that joins
+   * later does.
    */
-  const [motionLive, setMotionLive] = useState(false)
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => setMotionLive(true))
-    return () => window.cancelAnimationFrame(frame)
-  }, [])
+  const motionLive = useMotionLive()
 
   return (
     <aside className="sidebar">

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
+import { useMotionLive } from './motion-live'
 import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
@@ -90,6 +91,8 @@ export function AppearanceSettingsView() {
   const t = useTranslate()
   const open = useShell((state) => state.settingsOpen)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  /** Lists in this dialog animate rows added after it opened, not the rows it opened with. */
+  const motionLive = useMotionLive()
   const [values, setValues] = useState<AppearanceSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
@@ -207,7 +210,7 @@ export function AppearanceSettingsView() {
 
   return (
     <div className="overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
-      <div aria-label={t('settings.title')} aria-modal="true" className="dialog" role="dialog">
+      <div aria-label={t('settings.title')} aria-modal="true" className={`dialog${motionLive ? ' motion-live' : ''}`} role="dialog">
         <h2>{t('settings.title')}</h2>
 
         {/* First, because nothing else on this page matters until the agent has a model. */}
