@@ -23,6 +23,8 @@ export interface AppMenuItem {
 export interface AppMenuDeps {
   /** Runs one action through the same path the keyboard uses. */
   run: (id: ActionId) => void
+  /** Whether a skill recording is open, for the File row's label. Absent means not recording. */
+  recording?: () => boolean
 }
 
 export const buildAppMenuTemplate = (deps: AppMenuDeps): AppMenuItem[] => [
@@ -31,6 +33,9 @@ export const buildAppMenuTemplate = (deps: AppMenuDeps): AppMenuItem[] => [
     submenu: [
       { label: '新标签页', click: () => deps.run('tabs:create') },
       { label: '新建隐私标签页', click: () => deps.run('tabs:newPrivate') },
+      // The label follows the recorder's state, as a start/stop row reads; the window rebuilds the menu
+      // when recording changes, because a menu built once would keep saying "record" while it records.
+      { label: deps.recording?.() === true ? '停止录制' : '录制技能…', click: () => deps.run('skills:record') },
       { type: 'separator' },
       { label: '关闭标签页', click: () => deps.run('tabs:close') },
       { type: 'separator' },

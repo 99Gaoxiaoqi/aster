@@ -1,7 +1,7 @@
 /**
  * @kind regression
  *
- * Deleting a skill is the one skills-store operation that removes a file. Two clicks must not make the
+ * Deleting a skill is the one skills-store operation that removes a folder. Two clicks must not make the
  * second one an error, and a name with a path in it must not reach outside the skills folder.
  */
 import assert from 'node:assert/strict'
@@ -18,7 +18,7 @@ test('removing a skill deletes its file; removing it again is false, not a throw
     const store = new SkillsStore(root)
     store.save('daily', '# Daily\n')
     assert.equal(store.remove('daily'), true)
-    assert.equal(existsSync(join(root, 'daily.md')), false)
+    assert.equal(existsSync(join(root, 'daily', 'SKILL.md')), false)
     assert.equal(store.remove('daily'), false)
   } finally {
     rmSync(root, { recursive: true, force: true })

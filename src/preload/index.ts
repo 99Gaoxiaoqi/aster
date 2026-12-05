@@ -484,7 +484,10 @@ const api = {
   /** The recorder: start/stop/cancel/state. Saving is the separate `skills.save` above. */
   skill: {
     record: (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
-      ipcRenderer.invoke('aster:skill:record', request) as Promise<{ recording: boolean; steps: unknown[] }>
+      ipcRenderer.invoke('aster:skill:record', request) as Promise<{ recording: boolean; steps: unknown[] }>,
+    /** Start a recording, or stop the one open (the menu's one row); the panel shows the review. */
+    toggle: () =>
+      ipcRenderer.invoke('aster:skills:record') as Promise<{ recording: boolean; steps: unknown[] }>
   },
   /**
    * Test-only hooks. False unless the app was started with ASTER_TEST_HOOKS=1, and read here in the

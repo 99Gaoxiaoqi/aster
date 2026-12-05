@@ -69,6 +69,7 @@ export type ActionId =
   | 'downloads:open'
   | 'activity:open'
   | 'settings:open'
+  | 'skills:record'
 
 export interface AppAction {
   id: ActionId
@@ -176,6 +177,13 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'bookmarks:open', label: '书签', accelerator: 'CmdOrCtrl+Shift+O', scope: 'app', keywords: ['bookmarks'] },
   { id: 'palette:open', label: '命令面板', accelerator: 'CmdOrCtrl+K', scope: 'app', keywords: ['palette', 'command'] },
   { id: 'settings:open', label: '设置', accelerator: 'CmdOrCtrl+,', scope: 'app', keywords: ['settings', 'preferences'] },
+  {
+    id: 'skills:record',
+    label: '录制技能…',
+    accelerator: null,
+    scope: 'app',
+    keywords: ['record', 'skill', '录制', '技能']
+  },
 
   // --- agent --------------------------------------------------------------------------------
   { id: 'agent:toggle', label: '显示 / 隐藏 Agent 面板', accelerator: 'CmdOrCtrl+E', scope: 'app', keywords: ['agent', 'panel'] },

@@ -190,6 +190,8 @@ protocol.registerSchemesAsPrivileged([
 type SessionFile = SessionSnapshot
 
 let mainWindow: BrowserWindow | null = null
+/** Rebuilds the application menu when a state it renders changes (the recording row's label). */
+let refreshAppMenu: (() => void) | null = null
 let browser: BrowserManager | null = null
 let agent: AgentHost | null = null
 let settings: SettingsStore | null = null
@@ -677,15 +679,22 @@ function createWindow(): BrowserWindow {
   // A menu row is the same event an accelerator sends, so there is one action path and one set of handlers. No
   // accelerators on the rows: `registerShortcuts` already claims every key in the table, and a menu accelerator
   // would deliver the same key twice.
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate(
-      buildAppMenuTemplate({
-        run: (id) => {
-          if (!win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
-        }
-      }) as unknown as Electron.MenuItemConstructorOptions[]
+  // One menu for the app, built per window and rebuilt when the recording state changes: the File
+  // row reads "Record a skill" or "Stop recording", and a menu built once would keep saying the first
+  // while the second is what the click does.
+  refreshAppMenu = () => {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate(
+        buildAppMenuTemplate({
+          run: (id) => {
+            if (!win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
+          },
+          recording: () => recorder?.handle('state').recording === true
+        }) as unknown as Electron.MenuItemConstructorOptions[]
+      )
     )
-  )
+  }
+  refreshAppMenu()
 
   return win
 }
@@ -2714,7 +2723,11 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // The recorder is not a second navigation listener: the manager already sees every load, and a step is what
   // `recordStep` says it is. Connecting them here keeps both modules free of each other's vocabulary.
   recorder = new SkillRecorderSession()
-  recorder.sink = (event) => broadcast(event)
+  // The panel follows the same event; the menu's label is a second reader, so it is told too.
+  recorder.sink = (event) => {
+    broadcast(event)
+    refreshAppMenu?.()
+  }
   browser.recordingSink = (url) => {
     recorder?.push({ action: 'go', url })
   }
@@ -3800,6 +3813,12 @@ function registerIpc(): void {
   ipcMain.handle('aster:skill:record', (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
     recorder?.handle(request?.op) ?? { recording: false, steps: [] }
   )
+  // The menu's and palette's one row: recording if it is not, stopping it if it is. A `start` that
+  // resets a recording already open would silently throw away the steps the person just took.
+  ipcMain.handle('aster:skills:record', () => {
+    const recording = recorder?.handle('state').recording === true
+    return recorder?.handle(recording ? 'stop' : 'start') ?? { recording: false, steps: [] }
+  })
   ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) =>
     skills?.save(input.name, input.content)
   )
