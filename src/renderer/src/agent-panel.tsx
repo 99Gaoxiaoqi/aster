@@ -13,6 +13,7 @@ import { coversHost, type SkillInputSpec } from '../../shared/skill-file'
 import { offerForReply, welcomeModel, type SkillSuggestionsView, type SuggestionOffer } from '../../shared/skill-suggestions'
 import { effortLabelKey } from '../../shared/effort'
 import { PersistedToolRow } from './tool-row'
+import { arrivalsFor, type ArrivalState } from './message-arrival'
 import {
   emptyDraft,
   loadDraft,
@@ -240,6 +241,27 @@ export function AgentPanel() {
   const [actionError, setActionError] = useState<string | null>(null)
   const suggestions = useShell((state) => state.suggestions)
   const setSuggestions = useShell((state) => state.setSuggestions)
+  /**
+   * The messages that arrived after the transcript was already on screen.
+   *
+   * A restored conversation replaces the whole list: animating every block would say "all of this
+   * just happened" after a restart. The first observation (and every chat switch) is history and is
+   * remembered silently; only an id appended later gets `message-enter`. The set is pruned to the ids
+   * still present so a long session does not keep every id it ever saw.
+   */
+  const arrivalRef = useRef<ArrivalState | null>(null)
+  const [entering, setEntering] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    const result = arrivalsFor(arrivalRef.current, agent.chatId ?? null, agent.messages.map((message) => message.id))
+    arrivalRef.current = result.state
+    if (result.reset) {
+      setEntering(new Set())
+      return
+    }
+    if (result.animate.length === 0) return
+    const present = new Set(result.state.ids)
+    setEntering((previous) => new Set([...previous].filter((id) => present.has(id)).concat(result.animate)))
+  }, [agent.chatId, agent.messages])
 
   const applyDraft = (next: ComposerDraft): void => {
     draftRef.current = next
@@ -681,6 +703,7 @@ export function AgentPanel() {
               return <SkillQuestionCard
                 key={message.id}
                 message={message}
+                enter={entering.has(message.id)}
                 onState={(state) => { if (state) setAgent(state) }}
                 onError={setActionError}
               />
@@ -689,14 +712,15 @@ export function AgentPanel() {
               return <SkillSavedCard
                 key={message.id}
                 message={message}
+                enter={entering.has(message.id)}
                 onState={(state) => { if (state) setAgent(state) }}
                 onError={setActionError}
               />
             }
-            if (message.role === 'tool') return <PersistedToolRow key={message.id} message={message} />
+            if (message.role === 'tool') return <PersistedToolRow key={message.id} message={message} enter={entering.has(message.id)} />
             const replyOffer = message.role === 'assistant' ? offerForReply(suggestions, agent.chatId, message.id) : undefined
             return (
-              <article className={`message ${message.role}`} key={message.id}>
+              <article className={`message ${message.role}${entering.has(message.id) ? ' message-enter' : ''}`} key={message.id}>
                 <div className="message-body">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown>
                   {replyOffer !== undefined && agent.chatId !== undefined ? (
@@ -912,10 +936,13 @@ export function AgentPanel() {
 /** A skill-save question: one point only the person can settle, with the answer the assistant suggests. */
 function SkillQuestionCard({
   message,
+  enter,
   onState,
   onError
 }: {
   message: AgentMessage
+  /** True only for a message appended after this transcript was on screen; see message-arrival.ts. */
+  enter: boolean
   onState: (state: AgentState | null) => void
   onError: (text: string) => void
 }) {
@@ -927,7 +954,7 @@ function SkillQuestionCard({
   const [answer, setAnswer] = useState(suggested)
   const [busy, setBusy] = useState(false)
   return (
-    <article className="message assistant skill-card">
+    <article className={`message assistant skill-card${enter ? ' message-enter' : ''}`}>
       <div className="message-body">
         <p className="skill-card-title">{t('suggestions.questionIntro')}</p>
         <p>{question}</p>
@@ -968,10 +995,13 @@ function SkillQuestionCard({
 /** A saved skill, in the conversation: what was written, with Edit and Undo. */
 function SkillSavedCard({
   message,
+  enter,
   onState,
   onError
 }: {
   message: AgentMessage
+  /** True only for a message appended after this transcript was on screen; see message-arrival.ts. */
+  enter: boolean
   onState: (state: AgentState | null) => void
   onError: (text: string) => void
 }) {
@@ -989,7 +1019,7 @@ function SkillSavedCard({
   const [draft, setDraft] = useState(content)
   const [busy, setBusy] = useState(false)
   return (
-    <article className="message assistant skill-card">
+    <article className={`message assistant skill-card${enter ? ' message-enter' : ''}`}>
       <div className="message-body">
         <p className="skill-card-title">
           {action === 'updated' ? t('suggestions.skillUpdated') : t('suggestions.skillSaved')} · <strong>{name}</strong>

@@ -299,6 +299,21 @@
 }
 
 /* ------------------------------------------------------------------
+   Theme and accent switches are not motion.
+
+   The palette is a set of custom properties, and controls now transition colour at 150ms - which
+   would turn a whole-window theme change into a cross-fade of every button, switch and border.
+   `applyAppearance` puts this attribute on `<html>` around the writes and removes it after two
+   frames, so the new colours are painted once, immediately. Inline durations are not used here on
+   purpose: this is a switch, not a rhythm, and the gate would rightly reject a sixth tier.
+   ------------------------------------------------------------------ */
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+/* ------------------------------------------------------------------
    Reduced motion.
 
    The system setting is not a suggestion: every transition and
@@ -2300,18 +2315,18 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .group-editor { animation: motion-rise var(--motion-fast) var(--motion-ease); }
 
 /* Panels and cards that arrive as a block. */
-.agent-panel { animation: motion-panel var(--motion-base) var(--motion-ease); }
+.agent-panel { animation: motion-panel var(--motion-slow) var(--motion-ease); }
 .permission-card { animation: motion-rise var(--motion-base) var(--motion-ease); }
-.message { animation: motion-rise var(--motion-base) var(--motion-ease); }
-.message.tool { animation: motion-fade var(--motion-fast) var(--motion-ease); }
+.message.message-enter { animation: motion-rise var(--motion-base) var(--motion-ease); }
+.message.tool.message-enter { animation: motion-fade var(--motion-fast) var(--motion-ease); }
 .tool-details[open] .tool-body { animation: motion-fade var(--motion-fast) var(--motion-ease); }
-.reply-offer, .skill-card, .queue-item, .attachment, .chat-row { animation: motion-rise var(--motion-base) var(--motion-ease); }
+.reply-offer, .queue-item, .attachment, .chat-row { animation: motion-rise var(--motion-base) var(--motion-ease); }
 .skills-item, .skills-market-row, .extensions-item, .permissions-item, .adblock-item, .profiles-row {
   animation: motion-rise var(--motion-base) var(--motion-ease);
 }
 .find-bar, .hang-bar, .agent-queue { animation: motion-fade var(--motion-fast) var(--motion-ease); }
 .toast { animation: motion-rise var(--motion-base) var(--motion-ease); }
-.toast.leaving { animation: motion-toast-out var(--motion-fast) var(--motion-ease) forwards; }
+.toast.leaving { animation: motion-toast-out var(--motion-fast) var(--motion-ease-in) forwards; }
 
 /* Rows. The list is marked `motion-live` one frame after it first paints, so the window's own
    opening does not animate fifty rows at once; after that, a tab or a tile that joins the list
@@ -2321,13 +2336,14 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .sidebar-scroll.motion-live .tab,
 .sidebar-scroll.motion-live .pinned-tile {
   transition:
-    transform var(--motion-base) var(--motion-ease),
+    transform var(--motion-hover) var(--motion-ease),
     opacity var(--motion-base) var(--motion-ease),
     background-color var(--motion-hover) var(--motion-ease),
     border-color var(--motion-hover) var(--motion-ease),
     color var(--motion-hover) var(--motion-ease);
 }
-/* A row is still a button: the press goes down on the instant tier, not the entrance's 180. */
+/* A row is still a button: the press goes down on the instant tier, and the release comes back on the
+   hover tier. The entrance's 180ms belongs to the fade only - the slide follows the hand at 150. */
 .sidebar-scroll.motion-live .tab:not(:disabled):active,
 .sidebar-scroll.motion-live .pinned-tile:not(:disabled):active {
   transition-duration: var(--motion-instant), var(--motion-base), var(--motion-hover), var(--motion-hover), var(--motion-hover);

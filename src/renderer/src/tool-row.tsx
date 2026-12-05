@@ -18,16 +18,19 @@ import { useTranslate } from './use-i18n';
 export const ToolRow = ({
   message,
   expanded,
+  enter = false,
   onToggle,
 }: {
   readonly message: AgentMessage;
   readonly expanded: boolean;
+  /** True only for a row appended to a transcript already on screen; history restores do not move. */
+  readonly enter?: boolean;
   readonly onToggle: (open: boolean) => void;
 }): React.ReactElement => {
   const t = useTranslate();
   const row = rowOf(message, t);
   return (
-    <article className={`message tool ${message.status ?? 'done'}`}>
+    <article className={`message tool ${message.status ?? 'done'}${enter ? ' message-enter' : ''}`}>
       <details
         className="tool-details"
         onToggle={(event) => onToggle(event.currentTarget.open)}
@@ -61,16 +64,20 @@ export const ToolRow = ({
 export const PersistedToolRow = ({
   message,
   storage,
+  enter = false,
 }: {
   readonly message: AgentMessage;
   /** Defaults to the browser's storage. Tests pass a map-backed stand-in. */
   readonly storage?: StorageLike | null;
+  /** True only for a row appended after the transcript was on screen; a restore stays still. */
+  readonly enter?: boolean;
 }): React.ReactElement => {
   const resolved = storage === undefined ? browserStorage() : storage;
   const [expanded, setExpanded] = useState(() => expandedFor(resolved, message.id));
   return (
     <ToolRow
       expanded={expanded}
+      enter={enter}
       message={message}
       onToggle={(open) => {
         setExpanded(open);

@@ -95,19 +95,53 @@ export const watchSystemTheme = (
   return () => media.removeEventListener('change', listener)
 }
 
+/**
+ * Set on `<html>` while a theme or accent colour is being swapped.
+ *
+ * The stylesheet uses it to stop every transition for the two frames it takes the new palette to
+ * paint. Without it, the global control transitions would turn a whole-surface switch into a
+ * 150ms cross-fade: a theme is not a state change inside one component, and the one thing every
+ * theme change must be is immediate. Removed by the scheduler the caller passes, which is a test's
+ * seam as well as a browser's two animation frames.
+ */
+export const THEME_SWITCH_ATTR = 'data-theme-switching'
+
+/** Runs a callback after the browser has had the chance to paint. Injected so tests can drive it. */
+export type AfterPaint = (run: () => void) => void
+
+/**
+ * Two frames, not one: the first frame batches the attribute writes, the second paints them. A
+ * single frame can be coalesced with the attribute change itself, which would remove the guard
+ * before the new palette was ever seen.
+ */
+export const afterPaint: AfterPaint = (run) => {
+  if (typeof requestAnimationFrame !== 'function') {
+    run()
+    return
+  }
+  requestAnimationFrame(() => requestAnimationFrame(run))
+}
+
 export const applyAppearance = (
   values: Pick<AppearanceSettings, 'theme' | 'themeColor' | 'fontScale'>,
   root: AppearanceRoot,
   /** Passed in rather than read here: this module has no DOM, so it can be tested without one. */
-  prefersDark = false
+  prefersDark = false,
+  schedule: AfterPaint = afterPaint
 ): void => {
+  // The guard goes on before the values and comes off after they have painted. Writing it around the
+  // writes is what makes the swap transition-free even though the palette is expressed as custom
+  // properties that every transitioned control depends on.
+  root.setAttribute(THEME_SWITCH_ATTR, '')
   if (THEME_ENABLED) root.setAttribute(THEME_ATTR, resolveTheme(values.theme, prefersDark))
   root.setAttribute(THEME_COLOR_ATTR, values.themeColor)
   root.style.setProperty(FONT_SCALE_VAR, String(values.fontScale))
+  schedule(() => root.removeAttribute(THEME_SWITCH_ATTR))
 }
 
 /** Puts the root back to a documented state. Used when a theme cannot be applied and on teardown. */
 export const clearAppearance = (root: AppearanceRoot): void => {
+  root.removeAttribute(THEME_SWITCH_ATTR)
   root.removeAttribute(THEME_ATTR)
   root.removeAttribute(THEME_COLOR_ATTR)
   root.style.removeProperty(FONT_SCALE_VAR)

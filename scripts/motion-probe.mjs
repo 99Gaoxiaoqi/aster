@@ -88,19 +88,7 @@ const html = () => `<!doctype html>
   list.innerHTML = rows()
   scroller.appendChild(list)
 
-  const measure = async (frames, mutate) => {
-    const long = []
-    const observer = new PerformanceObserver((entries) => {
-      for (const entry of entries.getEntries()) long.push(entry.duration)
-    })
-    observer.observe({ type: 'longtask', buffered: false })
-    const deltas = []
-    let last = performance.now()
-    for (let i = 0; i < frames; i += 1) {
-      if (mutate) mutate(i)
-      await new Promise((resolve) => requestAnimationFrame((stamp) => { deltas.push(stamp - last); last = stamp; resolve() }))
-    }
-    observer.disconnect()
+  const summarize = (long, deltas) => {
     const sorted = deltas.slice(2).sort((a, b) => a - b)
     const at = (quantile) => sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * quantile))]
     return {
@@ -115,15 +103,60 @@ const html = () => `<!doctype html>
     }
   }
 
+  // A measurement is split into start / one frame at a time / stop so the driver can interleave real
+  // input events. A CSS class toggle is not a hover: only input the browser believes came from a
+  // pointer produces the :hover state, which is the path a person actually moves through.
+  let measurement = null
+  window.startMeasurement = () => {
+    const long = []
+    const observer = new PerformanceObserver((entries) => {
+      for (const entry of entries.getEntries()) long.push(entry.duration)
+    })
+    observer.observe({ type: 'longtask', buffered: false })
+    measurement = { observer, long, deltas: [], waiters: [], last: performance.now(), frame: 0 }
+    // One continuous frame clock, not one requestAnimationFrame per driver command: the driver's
+    // round trip must not be mistaken for a dropped frame.
+    const loop = (stamp) => {
+      if (measurement === null) return
+      measurement.deltas.push(stamp - measurement.last)
+      measurement.last = stamp
+      const waiters = measurement.waiters
+      measurement.waiters = []
+      for (const wake of waiters) wake()
+      measurement.frame = requestAnimationFrame(loop)
+    }
+    measurement.frame = requestAnimationFrame(loop)
+  }
+  window.recordFrame = () => new Promise((resolve) => {
+    if (measurement === null) {
+      resolve()
+      return
+    }
+    measurement.waiters.push(() => resolve())
+  })
+  window.stopMeasurement = () => {
+    const current = measurement
+    measurement = null
+    if (current === null) throw new Error('no measurement was started')
+    cancelAnimationFrame(current.frame)
+    current.observer.disconnect()
+    return summarize(current.long, current.deltas)
+  }
+
+  const measure = async (frames, mutate) => {
+    window.startMeasurement()
+    for (let i = 0; i < frames; i += 1) {
+      if (mutate) mutate(i)
+      await window.recordFrame()
+    }
+    return window.stopMeasurement()
+  }
+
   window.probe = async (name) => {
     if (name === 'entrance') {
       return measure(50, (i) => {
         if (i === 0) tabList.innerHTML = tabs()
       })
-    }
-    if (name === 'hover') {
-      const nodes = Array.from(tabList.children)
-      return measure(90, (i) => nodes.forEach((node, index) => node.classList.toggle('active', index % ${TAB_COUNT} === i % ${TAB_COUNT})))
     }
     if (name === 'scroll') {
       const max = list.scrollHeight - list.clientHeight
@@ -166,12 +199,51 @@ const html = () => `<!doctype html>
       tabProperty: styleOf(tab, 'transitionProperty'),
       toastAnimation: styleOf(toast, 'animationDuration'),
       statusAnimation: styleOf(document.querySelector('.status-dot'), 'animationDuration'),
-      token: getComputedStyle(document.documentElement).getPropertyValue('--motion-hover').trim(),
-      tabProperty: styleOf(tab, 'transitionProperty')
+      token: getComputedStyle(document.documentElement).getPropertyValue('--motion-hover').trim()
     }
     toast.remove()
     return result
   }
+
+  /**
+   * The theme guard, in the browser: while the root carries data-theme-switching, a control's
+   * transition must compute to none. That is what stops a whole-palette swap from cross-fading.
+   */
+  window.checkThemeSwitch = () => {
+    const tab = tabList.querySelector('.tab')
+    const of = () => getComputedStyle(tab).transitionProperty
+    const before = of()
+    document.documentElement.setAttribute('data-theme-switching', '')
+    const guarded = of()
+    document.documentElement.removeAttribute('data-theme-switching')
+    const after = of()
+    return { before, guarded, after }
+  }
+
+  /**
+   * The reduced-motion toast path: the stylesheet collapses the exit to 1ms, and this resolves only
+   * if the animationend that removes the row actually fires. A duration of 0 would leave the toast
+   * on screen; a missing animation would time out.
+   */
+  window.checkToastRemoval = () => new Promise((resolve) => {
+    const el = document.createElement('div')
+    el.className = 'toast leaving'
+    el.textContent = 'Undo'
+    layer.appendChild(el)
+    const duration = getComputedStyle(el).animationDuration
+    const started = performance.now()
+    const finish = (removed) => resolve({ removed, duration, ms: Math.round(performance.now() - started) })
+    const timeout = setTimeout(() => {
+      el.remove()
+      finish(false)
+    }, 5000)
+    el.addEventListener('animationend', (event) => {
+      if (event.animationName !== 'motion-toast-out') return
+      clearTimeout(timeout)
+      el.remove()
+      finish(document.querySelector('.toast.leaving') === null)
+    })
+  })
   window.ready = true
 </script>
 </body>
@@ -225,7 +297,84 @@ const evaluate = async (cdp, expression) => {
   return result.result.value
 }
 
+/** The scenarios after navigation. Split out so the `--check` mode reuses the same browser setup. */
+const runScenarios = async (cdp) => {
+  const results = {}
+  for (const name of ['entrance', 'scroll', 'overlay', 'agent']) {
+    results[name] = await evaluate(cdp, `window.probe(${JSON.stringify(name)})`)
+  }
+  results.hover = await measureHover(cdp)
+  const motion = await evaluate(cdp, 'window.motionDurations()')
+  const entrance = await evaluate(cdp, `window.probe('entrance-check')`)
+
+  await cdp.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+  })
+  const reduced = {
+    measurements: await evaluate(cdp, `window.probe('entrance')`),
+    durations: await evaluate(cdp, 'window.motionDurations()')
+  }
+  return { results, motion, entrance, reduced }
+}
+
+/**
+ * Real hovering, not class toggling.
+ *
+ * `:hover` is a browser state, not a CSS class: an element whose class flips to `active` exercises the
+ * same declarations but never enters the input pipeline, so its cost is not the cost of a person moving
+ * the pointer. `Input.dispatchMouseEvent` is trusted input, moves the pointer row by row, and lets the
+ * page take one frame between positions through the same measurement split the other scenarios use.
+ */
+const measureHover = async (cdp) => {
+  await evaluate(cdp, 'window.startMeasurement()')
+  const points = await evaluate(
+    cdp,
+    `Array.from(document.getElementById('tabs').children)
+      .map((node) => {
+        const box = node.getBoundingClientRect()
+        return { box, x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      })
+      .filter((point) => point.box.top >= 0 && point.box.bottom <= innerHeight && point.box.left >= 0)
+      .map(({ x, y }) => ({ x, y }))`
+  )
+  if (!Array.isArray(points) || points.length === 0) throw new Error('no tab rows are inside the viewport to hover')
+  for (let index = 0; index < 90; index += 1) {
+    const point = points[index % points.length]
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: point.x,
+      y: point.y,
+      button: 'none',
+      buttons: 0,
+      clickCount: 0,
+      pointerType: 'mouse'
+    })
+    await evaluate(cdp, 'window.recordFrame()')
+  }
+  const last = points[points.length - 1]
+  const hovered = await evaluate(
+    cdp,
+    `(() => {
+      const under = document.elementFromPoint(${last.x}, ${last.y})
+      return {
+        count: document.querySelectorAll('.tab:hover').length,
+        under: under === null ? null : under.className,
+        any: document.querySelectorAll(':hover').length
+      }
+    })()`
+  )
+  return { ...(await evaluate(cdp, 'window.stopMeasurement()')), hovered }
+}
+
+const CHECK = (() => {
+  const at = process.argv.indexOf('--check')
+  return at >= 0 ? (process.argv[at + 1] ?? '') : ''
+})()
+
 const main = async () => {
+  if (CHECK !== '' && CHECK !== 'toast' && CHECK !== 'theme') {
+    throw new Error(`unknown check ${JSON.stringify(CHECK)}; the checks are "toast" and "theme"`)
+  }
   const dir = mkdtempSync(path.join(os.tmpdir(), 'aster-motion-'))
   const page = path.join(dir, 'probe.html')
   writeFileSync(page, html(), 'utf8')
@@ -245,6 +394,8 @@ const main = async () => {
     { stdio: 'ignore' }
   )
 
+  let report = null
+  let failure = null
   try {
     const port = await waitForPort(path.join(dir, 'profile', 'DevToolsActivePort'), Date.now() + 20_000)
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
@@ -260,74 +411,89 @@ const main = async () => {
     await cdp.send('Runtime.enable')
     await cdp.send('Page.navigate', { url: `file:///${page.replaceAll('\\', '/')}` })
 
+    // No swallowed error here: a page that throws must read as a page that threw, not as a timeout.
     const deadline = Date.now() + 10_000
-    while ((await evaluate(cdp, 'window.ready === true').catch(() => false)) !== true) {
+    while ((await evaluate(cdp, 'window.ready === true')) !== true) {
       if (Date.now() > deadline) throw new Error('probe page never became ready')
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
     await new Promise((resolve) => setTimeout(resolve, 300))
 
-    const results = {}
-    for (const name of ['entrance', 'hover', 'scroll', 'overlay', 'agent']) {
-      results[name] = await evaluate(cdp, `window.probe(${JSON.stringify(name)})`)
-    }
-    const motion = await evaluate(cdp, 'window.motionDurations()')
-    const entrance = await evaluate(cdp, `window.probe('entrance-check')`)
-
-    await cdp.send('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
-    })
-    const reduced = {
-      measurements: await evaluate(cdp, `window.probe('entrance')`),
-      durations: await evaluate(cdp, 'window.motionDurations()')
-    }
-
-    const report = {
-      browser: await evaluate(cdp, 'navigator.userAgent'),
-      viewport: await evaluate(cdp, '({ width: innerWidth, height: innerHeight })'),
-      tabs: TAB_COUNT,
-      rows: ROW_COUNT,
-      results,
-      motion,
-      entrance,
-      reduced
-    }
-    cdp.close()
-
-    if (JSON_OUT) {
-      console.log(JSON.stringify(report, null, 2))
-    } else {
-      const line = (name, m) =>
-        `${name.padEnd(9)} frames ${String(m.frames).padStart(3)}  p50 ${String(m.p50).padStart(5)}ms  p95 ${String(m.p95).padStart(5)}ms  max ${String(m.max).padStart(5)}ms  >20ms ${String(m.over20).padStart(2)}  >50ms ${String(m.over50).padStart(2)}  longtasks ${m.longTasks} (${m.longTaskMs}ms)`
-      console.log(`Aster motion probe - headless Chrome, software compositing (a lower bound)\n`)
-      console.log(`stylesheet: src/renderer/src/styles.css, ${TAB_COUNT} tabs, ${ROW_COUNT} rows\n`)
-      for (const [name, m] of Object.entries(results)) console.log(line(name, m))
-      console.log(`\ncomputed durations: ${JSON.stringify(motion)}`)
-      console.log(`entrance sample:    ${JSON.stringify(entrance)} (opacity one frame in, after 260ms)`)
-      console.log(`reduced motion:     ${JSON.stringify(reduced.durations)}`)
-      console.log(line('reduced', reduced.measurements))
-    }
-  } finally {
-    // Chrome's profile is locked while any of its children still run. `kill()` on the launcher is not
-    // enough on Windows: the tree has to go, or the temp directory is left holding a locked cache.
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
-    else child.kill('SIGKILL')
-    await new Promise((resolve) => {
-      const timer = setTimeout(resolve, 3000)
-      child.once('exit', () => {
-        clearTimeout(timer)
-        resolve()
+    if (CHECK === 'toast') {
+      // The reduced-motion path is the one that can silently break: a zero duration would never fire
+      // animationend, and the toast would stay on screen forever.
+      await cdp.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
       })
-    })
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      try {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 })
-        break
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 200))
+      const result = await evaluate(cdp, 'window.checkToastRemoval()')
+      report = { check: 'toast', ok: result.removed === true, ...result }
+    } else if (CHECK === 'theme') {
+      const result = await evaluate(cdp, 'window.checkThemeSwitch()')
+      const ok = result.before !== 'none' && result.guarded === 'none' && result.after !== 'none'
+      report = { check: 'theme', ok, ...result }
+    } else {
+      const measured = await runScenarios(cdp)
+      report = {
+        browser: await evaluate(cdp, 'navigator.userAgent'),
+        viewport: await evaluate(cdp, '({ width: innerWidth, height: innerHeight })'),
+        tabs: TAB_COUNT,
+        rows: ROW_COUNT,
+        ...measured
       }
     }
+    cdp.close()
+  } catch (error) {
+    failure = error
   }
+
+  // Chrome's profile is locked while any of its children still run. `kill()` on the launcher is not
+  // enough on Windows: the tree has to go, or the temp directory is left holding a locked cache.
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+  else child.kill('SIGKILL')
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 3000)
+    child.once('exit', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+  let cleanupFailure = null
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 })
+      cleanupFailure = null
+      break
+    } catch (error) {
+      cleanupFailure = error
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    }
+  }
+  if (failure !== null) {
+    // The measurement error is the one worth reading; a cleanup failure is still reported beside it.
+    if (cleanupFailure !== null) console.error(`motion-probe: cleanup also failed: ${cleanupFailure.message}`)
+    throw failure
+  }
+  if (cleanupFailure !== null) throw new Error(`temporary directory was not removed: ${cleanupFailure.message}`)
+
+  if (CHECK !== '') {
+    console.log(JSON.stringify(report))
+    if (report.ok !== true) process.exitCode = 1
+    return
+  }
+  if (JSON_OUT) {
+    console.log(JSON.stringify(report, null, 2))
+    return
+  }
+  const line = (name, m) =>
+    `${name.padEnd(9)} frames ${String(m.frames).padStart(3)}  p50 ${String(m.p50).padStart(5)}ms  p95 ${String(m.p95).padStart(5)}ms  max ${String(m.max).padStart(5)}ms  >20ms ${String(m.over20).padStart(2)}  >50ms ${String(m.over50).padStart(2)}  longtasks ${m.longTasks} (${m.longTaskMs}ms)`
+  console.log(`Aster motion probe - headless Chrome, software compositing (a lower bound)\n`)
+  console.log(`stylesheet: src/renderer/src/styles.css, ${TAB_COUNT} tabs, ${ROW_COUNT} rows\n`)
+  for (const [name, m] of Object.entries(report.results)) console.log(line(name, m))
+  console.log(`\ncomputed durations: ${JSON.stringify(report.motion)}`)
+  console.log(`entrance sample:    ${JSON.stringify(report.entrance)} (opacity one frame in, after 260ms)`)
+  console.log(`hovered rows:       ${report.results.hover.hovered.count} under the pointer (element ${JSON.stringify(report.results.hover.hovered.under)}), real :hover`)
+  console.log(`reduced motion:     ${JSON.stringify(report.reduced.durations)}`)
+  console.log(line('reduced', report.reduced.measurements))
 }
 
 main().catch((error) => {

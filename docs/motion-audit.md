@@ -14,7 +14,7 @@ small surfaces) and is interruptible by construction.
 
 | 表面 | 状态变化 | 现状 | 应该是什么（进/出/方向/时长） | 可打断 | 性能风险 |
 | --- | --- | --- | --- | --- | --- |
-| 侧栏标签行 | 新标签出现 | 首帧后行从左缘 4px 滑入 + 淡入（`motion-slide` ↑180）；首帧不播 | 进：4px + fade，↑180；从列表边缘来 | 是（CSS） | 仅 transform/opacity；50 行实测 0 long task |
+| 侧栏标签行 | 新标签出现 | 首帧后行从左缘 4px 滑入（transform 150）+ 淡入（180），`@starting-style` 只对插入元素生效；首帧不播 | 进：4px + fade；从列表边缘来 | 是（CSS） | 仅 transform/opacity；50 行实测 0 long task |
 | 侧栏标签行 | 标签关闭 | 瞬时消失，撤销 toast 说明去向 | 出：瞬时；高频关闭不拖尾 | — | 删除行不做退出，避免列表抖动 |
 | 固定 tile | pin 出现/移除 | 同上（slide ↑180 / 瞬时） | 进 slide；出瞬时 | 是 | 同上 |
 | 分组创建 | 编辑器出现 | rise ↑120 | 进 4px + fade，↑120 | 是 | 单块 |
@@ -25,13 +25,13 @@ small surfaces) and is interruptible by construction.
 | 市场卡片 | 拉取完成出现 | 行 rise ↑180 | 进 rise ↑180 | 是 | 列表短 |
 | 建议 offer（回复内） | 出现 | rise ↑180 | 进 rise ↑180 | 是 | 单块 |
 | 建议 offer（地址栏） | 出现 | drop ↓120 | 进 4px + fade，↓120（从锚点来） | 是 | 单块 |
-| 撤销 toast | 出现 / 消失 / 替换 | 进 rise ↑180，出 fade ↓120（等 `animationend`），5s 自动；替换取消旧出 | 进 6px + fade；出 4px + fade | 是 | 单块 |
+| 撤销 toast | 出现 / 消失 / 替换 | 进 rise ↑180，出 fade ↓120 + `--motion-ease-in`（等 `animationend`），5s 自动；新 id 取消旧出 | 进 6px + fade；出 4px + 加速离开 | 是（按 id 隔离） | 单块 |
 | 书签 mini-bar（星标保存确认） | 出现 | drop ↓120；2.5s 后瞬时消失 | 进 drop ↓120；出可加 fade | 是 | 单块 |
-| Quick Look | 打开 / 关闭 | 原生卡片 bounds：260ms 进 / 180ms 出，ease-out；页面 scrim 260/180 淡入淡出；reduced → 0 | 从链接矩形长出/缩回；scrim 同步 | 是（每步读当前 bounds） | 原生 bounds + 一次 CSS opacity |
+| Quick Look | 打开 / 关闭 | 原生卡片 bounds：260ms 进 / 180ms 出，ease-out；页面 scrim 260/180 淡入淡出；reduced → 0；打开中关闭从当前 bounds 反向（新动画先停旧计时器） | 从链接矩形长出/缩回；scrim 同步 | 是（每步读当前 bounds，旧步骤按 generation 作废） | 原生 bounds + 一次 CSS opacity |
 | 设置弹窗 | 打开 / 关闭 | scrim fade ↑180 + dialog pop ↑180；关闭瞬时 | 层进；关瞬时（返回页面已是反馈） | 是 | 单层 |
 | 命令 palette | 打开 / 关闭 | scrim fade ↑180 + panel 平移/缩放 260；关闭瞬时 | 从顶部进入，↑260 | 是 | 单层 |
 | 错误页 | 出现 | 页面加载瞬时 | 瞬时（整页，不是状态切换） | — | 无 |
-| agent 回复块 | 新回复出现 | rise ↑180；流式文本更新不动 | 进 rise ↑180；正文不逐字动画 | 是 | 40 块实测 0 long task |
+| agent 回复块 | 新回复出现 | 仅增量消息 rise ↑180（`message-arrival.ts`：首载/切换会话视为历史，不播）；流式文本更新不动 | 进 rise ↑180；历史不重复入场 | 是 | 不会为整段历史建层；40 块实测 0 long task |
 | 工具卡 | 出现 / 完成 / 展开 | 卡 fade ↑120；body 展开 fade ↑120；状态色 ↑150；运行中 dot pulse 1.6s | 进 fade；完成以颜色和文字说 | 是 | 单块 |
 | 权限卡 | 出现 | rise ↑180 | 进 rise ↑180，从 transcript 下缘 | 是 | 单块 |
 | find bar / hang bar / 队列 | 出现 | fade ↑120 | 进 fade；不占动画高度 | 是 | 单块 |
@@ -50,7 +50,7 @@ small surfaces) and is interruptible by construction.
 | 标签 / tile 拖拽排序 | 拖动、跨组、插入 | 跟手（HTML5 DnD）；源行 0.45 透明、目标 outline 均为瞬时 | 跟手为唯一正确；不做 reorder 补间 | 是（指针驱动） | 无 |
 | 分组折叠 / 展开 | 高度变化 | 列表高度瞬时；展开时行 slide | 高度不做动画（layout）；chevron 旋转 ↑120 | — | 避免整列 reflow |
 | 侧栏显隐 | — | 侧栏常驻，无隐藏状态 | — | — | — |
-| agent 面板开 / 关 | 宽度变化 + 出现 | 面板 slide 8px + fade ↑180；宽度瞬时；关闭瞬时 | 面板本体进；页面宽度交给布局 | 是 | 面板单块 |
+| agent 面板开 / 关 | 宽度变化 + 出现 | 面板 slide 8px + fade ↑260（slow，与 motion.ts 分层一致）；宽度瞬时；关闭瞬时 | 面板本体进；页面宽度交给布局 | 是 | 面板单块 |
 | 分屏 | 布局变化 | 原生 view bounds 瞬时，跟手 | 瞬时，跟手 | 是 | 无 |
 | 窗口 resize | 布局变化 | 瞬时，跟手 | 瞬时 | 是 | 无 |
 | Quick Look 打开时背景 | 背景缩放 | **未做 0.97 缩放**；以 scrim 0.28 淡化代替 | Kaze 的 0.97 需要第二个原生缩放的 view；当前架构代价高 | — | **已知未覆盖** |
@@ -64,7 +64,7 @@ small surfaces) and is interruptible by construction.
 | tab favicon | 图标更新 | `key={favicon}` 重挂 + fade ↑120 | 交叉淡入，不移动布局 | 是 | 单图 |
 | pinned favicon | 同上 | 同上 | 同上 | 是 | 单图 |
 | 语言切换 | 全界面文字替换 | 瞬时 | 瞬时：几十处文本同时补间会卡且无意义 | — | 无 |
-| 主题 / 主题色切换 | 全窗口配色 | 瞬时 | 瞬时：整窗 cross-fade 代价高、闪 | — | 无 |
+| 主题 / 主题色切换 | 全窗口配色 | 瞬时：`data-theme-switching` 在写属性期间禁用所有 transition，两帧后移除 | 瞬时；不能变成整窗 150ms cross-fade | — | 禁用过渡两帧 |
 | 计数（空间 tabs、队列） | 数字变化 | 瞬时（部分 `tabular-nums`） | 瞬时；数字不滚动 | — | 无 |
 | agent 状态文字 / dot | idle→running→error | 文字色 ↑150；dot 色 ↑150 + pulse；reduced 停 pulse | 颜色 + 节奏解释"在动" | 是 | 8px dot opacity |
 | 工具状态文字 | running→done/failed | 颜色 ↑150 | 颜色 + 文字 | 是 | 无 |
@@ -116,6 +116,35 @@ small surfaces) and is interruptible by construction.
 - `context-menu.tsx`, `chrome.tsx`: the menu's class; favicon keyed remount; `motion-live`.
 - Internal pages (`index.ts`, `bookmarks-page.ts`, `downloads-page.ts`): motion tokens and the
   reduced-motion floor; 150ms hover on rows, actions and links.
+
+## Review fixes (deepseek-v4.1-flash, second pass)
+
+1. **Theme/accent switch could cross-fade the window.** `applyAppearance` now brackets the palette
+   writes with `data-theme-switching` and removes it after two frames; the stylesheet disables
+   every transition while it is present. Tested through the real apply path with an injected
+   scheduler.
+2. **Row release was 180ms.** The row's `transform` transition is `--motion-hover`; only the fade
+   uses `--motion-base`. Press-down stays `--motion-instant`.
+3. **Every message animated on a restored transcript.** `message-arrival.ts` remembers the chat and
+   its ids: first observation and chat switches are history, appended ids get `message-enter`.
+   `.message` no longer has an unconditional animation.
+4. **Exit curve and panel tier disagreed with the contract.** `.toast.leaving` uses
+   `--motion-ease-in`; `.agent-panel` uses `--motion-slow` like `docs/motion.md` says.
+5. **Reduced motion had no end-to-end proof.** `--motion-off` must be exactly `1ms` (>0), and
+   `npm test` runs `motion-probe --check toast` in headless Chrome: under emulated reduce the row
+   is removed by its real `animationend` (measured 18ms, duration 0.001s).
+6. **Interruption races had no regression guard.** Quick Look's phase rules now live in
+   `shared/quick-look.ts` (`quickLookClosePhase` / `quickLookSettlePhase`); `animate` stops the
+   previous timer and tags each step with a generation, so a close during the opening cannot leave
+   two intervals writing bounds. The toast exit is scoped by toast id (`isToastLeaving`) and only
+   the exit animation name may dismiss (`shouldDismissToast`).
+7. **The hover number was not a hover.** The probe now dispatches trusted
+   `Input.dispatchMouseEvent` moves across the visible rows and ends with one `.tab:hover` under
+   the pointer; a continuous frame clock means driver round-trips are not counted as dropped
+   frames.
+8. **The probe swallowed errors.** The ready loop propagates evaluation errors, and the temporary
+   directory is removed with retries whose failure is raised (or reported beside the primary error,
+   never instead of it).
 
 ## Needs an owner decision
 

@@ -18,7 +18,7 @@
 import { WebContentsView, systemPreferences } from 'electron'
 
 import { MOTION_MS, motionDuration } from '../shared/motion'
-import { QUICK_LOOK, quickLookKey, quickLookLayout, type QuickLookLayout } from '../shared/quick-look'
+import { QUICK_LOOK, quickLookClosePhase, quickLookKey, quickLookLayout, quickLookSettlePhase, type QuickLookLayout, type QuickLookPhase } from '../shared/quick-look'
 import type { Rect } from '../shared/types'
 
 /*
@@ -98,7 +98,9 @@ export class QuickLookView {
   /** The page the card belongs to, remembered so the close fade can reach it after `wire` returns. */
   private parent: Electron.WebContents | null = null
   private readonly timers = new Set<NodeJS.Timeout>()
-  private phase: 'opening' | 'open' | 'closing' | 'gone' = 'opening'
+  private phase: QuickLookPhase = 'opening'
+  /** Which animation owns the bounds; a newer one cancels the older so two steps cannot interleave. */
+  private animation = 0
   private controlsShown = false
 
   constructor(private readonly host: QuickLookHost, options: QuickLookOptions) {
@@ -164,10 +166,13 @@ export class QuickLookView {
 
   /** Esc, the Close control, or another tab: the card goes back into the link it came from. */
   close(): void {
-    if (this.phase === 'closing' || this.phase === 'gone') return
-    this.phase = 'closing'
+    const next = quickLookClosePhase(this.phase)
+    if (next === this.phase) return
+    this.phase = next
     this.controls.setVisible(false)
     this.controlsShown = false
+    // Read the card's bounds *now*: closing during the opening continues from the size it has
+    // reached, which is what makes an interrupted open look like a reversal rather than a jump.
     const from = this.view.getBounds()
     const reduced = reducedMotion()
     // The page behind brightens as the card shrinks. Skipped under reduced motion, where the card
@@ -234,7 +239,9 @@ export class QuickLookView {
 
   /** The card has finished growing: its two controls appear and the keyboard goes to the page. */
   private settle(): void {
-    if (this.phase !== 'opening') return
+    // A close that arrived while the opening was stepping has already moved the phase; the stale
+    // completion must not reopen the card or put its controls back on screen.
+    if (quickLookSettlePhase(this.phase) !== 'open') return
     this.phase = 'open'
     this.view.setBounds(this.layout.card)
     this.placeControls()
@@ -264,6 +271,11 @@ export class QuickLookView {
    */
   private animate(from: Rect, to: Rect, duration: number, done: () => void): void {
     if (this.phase === 'gone' || this.view.webContents.isDestroyed()) return
+    // One animation owns the bounds. Without this, a close during the opening would leave the
+    // opening interval running: both would write `setBounds` every 16ms, the card would jitter
+    // between the two destinations, and the opening's completion would call `settle` late.
+    this.stopTimers()
+    const generation = ++this.animation
     if (duration <= 0) {
       this.view.setBounds(to)
       done()
@@ -271,6 +283,7 @@ export class QuickLookView {
     }
     const started = Date.now()
     const step = (): void => {
+      if (generation !== this.animation) return
       if (this.phase === 'gone' || this.view.webContents.isDestroyed()) return
       const progress = Math.min(1, (Date.now() - started) / duration)
       // Ease out: quick at first, settling at the end - the card arrives, it does not coast.
@@ -282,7 +295,7 @@ export class QuickLookView {
         height: Math.max(1, Math.round(from.height + (to.height - from.height) * eased))
       })
       if (progress >= 1) {
-        this.stopTimers()
+        if (generation === this.animation) this.stopTimers()
         done()
       }
     }

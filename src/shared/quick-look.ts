@@ -68,7 +68,26 @@ export const linkClickReportOf = (payload: unknown): LinkClickReport | null => {
 }
 
 /**
- * Which key acts on the card, if any.
+ * The card's four phases, and the two transitions that race.
+ *
+ * Opening takes a quarter of a second, which is long enough for the pointer to click the link again
+ * or press Esc. Both events can arrive while the opening animation is still stepping, so the answer
+ * is a rule rather than an if-chain in two places: a close request during `opening` wins, and the
+ * opening animation's completion can never move the card back to `open` afterwards. Exported so the
+ * race can be tested without a window or a native view.
+ */
+export type QuickLookPhase = 'opening' | 'open' | 'closing' | 'gone'
+
+/** Closing is terminal: a second close, a close while gone, and a close while opening all agree. */
+export const quickLookClosePhase = (phase: QuickLookPhase): QuickLookPhase =>
+  phase === 'closing' || phase === 'gone' ? phase : 'closing'
+
+/** Only opening becomes open. A stale opening completion after a close is a no-op. */
+export const quickLookSettlePhase = (phase: QuickLookPhase): QuickLookPhase =>
+  phase === 'opening' ? 'open' : phase
+
+/**
+ * Which key closes the card, if any.
  *
  * Esc and Ctrl+W mean "close what is in front", and the card is in front. Ctrl+O is what the card's
  * own control advertises for "open as a tab", so the key and the button have to do the same thing.

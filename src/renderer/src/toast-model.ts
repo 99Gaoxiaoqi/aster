@@ -25,6 +25,24 @@ export interface Toast {
 /** How long a toast stays before it dismisses itself. */
 export const TOAST_MS = 5000
 
+/** The exit animation's name; the component removes the row when this one ends. */
+export const TOAST_EXIT_ANIMATION = 'motion-toast-out'
+
+/**
+ * Whether this `animationend` is the one that ends the slot.
+ *
+ * The entrance animation fires the same event, so the name is checked, not just `leaving`. Kept as a
+ * pure function because a second toast replacing the first is exactly the case a browser test would
+ * need a window for: the new id is not the leaving id, so the old exit can never dismiss the new
+ * message.
+ */
+export const shouldDismissToast = (leaving: boolean, animationName: string): boolean =>
+  leaving && animationName === TOAST_EXIT_ANIMATION
+
+/** The exit belongs to one toast id. A replacement is a different message, even in the same slot. */
+export const isToastLeaving = (leavingId: number | null, toastId: number): boolean =>
+  leavingId !== null && leavingId === toastId
+
 /**
  * The next toast in the one slot. A pure function so the replacement rule can be tested without a
  * browser: the id has to move even when the text repeats, or the mounting component would keep its

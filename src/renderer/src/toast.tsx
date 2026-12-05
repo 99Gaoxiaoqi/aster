@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useShell } from './store'
-import { TOAST_MS } from './toast-model'
+import { TOAST_MS, isToastLeaving, shouldDismissToast } from './toast-model'
 import { useTranslate } from './use-i18n'
 
 /**
@@ -35,7 +35,7 @@ export function Toast(): ReactElement | null {
   }, [toast?.id])
 
   if (toast === null) return null
-  const leaving = leavingId === toast.id
+  const leaving = isToastLeaving(leavingId, toast.id)
 
   const runAction = (): void => {
     const action = toast.action
@@ -50,7 +50,7 @@ export function Toast(): ReactElement | null {
       onAnimationEnd={(event) => {
         // Only the exit ends the slot. The entrance also fires animationend, and acting on that would
         // dismiss a toast the moment it appeared.
-        if (leaving && event.animationName === 'motion-toast-out') dismiss(toast.id)
+        if (shouldDismissToast(leaving, event.animationName)) dismiss(toast.id)
       }}
     >
       <span className="toast-text">{toast.text}</span>
