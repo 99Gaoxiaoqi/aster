@@ -10,7 +10,7 @@ import {
   modelInfoOf,
   planEngineSwitch,
   resolveJobSelection,
-  resolveSelection
+  resolveStoredSelection
 } from '../shared/engines'
 import { negotiateEffort } from '../shared/effort'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
@@ -31,7 +31,8 @@ import {
   type ToolFunctionSpec
 } from './engine'
 import { probeCliEngines } from './cli-detect'
-import { forgetCliSession } from './engines/cli'
+import { forgetChatCliSessions } from './engines/cli'
+import { forgetDiscoveredModels } from './model-discovery'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
@@ -297,9 +298,11 @@ let agentModels: AgentModelsSettings | null = null
 let cliHost: CliHost | null = null
 /** The tools the CLI turn currently running may execute. Empty outside a turn. */
 let cliAllowedTools: readonly string[] = []
-/** The pair the open chat asked for; re-resolved once CLI detection has answered. */
-let requestedSelection: Partial<EngineSelection> | null = null
 let selection: EngineSelection | null = null
+/** What runs now, but is not the pair the chat asked for; discovery may still replace it. */
+let selectionProvisional = false
+/** Bumped by every explicit selection change; a discovery answer only applies when it has not. */
+let selectionRevision = 0
 /** What the last send was negotiated to; shown only as "adjusted", never written back to the chat. */
 let effortAdjusted = false
 /** Messages waiting behind the running reply, oldest first. */
@@ -385,6 +388,48 @@ async function receive(message: MainToAgent): Promise<void> {
     })
   }
 }
+/** The engine+model a chat record remembers; an empty engine means it never chose. */
+function storedPair(record: ChatRecord): Partial<EngineSelection> {
+  return {
+    engineId: record.engineId ?? '',
+    model: record.model ?? provider?.model ?? '',
+    ...(record.effort ? { effort: record.effort } : {})
+  }
+}
+
+/** Persist an engine+model onto the open chat. Only ever called with a pair that is real. */
+function rememberSelection(next: EngineSelection | null): void {
+  if (!chat || next === null) return
+  chat = {
+    ...chat,
+    engineId: next.engineId,
+    model: next.model,
+    ...(next.effort ? { effort: next.effort } : {})
+  }
+  chats?.save(chat)
+}
+
+/**
+ * Point the runtime at what this chat asked for, and leave the stored pair alone when that pair
+ * cannot run yet (CLI detection still probing, provider changed, model removed).
+ *
+ * `selectionProvisional` is the whole contract: the reply runs on the fallback, so the header names
+ * the fallback, but `persistChat` must not write the fallback over the conversation's choice - the
+ * discovery answer still has a chance to match it.
+ */
+function selectForChat(record: ChatRecord): void {
+  const wanted = storedPair(record)
+  const resolved = resolveStoredSelection(engineCatalog, wanted)
+  const fallback = resolveStoredSelection(engineCatalog, {
+    engineId: DEFAULT_ENGINE_ID,
+    model: provider?.model ?? ''
+  })
+  selection = resolved.selection ?? fallback.selection ?? selection
+  const preferred = (wanted.engineId ?? '') !== ''
+  selectionProvisional = preferred && selection !== null && !resolved.matched
+  if (!selectionProvisional) rememberSelection(selection)
+}
+
 async function configure(input: AgentConfiguration): Promise<void> {
   const baseUrl = input.provider.baseUrl.trim().replace(/\/+$/, '')
   if (!/^https?:\/\//.test(baseUrl)) throw new Error('Provider base URL must be http(s).')
@@ -428,32 +473,25 @@ async function configure(input: AgentConfiguration): Promise<void> {
       : null
 
   const piSupport = await probePiEngine()
+  // A new provider or key is a new question; an answer cached for the previous account must not
+  // become this account's model list.
+  forgetDiscoveredModels()
   const built = await buildEngineSet(provider, piSupport, cliHost === null ? {} : { cliHost })
   engines = built.engines
   engineCatalog = built.catalog
   const generation = ++engineGeneration
-  requestedSelection = chat
-    ? {
-        engineId: chat.engineId ?? '',
-        model: chat.model ?? provider.model,
-        ...(chat.effort ? { effort: chat.effort } : {})
-      }
-    : { engineId: DEFAULT_ENGINE_ID, model: provider.model }
-  const restored = resolveSelection(engineCatalog, requestedSelection)
-  selection =
-    restored ??
-    resolveSelection(engineCatalog, { engineId: DEFAULT_ENGINE_ID, model: provider.model })
-  if (chat && selection) {
-    chat = {
-      ...chat,
-      engineId: selection.engineId,
-      model: selection.model,
-      ...(selection.effort ? { effort: selection.effort } : {})
-    }
-    chats.save(chat)
+  selectionProvisional = false
+  if (chat) {
+    selectForChat(chat)
+  } else {
+    selection = resolveStoredSelection(engineCatalog, {
+      engineId: DEFAULT_ENGINE_ID,
+      model: provider.model
+    }).selection
+    rememberSelection(selection)
   }
-  transcript = chat.messages
-  wireHistory = chat.wireHistory
+  transcript = chat?.messages ?? []
+  wireHistory = chat?.wireHistory ?? []
 
   // Started after the provider is known, and never awaited by the caller: a server that hangs on
   // its handshake must not stop the app from having an agent, so the first turn can run without
@@ -471,58 +509,45 @@ async function configure(input: AgentConfiguration): Promise<void> {
  *
  * Kept off the configure path because both are external processes/network calls; a menu that grows a
  * few seconds after the panel opens is honest, while an app whose agent is unusable until `codex
- * --version` returns is not. A generation guards the answer: a second configure (provider changed)
- * means this one describes a runner set the user no longer has.
+ * --version` returns is not. Two guards protect the user's work during the wait:
+ *
+ *   generation  a second configure (provider changed) means this answer describes a runner set the
+ *               user no longer has.
+ *   revision    the user changed engine, switched chat, or branched while the probe ran. Their
+ *               choice owns the selection now; this answer may update the catalog, never the pair.
+ *
+ * The chat's stored pair is the source of truth when the guard passes - not a value captured before
+ * the await, which is how a late answer used to be written into a different conversation.
  */
 async function refreshEngines(
   generation: number,
   piSupport: { available: boolean; problem?: string }
 ): Promise<void> {
   if (!provider) return
+  const revisionAtStart = selectionRevision
   const [launches, directModels, piModels] = await Promise.all([
-    probeCliEngines().catch(() => []),
+    cliHost === null ? Promise.resolve([]) : probeCliEngines().catch(() => []),
     engines.get(DIRECT_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([]),
     engines.get(PI_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([])
   ])
   if (generation !== engineGeneration || !provider) return
-  const rebuilt = await buildEngineSet(provider, piSupport, {
-    cli: launches,
-    ...(cliHost === null ? {} : { cliHost })
-  })
+  // Without a host there is no process to run a CLI, so no CLI is advertised either.
+  const rebuilt = await buildEngineSet(provider, piSupport, cliHost === null ? {} : { cli: launches, cliHost })
   if (generation !== engineGeneration) return
   const discovered = new Map<string, readonly EngineModelInfo[]>()
   if (directModels.length > 0) discovered.set(DIRECT_ENGINE, directModels)
   if (piModels.length > 0) discovered.set(PI_ENGINE, piModels)
   engines = rebuilt.engines
   engineCatalog = catalogWithModels(rebuilt.facts, discovered)
-  // A conversation that was on a CLI before this start asked for it in `requestedSelection`; the
-  // initial catalog could not offer it yet, so now that detection answered, go back to it. A pair
-  // that is still missing resolves to the nearest usable one, which is the same honest fallback.
-  const resolved =
-    requestedSelection === null ? null : resolveSelection(engineCatalog, requestedSelection)
-  if (resolved !== null) {
-    selection = resolved
-    if (chat) {
-      chat = {
-        ...chat,
-        engineId: resolved.engineId,
-        model: resolved.model,
-        ...(resolved.effort ? { effort: resolved.effort } : {})
-      }
-      chats?.save(chat)
+  if (selectionRevision === revisionAtStart && chat !== null) {
+    const resolved = resolveStoredSelection(engineCatalog, storedPair(chat))
+    if (resolved.selection !== null) {
+      selection = resolved.selection
+      selectionProvisional = (storedPair(chat).engineId ?? '') !== '' && !resolved.matched
+      if (!selectionProvisional) rememberSelection(resolved.selection)
     }
   }
   emitState()
-}
-
-/** The runner stored on the open chat, resolved against what can run now. */
-function selectionFromChat(): EngineSelection | null {
-  if (!chat) return null
-  return resolveSelection(engineCatalog, {
-    engineId: chat.engineId ?? '',
-    model: chat.model ?? provider?.model ?? '',
-    ...(chat.effort ? { effort: chat.effort } : {})
-  })
 }
 
 /**
@@ -686,10 +711,22 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
     model: model.id,
     ...(input.effort ? { effort: input.effort } : {})
   }
+  const previousEngineId = selection?.engineId
   selection = next
+  selectionProvisional = false
+  selectionRevision++
   effortAdjusted = false
   ensureChat()
   if (chat) {
+    // A CLI session contains only what ran inside that CLI. Leaving the runner means the intervening
+    // turns (answered by Direct or pi) will never be in it, so resuming it after switching back
+    // would restore a conversation with holes. The next CLI turn starts a fresh session fed the
+    // whole transcript - the same fallback a pruned session gets. The skill writer's background
+    // session for this chat goes too: it is an implementation detail of this conversation and must
+    // not outlive the engine that produced it.
+    if (plan.changed && previousEngineId !== undefined && previousEngineId !== next.engineId) {
+      forgetChatCliSessions([previousEngineId], chat.id)
+    }
     chat = {
       ...chat,
       engineId: next.engineId,
@@ -784,7 +821,7 @@ function persistChat(): void {
       return rest
     })
   }
-  if (selection) {
+  if (selection && !selectionProvisional) {
     next.engineId = selection.engineId
     next.model = selection.model
     if (selection.effort) next.effort = selection.effort
@@ -803,16 +840,18 @@ function listChats(): ChatSummary[] {
 function newChat(): AgentState {
   if (status === 'running') throw new Error('Stop the current run before starting a new chat.')
   ensureChat()
+  // The new chat inherits the pair the open one *asked for*, not a provisional fallback: a user
+  // who started a CLI conversation and presses New chat expects the same runner once it is ready.
+  const inherited = chat === null ? null : storedPair(chat)
   persistChat()
   chat = chats?.create() ?? null
-  if (chat && selection) {
-    chat = {
-      ...chat,
-      engineId: selection.engineId,
-      model: selection.model,
-      ...(selection.effort ? { effort: selection.effort } : {})
+  selectionRevision++
+  if (chat) {
+    if (inherited !== null) {
+      chat = { ...chat, ...inherited }
+      chats?.save(chat)
     }
-    chats?.save(chat)
+    selectForChat(chat)
   }
   transcript = chat?.messages ?? []
   wireHistory = chat?.wireHistory ?? []
@@ -830,10 +869,8 @@ function openChat(id: string): AgentState {
   const loaded = chats.load(id)
   if (!loaded) throw new Error('That chat does not exist.')
   chat = loaded
-  selection =
-    selectionFromChat() ??
-    resolveSelection(engineCatalog, { engineId: DEFAULT_ENGINE_ID, model: provider?.model ?? '' }) ??
-    selection
+  selectionRevision++
+  selectForChat(loaded)
   transcript = chat.messages
   wireHistory = chat.wireHistory
   queue = []
@@ -860,15 +897,13 @@ function deleteChat(id: string): AgentState {
   if (status === 'running' && chat?.id === id) throw new Error('Stop the current run before deleting this chat.')
   if (!chats) throw new Error('Chat storage is not configured.')
   chats.delete(id)
-  for (const engineId of engines.keys()) forgetCliSession(engineId, id)
+  forgetChatCliSessions(engines.keys(), id)
   if (chat?.id === id) {
     const remaining = chats.list()
     const next = remaining[0] ? chats.load(remaining[0].id) : null
     chat = next ?? chats.create()
-    selection =
-      selectionFromChat() ??
-      resolveSelection(engineCatalog, { engineId: DEFAULT_ENGINE_ID, model: provider?.model ?? '' }) ??
-      selection
+    selectionRevision++
+    selectForChat(chat)
     transcript = chat.messages
     wireHistory = chat.wireHistory
     queue = []
@@ -910,10 +945,8 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   chats.save(chat)
   transcript = chat.messages
   wireHistory = chat.wireHistory
-  selection =
-    selectionFromChat() ??
-    resolveSelection(engineCatalog, { engineId: DEFAULT_ENGINE_ID, model: provider?.model ?? '' }) ??
-    selection
+  selectionRevision++
+  selectForChat(chat)
   queue = []
   runtimeError = undefined
   effortAdjusted = false

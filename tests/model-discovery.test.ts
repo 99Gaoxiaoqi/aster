@@ -109,3 +109,24 @@ test('a provider without a key is not asked at all', async () => {
   assert.deepEqual(models, [])
   assert.equal(calls, 0)
 })
+
+test('the same endpoint under another key does not reuse the previous account\'s list', async () => {
+  forgetDiscoveredModels()
+  const calls: string[] = []
+  const fetch = async () => {
+    calls.push('look')
+    const models = calls.length === 1 ? [{ id: 'account-one' }] : [{ id: 'account-two' }]
+    return response({ data: models })
+  }
+  const now = () => 1_000
+  const first = await discoverProviderModels(provider({ apiKey: 'key-one' }), { fetch, now })
+  const secondKey = await discoverProviderModels(provider({ apiKey: 'key-two' }), { fetch, now })
+  assert.deepEqual(first.map((model) => model.id), ['account-one'])
+  assert.deepEqual(secondKey.map((model) => model.id), ['account-two'], 'a credential change is a cache miss')
+  assert.equal(calls.length, 2)
+
+  const again = await discoverProviderModels(provider({ apiKey: 'key-two' }), { fetch, now })
+  assert.deepEqual(again.map((model) => model.id), ['account-two'])
+  assert.equal(calls.length, 2, 'the second key now has its own cache entry')
+  forgetDiscoveredModels()
+})

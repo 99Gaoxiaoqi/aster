@@ -101,14 +101,28 @@ export const withConfiguredModel = (
   discovered: readonly EngineModelInfo[] | undefined,
   fallbackLevels: readonly string[]
 ): EngineModelInfo[] => {
+  const listed = discovered ?? []
   const seen = new Set<string>()
   const models: EngineModelInfo[] = []
-  for (const entry of modelList(configured, fallbackLevels)) {
-    if (seen.has(entry.id)) continue
-    seen.add(entry.id)
-    models.push(entry)
+  const configuredModel = modelList(configured, fallbackLevels)[0]
+  if (configuredModel !== undefined) {
+    // The provider's declaration wins even for the configured id: `/models` is the only place that
+    // knows whether this model offers effort levels, and skipping the entry here is what made a
+    // declared model show an empty menu.
+    const declared = listed.find((entry) => entry.id === configuredModel.id)
+    models.push(
+      declared === undefined
+        ? configuredModel
+        : {
+            id: configuredModel.id,
+            name: declared.name.trim() === '' ? configuredModel.name : declared.name,
+            effortLevels: declared.effortLevels,
+            ...(declared.defaultEffort ? { defaultEffort: declared.defaultEffort } : {})
+          }
+    )
+    seen.add(configuredModel.id)
   }
-  for (const entry of discovered ?? []) {
+  for (const entry of listed) {
     if (entry.id.trim() === '' || seen.has(entry.id)) continue
     seen.add(entry.id)
     models.push(entry)
@@ -190,6 +204,27 @@ export const modelInfoOf = (
   selection: Pick<EngineSelection, 'engineId' | 'model'>
 ): EngineModelInfo | undefined =>
   engineById(engines, selection.engineId)?.models.find((model) => model.id === selection.model)
+
+/**
+ * A stored preference resolved against what can run, and whether it is still the stored pair.
+ *
+ * The distinction is what keeps discovery from overwriting intent: while CLI detection is still
+ * running, a conversation stored on Claude resolves to the pi fallback. `matched: false` says "this
+ * is a stand-in" so the caller shows it as what runs but does not persist it over the stored pair.
+ * A conversation that never chose (`engineId: ''`) is not a stand-in - the first usable pair is its
+ * real answer.
+ */
+export const resolveStoredSelection = (
+  engines: readonly EngineInfo[],
+  stored: Partial<EngineSelection>
+): { selection: EngineSelection | null; matched: boolean } => {
+  const selection = resolveSelection(engines, stored)
+  const preferred = (stored.engineId ?? '').trim() !== ''
+  const matched =
+    selection !== null &&
+    (!preferred || (selection.engineId === stored.engineId && selection.model === stored.model))
+  return { selection, matched }
+}
 
 // ---------------------------------------------------------------- discovered models
 
