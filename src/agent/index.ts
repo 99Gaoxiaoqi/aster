@@ -31,8 +31,10 @@ import {
   type ToolFunctionSpec
 } from './engine'
 import { probeCliEngines } from './cli-detect'
-import { forgetChatCliSessions } from './engines/cli'
+import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './engines/cli'
 import { forgetDiscoveredModels } from './model-discovery'
+import { conversationForSkill } from './skill-context'
+import { canStartSkillWrite, skillWriteIsCurrent } from './skill-write-gate'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
@@ -1291,32 +1293,20 @@ const firstJsonObject = (text: string): unknown => {
   return null
 }
 
-/** The conversation as prose for the skill writer: goals, corrections and what the person actually accepted. */
-const conversationForSkill = (record: ChatRecord): string => {
-  const lines: string[] = []
-  for (const message of record.messages) {
-    if (message.kind !== undefined) continue
-    if (message.role === 'user') {
-      lines.push(`USER: ${message.text}`)
-      if (message.references !== undefined && message.references.length > 0) {
-        lines.push(`  (pages: ${message.references.map((reference) => reference.url).join(', ')})`)
-      }
-    } else if (message.role === 'assistant' && message.text.trim() !== '') {
-      lines.push(`ASSISTANT: ${message.text}`)
-    }
-  }
-  const joined = lines.join('\n')
-  return joined.length > 16_000 ? `${joined.slice(0, 16_000)}\n…（后略）` : joined
-}
-
 /**
  * Asks the model for one skill, or one question.
  *
  * One question is a deliberate limit, not a display choice: a form of three blanks gets filled with
  * guesses, while one question with the assistant's own suggested answer can be accepted with one click.
  */
-async function skillWriterTurn(conversation: string, existing: string, answer?: string): Promise<unknown> {
-  if (!provider || !selection || !chat) throw new Error('Configure a model provider first.')
+async function skillWriterTurn(
+  conversation: string,
+  existing: string,
+  conversationId: string,
+  signal: AbortSignal,
+  answer?: string
+): Promise<unknown> {
+  if (!provider || !selection) throw new Error('Configure a model provider first.')
   // Settings › Agent › Models points this job at its own runner; an empty choice - and any choice
   // whose engine or model has since gone - follows the conversation, which is the upgrade default.
   const job = resolveJobSelection(
@@ -1355,18 +1345,27 @@ async function skillWriterTurn(conversation: string, existing: string, answer?: 
     '',
     `Conversation:\n${conversation}`
   ].filter((line) => line !== '').join('\n')
-  const result = await engine.completeTurn({
-    history: [{ role: 'user', content: request }],
-    systemPrompt: 'You write concise, concrete operating instructions from conversations. Answer with JSON and nothing else.',
-    tools: [],
-    model: job.model,
-    conversationId: `skill-${chat.id}`,
-    effort: decision.effort,
-    budgetTokens: contextBudgetTokens,
-    signal: new AbortController().signal,
-    onText: () => undefined
-  })
-  return firstJsonObject(result.content)
+  // The background job always starts fresh: its first user message is the whole conversation, and a
+  // resumed session would answer from a context this request never described. Forgetting it here and
+  // in `finally` also gives the session a deletion path in the first place - it used to live until
+  // the process exited.
+  forgetCliSession(job.engineId, conversationId)
+  try {
+    const result = await engine.completeTurn({
+      history: [{ role: 'user', content: request }],
+      systemPrompt: 'You write concise, concrete operating instructions from conversations. Answer with JSON and nothing else.',
+      tools: [],
+      model: job.model,
+      conversationId,
+      effort: decision.effort,
+      budgetTokens: contextBudgetTokens,
+      signal,
+      onText: () => undefined
+    })
+    return firstJsonObject(result.content)
+  } finally {
+    forgetCliSession(job.engineId, conversationId)
+  }
 }
 
 /** Existing skills, one line each, so the writer can choose to update rather than duplicate. */
@@ -1382,19 +1381,51 @@ async function describeExistingSkills(): Promise<{ text: string; names: string[]
 }
 
 /**
- * Writes the skill for the open conversation. Reads the record from disk, so a conversation that was
- * answered by the other engine is written from the same transcript the person sees.
+ * A skill write is a model turn, so it joins the conversation's one run: it bumps the generation,
+ * owns `abortController`, and is therefore stoppable by the same Stop. A second write (or a prompt)
+ * while one is running is refused at `beginSkillWrite` rather than answering over the top of it.
  */
-async function writeSkillFromChat(chatId: string, answer?: string): Promise<AgentState> {
+function beginSkillWrite(): string {
+  if (!canStartSkillWrite(status)) throw new Error('Stop the current reply before writing a skill.')
+  generation++
+  generationToken = generation.toString()
+  abortController = new AbortController()
+  status = 'running'
+  runtimeError = undefined
+  effortAdjusted = false
+  emitState()
+  return generationToken
+}
+
+/** Bring the chat a skill belongs to on screen without the running guard `openChat` rightly has. */
+function showChatForSkill(id: string): void {
+  if (chat?.id === id) return
+  if (!chats) throw new Error('Chat storage is not configured.')
+  persistChat()
+  const loaded = chats.load(id)
+  if (loaded === null) throw new Error('找不到这段对话。')
+  chat = loaded
+  selectionRevision++
+  selectForChat(loaded)
+  transcript = chat.messages
+  wireHistory = chat.wireHistory
+  // The queue belongs to the agent, not to the chat being loaded: a message typed while the skill
+  // was being written must still be answered after this run.
+}
+
+async function runSkillWrite(chatId: string, answer: string | undefined, token: string): Promise<AgentState> {
   if (!chats) throw new Error('Chat storage is not configured.')
   const record = chats.load(chatId)
   if (record === null) throw new Error('找不到这段对话。')
-  status = 'running'
-  runtimeError = undefined
-  emitState()
   try {
     const existing = await describeExistingSkills()
-    const response = await skillWriterTurn(conversationForSkill(record), existing.text, answer)
+    if (!skillWriteIsCurrent(token, generationToken)) return currentState()
+    const signal = abortController?.signal ?? new AbortController().signal
+    const conversationId = skillConversationId(record.id)
+    const response = await skillWriterTurn(conversationForSkill(record.messages), existing.text, conversationId, signal, answer)
+    // Stop may have landed while the model was answering. A stopped write publishes nothing: no card,
+    // no error, no status flip - `stop()` already said what happened.
+    if (!skillWriteIsCurrent(token, generationToken)) return currentState()
     const card = response !== null && typeof response === 'object' && !Array.isArray(response)
       ? (response as Record<string, unknown>)
       : null
@@ -1404,7 +1435,7 @@ async function writeSkillFromChat(chatId: string, answer?: string): Promise<Agen
       const text = typeof fields.text === 'string' ? fields.text.trim() : ''
       if (text === '') throw new Error('模型没有写出问题，请重试。')
       const suggested = typeof fields.suggested === 'string' ? fields.suggested.trim() : ''
-      if (chat?.id !== record.id) openChat(record.id)
+      showChatForSkill(record.id)
       transcript = [...transcript, {
         id: crypto.randomUUID(),
         role: 'assistant',
@@ -1418,6 +1449,7 @@ async function writeSkillFromChat(chatId: string, answer?: string): Promise<Agen
       status = 'idle'
       persistChat()
       emitState()
+      continueQueue()
       return currentState()
     }
 
@@ -1432,7 +1464,7 @@ async function writeSkillFromChat(chatId: string, answer?: string): Promise<Agen
     const replaces = typeof fields.replaces === 'string' && existing.names.includes(fields.replaces.trim())
       ? fields.replaces.trim()
       : existing.names.find((entry) => entry.toLowerCase() === name.toLowerCase())
-    if (chat?.id !== record.id) openChat(record.id)
+    showChatForSkill(record.id)
     const folder = replaces ?? suggestionSkillName(name)
     const previous = replaces === undefined ? null : await readSkill(replaces).catch(() => null)
     const previousMeta = previous === null ? null : parseSkillFile(previous).meta
@@ -1452,6 +1484,7 @@ async function writeSkillFromChat(chatId: string, answer?: string): Promise<Agen
       parseSkillFile(instructions).body
     )
     await saveSkillFile(folder, content)
+    if (!skillWriteIsCurrent(token, generationToken)) return currentState()
     transcript = [...transcript, {
       id: crypto.randomUUID(),
       role: 'assistant',
@@ -1474,14 +1507,27 @@ async function writeSkillFromChat(chatId: string, answer?: string): Promise<Agen
     runtimeError = undefined
     persistChat()
     emitState()
+    continueQueue()
     return currentState()
   } catch (error) {
+    if (!skillWriteIsCurrent(token, generationToken)) return currentState()
     status = 'error'
     runtimeError = error instanceof Error ? error.message : String(error)
     persistChat()
     emitState()
     throw error
   }
+}
+
+/**
+ * Writes the skill for a conversation. Reads the record from disk, so a conversation that was
+ * answered by the other engine is written from the same transcript the person sees.
+ */
+async function writeSkillFromChat(chatId: string, answer?: string): Promise<AgentState> {
+  if (!chats) throw new Error('Chat storage is not configured.')
+  if (chats.load(chatId) === null) throw new Error('找不到这段对话。')
+  const token = beginSkillWrite()
+  return runSkillWrite(chatId, answer, token)
 }
 
 /** Writes one skill file, creating the folder if this is the first one. */
@@ -1494,6 +1540,7 @@ async function saveSkillFile(name: string, content: string): Promise<void> {
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
+  if (!canStartSkillWrite(status)) throw new Error('Stop the current reply before writing a skill.')
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
   if (message === undefined) throw new Error('这个问题已经不在对话里了。')
   const text = answer.trim()
@@ -1507,10 +1554,16 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
   }]
   persistChat()
   emitState()
-  return writeSkillFromChat(chat.id, text)
+  const chatId = chat.id
+  const token = beginSkillWrite()
+  return runSkillWrite(chatId, text, token)
 }
 
-/** Edit a saved skill from its card. The transcript keeps the new content so Undo can tell it changed. */
+/**
+ * Edit a saved skill from its card. `card.content` becomes what this card last wrote - the value
+ * Undo compares against to detect a change the card did not make; the snapshot to restore is
+ * `card.previous`, and Undo writes that, never `content` back again.
+ */
 async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
   if (message === undefined || typeof message.result !== 'object' || message.result === null) {
