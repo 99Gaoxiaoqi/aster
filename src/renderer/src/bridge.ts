@@ -23,6 +23,7 @@ import type { ExtensionState } from '../../shared/extensions'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { WindowKind } from '../../shared/window-model'
 import type { SiteTrust } from '../../shared/site-info'
+import type { SearchProviderId, SearchState } from '../../shared/search'
 import type { RemoteState } from '../../shared/remote'
 
 /**
@@ -183,6 +184,13 @@ export interface AsterApi {
     write: (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>
     skills: () => Promise<SkillSettings>
     writeSkills: (patch: Partial<SkillSettings>) => Promise<SkillSettings>
+  }
+  /** Settings › Agent › Web search. Keys are write-only: the state says whether one is stored. */
+  search: {
+    state: () => Promise<SearchState | null>
+    setProvider: (provider: SearchProviderId) => Promise<SearchState | null>
+    connect: (provider: SearchProviderId, key: string) => Promise<SearchState | null>
+    disconnect: (provider: SearchProviderId) => Promise<SearchState | null>
   }
   /**
    * The action table and the one event the keyboard layer fires.

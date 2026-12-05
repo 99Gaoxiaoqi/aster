@@ -34,6 +34,7 @@ export const toolLabel = (name: string, t: Translate = english): string => {
   if (name === 'navigate_tab') return t('tool.navigate_tab');
   if (name === 'close_tab') return t('tool.close_tab');
   if (name === 'confirm_action') return t('tool.confirm_action');
+  if (name === 'web_search') return t('tool.web_search');
   if (name === 'fetch_page') return t('tool.fetch_page');
   if (name === 'list_skills') return t('tool.list_skills');
   if (name === 'read_skill') return t('tool.read_skill');

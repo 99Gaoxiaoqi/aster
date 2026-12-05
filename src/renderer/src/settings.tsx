@@ -16,6 +16,7 @@ import { DefaultBrowserSettings } from './default-browser-settings'
 import { UpdateSettings } from './update-settings'
 import { McpSettings } from './mcp-settings'
 import { AgentModelsSettingsView } from './agent-models-settings'
+import { SearchSettings } from './search-settings'
 import { PermissionsView } from './permissions-view'
 import { ProfilesSettings } from './profiles-settings'
 import { RemoteSettings } from './remote-settings'
@@ -375,6 +376,7 @@ const PANES: ReadonlyArray<{
       <>
         <SettingsCard><ProviderSettings /></SettingsCard>
         <SettingsCard><AgentModelsSettingsView /></SettingsCard>
+        <SettingsCard><SearchSettings /></SettingsCard>
         <SettingsCard><McpSettings /></SettingsCard>
       </>
     )

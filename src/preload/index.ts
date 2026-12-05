@@ -6,6 +6,7 @@ import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../shared/ipc'
+import type { SearchProviderId, SearchState } from '../shared/search'
 import type { ExtensionState } from '../shared/extensions'
 import type { MarketView } from '../shared/skill-market'
 import type { SkillSuggestionsView } from '../shared/skill-suggestions'
@@ -290,6 +291,16 @@ const api = {
     skills: () => ipcRenderer.invoke('aster:settings:skills') as Promise<SkillSettings>,
     writeSkills: (patch: Partial<SkillSettings>) =>
       ipcRenderer.invoke('aster:settings:skillsWrite', patch) as Promise<SkillSettings>
+  },
+  /** Settings › Agent › Web search. Keys are write-only: the state says whether one is stored. */
+  search: {
+    state: () => ipcRenderer.invoke('aster:search:state') as Promise<SearchState | null>,
+    setProvider: (provider: SearchProviderId) =>
+      ipcRenderer.invoke('aster:search:setProvider', provider) as Promise<SearchState | null>,
+    connect: (provider: SearchProviderId, key: string) =>
+      ipcRenderer.invoke('aster:search:connect', { provider, key }) as Promise<SearchState | null>,
+    disconnect: (provider: SearchProviderId) =>
+      ipcRenderer.invoke('aster:search:disconnect', provider) as Promise<SearchState | null>
   },
   /**
    * The action table, and the one event the keyboard layer fires.

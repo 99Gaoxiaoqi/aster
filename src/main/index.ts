@@ -53,6 +53,8 @@ import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
+import { SearchStore } from './search-store'
+import { isSearchProvider, type SearchProviderId } from '../shared/search'
 import { BEHAVIOUR_DEFAULTS } from './settings-rules'
 import { renderQuickLookControls } from './quick-look-controls'
 import { LINK_CLICK_CHANNEL, linkClickReportOf } from '../shared/quick-look'
@@ -255,6 +257,8 @@ const undoTimers = {
 const clearedDownloads = new UndoSnapshot<DownloadRecord>(CLEAR_UNDO_MS, undoTimers)
 const clearedActivity = new UndoSnapshot<ActivityEntry>(CLEAR_UNDO_MS, undoTimers)
 let siteSearch: SiteSearchStore | null = null
+/** Settings › Agent › Web search: the chosen service and its keys, in a 0600 file of its own. */
+let search: SearchStore | null = null
 /**
  * The session page content loads in. Resolved lazily, and that is not tidiness: `session.defaultSession` throws
  * unless the app is ready, and this module runs at import time. Assigning it here made every launch of the
@@ -3161,6 +3165,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     }
   })
   siteSearch = new SiteSearchStore(join(app.getPath('userData'), 'site-search.json'))
+  search = new SearchStore(join(app.getPath('userData'), 'search.json'))
   skills = new SkillsStore(join(app.getPath('userData'), 'skills'))
   market = new SkillMarket({
     file: join(app.getPath('userData'), 'skill-market.json'),
@@ -3245,7 +3250,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     if (typed.type === 'agent' && typed.state?.status === 'idle') {
       setTimeout(() => void suggestions?.learn(), 250).unref()
     }
-  })
+  }, search)
   // The host announces what the agent is doing to a tab; the manager owns the state and the push. Neither
   // knows the other's job, and no third place computes a state.
   agent.presence = (tabId, event) => router.applyPresence(tabId, event)
@@ -4404,6 +4409,37 @@ function registerIpc(): void {
         })
       }
       return saved
+  })
+
+  // ── Web search ─────────────────────────────────────────────────────────────────────────────
+  // The key lives in main and never crosses IPC back to the renderer: the surface only learns
+  // whether one is stored. Every change reconfigures the agent, because the tool's presence in the
+  // function table is exactly whether the chosen service has a key.
+  const searchChanged = async (): Promise<void> => {
+    if (settings !== null) await agent?.configure(settings.get().provider).catch(() => undefined)
+  }
+  const asProvider = (value: unknown): SearchProviderId => {
+    if (!isSearchProvider(value)) throw new Error(`No search provider ${String(value)}.`)
+    return value
+  }
+  ipcMain.handle('aster:search:state', () => search?.state() ?? null)
+  ipcMain.handle('aster:search:setProvider', async (_event, provider: unknown) => {
+    if (search === null) return null
+    const state = search.setProvider(asProvider(provider))
+    await searchChanged()
+    return state
+  })
+  ipcMain.handle('aster:search:connect', async (_event, input: { provider?: unknown; key?: unknown }) => {
+    if (search === null) return null
+    const state = search.connect(asProvider(input?.provider), typeof input?.key === 'string' ? input.key : '')
+    await searchChanged()
+    return state
+  })
+  ipcMain.handle('aster:search:disconnect', async (_event, provider: unknown) => {
+    if (search === null) return null
+    const state = search.disconnect(asProvider(provider))
+    await searchChanged()
+    return state
   })
 
   // ── Remote access ───────────────────────────────────────────────────────────────────────────

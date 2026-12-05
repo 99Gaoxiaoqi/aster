@@ -5,6 +5,7 @@ import type { AgentEvent } from '../shared/agent-presence'
 import { tabIdOf } from './tool-tab'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
+import type { SearchConfig } from '../shared/search'
 
 export interface AgentConfig {
   provider: ProviderConfig
@@ -14,6 +15,8 @@ export interface AgentConfig {
   mcpConfigPath: string
   /** Which engine and model non-conversation jobs use; empty strings follow the conversation. */
   agentModels: AgentModelsSettings
+  /** The chosen search service and its key; absent means the agent offers no `web_search`. */
+  search?: SearchConfig
   /** Where a CLI engine's generated MCP config lives. */
   cliRuntimeDirectory: string
   /** The compiled MCP bridge a CLI engine spawns. */
@@ -72,7 +75,9 @@ export class AgentHost {
   constructor(
     private readonly browser: AgentBrowser,
     private readonly settings: SettingsStore,
-    private readonly relay: (event: unknown) => void
+    private readonly relay: (event: unknown) => void,
+    /** Where the search key lives. Read on every configure, so a changed key reaches the agent. */
+    private readonly search: { config(): SearchConfig | null } | null = null
   ) {}
 
   /** Set by index.ts. The host announces what the agent is doing to a tab; the manager holds the state. */
@@ -112,12 +117,14 @@ export class AgentHost {
   }
 
   async configure(provider: ProviderConfig): Promise<void> {
+    const search = this.search?.config() ?? null
     await this.call('configure', {
       provider,
       skillsDirectory: join(app.getPath('userData'), 'skills'),
       chatsDirectory: join(app.getPath('userData'), 'chats'),
       mcpConfigPath: join(app.getPath('userData'), 'mcp.json'),
       agentModels: this.settings.getAgentModels(),
+      ...(search === null ? {} : { search }),
       cliRuntimeDirectory: join(app.getPath('userData'), 'cli'),
       cliBridgePath: join(__dirname, 'mcp-bridge.js'),
       cliExecPath: process.execPath

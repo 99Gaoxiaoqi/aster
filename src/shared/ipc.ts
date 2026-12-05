@@ -22,6 +22,7 @@ import type { SiteTrust } from './site-info'
 import type { MarketView } from './skill-market'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { SkillInputSpec } from './skill-file'
+import type { SearchProviderId, SearchState } from './search'
 import type { DropTarget } from './tab-drag'
 import type { WindowKind } from './window-model'
 import type {
@@ -238,6 +239,11 @@ export interface IpcContract {
   'aster:settings:read': () => Promise<AppearanceSettings>
   'aster:settings:write': (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>
   'aster:settings:language': (language: string) => Promise<string>
+  // Web search: the chosen service and whether each has a key. The key itself is write-only.
+  'aster:search:state': () => Promise<SearchState | null>
+  'aster:search:setProvider': (provider: SearchProviderId) => Promise<SearchState | null>
+  'aster:search:connect': (input: { provider: SearchProviderId; key: string }) => Promise<SearchState | null>
+  'aster:search:disconnect': (provider: SearchProviderId) => Promise<SearchState | null>
   'aster:firstrun:done': () => Promise<boolean>
   // Batch two: the agent and app channels. Only the ones whose return shape is written down somewhere real -
   // `aster:agent:prompt` and `aster:update:check` are deliberately absent: their returns are not pinned down
