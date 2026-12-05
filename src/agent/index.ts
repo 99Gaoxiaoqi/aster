@@ -7,6 +7,7 @@ import {
   DIRECT_ENGINE,
   PI_ENGINE,
   engineById,
+  imageInputProblem,
   modelInfoOf,
   planEngineSwitch,
   resolveJobSelection,
@@ -563,6 +564,8 @@ async function refreshEngines(
 function beginPrompt(request: PromptRequest): { accepted: boolean; queued: boolean } {
   if (!provider) throw new Error('Configure a model provider first.')
   if (!request.text.trim()) throw new Error('The prompt is empty.')
+  const imageProblem = imageInputProblem(engineCatalog, selection, request.images?.length ?? 0)
+  if (imageProblem !== null) throw new Error(imageProblem)
   if (status === 'running' || status === 'starting') {
     const added = enqueueMessage(queue, request)
     queue = added.items
@@ -648,6 +651,16 @@ function startPrompt(request: PromptRequest): void {
 /** Start the oldest queued message, if the agent is idle. Called only after a reply finished. */
 function continueQueue(): void {
   if (status !== 'idle' || queue.length === 0) return
+  const imageProblem = imageInputProblem(engineCatalog, selection, queue[0]?.request.images?.length ?? 0)
+  if (imageProblem !== null) {
+    // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
+    // instead of starting a turn that would silently lose the attachment.
+    status = 'error'
+    runtimeError = imageProblem
+    persistChat()
+    emitState()
+    return
+  }
   const next = takeNextMessage(queue)
   if (!next) return
   queue = next.items
@@ -710,6 +723,9 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
   }
   const target = engineById(engineCatalog, input.engineId)!
   const model = target.models.find((entry) => entry.id === input.model)!
+  const queuedImages = queue.reduce((count, item) => count + (item.request.images?.length ?? 0), 0)
+  const imageProblem = imageInputProblem([target], { engineId: target.id }, queuedImages)
+  if (imageProblem !== null) throw new Error(`${imageProblem} Answer or remove the queued messages first.`)
   const next: EngineSelection = {
     engineId: target.id,
     model: model.id,

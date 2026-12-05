@@ -20,6 +20,7 @@ import {
   canSwitchEngine,
   closestKnownModel,
   engineCatalog,
+  imageInputProblem,
   inheritCapabilities,
   modelInfoOf,
   planEngineSwitch,
@@ -389,4 +390,31 @@ test('a conversation that never chose has no preference to protect', () => {
   const resolved = resolveStoredSelection(catalog(), { engineId: '', model: 'gpt-4.1-mini' })
   assert.equal(resolved.matched, true, 'the first usable pair is the real answer, not a stand-in')
   assert.equal(resolved.selection?.engineId, PI_ENGINE)
+})
+
+// ---------------------------------------------------------------- image input capability
+
+test('only the in-app runners declare image input; a CLI attachment is refused with a sentence', () => {
+  const engines = engineCatalog({
+    model: 'gpt-4.1-mini',
+    hasKey: true,
+    piAvailable: true,
+    cli: [
+      {
+        id: CLAUDE_ENGINE,
+        name: 'Claude Code',
+        available: true,
+        models: [{ id: 'sonnet', name: 'Sonnet', effortLevels: [] }]
+      }
+    ]
+  })
+  assert.equal(engines.find((engine) => engine.id === PI_ENGINE)?.supportsImages, true)
+  assert.equal(engines.find((engine) => engine.id === DIRECT_ENGINE)?.supportsImages, true)
+  assert.equal(engines.find((engine) => engine.id === CLAUDE_ENGINE)?.supportsImages, false)
+
+  const problem = imageInputProblem(engines, { engineId: CLAUDE_ENGINE }, 2)
+  assert.match(problem ?? '', /Claude Code cannot receive image attachments/)
+  assert.match(problem ?? '', /switch this conversation to Direct or pi/)
+  assert.equal(imageInputProblem(engines, { engineId: CLAUDE_ENGINE }, 0), null)
+  assert.equal(imageInputProblem(engines, { engineId: DIRECT_ENGINE }, 1), null)
 })

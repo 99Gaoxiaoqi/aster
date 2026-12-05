@@ -46,6 +46,8 @@ export interface EngineInfo {
   reason?: string
   /** The installed CLI's version, when the engine is one. Absent for engines that live in this app. */
   version?: string
+  /** Whether the runner can receive composer image attachments at all. */
+  supportsImages: boolean
   models: readonly EngineModelInfo[]
 }
 
@@ -142,6 +144,7 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
         name: entry.name,
         state: 'ready',
         ...(entry.version ? { version: entry.version } : {}),
+        supportsImages: false,
         models: entry.models
       })
     )
@@ -155,6 +158,7 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
         : configured
           ? {}
           : { reason: 'Connect a model and key first.' }),
+      supportsImages: true,
       models: piModels
     },
     {
@@ -162,6 +166,7 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
       name: 'Direct',
       state: configured ? 'ready' : 'needs-config',
       ...(configured ? {} : { reason: 'Connect a model and key first.' }),
+      supportsImages: true,
       models: directModels
     },
     ...cli
@@ -173,6 +178,24 @@ export const usableEngines = (engines: readonly EngineInfo[]): EngineInfo[] =>
 
 export const engineById = (engines: readonly EngineInfo[], id: string): EngineInfo | undefined =>
   engines.find((engine) => engine.id === id)
+
+/**
+ * Why these attachments cannot be sent on this runner, or null when they can.
+ *
+ * A coding-agent CLI has no image input in this integration. Accepting the attachment there and
+ * replacing it with "an image was omitted" is a silent feature loss; the answer is to refuse the
+ * send with a sentence that says what to do, before the message enters the transcript.
+ */
+export const imageInputProblem = (
+  engines: readonly EngineInfo[],
+  selection: Pick<EngineSelection, 'engineId'> | null,
+  imageCount: number
+): string | null => {
+  if (imageCount <= 0) return null
+  const engine = selection === null ? undefined : engineById(engines, selection.engineId)
+  if (engine === undefined || engine.supportsImages) return null
+  return `${engine.name} cannot receive image attachments. Remove the images, or switch this conversation to Direct or pi.`
+}
 
 /**
  * The engine+model a conversation actually runs with.
