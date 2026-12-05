@@ -175,7 +175,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
         border: '1px solid var(--separator)',
         borderRadius: 'var(--radius-md)',
         background: 'var(--surface)',
-        boxShadow: '0 8px 24px var(--shadow-deep)',
+        boxShadow: 'var(--shadow-deep)',
         zIndex: 40
       }}
     >

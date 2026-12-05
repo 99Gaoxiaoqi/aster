@@ -11,7 +11,7 @@ const read = (relative: string) => readFileSync(join(root, relative), 'utf8')
  * page view that sits inside it. A radius that only one of them knows is a seam you can see - and it is the
  * kind of seam that survives review, because each half looks right on its own.
  *
- * Kaze's numbers, for the record: GAP 6, window 16, PANEL_RADIUS = 16 - 6 = 10, toolbar row 40, controls 32.
+ * Kaze's numbers, for the record: GAP 8, window 20, PANEL_RADIUS = 20 - 8 = 12, toolbar row 40, controls 32.
  */
 test('the panel radius in the stylesheet and in main are the same number', () => {
   const css = read('src/renderer/src/styles.css')
@@ -28,9 +28,9 @@ test('the page view is rounded by main, since CSS cannot clip a native view', ()
   assert.match(manager, /view\.setBorderRadius\(PANEL_RADIUS\)/, 'nothing rounds the page view any more')
 })
 
-test('the gap between the panels is Kaze\'s 6, and the sidebar sits on the frame', () => {
+test('the gap between the panels is one ladder step, and the sidebar sits on the frame', () => {
   const css = read('src/renderer/src/styles.css')
-  assert.match(css, /--panel-gap:\s*6px/, 'the panel gap moved away from 6')
+  assert.match(css, /--panel-gap:\s*8px/, 'the panel gap moved away from 8')
   assert.match(css, /padding:\s*var\(--panel-gap\) var\(--panel-gap\) var\(--panel-gap\) 0/, 'the sidebar is no longer flush to the window edge')
 })
 

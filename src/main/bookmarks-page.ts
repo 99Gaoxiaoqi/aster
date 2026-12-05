@@ -132,7 +132,7 @@ export const BOOKMARKS_CSS = `
   .row .open strong .suspect { color: var(--ink-faint); font-size: 12px; font-weight: 400; }
   .row .open span { grid-column: 2; color: var(--ink-faint); font-size: 12px; overflow: hidden;
                     text-overflow: ellipsis; white-space: nowrap; }
-  .row .remove { color: var(--danger-text); font-size: 12px; text-decoration: none; padding: 2px 6px; border-radius: 6px;
+  .row .remove { color: var(--danger-text); font-size: 12px; text-decoration: none; padding: 2px 6px; border-radius: 8px;
                  transition: background-color var(--motion-hover) var(--motion-ease); }
   .row .remove:hover { background: var(--danger-surface); }
   .empty { color: var(--ink-muted); font-size: 14px; }

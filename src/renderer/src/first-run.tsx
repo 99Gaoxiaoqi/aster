@@ -70,9 +70,9 @@ const card = {
   background: 'var(--surface)',
   color: 'var(--ink)',
   border: '1px solid var(--border)',
-  borderRadius: '10px',
+  borderRadius: 'var(--radius-xl)',
   padding: '22px 24px',
-  boxShadow: '0 12px 40px var(--shadow-deep)'
+  boxShadow: 'var(--shadow-deep)'
 } as const
 
 const muted = { color: 'var(--ink-muted)', fontSize: '13px', lineHeight: '1.5' } as const

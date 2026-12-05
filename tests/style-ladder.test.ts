@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 /**
  * @kind regression
@@ -14,13 +15,15 @@ import test from 'node:test';
 /**
  * The spacing rules of `styles.css`, written as a gate instead of a comment.
  *
- * The two rules (2026-11-16, agreed in #aster):
+ * The rule (tightened 2026-12-05): one 4-based ladder, 4 / 8 / 12 / 16 / 24 / 32, for
+ * `padding`, `margin` and `gap` alike. The two named rhythms the layout needs
+ * (`--panel-gap` / `--row-gap` / `--pad-row`) must resolve onto the same ladder, and the
+ * gate reads their values from the token block, so a token that drifted fails.
  *
- *   1. Values 7px and 9px belong to the GAP axis: `--panel-gap` (between controls in the
- *      permission panel) and `--row-gap` (between cells in the list rows). Padding is the
- *      INSIDE axis and follows its own ladder, where 10px is the named rhythm `--pad-row`.
- *      So a padding declaration must never carry 7px or 9px.
- *   2. Every `gap` value is either one of those two tokens or a ladder value.
+ * Before this round the file had nine spacing kinds, four of them off the ladder (2, 6, 9,
+ * 10). 2px hairlines, 6px bands and 10px row padding were all "one off" values that felt
+ * different in each place they appeared and meant nothing in any of them. The ladder is the
+ * decision; the audit (`scripts/style-audit.mjs`) prints what is left.
  *
  * A comment cannot fail, so it cannot hold these rules: the same day this was written, two
  * handoff sentences had already gone stale in half a day, and the numbers they quoted had
@@ -117,44 +120,35 @@ const MARGIN_DECL = new RegExp('margin');
 const pxValues = (value: string): number[] =>
   [...value.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)px/g)].map((match) => Number(match[1]));
 
-/** The gap axis owns these two values; padding does not. */
-const GAP_ONLY_VALUES = [7, 9];
-
-const offAxisPadding = (css: string): string[] =>
-  declarations(css, PADDING_DECL)
-    .filter((decl) => pxValues(decl.value).some((number) => GAP_ONLY_VALUES.includes(number)))
-    .map((decl) => `${decl.property}: ${decl.value}`);
-
 /**
- * The ladder, fixed by Cindy on 2026-11-16 and not open for negotiation:
- * `padding` and `margin` may use 2 4 6 8 10 12 16 24 (2 for hairlines, 16/24 for containers).
- * `gap` may additionally use the two named rhythms. Anything else is an outlier.
+ * The ladder, fixed 2026-12-05: one 4-based scale for `padding`, `margin` and `gap` alike.
+ * Anything else is an outlier and the tests below say so by name.
  *
- * `10` is ON the ladder and `14` is not - that difference is the whole point of writing the
- * list down. Yesterday the same file was argued about with "10 looks odd" and "14 is fine",
+ * `8` is ON the ladder and `6` is not - that difference is the whole point of writing the
+ * list down. Yesterday the same file was argued about with "6 looks odd" and "10 is fine",
  * and both sides had a number; only the list can settle it.
  *
  * Font-relative lengths (`em`) are deliberately NOT judged here: converting them to px would
- * stop them scaling with the text, which is why they exist. Padding has four of them. If that
- * carve-out is wrong, it is a separate decision, and it should be made out loud rather than by
+ * stop them scaling with the text, which is why they exist. The shell has none left; the
+ * carve-out stays for a page that needs one, and it should be made out loud rather than by
  * a test quietly failing.
  *
- * This gate matches by PROPERTY: only `padding`, `margin` and `gap` values are judged. It is not
- * a search for the number 14 in the file, and the difference matters - after the ladder was
- * applied, `14px` still appears four times in `styles.css`, all of them legitimate:
+ * This gate matches by PROPERTY: only `padding`, `margin` and `gap` values are judged. It is
+ * not a search for the number 14 in the file, and the difference matters - `14px` still
+ * appears in `styles.css` as a column width and an icon size:
  *
  *     grid-template-columns: 14px minmax(0, 1fr) auto     a column width
  *     .icon-button svg { width: 14px; height: 14px }      an icon size
- *     box-shadow: 0 14px 40px #00000045                   a shadow offset
  *
- * A reader who greps for `14px` to check the ladder will find those four and conclude the gate
- * missed something. It did not: none of them is a gap, a padding or a margin.
+ * A reader who greps for `14px` to check the ladder will find those and conclude the gate
+ * missed something. It did not: neither is a gap, a padding or a margin.
  */
-const LADDER = [2, 4, 6, 8, 10, 12, 16, 24];const GAP_TOKENS = ['var(--panel-gap)', 'var(--row-gap)'];
-// --panel-gap is 6px, a step on this ladder: the card layout uses the same number as a gap and as the
-// band around the panels, and Kaze's GAP is exactly that. Allowing the token is not an exemption - the
-// assertion below reads its value from the token block, so a gap token that drifted off the ladder fails.
+const LADDER = [4, 8, 12, 16, 24, 32];
+const GAP_TOKENS = ['var(--panel-gap)', 'var(--row-gap)'];
+// The named rhythms must resolve onto the ladder; the test below reads their values from the
+// token block, so a token that drifted off the scale fails even though it is allowed by name.
 const PADDING_TOKENS = ['var(--pad-row)', 'var(--panel-gap)'];
+const NAMED_RHYTHMS = ['--panel-gap', '--row-gap', '--pad-row'];
 
 const isAllowedLength = (token: string, extraTokens: string[]): boolean => {
   if (extraTokens.includes(token)) return true;
@@ -216,25 +210,46 @@ test('the gate reads every stylesheet there is, not just the one it knows', () =
   );
 });
 
-test('the matcher control: a 7px that is really there is reported, and a clean value is not', () => {
-  const guilty = '.probe { padding: 0 7px; } .probe2 { padding-top: 9px; } .probe3 { gap: 5px; }';
-  assert.deepEqual(offAxisPadding(guilty), ['padding: 0 7px', 'padding-top: 9px']);
+test('the matcher control: an off-ladder value that is really there is reported, and a clean value is not', () => {
+  const guilty = '.probe { padding: 0 7px; } .probe2 { padding-top: 9px; } .probe3 { gap: 5px; } .probe4 { margin: 0 0 14px; }';
+  assert.deepEqual(offLadderPadding(guilty), ['padding: 0 7px', 'padding-top: 9px']);
   assert.deepEqual(offLadderGap(guilty), ['gap: 5px']);
+  assert.deepEqual(offLadderMargin(guilty), ['margin: 0 0 14px']);
 
   // Negative control: the same checker, on values that are allowed, must report nothing.
   // Without this, a checker that flags everything would pass the assertion above.
-  const innocent = '.ok { padding: 0 8px; } .ok2 { padding: 10px var(--pad-row); } .ok3 { gap: var(--row-gap); } .ok4 { gap: 0; }';
-  assert.deepEqual(offAxisPadding(innocent), []);
+  const innocent = '.ok { padding: 0 8px; } .ok2 { padding: 12px var(--pad-row); } .ok3 { gap: var(--row-gap); } .ok4 { gap: 0; }';
+  assert.deepEqual(offLadderPadding(innocent), []);
   assert.deepEqual(offLadderGap(innocent), []);
+  assert.deepEqual(offLadderMargin(innocent), []);
 });
 
-test('padding never uses the gap-only values 7px / 9px', () => {
-  const offenders = acrossStylesheets(offAxisPadding);
-  assert.deepEqual(
-    offenders,
-    [],
-    `padding must follow the inside ladder, where 7px and 9px are not steps; if one of these is a real gap, it belongs in a gap declaration: ${offenders.join(' | ')}`,
-  );
+test('the named rhythms resolve onto the ladder', () => {
+  const sheets = readAllStylesheets();
+  const missing: string[] = [];
+  for (const name of NAMED_RHYTHMS) {
+    const declaration = sheets
+      .flatMap(({ css }) => [...css.matchAll(new RegExp(`${name}\\s*:\\s*([^;]+);`, 'g'))])
+      .map((match) => match[1].trim());
+    if (declaration.length !== 1) {
+      missing.push(`${name} is declared ${declaration.length} times`);
+      continue;
+    }
+    const values = pxValues(declaration[0]);
+    if (values.length !== 1 || !LADDER.includes(values[0])) {
+      missing.push(`${name} resolves to ${declaration[0]}, which is not on ${LADDER.join('/')}`);
+    }
+  }
+  assert.deepEqual(missing, [], `a spacing token drifted off the ladder: ${missing.join('; ')}`);
+});
+
+test('the ladder here is the one the gate module exports', async () => {
+  // The compiled tests run from a temp directory outside the repository, so a relative static
+  // import would resolve to a path that does not exist there; the specifier is fixed, but the
+  // file location is not knowable at compile time.
+  const url = pathToFileURL(path.join(REPO_ROOT, 'scripts', 'check-tokens.mjs')).href;
+  const gate = (await import(url)) as { LADDER: number[] };
+  assert.deepEqual(LADDER, gate.LADDER, 'two ladders in one repository is one ladder nobody reads');
 });
 
 test('every gap value is a gap token or a ladder value', () => {
@@ -275,8 +290,8 @@ test('an injected violation is caught in the real file, not only in a toy string
   // baseline untouched, whatever the baseline is.
   const real = readAllStylesheets().map((sheet) => sheet.css).join('\n');
   const probe = 'padding: 0 7px';
-  const baseline = offAxisPadding(real);
-  const after = offAxisPadding(`${real}\n.__probe { ${probe}; }\n`);
+  const baseline = offLadderPadding(real);
+  const after = offLadderPadding(`${real}\n.__probe { ${probe}; }\n`);
 
   assert.equal(after.length, baseline.length + 1, `the injection must add exactly one violation, got ${after.length} against a baseline of ${baseline.length}`);
   // Remove exactly ONE occurrence - the injected one sits last because it was appended. Using
@@ -289,5 +304,5 @@ test('an injected violation is caught in the real file, not only in a toy string
     baseline,
     'the only difference between the two states must be the injected declaration',
   );
-  assert.deepEqual(acrossStylesheets(offAxisPadding), [], 'the gate must be clean on the tree as it is, otherwise this test proves nothing');
+  assert.deepEqual(acrossStylesheets(offLadderPadding), [], 'the gate must be clean on the tree as it is, otherwise this test proves nothing');
 });

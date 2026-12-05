@@ -44,12 +44,13 @@ const readStyles = (): string => readFileSync(STYLES, 'utf8')
  */
 type Checker = {
   FONT_STEPS: string[]
+  PAGE_FONT_STEPS: string[]
   RADIUS_STEPS: string[]
   PILL_SELECTORS: string[]
   declarations: (css: string, lineOffset?: number) => Declaration[]
   inlineStyleBlocks: (source: string) => Array<{ css: string; line: number }>
   codeColourLiterals: (source: string) => Array<{ line: number; text: string; kind: string }>
-  checkCss: (css: string, lineOffset?: number) => CheckResult
+  checkCss: (css: string, lineOffset?: number, options?: { fontSteps?: string[] }) => CheckResult
 }
 
 let cached: Checker | null = null
@@ -164,7 +165,7 @@ test('the real main process is scanned, and its inline pages are on the same rul
   let scanned = 0
   const violations: string[] = []
   for (const block of blocks) {
-    const result = api.checkCss(block.css, block.line - 1)
+    const result = api.checkCss(block.css, block.line - 1, { fontSteps: api.PAGE_FONT_STEPS })
     scanned += result.scanned
     for (const violation of result.violations) violations.push(`index.ts:${violation.line} ${violation.property}: ${violation.value}`)
   }
@@ -255,4 +256,44 @@ test('font scaling is one registered multiplier over a step', async () => {
     ['font-scale-undefined'],
     'a scale nobody defines was accepted'
   )
+})
+/**
+ * The four decisions this round closed: three type steps, four corner steps, three
+ * registered pills and two shadow tokens. Each is asserted twice - as a constant (so a
+ * scale change is a deliberate diff) and against the real stylesheet (so a rule cannot
+ * spell around the constant).
+ */
+test('the shell type scale is three steps, every one of them scaled', async () => {
+  const api = await checker()
+  assert.deepEqual(api.FONT_STEPS, ['12px', '13px', '15px'], 'the shell type scale changed')
+  assert.deepEqual(api.PAGE_FONT_STEPS, ['12px', '13px', '14px', '22px', '32px'], 'the internal pages keep their display steps')
+
+  const sizes = api
+    .declarations(readStyles())
+    .filter((decl) => decl.property === 'font-size')
+  assert.ok(sizes.length > 100, `expected the stylesheet's type rules, found ${sizes.length}`)
+
+  const raw = sizes.filter((decl) => !/calc\(.*var\(--font-scale\)\s*\)\s*$/.test(decl.value))
+  assert.deepEqual(
+    raw.map((decl) => `${decl.selector} { ${decl.value} }`),
+    [],
+    'a font-size ignores --font-scale; write calc(<step> * var(--font-scale))',
+  )
+})
+
+test('the corner scale is four steps, and the pill registry is exactly three', async () => {
+  const api = await checker()
+  assert.deepEqual(api.RADIUS_STEPS, ['4px', '8px', '12px', '20px'], 'the corner scale changed')
+  assert.equal(api.PILL_SELECTORS.length, 3, 'the pill registry is a decision; three selectors were registered')
+
+  const pills = api
+    .declarations(readStyles())
+    .filter((decl) => /^border(-(top|right|bottom|left))?-radius$/.test(decl.property) && decl.value.includes('999px'))
+  assert.equal(pills.length, 3, `expected exactly three 999px declarations, found ${pills.length}: ${pills.map((p) => p.selector).join(', ')}`)
+})
+
+test('every shadow names one of the two depth tokens', async () => {
+  const api = await checker()
+  const violations = api.checkCss(readStyles()).violations.filter((violation) => violation.rule === 'shadow-token')
+  assert.deepEqual(violations.map((violation) => `${violation.selector} { ${violation.value} }`), [])
 })

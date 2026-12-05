@@ -1,0 +1,86 @@
+# 视觉 token 专项：Arc 级视觉纪律（2026-12-05）
+
+不引入组件库，深耕现有 token 层：固定字阶、间距 ladder、四档圆角、两层阴影、色彩密度收
+敛。只动视觉（间距 / 字阶 / 层次 / 配色密度），DOM 结构与交互逻辑未改。
+
+## before / after
+
+`node scripts/style-metrics.mjs`（对照同一条规则；before 是本次改造前的 `styles.css`）：
+
+| 指标 | before | after |
+|---|---|---|
+| 字阶 kinds | 6（12/13/15 + 3 个未缩放值） | **3**（12/13/15 × `--font-scale`）；未缩放 5 → **0** |
+| 间距 kinds（padding/margin/gap 并集） | 13（2/4/6/8/9/10/12/16/24 + 4 个 em） | **6**（4/8/12/16/24/32）；离群 4 档 → **0** |
+| 间距 per property | gap 9 · padding 11 · margin 8 | gap 5 · padding 6 · margin 5 |
+| 圆角色彩 kinds（style-metrics 只数字面量） | 7（2/4/6/8/10/12/999） | **2**（50% 与 999px 是形状；四档 token 见下） |
+| 圆角离群（audit） | 3 档 / 47 处 | **0** |
+| box-shadow 声明 | 12（11 个自定义偏移） | 15（**全部** `var(--shadow-soft)` / `var(--shadow-deep)`） |
+| hex literals | 135（116 distinct） | **133（114 distinct）** |
+| `var()` 使用 | 1024（75 个 token 名） | 1059（75 个 token 名） |
+
+`node scripts/style-audit.mjs`（本轮新增，把 `var()` 解析成实际长度再统计）：
+
+| 维度 | before | after |
+|---|---|---|
+| type | 3 kinds，173 scaled / 5 raw | 3 kinds，**173 scaled / 0 raw** |
+| spacing | 9 kinds，离群 2/6/9/10px，4 个 em | **5 kinds（4/8/12/16/24）**，离群 0，em 0 |
+| radius | 8 kinds，离群 2/6/10px | **4 档 + 50% + 999px**，离群 0，pill 3 处 |
+| shadow | 12 声明，8 deep + 3 soft + 1 inset | 15 声明，全部 token（+2 张卡片） |
+| colour | 114 distinct | 114 distinct（阴影收敛为单一 `--shadow-ink`） |
+
+## Token 决策
+
+- **字阶**：`12 / 13 / 15` 三档，全部写成 `calc(<step> * var(--font-scale))`。内部页面
+  （新标签页 / 历史 / 书签）是独立文档，保留 `22 / 32` 的展示字号，单独登记为
+  `PAGE_FONT_STEPS`，UI 规则不能借用。
+- **间距**：`4 / 8 / 12 / 16 / 24 / 32`。原 2px 发丝线、6px 面板带、9px 行距、10px 行内
+  边距全部落到 ladder：`--panel-gap: 8px`、`--row-gap: 8px`、`--pad-row: 12px`，三个命名
+  rhythm 由门禁从 token 块读出并断言在 ladder 上。
+- **圆角**：`4 / 8 / 12 / 20` 四档（`--radius-sm/md/lg/xl`）。`--radius-xs` 与 `--radius`
+  两个近似档删除，改用 `--radius-sm` / `--radius-md`；`--panel-radius` 12px，与 main 的
+  `PANEL_RADIUS` 同步。弹窗 / 命令面板用 20px。999px 仍只允许 `.agent-toggle` /
+  `.space-chip` / `.welcome-chip` 三处，门禁断言恰好三处。
+- **层次**：`--shadow-soft` / `--shadow-deep` 从单色改为三层衰减（tight / mid / wide），
+  由 `--shadow-ink` + `color-mix` 生成；`box-shadow` 只能引用这两个 token，`inset` 选中条除
+  外。卡片（页面、agent 面板、权限卡）加 soft 阴影，弹层用 deep。
+- **色彩密度**：四组阴影共用一份 ink（light `#0c2540`，dark `#000000`）；`hexDistinct` 从
+  116 降到 114。强调色描边减少：权限卡、`chat-row.active`、`pinned-tile.selected` 改由
+  wash + 阴影表达选中，不再画强调色边。
+
+## 三个高频面
+
+- **Agent 面板**：`.chat` 24px 内边距 / 16px 行距，消息行高 1.6，composer 16px 内边距 +
+  12px 圆角，发送键 32px / 13px；面板加 soft 阴影。
+- **侧栏**：`.sidebar-scroll` 16/12/24，tab 行高 36 → 40，tab 间距 4 → 8，pinned strip
+  44px、tile 36×36，分组编辑器 12px 内边距 / 32px 控件，footer 16/12。
+- **设置弹窗**：头部 24/32，左栏 240px，导航行 32 → 36，pane 24/32/32，卡片 8/24 内边距 +
+  12px 圆角，行 16px 上下留白 / 32px 列间距，字段控件 32 → 36。
+
+## 门禁
+
+- `npm run typecheck`：绿。
+- `npm test`：1698 tests，1696 pass / 1 fail / 1 skip。唯一失败是已知的
+  `motion-probe --check toast` 在并行负载下的时序抖动；单独运行 `node scripts/motion-probe.mjs
+  --check toast` 通过（`ok: true`），theme / reduced 两门也通过。基线同样有这一次抖动。
+- `node scripts/check-tokens.mjs`：0 violations（含 6 个 inline `<style>` 块、388 个声明）。
+- 新增门禁：字阶必须缩放、恰好 3 个 pill、`box-shadow` 必须引用深度 token、命名 rhythm 必须
+  在 ladder 上、style-ladder 与 check-tokens 使用同一份 `LADDER`。
+
+## 截图
+
+`docs/visual-review/` 六张，CDP `Page.captureScreenshot`，2x：
+
+- `agent-light.png` / `agent-dark.png`
+- `sidebar-light.png` / `sidebar-dark.png`
+- `settings-light.png` / `settings-dark.png`
+
+`scripts/visual-shots.mjs` 加载真实 `styles.css` 与组件里的真实类名（静态 fixture：本机内存
+预算不允许再开 Electron；类名是复制的，组件改名会在这里显示为无样式块）。浅色 / 深色都通过
+`data-theme` 切换，三套主题色共用同一 token 集。
+
+## 遗留
+
+- 视觉评审由 coordinator 用视觉模型完成；本机模型无图像输入，截图尚未经过人工目视。
+- 内部页面（`src/main/index.ts`、`bookmarks-page.ts`）的字号仍是未缩放字面量，圆角已并入
+  token；间距 ladder 尚未覆盖 inline `<style>` 块（style-ladder 只扫 `*.css`）。
+- `--motion-*` 与新的间距 / 阴影 token 无联动；动效本轮未改。

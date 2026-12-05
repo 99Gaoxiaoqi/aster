@@ -21,8 +21,9 @@ interface Violation {
 }
 
 interface Checker {
+  PAGE_FONT_STEPS: string[];
   exportedCssBlocks: (source: string) => CssBlock[];
-  checkCss: (css: string, lineOffset?: number) => { violations: Violation[] };
+  checkCss: (css: string, lineOffset?: number, options?: { fontSteps?: string[] }) => { violations: Violation[] };
 }
 
 let cached: Checker | null = null;
@@ -66,7 +67,9 @@ test('the real bookmarks stylesheet is on the scan surface and is clean today', 
     blocks.some((block) => block.name === 'BOOKMARKS_CSS'),
     'the constant the page actually renders with was not among the blocks',
   );
-  const violations = blocks.flatMap((block) => api.checkCss(block.css, block.line - 1).violations);
+  const violations = blocks.flatMap((block) =>
+    api.checkCss(block.css, block.line - 1, { fontSteps: api.PAGE_FONT_STEPS }).violations,
+  );
   assert.deepEqual(violations, [], `bookmarks CSS has colour literals: ${JSON.stringify(violations)}`);
 });
 

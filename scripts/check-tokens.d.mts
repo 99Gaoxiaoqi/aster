@@ -21,6 +21,7 @@ export interface Violation {
     | 'font-step'
     | 'font-scale-undefined'
     | 'radius-step'
+    | 'shadow-token'
     | 'motion-duration'
     | 'motion-layout'
   line: number
@@ -36,8 +37,11 @@ export interface CheckResult {
 }
 
 export const FONT_STEPS: string[]
+export const PAGE_FONT_STEPS: string[]
 export const FONT_SCALE_TOKEN: string
 export const RADIUS_STEPS: string[]
+export const LADDER: number[]
+export const SHADOW_TOKENS: string[]
 export const PILL_SELECTORS: string[]
 export const MOTION_DURATION_TOKENS: { transition: string[]; animation: string[] }
 export const MOTION_LAYOUT_PROPERTIES: string[]
@@ -49,7 +53,7 @@ export function scaledFontSize(value: string, tokens: Map<string, string>): stri
 export function inlineStyleBlocks(source: string): Array<{ css: string; line: number }>
 export function codeColourLiterals(source: string): Array<{ line: number; text: string; kind: string }>
 export function colourLiteralsIn(value: string): Array<{ kind: string; text: string }>
-export function checkCss(css: string, lineOffset?: number): CheckResult
+export function checkCss(css: string, lineOffset?: number, options?: { fontSteps?: string[] }): CheckResult
 
 
 

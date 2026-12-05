@@ -12,12 +12,17 @@
  *      The point is not purity: it is that a colour written in twenty places cannot be
  *      changed in one, and "the palette drifted" becomes undetectable.
  *
- *   2. font-size is one of six steps. A thirteenth size is not a bug by itself; it is
- *      how a scale stops being a scale.
+ *   2. font-size is one of three steps (12 / 13 / 15), each scaled by --font-scale. A
+ *      fourth size is not a bug by itself; it is how a scale stops being a scale. The
+ *      internal pages (new tab, history, bookmarks) are separate documents and keep their
+ *      display steps (22 / 32) in PAGE_FONT_STEPS - registered, so a UI rule cannot borrow one.
  *
- *   3. border-radius is one of five steps, plus circles (`50%`) and the handful of
- *      pills listed below. Pills are registered, not discovered: a new 999px fails until
- *      somebody adds it here, so "this one is also a pill" is a decision, not a typo.
+ *   3. border-radius is one of four steps (4 / 8 / 12 / 20), plus circles (`50%`) and the
+ *      handful of pills listed below. Pills are registered, not discovered: a new 999px fails
+ *      until somebody adds it here, so "this one is also a pill" is a decision, not a typo.
+ *
+ *   4. box-shadow names --shadow-soft or --shadow-deep. Depth is two decisions per mode, not a
+ *      blur radius per rule; an `inset` bar (a selected row) is a state, not a shadow.
  *
  * Exit codes: 0 clean, 1 violations, 2 the check could not be performed.
  */
@@ -29,11 +34,26 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
 const DEFAULT_FILE = path.join(ROOT, 'src', 'renderer', 'src', 'styles.css')
 
-/** The six steps the type scale is allowed to use. */
-export const FONT_STEPS = ['12px', '13px', '14px', '15px', '22px', '32px']
+/** The three steps the shell's type scale may use, each multiplied by --font-scale. */
+export const FONT_STEPS = ['12px', '13px', '15px']
 
-/** The five steps the corner scale is allowed to use. */
-export const RADIUS_STEPS = ['2px', '4px', '6px', '8px', '10px', '12px']
+/**
+ * Internal pages (new tab, history, bookmarks) are whole documents with their own headings:
+ * 22 and 32 are display sizes, not UI steps. They are still gated - as a separate list, so a
+ * fourth UI step cannot arrive by borrowing a page's title size.
+ */
+export const PAGE_FONT_STEPS = ['12px', '13px', '14px', '22px', '32px']
+
+/** The four steps the corner scale may use (pills and circles are shapes, not steps). */
+export const RADIUS_STEPS = ['4px', '8px', '12px', '20px']
+
+/**
+ * The spacing ladder: every padding, margin and gap is one of these, plus `0` / `auto` and
+ * the two named rhythms (`--panel-gap` 8, `--row-gap` 8, `--pad-row` 12) that resolve onto it.
+ * The style-ladder gate and the audit read this list; a new rung is a design decision, so it is
+ * made in one place.
+ */
+export const LADDER = [4, 8, 12, 16, 24, 32]
 
 /**
  * The motion vocabulary. A `transition` or `animation` duration must arrive through one of these
@@ -122,6 +142,13 @@ export const PILL_SELECTORS = [
   // among other chips. Registered here because a pill is a design decision, not a number.
   '.welcome-chip',
 ]
+
+/**
+ * The only shadows a rule may name. Depth is two decisions per mode (a card on the page, a layer
+ * over it), written as layered falloffs on the tokens; a rule that types its own blur radius is
+ * a fifth shadow nobody chose. An `inset` bar is a selection mark, not depth, and is allowed.
+ */
+export const SHADOW_TOKENS = ['--shadow-soft', '--shadow-deep']
 
 /** Words that name a colour role rather than a colour value. */
 const COLOUR_KEYWORDS = ['transparent', 'currentcolor', 'inherit', 'initial', 'unset', 'revert', 'none', 'auto']
@@ -455,9 +482,10 @@ export const cssBlocksIn = (source) => [
  * planted fault and check that it is caught - a checker that only ever passes is worse
  * than no checker.
  */
-export const checkCss = (css, lineOffset = 0) => {
+export const checkCss = (css, lineOffset = 0, options = {}) => {
   const decls = declarations(css, lineOffset)
   const tokens = tokenValues(css)
+  const fontSteps = options.fontSteps ?? FONT_STEPS
   const violations = []
 
   /** Push one violation for a value that resolved to nothing, or return its value. */
@@ -543,27 +571,27 @@ export const checkCss = (css, lineOffset = 0) => {
               value: decl.value,
               detail: `font-size is scaled by ${FONT_SCALE_TOKEN}, which nothing defines`,
             })
-          } else if (!FONT_STEPS.includes(scaled)) {
+          } else if (!fontSteps.includes(scaled)) {
             violations.push({
               rule: 'font-step',
               line: decl.line,
               selector: decl.selector,
               property: decl.property,
               value: decl.value,
-              detail: `scaled font-size ${scaled} is not one of ${FONT_STEPS.join(' / ')}; scale a step, do not invent one`,
+              detail: `scaled font-size ${scaled} is not one of ${fontSteps.join(" / ")}; scale a step, do not invent one`,
             })
           }
           continue
         }
         for (const token of valueTokens(resolved)) {
-          if (!FONT_STEPS.includes(token) && !['0', 'inherit'].includes(token)) {
+          if (!fontSteps.includes(token) && !['0', 'inherit'].includes(token)) {
             violations.push({
               rule: 'font-step',
               line: decl.line,
               selector: decl.selector,
               property: decl.property,
               value: decl.value,
-              detail: `font-size ${token} is not one of ${FONT_STEPS.join(' / ')}`,
+              detail: `font-size ${token} is not one of ${fontSteps.join(" / ")}`,
             })
           }
         }
@@ -588,6 +616,24 @@ export const checkCss = (css, lineOffset = 0) => {
             token === '999px'
               ? 'pill radius on a selector that is not a registered pill (see PILL_SELECTORS)'
               : `border-radius ${token} is not one of ${RADIUS_STEPS.join(' / ')}`,
+        })
+      }
+    }
+
+    // Depth. A shadow names one of the two layered tokens; a rule that types its own offsets is
+    // a third depth nobody chose, and it is the one that survives a mode change unread. An
+    // `inset` bar (a selected row's mark) is a selection state, not a drop shadow, and passes.
+    if (decl.property === 'box-shadow' && !isTokenDefinition) {
+      const named = SHADOW_TOKENS.some((token) => decl.value.includes(`var(${token})`))
+      const inset = /^inset\b/.test(decl.value)
+      if (!named && !inset) {
+        violations.push({
+          rule: 'shadow-token',
+          line: decl.line,
+          selector: decl.selector,
+          property: decl.property,
+          value: decl.value,
+          detail: `box-shadow must name ${SHADOW_TOKENS.join(' or ')} (or be an inset bar); a blur radius typed here is a depth nobody decided`,
         })
       }
     }
@@ -708,7 +754,7 @@ const main = () => {
     const relativeSource = path.relative(ROOT, source).replaceAll(path.sep, '/')
     for (const block of cssBlocksIn(text)) {
       inlineBlocks += 1
-      const result = checkCss(block.css, block.line - 1)
+      const result = checkCss(block.css, block.line - 1, { fontSteps: PAGE_FONT_STEPS })
       inlineScanned += result.scanned
       const name = 'name' in block ? block.name : null
       for (const violation of result.violations) {

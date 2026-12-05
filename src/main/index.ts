@@ -1885,7 +1885,7 @@ function unknownInternalPage(url: URL): string {
             background: var(--surface); color: var(--ink-muted); font-size: 13px; overflow-wrap: anywhere; }
   .actions { display: flex; justify-content: center; gap: 10px; margin: 0; }
   .actions a { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border: 1px solid var(--border);
-               border-radius: 6px; color: var(--ink); background: var(--surface); font-size: 13px; text-decoration: none; }
+               border-radius: var(--radius-md); color: var(--ink); background: var(--surface); font-size: 13px; text-decoration: none; }
   .actions a:hover { border-color: var(--accent); color: var(--accent); }
 </style>
 </head>
@@ -2383,7 +2383,7 @@ function historyPage(url: URL): string {
   form.search { flex: 1; min-width: 220px; display: flex; height: 36px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
   form.search input { flex: 1; min-width: 0; border: 0; padding: 0 12px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 13px; }
   form.search button { border: 0; padding: 0 14px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; cursor: pointer; }
-  .danger, .quiet { height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: 6px; font-size: 12px; text-decoration: none;
+  .danger, .quiet { height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: var(--radius-md); font-size: 12px; text-decoration: none;
                     transition: color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease); }
   .danger { border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
   .danger:hover { border-color: var(--danger-text); }
@@ -2393,7 +2393,7 @@ function historyPage(url: URL): string {
   .confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: min(900px, calc(100% - 52px));
              margin: 12px auto 0; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px;
              background: var(--danger-surface); color: var(--danger-text); font-size: 13px; }
-  .confirm a { padding: 2px 8px; border-radius: 6px; text-decoration: none; font-size: 12px; }
+  .confirm a { padding: 2px 8px; border-radius: var(--radius-md); text-decoration: none; font-size: 12px; }
   .confirm a:hover { background: var(--surface-secondary); }
   main { padding-bottom: 34px; }
   section { margin-top: 18px; }
@@ -2412,7 +2412,7 @@ function historyPage(url: URL): string {
   .visit:hover strong { color: var(--accent); }
   .visit-side { display: flex; align-items: center; gap: 8px; }
   time { color: var(--ink-faint); font-size: 12px; }
-  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px;
+  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: var(--radius-md);
             transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
   .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
