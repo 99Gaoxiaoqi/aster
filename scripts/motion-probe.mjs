@@ -311,19 +311,25 @@ const html = () => {
     el.textContent = 'Undo'
     layer.appendChild(el)
     const started = performance.now()
+    const duration = getComputedStyle(el).transitionDuration
+    const timeout = setTimeout(() => {
+      el.remove()
+      resolve({ removed: false, duration })
+    }, 5000)
+    const settle = () => {
+      clearTimeout(timeout)
+      el.remove()
+      resolve({ removed: document.querySelector('.toast.leaving') === null, duration, ms: Math.round(performance.now() - started) })
+    }
+    // getAnimations().finished 不受 rAF 调度与事件时序影响：并行套件负载下 transitionend 可能晚到
     requestAnimationFrame(() => requestAnimationFrame(() => {
       el.classList.add('leaving')
-      const duration = getComputedStyle(el).transitionDuration
-      const timeout = setTimeout(() => {
-        el.remove()
-        resolve({ removed: false, duration })
-      }, 5000)
+      const anims = el.getAnimations({ subtree: true })
+      Promise.all(anims.map((a) => a.finished)).then(settle, settle)
       el.addEventListener('transitionend', (event) => {
         if (event.propertyName !== 'opacity') return
-        clearTimeout(timeout)
-        el.remove()
-        resolve({ removed: document.querySelector('.toast.leaving') === null, duration, ms: Math.round(performance.now() - started) })
-      })
+        settle()
+      }, { once: true })
     }))
   })
   /**
