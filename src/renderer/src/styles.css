@@ -1017,6 +1017,20 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   background: transparent;
   color: var(--ink);
 }
+/* A markdown table comes from a reply, so its content is whatever was pasted into the chat. Fixed layout
+   sizes the columns from the panel, not from the widest cell; every cell breaks long tokens, and the url
+   cell - the one token with no space in it - stays on a single line and ellipsizes. Its full value is in
+   the cell's `title`, set where the table cells are rendered. */
+.message-body table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; margin: 12px 0; }
+.message-body th, .message-body td {
+  padding: 4px 8px; border: 1px solid var(--separator); text-align: left; vertical-align: top;
+  overflow-wrap: anywhere; word-break: break-word;
+}
+.message-body th { background: var(--plate); font-weight: 600; }
+.message-body td.url-cell {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  overflow-wrap: normal; word-break: normal;
+}
 .markdown { overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
