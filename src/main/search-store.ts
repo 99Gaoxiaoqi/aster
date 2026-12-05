@@ -76,10 +76,9 @@ export class SearchStore {
     const file = this.read()
     const keys = { ...file.keys }
     delete keys[provider]
-    this.write({
-      ...file,
-      ...(Object.keys(keys).length === 0 ? {} : { keys })
-    })
+    // `keys` is written unconditionally: spreading the old file and only adding `keys` when it is
+    // non-empty left the deleted key in the spread, so the next read found it again.
+    this.write({ ...file, keys })
     return this.state()
   }
 }

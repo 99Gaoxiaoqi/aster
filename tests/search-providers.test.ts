@@ -152,3 +152,18 @@ test('an empty key is refused rather than saved as "connected"', () => {
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('disconnecting the only key really removes it, and the tool goes with it', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'aster-search-'))
+  try {
+    const file = path.join(directory, 'search.json')
+    const store = new SearchStore(file)
+    store.connect('deepseek', 'only-key')
+    assert.equal(store.state().available, true)
+    assert.equal(store.disconnect('deepseek').available, false)
+    assert.equal(new SearchStore(file).config(), null)
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /only-key/, 'the deleted key is not left in the file')
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
