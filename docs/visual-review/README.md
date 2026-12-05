@@ -15,8 +15,8 @@
 | 圆角色彩 kinds（style-metrics 只数字面量） | 7（2/4/6/8/10/12/999） | **2**（50% 与 999px 是形状；四档 token 见下） |
 | 圆角离群（audit） | 3 档 / 47 处 | **0** |
 | box-shadow 声明 | 12（11 个自定义偏移） | 15（**全部** `var(--shadow-soft)` / `var(--shadow-deep)`） |
-| hex literals | 135（116 distinct） | 137（**119 distinct**；新增 `--control-track` / `--status-online` 的两模式值，阴影 ink 已收敛为一份） |
-| `var()` 使用 | 1024（75 个 token 名） | 1061（77 个 token 名） |
+| hex literals | 135（116 distinct） | 139（**120 distinct**；新增 `--header-surface` / `--control-track` / `--status-online` 的两模式值，阴影 ink 已收敛为一份） |
+| `var()` 使用 | 1024（75 个 token 名） | 1061（78 个 token 名） |
 
 `node scripts/style-audit.mjs`（本轮新增，把 `var()` 解析成实际长度再统计）：
 
@@ -99,6 +99,23 @@ coordinator 的视觉模型逐张看完 6 张图，结论「需迭代（一轮�
 - **设置**：header 56px / padding-inline 24，nav gap 8，card gap 24，卡内 padding-inline
   24 对称，字段行 `min-height: 56px` + 16px 上下留白，卡片用 `--surface-raised` + soft 阴影
   承载 dark 的层级。
+
+## 视觉评审迭代（第二轮）
+
+复核结论：上一轮 4 个历史问题全部落地、无回归；本轮只剩 token / 数值级收尾。已改：
+
+- **agent header 层级**：新增 `--header-surface`（light `#f7f9fc` / dark `#131d2c`），头部与
+  面板底色之间是可感知的 surface 变化，并保留 1px hairline；dark 的三级 surface 不变。
+- **effort chip 语义**：`inline-flex` + `width: fit-content` + `height: 24px` + `padding: 0 8px`，
+  不再撑满一行；头部两个图标按钮统一到 36px 盒，与 15px 标题行、24px chip 同一栅格。
+- **对比度**：light `--ink-muted` 由 `#46596f` 加深到 `#3a4c62`（header 上约 5.9:1），
+  「DeepSeek · v4.1 / 正在工作」达到 4.5:1；内联页面调色板同步。
+- **侧栏圆角**：pinned 容器由 12px 收到 `--radius-md`，tab / tile / 容器的高亮圆角统一。
+- **pinned 瓦片状态**：截图 fixture 只留一个 active，其余为常态（应用里 active / selected
+  本来是两个可选状态，不是三块有底两块没有）；实现不变。
+- **settings 对称**：`.settings-pane` 改为 `width:100%; margin-inline:auto`，左右留白由
+  `max-width` 居中产生，不再出现左侧固定、右侧随宽度变化的观感。
+- **header 行内间距**：状态点与标题、与 meta 行都是 8px（`gap: 8px` + 0 外边距）。
 
 ## 遗留
 

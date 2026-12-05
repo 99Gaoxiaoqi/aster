@@ -20,6 +20,10 @@
   --surface-secondary: #f2f3f5;
   --surface-raised:    #ffffff;
   --plate:             #eef1f5;
+  /* The agent panel's header sits above the page it opens on but below a floating card:
+     one step lighter than --surface-secondary, so the card's top edge is a surface change
+     and not only a shadow. */
+  --header-surface:    #f7f9fc;
   /* A switch's track at rest. Named because a dark mode needs a value that reads as "off"
      against the card, not as another shade of the card. */
   --control-track:     #e2e8f0;
@@ -36,7 +40,7 @@
   /* Ink, three levels. Hierarchy is expressed here and in weight, so no
      heading has to jump a size to announce itself. */
   --ink:       #2e445e;
-  --ink-muted: #46596f;   /* 4.66:1 on --backboard-foot, where the 12px foot labels live; #4b5f78 measured 4.25 there, under AA. */
+  --ink-muted: #3a4c62;   /* 5.9:1 on --header-surface and 6.4:1 on --backboard-foot, where the 12px foot labels live; #46596f read 4.66 there, close enough to AA to look fine and fail under a different header. */
   /* The one multiplier the type scale allows: apply-appearance.ts writes this, and every
      font-size below is a step multiplied by it. 1 means "unchanged". */
   --font-scale: 1;
@@ -192,6 +196,7 @@
   --surface-secondary: #1b2431;
   --surface-raised:    #24303f;
   --plate:             #0d1626;
+  --header-surface:    #131d2c;
   --control-track:     #334155;
   --status-online:     #60a5fa;
 
@@ -621,7 +626,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   padding: 8px;
   margin-bottom: 12px;
   border: 1px solid var(--separator);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface-secondary);
 }
 .pinned-strip.drop-target { border-style: dashed; border-color: var(--accent-line); background: var(--accent-wash); }
@@ -869,16 +874,18 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   display: flex; align-items: flex-start; gap: 8px;
   padding: 16px;
   border-bottom: 1px solid var(--separator);
-  background: var(--backboard-top);
+  background: var(--header-surface);
 }
-.status-dot { width: 8px; height: 8px; margin-top: 4px; flex: 0 0 auto; border-radius: var(--radius-lg); background: var(--ink-faint); }
+.status-dot { width: 8px; height: 8px; margin: 4px 0 0; flex: 0 0 auto; border-radius: var(--radius-lg); background: var(--ink-faint); }
 .status-dot.running { background: var(--status-online); }
 .status-dot.error { background: var(--danger); }
 .status-dot.idle { background: var(--ink-faint); }
 .agent-title { flex: 1; min-width: 0; }
 .agent-title strong { display: block; font-size: calc(15px * var(--font-scale)); line-height: 1.25; letter-spacing: -.02em; }
 .agent-title span { display: block; color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); line-height: 1.5; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-head .icon-button { align-self: flex-start; }
+/* The two header buttons share one 36px box; the title's 15px line and the chip's 24px box
+   both sit inside it, so the header reads on one grid instead of three. */
+.agent-head .icon-button { width: 36px; height: 36px; align-self: flex-start; }
 /* A row of pinned actions under the space switcher. It owns no colours and no sizes of its own
    beyond the ladder: the buttons inside are `.icon-button`, so a change there moves both. */
 /* Skills panel: list, filter, and an editor for the selected file. Same rhythm as the other settings
@@ -2188,7 +2195,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .effort-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 8px; }
 .effort-option { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .effort-option.active { border-color: var(--accent-line); color: var(--accent); }
-.effort-chip { padding: 4px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.effort-chip { display: inline-flex; align-items: center; width: fit-content; height: 24px; padding: 0 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1; vertical-align: middle; }
 .effort-note { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 
 /* The engine-switch divider: a display line in the one transcript, never a second history. */
@@ -2615,7 +2622,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   font-size: calc(13px * var(--font-scale));
 }
 .settings-panes { min-height: 0; overflow-y: auto; padding: 24px; }
-.settings-pane { display: flex; flex-direction: column; gap: 24px; max-width: 680px; }
+.settings-pane { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 680px; margin-inline: auto; }
 .settings-card {
   padding: 8px 24px;
   border: 1px solid var(--separator); border-radius: var(--radius-lg);
