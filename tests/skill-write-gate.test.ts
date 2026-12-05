@@ -43,3 +43,15 @@ const expectedConflict = (action: 'skill-write' | 'skill-edit' | 'skill-undo' | 
       : action === 'skill-undo'
         ? 'Stop the current reply before undoing a skill.'
         : 'Stop the current reply before writing a skill.'
+
+test('an idle status does not open the gate during a stop wait or another exclusive action', () => {
+  assert.equal(
+    exclusiveWorkConflict('idle', 'skill-edit', { stopping: true }),
+    'Stop the current reply before editing a skill.'
+  )
+  assert.equal(
+    exclusiveWorkConflict('idle', 'switch-chat', { busy: true }),
+    'Stop the current run before switching chats.'
+  )
+  assert.equal(exclusiveWorkConflict('idle', 'skill-write', { stopping: false, busy: false }), null)
+})

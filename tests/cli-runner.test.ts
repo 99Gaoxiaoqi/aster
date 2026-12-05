@@ -329,3 +329,31 @@ test('Windows .cmd: hostile text is one argument, and no shell metacharacter esc
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('an image-bearing turn is refused before a CLI process starts', async () => {
+  await withTemp(async (directory) => {
+    const host = hostIn(directory)
+    const queue = launchQueue()
+    let endpointCalls = 0
+    const engine = createCliEngine({ id: CODEX_ENGINE, command: 'codex', models: [] }, host, {
+      endpoint: async () => {
+        endpointCalls += 1
+        return endpoint()
+      },
+      launch: queue.launch(host)
+    })
+    const history: StoredWireMessage[] = [
+      {
+        role: 'user',
+        content: 'what is in this picture?',
+        images: [{ mediaType: 'image/png', data: 'AAAA' }]
+      }
+    ]
+    await assert.rejects(
+      engine.completeTurn(requestFor(history, 'img-1', new AbortController().signal)),
+      /does not support image input/
+    )
+    assert.equal(queue.children.length, 0, 'no child process was spawned')
+    assert.equal(endpointCalls, 0, 'the tool endpoint was not even started')
+  })
+})

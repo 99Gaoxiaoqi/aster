@@ -33,12 +33,21 @@ const spawnParentWithChild = (directory: string): ChildProcess => {
 }
 
 const readPids = async (path: string): Promise<{ parent: number; child: number }> => {
-  while (!existsSync(path)) {
+  for (;;) {
+    if (existsSync(path)) {
+      try {
+        const parsed = JSON.parse(readFileSync(path, 'utf8')) as { parent?: unknown; child?: unknown }
+        if (typeof parsed.parent === 'number' && typeof parsed.child === 'number') {
+          return { parent: parsed.parent, child: parsed.child }
+        }
+      } catch {
+        // The parent creates the file before its contents are flushed; the next tick reads it whole.
+      }
+    }
     const tick = Promise.withResolvers<void>()
     setImmediate(tick.resolve)
     await tick.promise
   }
-  return JSON.parse(readFileSync(path, 'utf8')) as { parent: number; child: number }
 }
 
 const isAlive = (pid: number): boolean => {
