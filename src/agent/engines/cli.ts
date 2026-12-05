@@ -309,6 +309,18 @@ const runOnce = async (
 ): Promise<CliRunOutcome> => {
   const command = runtime.command
   if (command === undefined) throw new Error('This engine has no command to run.')
+  // Defence in depth behind the conversation's check: a turn must not reach a CLI child and then
+  // quietly become "an image was omitted". No spawn, no endpoint, no degraded prompt - an error the
+  // caller shows to the user.
+  const images = request.history.reduce(
+    (count, entry) => count + (entry.role === 'user' ? entry.images?.length ?? 0 : 0),
+    0
+  )
+  if (images > 0) {
+    throw new Error(
+      `The ${runtime.id} runner does not support image input (${images} attached). Remove the images or switch this conversation to Direct or pi.`
+    )
+  }
   const tool = await (options.endpoint ?? (() => toolEndpointFor(host)))()
   const isClaude = runtime.id === CLAUDE_ENGINE
   const platform = host.platform ?? process.platform
