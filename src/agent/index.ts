@@ -678,6 +678,7 @@ function sendNowHost(): SendNowHost<AgentState> {
     },
     generation: () => generation,
     start: startPrompt,
+    resumeQueue: continueQueue,
     emit: emitState,
     state: currentState
   }
