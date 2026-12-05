@@ -18,12 +18,15 @@
  *              what that check exists to prevent.
  */
 import { formatBytes, formatWhen, percentOf, type DownloadRecord } from './download-store'
+import { qualityChoices, type MediaTabItem } from '../shared/media'
 import { fill, pageCopy, type PageCopy, type PageLanguage } from '../shared/page-copy'
 
 export type Escape = (value: string) => string
 
 export interface DownloadsPageOptions {
   downloads: readonly DownloadRecord[]
+  /** What the tabs have loaded, offered with their qualities. */
+  media?: readonly MediaTabItem[]
   /** Whatever the page should say about the last action, already plain text. */
   notice: string
   escape: Escape
@@ -56,6 +59,34 @@ const size = (download: DownloadRecord): string => {
   return download.totalBytes > 0 ? formatBytes(download.totalBytes) : formatBytes(download.receivedBytes)
 }
 
+const qualityLabel = (quality: string, copy: PageCopy['downloads']): string =>
+  quality === 'best' ? copy.mediaBest : quality === 'audio' ? copy.mediaAudio : `${quality}p`
+
+const mediaRow = (found: MediaTabItem, escape: Escape, copy: PageCopy['downloads']): string => {
+  const { item } = found
+  const quality = qualityChoices(item)
+    .map(
+      (choice) =>
+        `<a class="quiet" href="?action=media&tab=${found.tabId}&item=${escape(encodeURIComponent(item.id))}&quality=${escape(choice)}">${escape(qualityLabel(choice, copy))}</a>`
+    )
+    .join('')
+  return `
+      <li class="media-found">
+        <div class="media-found-line">
+          <span class="name" title="${escape(item.title)}">${escape(item.title)}</span>
+          <span class="size">${escape(item.kind === 'file' ? copy.mediaVideo : copy.mediaStream)}${item.size === undefined ? '' : ' · ' + escape(formatBytes(item.size))}</span>
+        </div>
+        <div class="media-found-line">
+          <span class="when">${escape(found.tabTitle)}</span>
+          <span class="actions">${
+            item.drm === undefined
+              ? quality
+              : `<span class="state">${escape(copy.mediaDrm)}</span>`
+          }</span>
+        </div>
+      </li>`
+}
+
 const row = (download: DownloadRecord, escape: Escape, copy: PageCopy['downloads']): string => `
       <li class="row" data-state="${escape(download.state)}">
         <span class="name" title="${escape(download.filename)}">${escape(download.filename)}</span>
@@ -78,9 +109,17 @@ const row = (download: DownloadRecord, escape: Escape, copy: PageCopy['downloads
         </span>
       </li>`
 
-export const renderDownloadsPage = ({ downloads, notice, escape, style, lang = 'zh-CN' }: DownloadsPageOptions): string => {
+export const renderDownloadsPage = ({
+  downloads,
+  media = [],
+  notice,
+  escape,
+  style,
+  lang = 'zh-CN'
+}: DownloadsPageOptions): string => {
   const { htmlLang, downloads: copy } = pageCopy(lang)
   const rows = downloads.map((download) => row(download, escape, copy)).join('')
+  const found = media.map((item) => mediaRow(item, escape, copy)).join('')
 
   return `<!doctype html>
 <html lang="${htmlLang}">
@@ -97,6 +136,11 @@ export const renderDownloadsPage = ({ downloads, notice, escape, style, lang = '
       <p class="summary">${escape(fill(copy.count, { count: downloads.length }))}${notice === '' ? '' : ' · ' + escape(notice)}</p>
       ${downloads.length === 0 ? '' : `<a class="danger" href="?action=clear">${escape(copy.clear)}</a>`}
     </header>
+    ${
+      media.length === 0
+        ? ''
+        : `<section class="found"><h2>${escape(copy.mediaHeading)}</h2><ul class="items">${found}</ul></section>`
+    }
     ${
       downloads.length === 0
         ? `<p class="empty">${escape(copy.empty)}</p>`
@@ -136,6 +180,10 @@ export const DOWNLOADS_CSS = `
   .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface);
             transition: border-color var(--motion-hover) var(--motion-ease); }
   .danger:hover { border-color: var(--danger-text); }
+  .found { margin: 0 0 24px; }
+  .found h2 { margin: 0 0 8px; color: var(--ink-muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .media-found { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface); }
+  .media-found-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
   .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
   @media (max-width: 620px) { .row { grid-template-columns: 1fr; } }
 `

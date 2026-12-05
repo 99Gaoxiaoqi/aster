@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 import { ACTION_KEY } from './permission-actions'
@@ -31,6 +31,12 @@ export function PermissionCardView() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // A remembered checkbox belongs to the card it was ticked on: the next question starts unchecked.
+  useEffect(() => {
+    setRemember(false)
+    setError(null)
+  }, [card?.id])
+
   if (!card) return null
   const actionLabel = t(ACTION_KEY[card.action])
   const rows = permissionRows(card, t)
@@ -51,6 +57,7 @@ export function PermissionCardView() {
       </div>
       <h3>{card.summary}</h3>
       {card.detail ? <p className="permission-detail">{card.detail}</p> : null}
+      {card.command ? <pre className="permission-command">{card.command}</pre> : null}
       {card.message ? <blockquote>{card.message}</blockquote> : null}
 
       {rows.length > 0 ? (
@@ -71,7 +78,11 @@ export function PermissionCardView() {
             onChange={(event) => setRemember(event.target.checked)}
             type="checkbox"
           />
-          <span>{t('permission.remember', { site: card.site ?? '', action: actionLabel })}</span>
+          <span>
+            {card.action === 'run'
+              ? t('permission.rememberRun')
+              : t('permission.remember', { site: card.site ?? '', action: actionLabel })}
+          </span>
         </label>
       ) : card.destructive ? (
         <p className="risk-note">{t('permission.riskNote')}</p>

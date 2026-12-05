@@ -14,6 +14,7 @@ import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
 import { SitePanel } from './site-panel'
+import { MediaButton } from './media-button'
 import type { PanelTrust } from './site-panel-model'
 import {
   DEFAULT_GROUP_COLOR,
@@ -1393,6 +1394,7 @@ export function Topbar() {
                 ) : null}
               </div>
             ) : null}
+            <MediaButton tabId={activeId ?? undefined} />
             {/* Save/unsave. Disabled rather than hidden on internal pages: a control that comes and goes
                 moves the address field under the cursor, and the address field is the one thing on this
                 row that must not move. */}

@@ -64,6 +64,14 @@ export interface PageCopy {
     readonly cancel: string
     readonly remove: string
     readonly removeLabel: string
+    readonly mediaHeading: string
+    readonly mediaVideo: string
+    readonly mediaStream: string
+    readonly mediaBest: string
+    readonly mediaAudio: string
+    readonly mediaDrm: string
+    readonly mediaStarted: string
+    readonly mediaFailed: string
   }
   readonly activity: {
     readonly title: string
@@ -243,7 +251,15 @@ const zh: PageCopy = {
     reveal: '打开所在文件夹',
     cancel: '取消',
     remove: '从列表移除',
-    removeLabel: '从列表移除'
+    removeLabel: '从列表移除',
+    mediaHeading: '页面中的媒体',
+    mediaVideo: '视频',
+    mediaStream: '流媒体',
+    mediaBest: '最佳',
+    mediaAudio: '仅音频',
+    mediaDrm: '受 DRM 保护',
+    mediaStarted: '已开始下载媒体',
+    mediaFailed: '无法开始下载：{detail}'
   },
   activity: {
     title: '活动记录',
@@ -421,7 +437,15 @@ const en: PageCopy = {
     reveal: 'Show in folder',
     cancel: 'Cancel',
     remove: 'Remove from list',
-    removeLabel: 'Remove from list'
+    removeLabel: 'Remove from list',
+    mediaHeading: 'Media on pages',
+    mediaVideo: 'Video',
+    mediaStream: 'Stream',
+    mediaBest: 'Best',
+    mediaAudio: 'Audio only',
+    mediaDrm: 'Protected by DRM',
+    mediaStarted: 'Media download started',
+    mediaFailed: 'Could not start the download: {detail}'
   },
   activity: {
     title: 'Activity',

@@ -108,6 +108,10 @@ import { ActivityStore } from './activity-store'
 import { inferLoginState, redactCookies } from './login-state'
 import { planImport, scanProfiles, type BrowserKind } from './browser-import'
 import { DownloadStore, safeDownloadName, safeSavePath, type DownloadRecord, stateFor } from './download-store'
+import { MediaGrantStore } from './media-grants'
+import { MediaManager } from './media-manager'
+import { MediaTools } from './media-tools'
+import type { MediaQuality } from '../shared/media'
 import { SpacesStore } from './spaces-store'
 import { ProfileStore } from './profile-store'
 import {
@@ -329,6 +333,8 @@ let keyOverrides: KeyOverrides = {}
 let zoomStore: ZoomStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
+/** Media: per-tab finds, the tools that fetch streams, and the grants that skip a repeated card. */
+let mediaManager: MediaManager | null = null
 /**
  * The `DownloadItem` behind a running row. The store keeps plain data; cancel needs the live object,
  * and the page is an `aster://` document with no other way to reach it.
@@ -475,6 +481,7 @@ function profileSessionFor(profileId: string): Electron.Session {
   installAdblock(nextProfileBucket++, madeSession, null)
   installSitePermissions(madeSession, profileId)
   installDownloadListener(madeSession)
+  mediaManager?.installSession(madeSession)
   const proxy = settings?.getProxy()
   if (proxy !== undefined) void madeSession.setProxy(toElectronProxy(proxy)).catch(() => undefined)
   profileSessions.set(profileId, madeSession)
@@ -706,6 +713,10 @@ function createWindow(options: {
     snapshot: options.snapshot ?? null,
     closing: false
   }
+  manager.setMediaWatch(
+    (tabId, webContents, title) => mediaManager?.watchTab(tabId, webContents, title),
+    (tabId, title) => mediaManager?.setTabTitle(tabId, title)
+  )
   windows.add(win.id, kind, context)
   if (kind === 'regular') windowStateByWindow.set(win.id, savedState)
   if (privateSession !== null) {
@@ -1336,6 +1347,26 @@ function blockedTotal(): number {
  */
 /** Per-session header writers, applied by the one network hook (browser identity + extension rules). */
 const identityWriters = new Map<Electron.Session, (details: Electron.OnBeforeSendHeadersListenerDetails) => void>()
+/**
+ * One-shot headers Aster itself needs on a request it starts (a media download's Referer).
+ * Chromium drops a header given to `downloadURL`; the session's one request hook is the only place
+ * that can put it back, and a rule is consumed by the matching request.
+ */
+const oneShotRequestHeaders = new WeakMap<Electron.Session, Map<string, Record<string, string>>>()
+
+function addOneShotHeaders(session: Electron.Session, url: string, headers: Record<string, string>): void {
+  const rules = oneShotRequestHeaders.get(session) ?? new Map<string, Record<string, string>>()
+  rules.set(url, headers)
+  oneShotRequestHeaders.set(session, rules)
+}
+
+function applyOneShotHeaders(target: Electron.Session, details: Electron.OnBeforeSendHeadersListenerDetails): void {
+  const rules = oneShotRequestHeaders.get(target)
+  const headers = rules?.get(details.url)
+  if (rules === undefined || headers === undefined) return
+  rules.delete(details.url)
+  for (const [name, value] of Object.entries(headers)) details.requestHeaders[name] = value
+}
 
 function applyBrowserIdentity(target: Electron.Session): void {
   const locale = app.getLocale() === '' ? 'zh-CN' : app.getLocale()
@@ -1387,6 +1418,7 @@ function applyBrowserIdentity(target: Electron.Session): void {
  */
 function installAdblock(bucket: number, target: Electron.Session, extensionRules: DnrManager | null = null): void {
   target.webRequest.onBeforeSendHeaders((details, callback) => {
+    applyOneShotHeaders(target, details)
     identityWriters.get(target)?.(details)
     const modified = extensionRules?.requestHeaders(details) ?? null
     callback({ requestHeaders: modified ?? details.requestHeaders })
@@ -2551,7 +2583,40 @@ async function bootstrap(): Promise<void> {
     keyOverrides = {}
   }
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
-  downloads = new DownloadStore(join(app.getPath('userData'), 'downloads.json'))
+  const downloadStore = new DownloadStore(join(app.getPath('userData'), 'downloads.json'))
+  downloads = downloadStore
+  const mediaGrants = new MediaGrantStore(join(app.getPath('userData'), 'media-grants.json'))
+  const mediaTools = new MediaTools({
+    dir: join(app.getPath('userData'), 'media-tools'),
+    // Chromium's network stack: the system proxy settings apply to tool downloads too.
+    fetch: (url, init) => net.fetch(url, init)
+  })
+  mediaManager = new MediaManager({
+    downloads: downloadStore,
+    downloadsFolder: () => app.getPath('downloads'),
+    tools: mediaTools,
+    grants: mediaGrants,
+    addRequestHeaders: addOneShotHeaders,
+    // The card belongs to a window; the router picks the one holding the tab, or the one in front.
+    confirm: (request) => {
+      const router = browserRouter
+      if (router === null) return Promise.reject(new Error('No window is open to ask in.'))
+      return router.confirmAction(request)
+    },
+    startFileDownload: (session, url) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      pendingDownloadId = id
+      try {
+        session.downloadURL(url)
+      } catch (error) {
+        pendingDownloadId = null
+        throw error
+      }
+      return id
+    },
+    notify: (event) => broadcast(event),
+    execPath: process.execPath
+  })
   profiles = new ProfileStore(join(app.getPath('userData'), 'profiles.json'))
   // Before any profile session is opened: a deleted profile's partition cannot be released while its
   // Chromium databases are held, so the next launch finishes the job.
@@ -3015,12 +3080,31 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
           cancelledByUser.add(id)
           item.cancel()
           notice = pageCopy(pageLanguage()).downloads.noticeCancelled
+        } else if (mediaManager?.cancel(id) === true) {
+          downloads?.update(id, { state: 'interrupted' })
+          notice = pageCopy(pageLanguage()).downloads.noticeCancelled
         } else {
           notice = pageCopy(pageLanguage()).downloads.noticeEnded
+        }
+      } else if (action === 'media') {
+        const tabId = Number(url.searchParams.get('tab'))
+        const itemId = url.searchParams.get('item') ?? ''
+        const raw = url.searchParams.get('quality')
+        const quality: MediaQuality =
+          raw === 'audio' || raw === '1080' || raw === '720' || raw === '480' ? raw : 'best'
+        try {
+          if (mediaManager === null || !Number.isFinite(tabId)) throw new Error('那个页面已经不在了')
+          await mediaManager.downloadItem(tabId, itemId, quality)
+          notice = pageCopy(pageLanguage()).downloads.mediaStarted
+        } catch (error) {
+          notice = fill(pageCopy(pageLanguage()).downloads.mediaFailed, {
+            detail: error instanceof Error ? error.message : String(error)
+          })
         }
       }
       const html = renderDownloadsPage({
         downloads: downloads?.list() ?? [],
+        media: mediaManager?.allItems() ?? [],
         notice,
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
@@ -3125,6 +3209,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     installAdblock(index, target, index === 0 ? dnr : null)
   })
   for (const target of pageSessions) installSitePermissions(target)
+  // Only the browsing session is sniffed. The private one is not: a list of what a private page loaded
+  // is the page, and it is exactly what private browsing promises not to keep.
+  mediaManager?.installSession(pageSession())
   syncThemeSurface()
 
   // Every regular window the last session had, or one empty window. Managers exist before the stores
@@ -3223,6 +3310,26 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // runtime is safe: the router reads the registry on every call, so a window opened later is visible.
   browserRouter = new BrowserRouter(windows, () => ensureRegularWindow().browser)
   const router = browserRouter
+  router.setMediaHost({
+    list: (tabId) => mediaManager?.list(tabId) ?? [],
+    download: async (tabId, input) => {
+      if (mediaManager === null) throw new Error('Media downloads are not available.')
+      if (tabId === undefined) throw new Error('Open the page in a tab first.')
+      const id = await (input.itemId !== undefined
+        ? mediaManager.downloadItem(tabId, input.itemId, input.quality ?? 'best')
+        : mediaManager.downloadPage(tabId, input.url ?? '', input.quality ?? 'best'))
+      const row = downloads?.get(id)
+      return {
+        ...(row !== undefined ? { filename: row.filename } : {}),
+        message:
+          'The media download was started. It appears in Aster\'s Downloads list with its progress.'
+      }
+    },
+    run: (tabId, program, args) => {
+      if (mediaManager === null) throw new Error('Media tools are not available.')
+      return mediaManager.runCommand(tabId, program, args)
+    }
+  })
   // The menu's recording row is built after the recorder exists; `refreshAppMenu` keeps it current.
   refreshAppMenu?.()
 
@@ -3826,6 +3933,20 @@ function registerIpc(): void {
   ipcMain.handle('aster:activity:open', (event) => browserFor(event)?.createTab({ url: 'aster://activity' }) ?? null)
   ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
   ipcMain.handle('aster:downloads:open', (event) => browserFor(event)?.createTab({ url: 'aster://downloads' }) ?? null)
+  ipcMain.handle('aster:media:list', (event, tabId?: number) => {
+    const id = tabId ?? browserFor(event)?.activeTab()?.id
+    return id === undefined ? [] : mediaManager?.list(id) ?? []
+  })
+  ipcMain.handle('aster:media:download', async (_event, tabId: number, itemId: string, quality: MediaQuality) => {
+    if (mediaManager === null) return { ok: false, error: 'Media downloads are not available.' }
+    try {
+      const id = await mediaManager.downloadItem(tabId, itemId, quality)
+      return { ok: true, id }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  })
+  ipcMain.handle('aster:media:tools', () => mediaManager?.toolsState() ?? { ready: false, installing: null, versions: {} })
   /**
    * What clearing would cost, read now rather than remembered.
    *
@@ -4471,6 +4592,8 @@ app.on('will-quit', () => {
   agent?.close()
   // A tunnel and its MCP server must not outlive the window that owns them.
   void remote?.close()
+  // yt-dlp children lead process groups of their own; quitting ends them and their folders.
+  mediaManager?.stopAll()
 })
 
 app.on('window-all-closed', () => {

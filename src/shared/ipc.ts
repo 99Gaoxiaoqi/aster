@@ -23,6 +23,7 @@ import type { MarketView } from './skill-market'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { SkillInputSpec } from './skill-file'
 import type { DropTarget } from './tab-drag'
+import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from './media'
 import type { WindowKind } from './window-model'
 import type {
   AgentState,
@@ -322,6 +323,11 @@ export interface IpcContract {
   'aster:bookmarks:open': () => Promise<Maybe<TabInfo>>
   'aster:downloads:list': () => Promise<DownloadRow[]>
   'aster:downloads:open': () => Promise<Maybe<TabInfo>>
+  // Media found on a page. `list` omits the tab id for the active tab; a download answers with the row
+  // it started or the reason it did not, because a disabled button with no explanation is a dead end.
+  'aster:media:list': (tabId?: number) => Promise<MediaItem[]>
+  'aster:media:download': (tabId: number, itemId: string, quality: MediaQuality) => Promise<MediaDownloadResult>
+  'aster:media:tools': () => Promise<MediaToolsState>
   // Skills, the market and suggestions.
   'aster:skills:list': () => Promise<SkillListRow[]>
   'aster:skills:read': (name: string) => Promise<string>

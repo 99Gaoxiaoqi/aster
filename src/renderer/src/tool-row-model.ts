@@ -37,6 +37,9 @@ export const toolLabel = (name: string, t: Translate = english): string => {
   if (name === 'fetch_page') return t('tool.fetch_page');
   if (name === 'list_skills') return t('tool.list_skills');
   if (name === 'read_skill') return t('tool.read_skill');
+  if (name === 'list_media') return t('tool.list_media');
+  if (name === 'download_video') return t('tool.download_video');
+  if (name === 'media') return t('tool.media');
   return name;
 };
 
