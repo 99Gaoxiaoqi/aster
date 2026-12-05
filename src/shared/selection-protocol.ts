@@ -8,6 +8,7 @@
  */
 
 export const SELECTION_MESSAGE_SOURCE = 'aster-selection'
+import { selectionTargetOf, type SelectionTargetInfo } from './selection-write'
 
 export const SELECTION_EVENT_CHANNEL = 'aster:selection:event'
 
@@ -27,8 +28,17 @@ export type SelectionEvent =
       readonly kind: 'select'
       readonly text: string
       readonly rect: SelectionRect
+      /** Where the selection came from, so the bar can offer write actions only for a field. */
+      readonly target?: SelectionTargetInfo
     }
-  | { readonly kind: 'action'; readonly action: string; readonly text: string }
+  | {
+      readonly kind: 'action'
+      readonly action: string
+      readonly text: string
+      /** The box the bar was drawn over: the result card is placed relative to it, not to the caret. */
+      readonly rect?: SelectionRect
+      readonly target?: SelectionTargetInfo
+    }
 
 const isRect = (value: unknown): value is SelectionRect => {
   if (typeof value !== 'object' || value === null) return false
@@ -63,18 +73,36 @@ export const selectionEventOf = (data: unknown): SelectionEvent | null => {
     // can post a message itself and the bar must not appear for a one-character or empty selection.
     if (text.trim().length <= 1) return null
     if (!isRect(message.rect)) return null
-    return { kind: 'select', text, rect: message.rect }
+    const target = selectionTargetOf(message.target)
+    return { kind: 'select', text, rect: message.rect, ...(target === null ? {} : { target }) }
   }
 
   if (message.kind === 'action') {
     const action = typeof message.action === 'string' ? message.action : ''
     const text = typeof message.text === 'string' ? message.text : ''
     if (action === '') return null
-    // The two actions that act on a selection need it; the eye button hides the bar for a site and
+    // The actions that act on a selection need it; the eye button hides the bar for a site and
     // carries no text. Requiring text from every action silently dropped that button: the page sent
     // the action, main rejected the payload, and the only symptom was a bar that never went away.
-    if ((action === 'copy' || action === 'translate') && text.trim().length <= 1) return null
-    return { kind: 'action', action, text }
+    if (
+      (action === 'copy' ||
+        action === 'translate' ||
+        action === 'explain' ||
+        action === 'ask' ||
+        action === 'rewrite') &&
+      text.trim().length <= 1
+    ) {
+      return null
+    }
+    const rect = isRect(message.rect) ? message.rect : null
+    const target = selectionTargetOf(message.target)
+    return {
+      kind: 'action',
+      action,
+      text,
+      ...(rect === null ? {} : { rect }),
+      ...(target === null ? {} : { target })
+    }
   }
 
   return null

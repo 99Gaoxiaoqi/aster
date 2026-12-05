@@ -6,6 +6,7 @@ import { tabIdOf } from './tool-tab'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 import type { SearchConfig } from '../shared/search'
+import type { SelectionTaskRequest } from '../shared/selection-card'
 
 export interface AgentConfig {
   provider: ProviderConfig
@@ -47,6 +48,7 @@ type MainToAgent =
       method: 'activityInterpret'
       params: { system: string; prompt: string; maxTokens: number }
     }
+  | { type: 'call'; id: number; method: 'selectionTurn'; params: SelectionTaskRequest }
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
   | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
@@ -207,6 +209,17 @@ export class AgentHost {
     return this.call('activityInterpret', input) as Promise<{ text: string; model: string }>
   }
 
+  /**
+   * One background turn for the selection card (explain, ask, rewrite).
+   *
+   * The agent process owns the runners, so the card honours Settings › Agent › Models' background
+   * choice and the model's effort levels exactly as Activity's notes do. A model that is not
+   * configured rejects with the provider's own reason, which the card shows.
+   */
+  selectionTurn(request: SelectionTaskRequest): Promise<{ text: string; model: string }> {
+    return this.call('selectionTurn', request) as Promise<{ text: string; model: string }>
+  }
+
   /** Write a skill from the whole conversation, or ask the one question only the user can answer. */
   writeSkill(chatId: string): Promise<AgentState> {
     return this.call('writeSkill', { chatId }) as Promise<AgentState>
@@ -249,6 +262,7 @@ export class AgentHost {
       | 'chatBranch'
       | 'writeSkill'
       | 'activityInterpret'
+      | 'selectionTurn'
       | 'answerSkill'
       | 'editSkill'
       | 'undoSkill'

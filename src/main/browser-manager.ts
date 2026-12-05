@@ -35,7 +35,11 @@ import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { join } from 'node:path'
 import { identitySource, presentsAsChrome } from './browser-identity'
-import { selectionBarInstallScript } from './selection-bar-script'
+import { selectionBarInstallScript, selectionBarWriteScript } from './selection-bar-script'
+import { SelectionCardView, selectionCardUrl } from './selection-card-view'
+import { placeSelectionCard } from '../shared/selection-card'
+import type { SelectionRect } from '../shared/selection-protocol'
+import type { SelectionWriteMode } from '../shared/selection-write'
 import { next, presenceOf, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
@@ -258,6 +262,10 @@ export class BrowserManager {
   /** The card over the page, and the tab it belongs to. One per window: switching tabs closes it. */
   private quickLook: QuickLookView | null = null
   private quickLookParentId: number | null = null
+  /** The selection result card: a second overlay, independent of Quick Look and closed with its tab. */
+  private selectionCard: SelectionCardView | null = null
+  private selectionCardParentId: number | null = null
+  private selectionCardAnchor: SelectionRect | null = null
   private zoomStore: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number } | null = null
   /**
    * The behaviour settings, read through a function rather than held as a copy: a tidy rule or a
@@ -756,6 +764,111 @@ export class BrowserManager {
     return { ok: true }
   }
 
+  /**
+   * The card's rectangle, or null when the page is gone.
+   *
+   * The selection arrives in CSS pixels relative to the page's viewport; a `WebContentsView` is placed
+   * in window coordinates. A zoomed page's CSS pixel is more than one window pixel, so the box is
+   * scaled by the view's zoom factor - the same conversion Quick Look's origin uses.
+   */
+  private selectionCardRect(record: TabRecord, css: SelectionRect): Rect | null {
+    const area = this.pageAreaFor(record.id)
+    if (area === null || record.view.webContents.isDestroyed()) return null
+    const bounds = record.view.getBounds()
+    const zoom = record.view.webContents.getZoomFactor()
+    return placeSelectionCard(
+      { x: bounds.x + css.x * zoom, y: bounds.y + css.y * zoom, width: css.width * zoom, height: css.height * zoom },
+      area
+    )
+  }
+
+  /**
+   * Show the result card over this tab, in its loading state.
+   *
+   * False means there was nothing to place it over - the tab closed, another tab is in front, or the
+   * page has no area yet. The caller keeps its state so an Apply button that arrives later still
+   * answers with a refusal instead of a crash.
+   */
+  showSelectionCard(tabId: number, id: string, anchor: SelectionRect): boolean {
+    const record = this.tabs.get(tabId)
+    if (!record || record.id !== this.activeId || this.contentBounds === null) return false
+    const rect = this.selectionCardRect(record, anchor)
+    if (rect === null) return false
+    this.closeSelectionCard()
+    let created: SelectionCardView
+    created = new SelectionCardView(
+      {
+        window: this.win,
+        onClosed: () => {
+          if (this.selectionCard === created) {
+            this.selectionCard = null
+            this.selectionCardParentId = null
+            this.selectionCardAnchor = null
+          }
+          if (!this.pageHidden) this.activePageContents()?.focus()
+        }
+      },
+      {
+        id,
+        tabId,
+        rect,
+        url: selectionCardUrl(id),
+        session: session.defaultSession
+      }
+    )
+    this.selectionCard = created
+    this.selectionCardParentId = tabId
+    this.selectionCardAnchor = anchor
+    return true
+  }
+
+  /** Reload the card's document after the answer or an apply result changed what it says. */
+  reloadSelectionCard(id: string, url: string): void {
+    if (this.selectionCard?.id !== id) return
+    this.selectionCard.reload(url)
+  }
+
+  closeSelectionCard(id?: string): void {
+    const card = this.selectionCard
+    if (card === null) return
+    if (id !== undefined && card.id !== id) return
+    this.selectionCard = null
+    this.selectionCardParentId = null
+    this.selectionCardAnchor = null
+    card.close()
+  }
+
+  /**
+   * Put rewritten text into the page's focused field, and answer with the page's verdict.
+   *
+   * The page script owns the target: it saved the range when the bar was drawn and repeats the
+   * password check at the moment of writing. Main focuses the page first because clicking the card
+   * moved keyboard focus to a different view; without that, `execCommand` would target nothing.
+   */
+  applySelectionWrite(tabId: number, mode: SelectionWriteMode, text: string): Promise<string> {
+    const record = this.tabs.get(tabId)
+    if (!record || record.view.webContents.isDestroyed()) return Promise.resolve('no-target')
+    const contents = record.view.webContents
+    contents.focus()
+    return contents
+      .executeJavaScriptInIsolatedWorld(SELECTION_WORLD, [{ code: selectionBarWriteScript(mode, text) }])
+      .then((answer: unknown) => (typeof answer === 'string' ? answer : 'exec-failed'))
+      .catch(() => 'exec-failed')
+  }
+
+  private relayoutSelectionCard(): void {
+    const parentId = this.selectionCardParentId
+    const card = this.selectionCard
+    if (parentId === null || card === null || this.selectionCardAnchor === null) return
+    const record = this.tabs.get(parentId)
+    if (record === undefined) {
+      this.closeSelectionCard()
+      return
+    }
+    const rect = this.selectionCardRect(record, this.selectionCardAnchor)
+    if (rect !== null) card.relayout(rect)
+  }
+
   /** A tab's page as a data url, for the hover card. Null when the page cannot be captured. */
   async capturePage(id: number, width: number): Promise<string | null> {
     const record = this.tabs.get(id)
@@ -874,6 +987,7 @@ export class BrowserManager {
     // goes before the next page is put in front - a hidden card kept per tab would be six renderers for
     // a glance, and the memory this browser is careful about.
     this.discardQuickLook()
+    this.closeSelectionCard()
     for (const tab of this.tabs.values()) {
       if (tab.id !== id) this.win.contentView.removeChildView(tab.view)
     }
@@ -921,6 +1035,7 @@ export class BrowserManager {
     if (area === null) return false
 
     this.discardQuickLook()
+    this.closeSelectionCard()
     let created: QuickLookView
     created = new QuickLookView(
       {
@@ -1071,6 +1186,7 @@ export class BrowserManager {
     const record = this.tabs.get(id)
     if (!record) return
     if (this.quickLookParentId === id) this.discardQuickLook()
+    if (this.selectionCardParentId === id) this.closeSelectionCard()
     this.rememberClosed(record)
     if (this.extensionVisible && !record.private && record.profileId === DEFAULT_PROFILE_ID) {
       extensionTabs?.removeTab(record.view.webContents)
@@ -1723,6 +1839,7 @@ export class BrowserManager {
     if (active) this.applyBounds(active.view)
     const area = this.pageAreaFor(this.quickLookParentId)
     if (area !== null) this.quickLook?.relayout(area)
+    this.relayoutSelectionCard()
     this.linkStatus.relayout()
   }
 
@@ -2168,6 +2285,8 @@ export class BrowserManager {
       // The card was opened over *this* page. If the page navigates, the thing being glanced at is no
       // longer there, and leaving the card over the new page would be showing yesterday's answer.
       if (this.quickLookParentId === record.id) this.discardQuickLook()
+      // The selection the card describes belongs to the document that is gone.
+      if (this.selectionCardParentId === record.id) this.closeSelectionCard()
       // A zoom level belongs to the site, so it has to be re-applied when the site changes - the
       // view keeps the last factor otherwise, and following a link out of a zoomed site would carry
       // the zoom with it.
@@ -2356,6 +2475,7 @@ export class BrowserManager {
     // The card was laid out inside the active pane; a split moves that pane to the left half.
     const area = this.pageAreaFor(this.quickLookParentId)
     if (area !== null) this.quickLook?.relayout(area)
+    this.relayoutSelectionCard()
     this.linkStatus.relayout()
     this.publish()
     return this.splitId
@@ -2377,6 +2497,7 @@ export class BrowserManager {
     this.pageHidden = hidden
     for (const record of this.tabs.values()) record.view.setVisible(!hidden)
     this.quickLook?.setVisible(!hidden)
+    this.selectionCard?.setVisible(!hidden)
     this.linkStatus.setCovered(hidden)
   }
 

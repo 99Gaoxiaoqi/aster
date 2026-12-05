@@ -22,6 +22,8 @@ import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './
 import { fetchPage } from './fetch-page'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
+import { selectionTaskPrompt } from './selection-task'
+import type { SelectionTaskRequest } from '../shared/selection-card'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
 import { buildSkillCatalog, summarizeSkill } from './skill-catalog'
@@ -78,6 +80,7 @@ type MainToAgent =
       method: 'activityInterpret'
       params: { system: string; prompt: string; maxTokens: number }
     }
+  | { type: 'call'; id: number; method: 'selectionTurn'; params: SelectionTaskRequest }
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
   | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
@@ -417,6 +420,8 @@ async function receive(message: MainToAgent): Promise<void> {
       result = await writeSkillFromChat(message.params.chatId)
     } else if (message.method === 'activityInterpret') {
       result = await activityInterpret(message.params)
+    } else if (message.method === 'selectionTurn') {
+      result = await selectionTurn(message.params)
     } else if (message.method === 'answerSkill') {
       result = await answerSkillQuestion(message.params.messageId, message.params.answer)
     } else if (message.method === 'editSkill') {
@@ -1545,6 +1550,48 @@ async function activityInterpret(input: {
     })
     if (result.content.trim() === '') throw new Error('The model returned no answer.')
     return { text: result.content, model: job.model }
+  } finally {
+    forgetCliSession(job.engineId, conversationId)
+  }
+}
+
+/**
+ * One background turn for the selection card.
+ *
+ * Uses Settings › Agent › Models' background choice, runs on the lowest effort the model declares,
+ * and starts a fresh conversation id so a CLI runner cannot answer from an unrelated session. It is
+ * outside the conversation's run state: the card is not a reply, does not enter the transcript, and
+ * does not stop the chat.
+ */
+async function selectionTurn(request: SelectionTaskRequest): Promise<{ text: string; model: string }> {
+  if (!provider || !selection) throw new Error('Configure a model provider first.')
+  const job = resolveJobSelection(
+    engineCatalog,
+    selection,
+    agentModels?.background ?? { engineId: '', model: '' }
+  )
+  if (!job) throw new Error('The selected engine is not available.')
+  const engine = engines.get(job.engineId)
+  if (!engine) throw new Error('The selected engine is not available.')
+  const modelInfo = modelInfoOf(engineCatalog, job)
+  const decision = negotiateEffort('low', modelInfo?.effortLevels ?? [])
+  const prompt = selectionTaskPrompt(request)
+  const conversationId = `selection-${crypto.randomUUID()}`
+  forgetCliSession(job.engineId, conversationId)
+  try {
+    const result = await engine.completeTurn({
+      history: [{ role: 'user', content: prompt.prompt }],
+      systemPrompt: prompt.system,
+      tools: [],
+      model: job.model,
+      conversationId,
+      effort: decision.effort,
+      budgetTokens: contextBudgetTokens,
+      signal: new AbortController().signal,
+      onText: () => undefined
+    })
+    if (result.content.trim() === '') throw new Error('The model returned no answer.')
+    return { text: result.content.trim(), model: job.model }
   } finally {
     forgetCliSession(job.engineId, conversationId)
   }

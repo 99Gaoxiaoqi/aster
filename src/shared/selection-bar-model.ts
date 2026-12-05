@@ -90,3 +90,29 @@ export const placeSelectionBar = (
 /** Whether two rectangles overlap. Used by the tests to state the promise directly rather than by eye. */
 export const overlaps = (a: SelectionRect, b: SelectionRect): boolean =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+/**
+ * The bar's width, measured from the labels it will draw.
+ *
+ * Placement runs in main before the page has drawn anything, so the size it places cannot be measured;
+ * it has to be estimated. The estimate is deliberately generous: a bar placed for a narrower width
+ * than it really has hangs off the right edge, while a few pixels of spare room only moves it left.
+ *
+ * The arithmetic: 8px of bar padding, 16px of button padding and 4px between buttons, and text at the
+ * bar's own 12px system font (CJK glyphs are about twice a Latin letter; the eye emoji is wider).
+ * It is exported so a test can pin that a longer label never yields a narrower bar.
+ */
+export const selectionBarSize = (labels: readonly string[], maxWidth: number): BarSize => {
+  const textWidth = (label: string): number => {
+    let width = 0
+    for (const character of label) {
+      const code = character.codePointAt(0) ?? 0
+      if (code > 0xffff) width += 24
+      else if (code >= 0x2e80) width += 14
+      else width += 7.5
+    }
+    return width
+  }
+  const raw = labels.reduce((sum, label) => sum + textWidth(label) + 16, 0) + Math.max(0, labels.length - 1) * 4 + 8
+  return { width: Math.round(Math.max(1, Math.min(raw, maxWidth))), height: 32 }
+}

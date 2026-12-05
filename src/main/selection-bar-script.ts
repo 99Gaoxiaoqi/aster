@@ -80,6 +80,14 @@ export const selectionBarInstallScript = (): string => `(() => {
   }
 
   let last = null;
+  /**
+   * What the bar is currently about: the text, its box, and how to put text back there.
+   *
+   * Kept apart from "last" because "clear" runs when somebody presses a bar button, and the card's
+   * Apply button arrives later - after the selection is gone. "last" is only the "did this change"
+   * marker for the message stream; "pick" is the instruction the write is applied through.
+   */
+  let pick = null;
 
   const clear = () => {
     bar.style.display = 'none';
@@ -87,8 +95,48 @@ export const selectionBarInstallScript = (): string => `(() => {
     last = null;
   };
 
+  const editableOf = (node) => {
+    if (!node || !node.nodeType) return null;
+    const element = node.nodeType === 1 ? node : node.parentElement;
+    if (!element || typeof element.closest !== 'function') return null;
+    const field = element.closest('input, textarea, [contenteditable]');
+    if (!field) return null;
+    const tag = String(field.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea') {
+      return { field, kind: tag, password: tag === 'input' && field.type === 'password' };
+    }
+    return { field, kind: 'contenteditable', password: false };
+  };
+
   const report = () => {
     try {
+      const active = document.activeElement;
+      const activeTag = active && active.tagName ? String(active.tagName).toLowerCase() : '';
+      // A password field has no bar. Its selection is not read, not reported, and therefore cannot
+      // become the text a model rewrites or a write targets.
+      if (activeTag === 'input' && active.type === 'password') {
+        pick = null;
+        if (last === null) return;
+        last = null;
+        window.postMessage({ source: 'aster-selection', kind: 'clear' }, '*');
+        return;
+      }
+      if ((activeTag === 'input' || activeTag === 'textarea') && typeof active.selectionStart === 'number') {
+        const start = active.selectionStart;
+        const end = active.selectionEnd;
+        if (end > start) {
+          const text = String(active.value || '').slice(start, end);
+          if (text.trim().length > 1) {
+            const rect = active.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              last = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+              pick = { text, rect: last, start, end, field: active, range: null, target: { kind: activeTag, password: false } };
+              window.postMessage({ source: 'aster-selection', kind: 'select', text, rect: last, target: pick.target }, '*');
+              return;
+            }
+          }
+        }
+      }
       const selection = window.getSelection();
       const text = selection === null ? '' : String(selection);
       if (selection === null || selection.rangeCount === 0 || text.trim().length <= 1) {
@@ -97,13 +145,21 @@ export const selectionBarInstallScript = (): string => `(() => {
         window.postMessage({ source: 'aster-selection', kind: 'clear' }, '*');
         return;
       }
-      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      const range = selection.getRangeAt(0).cloneRange();
+      const rect = range.getBoundingClientRect();
       if (!(rect.width > 0) || !(rect.height > 0)) return;
+      const editable = editableOf(selection.anchorNode);
       last = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-      window.postMessage(
-        { source: 'aster-selection', kind: 'select', text, rect: last, viewport: { width: window.innerWidth, height: window.innerHeight } },
-        '*'
-      );
+      pick = {
+        text,
+        rect: last,
+        start: null,
+        end: null,
+        field: editable === null ? null : editable.field,
+        range,
+        target: { kind: editable === null ? 'other' : 'contenteditable', password: false }
+      };
+      window.postMessage({ source: 'aster-selection', kind: 'select', text, rect: last, target: pick.target }, '*');
     } catch (_) {
       // An exception here means the page's selection cannot be read. Say nothing rather than guess.
     }
@@ -143,7 +199,14 @@ export const selectionBarInstallScript = (): string => `(() => {
           button.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
-            window.postMessage({ source: 'aster-selection', kind: 'action', action: action.id, text: action.text }, '*');
+            const payload = { source: 'aster-selection', kind: 'action', action: action.id, text: action.text };
+            // The card needs the box the bar was drawn over; the caret may be somewhere else by the
+            // time the model answers, and a click on the bar itself can collapse the selection.
+            if (pick !== null) {
+              payload.rect = pick.rect;
+              payload.target = pick.target;
+            }
+            window.postMessage(payload, '*');
             clear();
           });
           bar.appendChild(button);
@@ -154,6 +217,48 @@ export const selectionBarInstallScript = (): string => `(() => {
         bar.style.display = 'flex';
       } catch (_) {
         clear();
+      }
+    },
+    /**
+     * Put rewritten text back where the bar was drawn.
+     *
+     * The page repeats the password and target checks rather than trusting main: the card can be open
+     * while somebody clicks into a different field, so the instruction and the page can disagree.
+     * execCommand("insertText") is what keeps this on the undo stack - the person can press Ctrl+Z
+     * and get their own sentence back, which a field.value assignment would not allow.
+     */
+    apply(mode, text) {
+      if (mode !== 'replace' && mode !== 'insert' && mode !== 'after') return 'bad-mode';
+      const saved = pick;
+      if (saved === null) return 'no-target';
+      if (saved.target && saved.target.password) return 'password';
+      try {
+        if (saved.field && (saved.target.kind === 'input' || saved.target.kind === 'textarea')) {
+          const field = saved.field;
+          if (!field.isConnected) return 'no-target';
+          field.focus();
+          const length = String(field.value || '').length;
+          const start = Math.max(0, Math.min(saved.start, saved.end, length));
+          const end = Math.max(0, Math.min(Math.max(saved.start, saved.end), length));
+          if (mode === 'replace') field.setSelectionRange(start, end);
+          else if (mode === 'insert') field.setSelectionRange(start, start);
+          else field.setSelectionRange(end, end);
+          return document.execCommand('insertText', false, String(text)) ? 'ok' : 'exec-failed';
+        }
+        if (saved.target.kind === 'contenteditable' && saved.range !== null) {
+          if (saved.field && saved.field.focus) saved.field.focus();
+          const selection = window.getSelection();
+          if (selection === null) return 'no-target';
+          const range = saved.range.cloneRange();
+          if (mode === 'insert') range.collapse(true);
+          else if (mode === 'after') range.collapse(false);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return document.execCommand('insertText', false, String(text)) ? 'ok' : 'exec-failed';
+        }
+        return 'no-target';
+      } catch (_) {
+        return 'exec-failed';
       }
     },
     hide: clear
@@ -175,3 +280,15 @@ export const selectionBarShowScript = (
     actions
   )}); })()`
 }
+
+/**
+ * Apply rewritten text through the bar's page half.
+ *
+ * The answer is one of the page's own words (`ok`, `password`, `no-target`, `exec-failed`, `bad-mode`),
+ * which main turns into a sentence for the card. A missing bar means the page navigated since the
+ * selection was made, and `no-target` is the honest answer then too.
+ */
+export const selectionBarWriteScript = (mode: string, text: string): string =>
+  `(() => { const b = window['${SELECTION_BAR_GLOBAL}']; return b ? b.apply(${JSON.stringify(mode)}, ${JSON.stringify(
+    text
+  )}) : 'no-target'; })()`

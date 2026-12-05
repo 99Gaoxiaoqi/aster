@@ -5,11 +5,14 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 
-import { placeSelectionBar } from '../shared/selection-bar-model'
+import { placeSelectionBar, selectionBarSize } from '../shared/selection-bar-model'
 import { fill, pageCopy, resolvePageLanguage, type PageCopy, type PageLanguage } from '../shared/page-copy'
 import { historySummary } from './history-summary'
 import { UndoSnapshot } from './undo-snapshot'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
+import { selectionCopy } from '../shared/selection-copy'
+import { writeRefusal } from '../shared/selection-write'
+import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
 import { WindowRegistry } from './window-registry'
@@ -235,6 +238,8 @@ const privateWindowSessions = new Map<number, Electron.Session>()
 /** The activity database migrates once per process, after the first frame, not once per window. */
 let migrationStarted = false
 let agent: AgentHost | null = null
+/** The selection result cards' state; constructed in bootstrap where a model turn can be answered. */
+let selectionCards: SelectionCards | null = null
 let settings: SettingsStore | null = null
 /** The language every generated page is drawn in: the same setting the renderer uses. */
 const pageLanguage = (): PageLanguage =>
@@ -2570,22 +2575,15 @@ async function bootstrap(): Promise<void> {
     legacy: join(app.getPath('userData'), 'activity.jsonl')
   })
 
-/**
- * One file out of the built renderer, for a document the aster:// handler serves.
- *
- * The guard is the whole point: the path comes from a url, and `join` would happily walk up out of the
- * directory, so the resolved path has to still be inside it. A missing file is a 404 and not a fallback -
- * a page that quietly gets the wrong script looks like a rendering bug for an hour.
- */
-/**
- * The selection bar's size in CSS pixels, as the page script draws it.
- *
- * Placement is arithmetic on two rectangles, and the arithmetic is only right when both sides mean the same
- * rectangle. The page draws a bar of this size; main must place a bar of this size. Writing the number in
- * both places is how "it is two pixels off" becomes a mystery, so this is the only copy and the script takes
- * it in the message it already listens for.
- */
-const SELECTION_BAR_SIZE = { width: 168, height: 32 }
+  // The selection result cards: their state lives in its own module, this only hands it the two
+  // things it cannot know - how to run a background turn, and which language to draw in.
+  selectionCards = new SelectionCards({
+    turn: (request) => {
+      if (agent === null) return Promise.reject(new Error('The agent is not running.'))
+      return agent.selectionTurn(request)
+    },
+    language: pageLanguage
+  })
 
 /**
  * Says each selection-bar refusal exactly once per process.
@@ -2605,6 +2603,13 @@ const selectionRefusals = (() => {
   }
 })()
 
+/**
+ * One file out of the built renderer, for a document the aster:// handler serves.
+ *
+ * The guard is the whole point: the path comes from a url, and `join` would happily walk up out of the
+ * directory, so the resolved path has to still be inside it. A missing file is a 404 and not a fallback -
+ * a page that quietly gets the wrong script looks like a rendering bug for an hour.
+ */
 function serveBuiltFile(root: string, pathname: string): Response {
   const resolvedRoot = resolve(root)
   const resolved = resolve(resolvedRoot, `.${pathname}`)
@@ -2690,6 +2695,22 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         if (!event.sender.isDestroyed()) event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
         return
       }
+      if (message.action === 'explain' || message.action === 'ask' || message.action === 'rewrite') {
+        // A password field has no bar in the first place; this repeats the rule at the boundary for
+        // the same reason the text rules do - a page can post an action itself.
+        const target = message.target ?? null
+        if (target?.password === true) return refuse('password-target')
+        if (manager === null || manager === undefined || selectionCards === null) return refuse('cards-not-ready')
+        selectionCards.begin({
+          manager,
+          tabId,
+          kind: message.action,
+          text: message.text,
+          rect: message.rect ?? { x: 0, y: 0, width: 1, height: 1 },
+          target
+        })
+        return
+      }
       manager?.selectionAction(tabId, message.action, message.text)
       return
     }
@@ -2704,27 +2725,40 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     }
     const viewport = manager?.viewportOf(tabId) ?? null
     if (viewport === null) return refuse('tab-went-away')
-    const placement = placeSelectionBar(message.rect, viewport, SELECTION_BAR_SIZE)
-    const english = settings?.getLanguage() === 'en'
+    const copy = selectionCopy(pageLanguage())
+    const target = message.target ?? null
+    const canWrite = writeRefusal(target) === null
+    const actions = [
+      { id: 'copy', label: copy.actions.copy, text: message.text },
+      { id: 'translate', label: copy.actions.translate, title: copy.actions.translateTitle, text: message.text },
+      { id: 'explain', label: copy.actions.explain, title: copy.actions.explainTitle, text: message.text },
+      { id: 'ask', label: copy.actions.ask, title: copy.actions.askTitle, text: message.text },
+      ...(canWrite
+        ? [{ id: 'rewrite', label: copy.actions.rewrite, title: copy.actions.rewriteTitle, text: message.text }]
+        : []),
+      { id: 'hide-site', label: copy.actions.hideSite, title: copy.actions.hideSiteTitle }
+    ]
+    const placement = placeSelectionBar(
+      message.rect,
+      viewport,
+      selectionBarSize(
+        actions.map((action) => action.label),
+        Math.max(1, viewport.width - 2 * 8)
+      )
+    )
     event.sender.send(SELECTION_PLACE_CHANNEL, {
       kind: "place",
       x: placement.left,
       y: placement.top,
-      actions: [
-        { id: 'copy', label: english ? 'Copy' : '复制', text: message.text },
-        {
-          id: 'translate',
-          label: english ? 'Translate' : '翻译',
-          title: english ? 'Translate the selection' : '翻译选中的文字',
-          text: message.text
-        },
-        { id: 'hide-site', label: '👁', title: english ? 'Hide the selection bar on this site' : '在本站隐藏选择工具条' }
-      ]
+      actions
     })
   })
 
   serveInternalRequest = async (request: Request) => {
     const url = new URL(request.url)
+    if (url.hostname === 'selection-card') {
+      return selectionCards?.page(url) ?? new Response(null, { status: 404 })
+    }
     if (url.hostname === 'quick-look') {
       // The card's controls are two links to this address. A link is answered where the state lives -
       // the same shape the history page uses for its delete rows - so the controls page needs no
