@@ -60,7 +60,7 @@ test('the panel reads the session on mount and calls the real channel for every 
 test('main owns one session, the navigation sink feeds it, and the channel serves it', () => {
   const main = code(read('src/main/index.ts'))
   assert.match(main, /recorder = new SkillRecorderSession\(\)/, 'no session is constructed')
-  assert.match(main, /browser\.recordingSink = /, 'the manager has no one listening to navigations')
+  assert.match(main, /manager\.recordingSink = /, 'the manager has no one listening to navigations')
   assert.match(main, /recorder\?\.push\(\{ action: 'go', url \}\)/, 'the sink does not turn a page load into a step')
   assert.match(main, /handle\('aster:skill:record'/, 'nothing serves the recorder channel')
   assert.match(

@@ -64,7 +64,7 @@ test('take-over and hand-back both tell the state machine, so the mark follows o
 test('main pushes the snapshot on the same event name the preload listens for', () => {
   assert.match(
     code(read('src/main/index.ts')),
-    /presenceSink = \(snapshot\) => broadcast\(\{ type: 'presence', \.\.\.snapshot \}\)/,
+    /presenceSink = \(snapshot\) => sendTo\(context, \{ type: 'presence', \.\.\.snapshot \}\)/,
     'the manager decides presence but nothing puts it on the wire'
   )
   assert.match(read('src/preload/index.ts'), /ipcRenderer\.on\('aster:event'/, 'the preload does not forward the event bus')

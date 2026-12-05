@@ -98,5 +98,6 @@ export const BEHAVIOUR_DEFAULTS: BehaviourSettings = {
   tidyDownloadNames: false,
   warnBeforeQuit: true,
   cleanAfterMinutes: 0,
-  routes: []
+  routes: [],
+  newWindowTarget: 'little'
 }

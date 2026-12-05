@@ -28,6 +28,7 @@ interface BehaviourState {
   warnBeforeQuit: boolean
   cleanAfterMinutes: number
   routes: RouteRule[]
+  newWindowTarget: 'little' | 'tab'
 }
 
 export function BehaviourSettings(): ReactElement {
@@ -46,7 +47,8 @@ export function BehaviourSettings(): ReactElement {
       tidyDownloadNames: state.tidyDownloadNames === true,
       warnBeforeQuit: state.warnBeforeQuit !== false,
       cleanAfterMinutes: typeof state.cleanAfterMinutes === 'number' ? state.cleanAfterMinutes : 0,
-      routes: Array.isArray(state.routes) ? state.routes : []
+      routes: Array.isArray(state.routes) ? state.routes : [],
+      newWindowTarget: state.newWindowTarget === 'tab' ? 'tab' : 'little'
     })
     setDraft((state.routes ?? []).map(formatRouteLine).join('\n'))
   }, [])
@@ -181,6 +183,21 @@ export function BehaviourSettings(): ReactElement {
           <option value="180">{t('behaviour.hours', { count: 3 })}</option>
         </select>
         <small>{t('behaviour.idleCleanupHint')}</small>
+      </label>
+
+      <label className="field">
+        <span>{t('behaviour.newWindowTarget')}</span>
+        <select
+          aria-label={t('behaviour.newWindowTarget')}
+          onChange={(event) =>
+            void write({ newWindowTarget: event.target.value === 'tab' ? 'tab' : 'little' })
+          }
+          value={values.newWindowTarget}
+        >
+          <option value="little">{t('behaviour.newWindowLittle')}</option>
+          <option value="tab">{t('behaviour.newWindowTab')}</option>
+        </select>
+        <small>{t('behaviour.newWindowTargetHint')}</small>
       </label>
 
       <label className="field">

@@ -289,6 +289,10 @@ export const zhCN: Catalog = {
   'behaviour.idleCleanup': '空闲标签自动清理',
   'behaviour.idleCleanupHint': '只清理未被固定的标签；固定的标签永远不动。',
   'behaviour.routes': '链接路由',
+  'behaviour.newWindowTarget': '新窗口链接打开到',
+  'behaviour.newWindowLittle': '小窗口',
+  'behaviour.newWindowTab': '当前窗口的新标签页',
+  'behaviour.newWindowTargetHint': '网页用 target=_blank 或 window.open 打开的链接、以及从别的程序点开的链接。隐私窗口始终在本窗口打开。',
   'behaviour.off': '关',
   'behaviour.on': '开',
   'behaviour.never': '不清理',
@@ -766,7 +770,10 @@ export const zhCN: Catalog = {
   'settings.hiddenSites': '已关闭选择工具条的站点',
   'settings.hiddenSitesEmpty': '没有关闭任何站点。',
   'settings.restoreSite': '恢复',
-  'settings.skillsMarket': '技能市场'
+  'settings.skillsMarket': '技能市场',
+  'little.openInAster': '在 Aster 中打开',
+  'little.close': '关闭',
+  'little.newPage': '新页面'
 }
 
 export const en: Catalog = {
@@ -1048,6 +1055,10 @@ export const en: Catalog = {
   'behaviour.idleCleanup': 'Clean up idle tabs automatically',
   'behaviour.idleCleanupHint': 'Only unpinned tabs are cleaned up; pinned tabs are never touched.',
   'behaviour.routes': 'Link routes',
+  'behaviour.newWindowTarget': 'Open new-window links in',
+  'behaviour.newWindowLittle': 'a Little Window',
+  'behaviour.newWindowTab': 'a tab in this window',
+  'behaviour.newWindowTargetHint': 'Links a page opens with target=_blank or window.open, and links opened from another app. A private window always keeps them in its own window.',
   'behaviour.off': 'Off',
   'behaviour.on': 'On',
   'behaviour.never': 'Never',
@@ -1517,7 +1528,10 @@ export const en: Catalog = {
   'settings.hiddenSites': 'Sites with the selection bar off',
   'settings.hiddenSitesEmpty': 'None turned off.',
   'settings.restoreSite': 'Restore',
-  'settings.skillsMarket': 'Skills market'
+  'settings.skillsMarket': 'Skills market',
+  'little.openInAster': 'Open in Aster',
+  'little.close': 'Close',
+  'little.newPage': 'New page'
 }
 
 export const catalogs = { 'zh-CN': zhCN, en } as const

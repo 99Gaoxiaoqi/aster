@@ -31,9 +31,9 @@ const MANAGER = 'src/main/browser-manager.ts'
  * the list cannot silently outlive its own reasons.
  */
 const KNOWN_GAPS: ReadonlyArray<{ channel: string; method: string; fix: string }> = [
-  { channel: 'aster:tabs:create', method: 'createTab', fix: 'browser?.createTab(options) ?? null' },
-  { channel: 'aster:tabs:activate', method: 'activate', fix: 'browser?.activate(id) ?? null' },
-  { channel: 'aster:tabs:navigate', method: 'navigate', fix: 'browser?.navigate(id, input) ?? null' }
+  { channel: 'aster:tabs:create', method: 'createTab', fix: 'browserFor(event)?.createTab(options) ?? null' },
+  { channel: 'aster:tabs:activate', method: 'activate', fix: 'browserFor(event)?.activate(id) ?? null' },
+  { channel: 'aster:tabs:navigate', method: 'navigate', fix: 'browserFor(event)?.navigate(id, input) ?? null' }
 ]
 
 /** Method name → declared return type, read from the class that declares them. */
@@ -75,7 +75,9 @@ const unnormalised = (mainSource: string, managerSource: string): { found: Findi
     const body = match[2] ?? ''
     examined += 1
 
-    const call = /browser\?\.([a-zA-Z][a-zA-Z0-9]*)\(/.exec(body)
+    // The manager is either the process-wide primary (`browser?.`) or the sender's window
+    // (`browserFor(event)?.`). Both can answer undefined when the app has no window yet.
+    const call = /browser(?:For\([^)]*\))?\?\.([a-zA-Z][a-zA-Z0-9]*)\(/.exec(body)
     const method = call?.[1]
     if (method === undefined) return
 

@@ -154,6 +154,12 @@ export const inspectShortcuts = (actions: readonly AppAction[] = ACTIONS): Short
  * Wire the table to one window. Returns a disposer, so a window that closes does not leave a
  * listener behind holding a dead `webContents`.
  */
+export interface ShortcutBinding {
+  dispose: () => void
+  attach: (contents: Electron.WebContents) => void
+  report: ShortcutReport
+}
+
 export const registerShortcuts = (
   win: BrowserWindow,
   actions: readonly AppAction[] = ACTIONS,
@@ -165,7 +171,7 @@ export const registerShortcuts = (
    * Quitting is the one such action: "hold to quit" is a question about when the key comes up.
    */
   onActionKey?: (id: ActionId, phase: 'down' | 'up') => boolean
-): { dispose: () => void; attach: (contents: Electron.WebContents) => void; report: ShortcutReport } => {
+): ShortcutBinding => {
   // The table with the overrides applied. Everything below reads this, so an unbound action is
   // simply absent and nothing else has to know about `null`.
   const effective: AppAction[] = actions.map((action) => {

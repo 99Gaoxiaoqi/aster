@@ -22,6 +22,7 @@ export type ActionScope = 'app' | 'tab' | 'page' | 'group'
  * asserted in prose. `tests/action-table.test.ts` holds that assertion.
  */
 export type ActionId =
+  | 'window:new'
   | 'window:minimize'
   | 'window:maximize'
   | 'window:fullscreen'
@@ -87,6 +88,7 @@ export interface AppAction {
 
 export const ACTIONS: readonly AppAction[] = [
   // --- window ------------------------------------------------------------------------------
+  { id: 'window:new', label: '新窗口', accelerator: 'CmdOrCtrl+N', scope: 'app', keywords: ['new', 'window', '窗口'] },
   { id: 'window:minimize', label: '最小化', accelerator: null, scope: 'app' },
   { id: 'window:maximize', label: '最大化 / 还原', accelerator: null, scope: 'app' },
   {
@@ -109,7 +111,7 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'tabs:create', label: '新标签页', accelerator: 'CmdOrCtrl+T', scope: 'app', keywords: ['new', 'tab'] },
   {
     id: 'tabs:newPrivate',
-    label: '新建隐私标签页',
+    label: '新建隐私窗口',
     accelerator: 'CmdOrCtrl+Shift+N',
     scope: 'app',
     keywords: ['private', 'incognito', '隐私', '无痕']

@@ -52,7 +52,8 @@ const COMPLETE: Settings = {
     tidyDownloadNames: false,
     warnBeforeQuit: false,
     cleanAfterMinutes: 30,
-    routes: [{ pattern: 'mail.example', kind: 'external' as const }]
+    routes: [{ pattern: 'mail.example', kind: 'external' as const }],
+    newWindowTarget: 'tab' as const
   },
   proxy: {
     mode: 'fixed',

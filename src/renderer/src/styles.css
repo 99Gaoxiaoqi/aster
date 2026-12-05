@@ -2444,3 +2444,73 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 
 
+
+/* The Little Window: one header row, then the page's own rectangle. A separate document, not a
+   separate palette - it loads this stylesheet, so every colour and spacing step is the shell's. */
+.little {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.little-header {
+  display: flex;
+  align-items: center;
+  gap: var(--panel-gap);
+  min-height: 38px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+}
+
+.little-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.little-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--panel-gap);
+  -webkit-app-region: no-drag;
+}
+
+.little-action {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.little-action:hover {
+  background: var(--accent-wash);
+}
+
+.little-close {
+  border: 0;
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: calc(15px * var(--font-scale));
+  line-height: 1;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.little-close:hover {
+  background: var(--surface-secondary);
+}
+
+.little-page {
+  flex: 1;
+  min-height: 0;
+}

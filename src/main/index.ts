@@ -1,5 +1,6 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
@@ -9,7 +10,10 @@ import { fill, pageCopy, resolvePageLanguage, type PageCopy, type PageLanguage }
 import { historySummary } from './history-summary'
 import { UndoSnapshot } from './undo-snapshot'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
-import { BrowserManager, privateSessionFor, setExtensionTabs, setSessionSaver, setShortcutBinder } from './browser-manager'
+import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
+import { BrowserRouter } from './browser-router'
+import { WindowRegistry } from './window-registry'
+import { appArguments, launchTargets } from './launch-targets'
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
 import { DnrManager } from './extensions/dnr/manager'
@@ -25,11 +29,11 @@ import {
   type InstallTarget
 } from './extensions/install'
 import type { ExtensionPrompt, ExtensionResult, ExtensionState } from '../shared/extensions'
-import { parseSession, serializeSession, type SessionSnapshot } from '../shared/tab-session'
+import { parseSessionWindows, serializeSessionWindows, type SessionSnapshot, type SessionWindows } from '../shared/tab-session'
 import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
-import { DEFAULT_WINDOW_STATE, parseWindowState, serializeWindowState, type WindowState } from './window-state'
-import { registerShortcuts, ACTION_EVENT } from './shortcuts'
+import { DEFAULT_WINDOW_STATE, parseWindowStates, serializeWindowStates, type WindowState } from './window-state'
+import { registerShortcuts, ACTION_EVENT, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { buildAppMenuTemplate } from './app-menu'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
@@ -44,6 +48,7 @@ import {
   type SitePermission,
   type SitePermissionDecision
 } from '../shared/site-permissions'
+import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
@@ -187,10 +192,44 @@ protocol.registerSchemesAsPrivileged([
  * What `session.json` holds. The parser and serializer live in `shared/tab-session.ts` so the migration
  * from the url-only format is testable without an Electron window; this type is the main process's view.
  */
-type SessionFile = SessionSnapshot
+type SessionFile = SessionWindows
 
+/**
+ * One window and the things that must die with it.
+ *
+ * `browser` is the window's tab model. It is stored beside the window rather than in a second map so
+ * the registry's kind and the manager can never disagree about which window they describe.
+ */
+interface WindowContext {
+  readonly kind: WindowKind
+  readonly win: BrowserWindow
+  browser: BrowserManager
+  /** A private window's own in-memory session; null for every other kind. */
+  readonly privateSession: Electron.Session | null
+  /** The window's keyboard binding; disposed with the window. */
+  shortcuts: ShortcutBinding | null
+  /** Remembered for the frame's first restore; `openInitial` consumes it once. */
+  snapshot: SessionSnapshot | null
+  /** Set before a deliberate destroy, so the close handler runs once. */
+  closing: boolean
+}
+
+/**
+ * Every window by kind. `regular()` is the enumeration extensions, agent tools, activity and the
+ * session file use; private and Little windows are absent from it by construction.
+ */
+const windows = new WindowRegistry<WindowContext>()
+/** The primary regular window and its manager, kept for the parts of the app that still have one boss. */
 let mainWindow: BrowserWindow | null = null
 let browser: BrowserManager | null = null
+/** The regular windows as the agent, remote access and activity see them. Created with the first window. */
+let browserRouter: BrowserRouter | null = null
+/** The last normal bounds per regular window, written together like the sessions. */
+const windowStateByWindow = new Map<number, WindowState>()
+/** Private windows' sessions, so proxy changes reach them and closing can clear them. */
+const privateWindowSessions = new Map<number, Electron.Session>()
+/** The activity database migrates once per process, after the first frame, not once per window. */
+let migrationStarted = false
 let agent: AgentHost | null = null
 let settings: SettingsStore | null = null
 /** The language every generated page is drawn in: the same setting the renderer uses. */
@@ -252,7 +291,6 @@ if (!gotSingleInstance) {
   app.quit()
 }
 
-let shortcutBinding: ReturnType<typeof registerShortcuts> | null = null
 /** The user's key changes, read once at startup and replaced on save. */
 let keyOverrides: KeyOverrides = {}
 let zoomStore: ZoomStore | null = null
@@ -462,7 +500,7 @@ async function removeProfile(profileId: string): Promise<{ ok: boolean; reason?:
   if (profiles?.has(profileId) !== true) return { ok: false, reason: 'unknown' }
 
   const activeWas = spaces?.activeSpace().profileId === profileId
-  const detached = browser?.detachProfile(profileId) ?? { urls: [], activeIndex: 0 }
+  const detached = browserRouter?.detachProfile(profileId) ?? { urls: [], activeIndex: 0 }
   profiles.remove(profileId)
   spaces?.removeProfile(profileId)
   profileStores.delete(profileId)
@@ -487,7 +525,7 @@ async function removeProfile(profileId: string): Promise<{ ok: boolean; reason?:
     }
   }
 
-  if (activeWas) browser?.reopenUserTabs(detached.urls, detached.activeIndex)
+  if (activeWas) ensureRegularWindow().browser.reopenUserTabs(detached.urls, detached.activeIndex)
   broadcast({ type: 'profiles', profiles: profileState() })
   return { ok: true }
 }
@@ -544,8 +582,102 @@ let activity: ActivityStore | null = null
 let activityRuntime: ActivityRuntime | null = null
 let recorder: SkillRecorderSession | null = null
 
-function createWindow(): BrowserWindow {
-  const savedState = readWindowState()
+function createWindow(options: {
+  kind: WindowKind
+  state?: WindowState
+  snapshot?: SessionSnapshot | null
+  requested?: { width?: number; height?: number }
+}): WindowContext {
+  const kind = options.kind
+  const savedState = options.state ?? { ...DEFAULT_WINDOW_STATE }
+  // A Little Window is centred on the display under the pointer; a regular or private window returns
+  // where it last was, and the OS places a new one when there is no remembered position.
+  const little =
+    kind === 'little'
+      ? littleWindowBounds(
+          screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+          options.requested
+        )
+      : null
+  const frameBounds = little ?? {
+    width: savedState.width,
+    height: savedState.height,
+    ...(savedState.x === undefined || savedState.y === undefined ? {} : { x: savedState.x, y: savedState.y })
+  }
+  // A private window's shell and its pages share one in-memory session: a different session for the
+  // chrome would write its storage to disk while the page it shows claimed to be private.
+  const privateSession =
+    kind === 'private' ? inMemorySessionFor(privatePartitionFor(randomUUID())) : null
+
+  const win = new BrowserWindow({
+    ...frameBounds,
+    minWidth: kind === 'little' ? 320 : 1060,
+    minHeight: kind === 'little' ? 240 : 640,
+    show: false,
+    frame: false,
+    backgroundColor: '#bdd9fa', // colour-literal:ok #bdd9fa --backboard: the window paints before any stylesheet, and the first page is our pale new tab
+    title: 'Aster',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      ...(privateSession === null ? {} : { session: privateSession })
+    }
+  })
+
+  let context: WindowContext
+
+  const manager = new BrowserManager(
+    win,
+    (event) => {
+      sendTo(context, event)
+      // Extensions see regular windows only. A private or Little window never reaches this branch.
+      if (event.type === 'tabs' && kind === 'regular') extensionShims?.groupsChanged(event.groups ?? [])
+    },
+    settings?.get().agentTabLimit ?? 20,
+    // A private or Little window writes no history and no activity: the sink is absent, not called and
+    // filtered later, so there is no path on which one could be recorded.
+    kind === 'regular'
+      ? (visit) => {
+          const stores = storesFor(visit.profileId)
+          stores.history.append(visit)
+          if (visit.profileId === DEFAULT_PROFILE_ID) {
+            extensionShims?.visited({
+              id: '',
+              title: visit.title,
+              url: visit.url,
+              visitedAt: Date.now(),
+              ...(visit.owner === undefined ? {} : { owner: visit.owner })
+            })
+          }
+        }
+      : undefined,
+    permissions ?? undefined,
+    (card) => sendTo(context, { type: 'permission', card }),
+    kind === 'regular' ? (entry) => activity?.append(entry) : undefined,
+    // Read at call time, not copied: a pin added in the settings page has to protect its tab immediately,
+    // and a snapshot taken at startup would keep protecting the tabs that used to be pinned.
+    () => spaces?.state().pins.map((pin) => pin.url) ?? []
+  )
+  context = {
+    kind,
+    win,
+    browser: manager,
+    privateSession,
+    shortcuts: null,
+    snapshot: options.snapshot ?? null,
+    closing: false
+  }
+  windows.add(win.id, kind, context)
+  if (kind === 'regular') windowStateByWindow.set(win.id, savedState)
+  if (privateSession !== null) {
+    privateWindowSessions.set(win.id, privateSession)
+    applyBrowserIdentity(privateSession)
+    installPrivateSitePermissions(privateSession)
+  }
+
   // Kept at the last normal bounds, so maximizing and restoring within the session does not shrink the
   // window each time; `getNormalBounds` is the source while maximized, and this is its last answer.
   let normalBounds: { width: number; height: number; x?: number; y?: number } = {
@@ -558,66 +690,71 @@ function createWindow(): BrowserWindow {
   const rememberNow = (): void => {
     clearTimeout(stateTimer)
     stateTimer = undefined
-    if (!stateReady || win.isDestroyed()) return
+    if (kind !== 'regular' || !stateReady || win.isDestroyed()) return
     const fullscreen = win.isFullScreen()
     const maximized = !fullscreen && win.isMaximized()
     if (!fullscreen && !maximized) normalBounds = win.getBounds()
-    writeWindowState({ ...normalBounds, maximized, fullscreen })
+    windowStateByWindow.set(win.id, { ...normalBounds, maximized, fullscreen })
+    writeWindowStateList()
   }
   const rememberSoon = (): void => {
     clearTimeout(stateTimer)
     stateTimer = setTimeout(rememberNow, 400)
   }
-  const win = new BrowserWindow({
-    ...normalBounds,
-    minWidth: 1060,
-    minHeight: 640,
-    show: false,
-    frame: false,
-    backgroundColor: '#bdd9fa', // colour-literal:ok #bdd9fa --backboard: the window paints before any stylesheet, and the first page is our pale new tab
-    title: 'Aster',
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      spellcheck: false
-    }
-  })
 
   win.once('ready-to-show', () => {
     win.show()
     // Full screen first: `maximize` on a full-screen window is a no-op at best, and the two flags are
     // separate facts - a window left full screen must not come back merely maximized.
-    if (savedState.fullscreen) win.setFullScreen(true)
-    else if (savedState.maximized) win.maximize()
+    if (kind === 'regular' && savedState.fullscreen) win.setFullScreen(true)
+    else if (kind === 'regular' && savedState.maximized) win.maximize()
     stateReady = true
     // After the first frame, not before: creating the database measures 138 ms, and on the startup path that is a
     // slower launch rather than a background job. The store's constructor opens nothing, so this is the first
     // moment any activity file is touched.
-    activity?.startMigration()
+    if (!migrationStarted) {
+      migrationStarted = true
+      activity?.startMigration()
+    }
   })
-  win.on('resize', rememberSoon)
-  win.on('move', rememberSoon)
-  win.on('maximize', () => {
-    rememberSoon()
-    broadcast({ type: 'window', maximized: true })
-  })
-  win.on('unmaximize', () => {
-    rememberSoon()
-    broadcast({ type: 'window', maximized: false })
-  })
-  win.on('enter-full-screen', rememberSoon)
-  win.on('leave-full-screen', rememberSoon)
+  win.on('focus', () => windows.touch(win.id))
+  if (kind === 'regular') {
+    win.on('resize', rememberSoon)
+    win.on('move', rememberSoon)
+    win.on('maximize', () => {
+      rememberSoon()
+      sendTo(context, { type: 'window', maximized: true })
+    })
+    win.on('unmaximize', () => {
+      rememberSoon()
+      sendTo(context, { type: 'window', maximized: false })
+    })
+    win.on('enter-full-screen', rememberSoon)
+    win.on('leave-full-screen', rememberSoon)
+  }
   win.on('closed', () => {
-    mainWindow = null
+    windows.remove(win.id)
+    windowStateByWindow.delete(win.id)
+    context.shortcuts?.dispose()
+    if (privateSession !== null) {
+      privateWindowSessions.delete(win.id)
+      // Electron has no "destroy this session": clearing is the observable part of the promise, and
+      // the partition having no `persist:` prefix is what guarantees nothing was written.
+      void privateSession.clearStorageData().catch(() => undefined)
+      void privateSession.clearCache().catch(() => undefined)
+    }
+    if (mainWindow === win) {
+      const next = windows.mostRecentRegular()
+      mainWindow = next?.value.win ?? null
+      browser = next?.value.browser ?? null
+    }
   })
   win.on('close', (event) => {
-    if (!browser) return
+    if (context.closing) return
     event.preventDefault()
+    context.closing = true
     rememberNow()
-    browser.close()
-    agent?.close()
+    context.browser.close()
     win.destroy()
   })
 
@@ -625,69 +762,279 @@ function createWindow(): BrowserWindow {
   // page has seen the event, so Ctrl+W would close the tab and the page would act on it too.
   // Disposed with the window - a listener left holding a destroyed webContents throws on the next
   // keystroke, and the crash happens somewhere unrelated to the cause.
-  // Read before registering: a user's key has to be in place for the first keystroke, not the second
-  // launch.
-  try {
-    keyOverrides = sanitizeOverrides(JSON.parse(readFileSync(join(app.getPath('userData'), 'keybindings.json'), 'utf8'))).overrides
-  } catch {
-    // No file yet, or one somebody edited into nonsense: the table's own keys are the fallback.
-    keyOverrides = {}
-  }
-
-  win.on('closed', () => shortcutBinding?.dispose())
-  const quitHold = new QuitHold({
-    warn: (shown) => {
-      if (!win.isDestroyed()) broadcast({ type: 'quit', warning: shown })
-    },
-    quit: () => app.quit(),
-    setTimer: (run, ms) => setTimeout(run, ms),
-    clearTimer: (timer) => clearTimeout(timer as NodeJS.Timeout)
-  })
-  // A window that loses the keyboard cannot hear the key come up; treating that as a release is what
-  // stops the warning outliving the gesture and the timer quitting after the user looked away.
-  win.on('blur', () => quitHold.release())
-  shortcutBinding = registerShortcuts(win, ACTIONS, keyOverrides, (id, phase) => {
-    if (id !== 'app:quit') return false
-    // The menu's Quit and the palette's row quit at once; this branch is only the key. With the warning
-    // switched off, the key is that same deliberate choice.
-    if (settings?.getBehaviour().warnBeforeQuit !== true) {
-      if (phase === 'down') app.quit()
+  // A Little Window has one button and no browser keys; giving it the table would send every shortcut
+  // into a renderer that has no tabs to act on.
+  if (kind !== 'little') {
+    const quitHold = new QuitHold({
+      warn: (shown) => sendTo(context, { type: 'quit', warning: shown }),
+      quit: () => app.quit(),
+      setTimer: (run, ms) => setTimeout(run, ms),
+      clearTimer: (timer) => clearTimeout(timer as NodeJS.Timeout)
+    })
+    // A window that loses the keyboard cannot hear the key come up; treating that as a release is what
+    // stops the warning outliving the gesture and the timer quitting after the user looked away.
+    win.on('blur', () => quitHold.release())
+    context.shortcuts = registerShortcuts(win, ACTIONS, keyOverrides, (id, phase) => {
+      if (id !== 'app:quit') return false
+      // The menu's Quit and the palette's row quit at once; this branch is only the key. With the warning
+      // switched off, the key is that same deliberate choice.
+      if (settings?.getBehaviour().warnBeforeQuit !== true) {
+        if (phase === 'down') app.quit()
+        return true
+      }
+      if (phase === 'down') quitHold.press()
+      else quitHold.release()
       return true
-    }
-    if (phase === 'down') quitHold.press()
-    else quitHold.release()
-    return true
-  })
-  // Tabs are WebContentsViews: each has its own webContents, and only the focused one sees the key.
-  setShortcutBinder({ attach: shortcutBinding.attach })
+    })
+    // Tabs are WebContentsViews, and a view sees keys only through this window's binder.
+    manager.setShortcutBinder(context.shortcuts)
+  }
 
   // Two links in the shell (the market's source, the update feed) ask for a new window. Electron's
   // default would open a second BrowserWindow that inherits this window's webPreferences - including
-  // the preload bridge - and hand `window.aster` to whatever site the link names. Opening the address
-  // as a tab keeps one navigation model and one trust boundary.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void browser?.createTab({ url, active: true })
+  // the preload bridge - and hand `window.aster` to whatever site the link names. The same routing as
+  // a page's link keeps one navigation model and one trust boundary.
+  win.webContents.setWindowOpenHandler((details) => {
+    if (/^https?:\/\//i.test(details.url)) handleWindowOpen(context, details.url, details.disposition)
     return { action: 'deny' }
   })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
-  if (devUrl) void win.loadURL(devUrl)
-  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+  if (devUrl) {
+    const base = devUrl.endsWith('/') ? devUrl : `${devUrl}/`
+    void win.loadURL(kind === 'little' ? new URL('little.html', base).toString() : base)
+  } else {
+    void win.loadFile(join(__dirname, kind === 'little' ? '../renderer/little.html' : '../renderer/index.html'))
+  }
 
-  // A menu row is the same event an accelerator sends, so there is one action path and one set of handlers. No
-  // accelerators on the rows: `registerShortcuts` already claims every key in the table, and a menu accelerator
-  // would deliver the same key twice.
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate(
-      buildAppMenuTemplate({
-        run: (id) => {
-          if (!win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
-        }
-      }) as unknown as Electron.MenuItemConstructorOptions[]
-    )
-  )
+  return context
+}
 
-  return win
+/** The window a renderer's IPC came from, if it is one of ours. */
+function contextOfWindow(win: BrowserWindow | null): WindowContext | null {
+  if (win === null) return null
+  return windows.get(win.id)?.value ?? null
+}
+
+function contextOfEvent(event: Electron.IpcMainInvokeEvent): WindowContext | null {
+  return contextOfWindow(BrowserWindow.fromWebContents(event.sender))
+}
+
+/**
+ * The manager that owns a page's webContents.
+ *
+ * Page-originated messages (selection, link hover, page commands) arrive from a tab view, not from a
+ * window's shell, so the sender has no window kind to read. Tab ids are process-wide, and the view is
+ * looked up across every window; private and Little pages are included because they can be the page
+ * a person is selecting text in.
+ */
+function managerOfContents(contentsId: number): BrowserManager | null {
+  for (const entry of windows.all()) {
+    if (entry.value.browser.tabIdOfWebContents(contentsId) !== null) return entry.value.browser
+  }
+  return browser
+}
+
+/** The manager that owns a tab id, across every window kind. */
+function managerOfTab(tabId: number): BrowserManager | null {
+  for (const entry of windows.all()) {
+    if (entry.value.browser.getTab(tabId) !== null) return entry.value.browser
+  }
+  return browser
+}
+
+/** Send one event to one window. A destroyed window is not an error worth reporting. */
+function sendTo(context: WindowContext, event: unknown): void {
+  if (!context.win.isDestroyed()) context.win.webContents.send('aster:event', event)
+}
+
+/** The behaviour setting that decides where a regular window's popup goes. */
+const newWindowTarget = (): NewWindowTarget =>
+  parseNewWindowTarget(settings?.getBehaviour().newWindowTarget)
+
+/**
+ * Where a page's request for a window lands, by the window it came from.
+ *
+ * A regular window honours the setting; a private window keeps the popup in its own session; a Little
+ * Window replaces its single page. The decision itself is pure (`shared/window-model`).
+ */
+function handleWindowOpen(context: WindowContext, url: string, disposition: string): void {
+  const target = routeWindowOpen(context.kind, disposition, newWindowTarget())
+  if (target.kind === 'ignore') return
+  if (target.kind === 'little') {
+    openLittleWindow(url)
+    return
+  }
+  if (target.kind === 'same') {
+    const active = context.browser.activeTab()
+    if (active === null) context.browser.createTab({ url, active: true })
+    else context.browser.navigate(active.id, url)
+    return
+  }
+  context.browser.createTab({ url, active: target.active })
+}
+
+/** The first tabs a window shows: a saved snapshot for regular windows, one page otherwise. */
+function openInitial(context: WindowContext, snapshot?: SessionSnapshot | null): void {
+  const saved = snapshot ?? context.snapshot
+  context.snapshot = null
+  if (context.kind === 'regular') {
+    context.browser.restore(saved?.tabs ?? [], saved?.activeIndex ?? 0, saved?.groups ?? [])
+    return
+  }
+  const first = saved === null || saved === undefined ? '' : saved.tabs[saved.activeIndex]?.url ?? saved.tabs[0]?.url ?? ''
+  context.browser.createTab(first === '' ? { active: true } : { url: first, active: true })
+}
+
+/** Write every regular window's snapshot together; `activeWindow` is where the keyboard was. */
+function writeSessionsNow(): void {
+  const regular = windows.regular()
+  const snapshots = regular.map((entry) => entry.value.browser.sessionState())
+  const focused = contextOfWindow(BrowserWindow.getFocusedWindow())
+  const focusedIndex = focused === null ? -1 : regular.findIndex((entry) => entry.id === focused.win.id)
+  const primaryIndex = mainWindow === null ? -1 : regular.findIndex((entry) => entry.value.win === mainWindow)
+  const activeWindow = focusedIndex !== -1 ? focusedIndex : primaryIndex
+  writeSession({ windows: snapshots, activeWindow: Math.max(0, activeWindow) })
+}
+
+/** A regular window's manager asked to persist: one file, all windows, written now. */
+function rememberWindowSession(context: WindowContext): void {
+  if (context.kind !== 'regular') return
+  writeSessionsNow()
+}
+
+/** Apply every per-window source and sink. Called once, right after the manager exists. */
+function configureBrowser(context: WindowContext): void {
+  const manager = context.browser
+  manager.setWebSession(pageSession)
+  manager.setProfileSession(profileSessionFor)
+  manager.setCurrentProfile(activeProfileId)
+  manager.setPermissionStoreSource((profileId) => storesFor(profileId).permissions)
+  manager.setBehaviourSource(() => settings?.getBehaviour() ?? BEHAVIOUR_DEFAULTS)
+  manager.persistSession = context.kind === 'regular'
+  manager.extensionVisible = context.kind === 'regular'
+  if (context.kind === 'regular') {
+    manager.setSessionSaver(() => rememberWindowSession(context))
+    manager.setFaviconSource((pageUrl) => favicons?.urlFor(pageUrl) ?? null)
+    manager.setFaviconSink((pageUrl, icons) => {
+      void favicons
+        ?.record(pageUrl, icons)
+        .then((changed) => {
+          // Only a new icon redraws the tab list; a declaration already on record changes nothing.
+          if (changed) manager.refreshIcons()
+        })
+        .catch(() => undefined)
+    })
+    manager.traceSink = (event) => recordActivityTrace(event)
+    manager.recordingSink = (url) => recorder?.push({ action: 'go', url })
+  } else {
+    manager.setSessionSaver(null)
+    manager.traceSink = null
+    manager.recordingSink = null
+  }
+  if (context.kind === 'private') {
+    const session = context.privateSession
+    if (session !== null) {
+      manager.defaultPrivate = true
+      manager.setPrivateSession(() => session)
+    }
+  }
+  manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
+  manager.hangSink = (dialog) => sendTo(context, { type: 'hang', dialog })
+  manager.windowOpenSink = (url, disposition) => handleWindowOpen(context, url, disposition)
+  manager.setShortcutBinder(context.shortcuts)
+  if (zoomStore !== null) manager.setZoomStore(zoomStore)
+}
+
+/** Make a regular window: the browser's normal surface. */
+function openRegularWindow(snapshot?: SessionSnapshot | null, state?: WindowState): WindowContext {
+  const context = createWindow({ kind: 'regular', ...(state === undefined ? {} : { state }), snapshot: snapshot ?? null })
+  configureBrowser(context)
+  if (mainWindow === null || mainWindow.isDestroyed()) {
+    mainWindow = context.win
+    browser = context.browser
+  }
+  return context
+}
+
+/** A private window: one in-memory session, no extension, no history, no session file. */
+function openPrivateWindow(): WindowContext {
+  const context = createWindow({ kind: 'private' })
+  configureBrowser(context)
+  openInitial(context)
+  return context
+}
+
+/** A Little Window over what the person was doing, centred on the pointer's display. */
+function openLittleWindow(url?: string, requested?: { width?: number; height?: number }): WindowContext {
+  const context = createWindow({
+    kind: 'little',
+    snapshot: url === undefined ? null : { tabs: [{ url }], groups: [], activeIndex: 0 },
+    ...(requested === undefined ? {} : { requested })
+  })
+  configureBrowser(context)
+  openInitial(context)
+  context.win.show()
+  context.win.focus()
+  return context
+}
+
+/** The most recent regular window, creating one when the app is down to private or Little windows. */
+function ensureRegularWindow(snapshot?: SessionSnapshot | null): WindowContext {
+  const existing = windows.mostRecentRegular()
+  if (existing !== null) return existing.value
+  const context = openRegularWindow(snapshot ?? null)
+  openInitial(context)
+  return context
+}
+
+/**
+ * A link or file from another app: a Little Window over the work in progress, or a foreground tab in
+ * the regular window you used last. The same setting decides both, because both are "a new window".
+ */
+function openFromSystem(url: string): void {
+  if (!/^(https?|file):/i.test(url)) return
+  if (newWindowTarget() === 'little' && windows.regular().length > 0) {
+    openLittleWindow(url)
+    return
+  }
+  if (windows.regular().length === 0) {
+    const made = ensureRegularWindow({ tabs: [{ url }], groups: [], activeIndex: 0 })
+    made.win.show()
+    made.win.focus()
+    return
+  }
+  const regular = ensureRegularWindow()
+  regular.browser.createTab({ url, active: true })
+  regular.win.show()
+  regular.win.focus()
+}
+
+/** A Little Window's page into a regular window, then the Little Window closes. */
+function moveLittleToRegular(context: WindowContext): boolean {
+  if (context.kind !== 'little') return false
+  const tab = context.browser.activeTab()
+  if (tab === null) return false
+  if (windows.regular().length === 0) {
+    const made = ensureRegularWindow({ tabs: [{ url: tab.url }], groups: [], activeIndex: 0 })
+    made.win.show()
+    made.win.focus()
+  } else {
+    const regular = ensureRegularWindow()
+    regular.browser.createTab({ url: tab.url, active: true })
+    regular.win.show()
+    regular.win.focus()
+  }
+  if (!context.win.isDestroyed()) context.win.close()
+  return true
+}
+
+/** A new window from the menu, the palette or Ctrl+N. */
+function openNewRegularWindow(): void {
+  const context = openRegularWindow()
+  openInitial(context)
+  context.win.show()
+  context.win.focus()
 }
 
 /**
@@ -700,7 +1047,12 @@ function createWindow(): BrowserWindow {
 function applyProxyToSessions(proxy = settings?.getProxy()): void {
   if (proxy === undefined) return
   const rules = toElectronProxy(proxy)
-  for (const target of [electronSession.defaultSession, privateSessionFor(), ...profileSessions.values()]) {
+  for (const target of [
+    electronSession.defaultSession,
+    privateSessionFor(),
+    ...privateWindowSessions.values(),
+    ...profileSessions.values()
+  ]) {
     void target.setProxy(rules).catch(() => undefined)
   }
 }
@@ -753,11 +1105,11 @@ function writeSitePermissions(profileId: string): void {
 }
 
 async function askSitePermission(
-  profileId: string,
+  profileId: string | null,
   origin: string,
   permission: SitePermission
 ): Promise<boolean> {
-  const decisions = siteDecisionsFor(profileId)
+  const decisions = profileId === null ? [] : siteDecisionsFor(profileId)
   const remembered = decisionFor(decisions, origin, permission)
   if (remembered !== null) return remembered
 
@@ -767,14 +1119,15 @@ async function askSitePermission(
     defaultId: 0,
     cancelId: 0,
     message: requestText(origin, permission),
-    checkboxLabel: '记住这个决定',
-    checkboxChecked: false
+    // A private window has no profile to remember in: the checkbox would promise a memory the next
+    // window must not have.
+    ...(profileId === null ? {} : { checkboxLabel: '记住这个决定', checkboxChecked: false })
   }
   const parent = mainWindow === null || mainWindow.isDestroyed() ? undefined : mainWindow
   const answer = parent === undefined ? await dialog.showMessageBox(options) : await dialog.showMessageBox(parent, options)
 
   const allowed = answer.response === 1
-  if (answer.checkboxChecked) {
+  if (profileId !== null && answer.checkboxChecked) {
     siteDecisionsByProfile.set(profileId, withDecision(decisions, { origin, permission, allowed, updatedAt: Date.now() }))
     writeSitePermissions(profileId)
   }
@@ -803,6 +1156,27 @@ function installSitePermissions(session: Electron.Session, profileId: string = D
     if (mapped === null || origin === null) return false
     return decisionFor(siteDecisionsFor(profileId), origin, mapped) === true
   })
+}
+
+/**
+ * Site permissions in a private window.
+ *
+ * The question is the same, but nothing is remembered: a private window neither reads a profile's
+ * decisions nor writes one. A remembered "microphone: yes" from a normal window must not be silently
+ * granted to a page somebody opened privately, and a private grant must not outlive the window.
+ */
+function installPrivateSitePermissions(session: Electron.Session): void {
+  session.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    const mapped = mapPermission(permission)
+    const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
+    const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
+    if (mapped === null || origin === null) {
+      callback(false)
+      return
+    }
+    void askSitePermission(null, origin, mapped).then((allowed) => callback(allowed), () => callback(false))
+  })
+  session.setPermissionCheckHandler(() => false)
 }
 
 /**
@@ -1007,17 +1381,19 @@ function installAdblock(bucket: number, target: Electron.Session, extensionRules
 function syncThemeSurface(): void {
   const theme = settings?.getAppearance().theme ?? 'system'
   nativeTheme.themeSource = theme
-  if (mainWindow !== null && !mainWindow.isDestroyed()) {
-    // One board per theme, each registered on its own line: the exception mechanism is
-    // per-line and per-value on purpose, so an edit that changes the colour cannot inherit it.
-    const darkBoard = '#0f1620' // colour-literal:ok #0f1620 the dark board, the value [data-theme='dark'] paints
-    const lightBoard = '#bdd9fa' // colour-literal:ok #bdd9fa the light board, the value :root paints
-    mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? darkBoard : lightBoard)
+  // One board per theme, each registered on its own line: the exception mechanism is
+  // per-line and per-value on purpose, so an edit that changes the colour cannot inherit it.
+  const darkBoard = '#0f1620' // colour-literal:ok #0f1620 the dark board, the value [data-theme='dark'] paints
+  const lightBoard = '#bdd9fa' // colour-literal:ok #bdd9fa the light board, the value :root paints
+  for (const entry of windows.all()) {
+    if (!entry.value.win.isDestroyed()) {
+      entry.value.win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? darkBoard : lightBoard)
+    }
   }
 }
 
 function broadcast(event: unknown): void {
-  mainWindow?.webContents.send('aster:event', event)
+  for (const entry of windows.all()) sendTo(entry.value, event)
 }
 
 /** How long an install waits for an answer before it is treated as a refusal. */
@@ -1302,8 +1678,11 @@ const extensionInstallTarget = async (
  * would throw away a half-filled form on the page the person is actually using.
  */
 function reloadInternalPage(prefix: string): void {
-  for (const tab of browser?.listTabs() ?? []) {
-    if (tab.url.startsWith(prefix)) browser?.reload(tab.id)
+  for (const entry of windows.regular()) {
+    const manager = entry.value.browser
+    for (const tab of manager.listTabs()) {
+      if (tab.url.startsWith(prefix)) manager.reload(tab.id)
+    }
   }
 }
 
@@ -1317,24 +1696,28 @@ function windowStatePath(): string {
   return join(app.getPath('userData'), 'window.json')
 }
 
-function readWindowState(): WindowState {
+function readWindowStates(): WindowState[] {
   try {
     const file = windowStatePath()
-    if (!existsSync(file)) return { ...DEFAULT_WINDOW_STATE }
-    return parseWindowState(JSON.parse(readFileSync(file, 'utf8')))
+    if (!existsSync(file)) return [{ ...DEFAULT_WINDOW_STATE }]
+    return parseWindowStates(JSON.parse(readFileSync(file, 'utf8')))
   } catch {
-    return { ...DEFAULT_WINDOW_STATE }
+    return [{ ...DEFAULT_WINDOW_STATE }]
   }
 }
 
-function writeWindowState(state: WindowState): void {
+/** Write every regular window's remembered shape, in the registry's order. */
+function writeWindowStateList(): void {
+  const states = windows.regular().map(
+    (entry) => windowStateByWindow.get(entry.id) ?? { ...DEFAULT_WINDOW_STATE }
+  )
   try {
     const file = windowStatePath()
     mkdirSync(dirname(file), { recursive: true })
     const temporary = `${file}.${process.pid}.tmp`
     // 0600: where a person's window sat is not a secret, but the settings directory is private as a
     // rule, and a second policy for one file is how a private directory grows a readable corner.
-    writeFileSync(temporary, JSON.stringify(serializeWindowState(state)), { mode: 0o600 })
+    writeFileSync(temporary, JSON.stringify(serializeWindowStates(states)), { mode: 0o600 })
     renameSync(temporary, file)
   } catch {
     // A failed window-state write must not stop the app from closing.
@@ -1344,21 +1727,23 @@ function writeWindowState(state: WindowState): void {
 function readSession(): SessionFile {
   try {
     const file = sessionPath()
-    if (!existsSync(file)) return parseSession(null)
+    if (!existsSync(file)) return parseSessionWindows(null)
     // The parser owns every version this build has written: bare url strings, then tabs with ownership,
-    // then pinned flags and user groups. A cast here would make an old file a runtime shape error.
-    return parseSession(JSON.parse(readFileSync(file, 'utf8')))
+    // then pinned flags and user groups, and now a list of windows. A cast here would make an old file a
+    // runtime shape error.
+    return parseSessionWindows(JSON.parse(readFileSync(file, 'utf8')))
   } catch {
-    return parseSession(null)
+    return parseSessionWindows(null)
   }
 }
 
+/** Write every regular window's snapshot. Private and Little windows never have one in the map. */
 function writeSession(state: SessionFile): void {
   try {
     const file = sessionPath()
     mkdirSync(dirname(file), { recursive: true })
     const temporary = `${file}.${process.pid}.tmp`
-    const contents = JSON.stringify(serializeSession(state))
+    const contents = JSON.stringify(serializeSessionWindows(state))
     writeFileSync(temporary, contents, { mode: 0o600 })
     renameSync(temporary, file)
   } catch {
@@ -2045,9 +2430,51 @@ ${pendingDelete === undefined ? '' : `<div class="confirm" role="alert">
 </html>`
 }
 
+/**
+ * The activity recorder's event path, shared by every regular window.
+ *
+ * Private and Little managers have `traceSink: null`; this function is never reached from them. Tab
+ * ids are process-wide, so one recorder can hold all regular windows without a window key.
+ */
+function recordActivityTrace(event: ActivityTraceEvent): void {
+  if (event.kind === 'opened') {
+    activityRuntime?.opened({
+      id: event.tabId,
+      url: event.url,
+      title: event.title,
+      private: event.private,
+      agent: event.agent
+    })
+  } else if (event.kind === 'title') {
+    activityRuntime?.title(event.tabId, event.title)
+  } else if (event.kind === 'dom-ready') {
+    activityRuntime?.domReady(event.tabId)
+  } else if (event.kind === 'navigate') {
+    activityRuntime?.navigation({
+      tabId: event.tabId,
+      url: event.url,
+      isSameDocument: event.isSameDocument,
+      rendererInitiated: false,
+      index: event.index,
+      length: event.length
+    })
+  } else {
+    activityRuntime?.closed(event.tabId)
+  }
+}
+
 async function bootstrap(): Promise<void> {
   settings = new SettingsStore()
   zoomStore = new ZoomStore()
+  // Read once, before a window exists: a user's key has to be in place for the first keystroke, not
+  // the second launch. A hand-edited file that cannot be parsed falls back to the table's own keys.
+  try {
+    keyOverrides = sanitizeOverrides(
+      JSON.parse(readFileSync(join(app.getPath('userData'), 'keybindings.json'), 'utf8'))
+    ).overrides
+  } catch {
+    keyOverrides = {}
+  }
   bookmarks = new BookmarkStore(join(app.getPath('userData'), 'bookmarks.json'))
   downloads = new DownloadStore(join(app.getPath('userData'), 'downloads.json'))
   profiles = new ProfileStore(join(app.getPath('userData'), 'profiles.json'))
@@ -2144,9 +2571,10 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // Private closes are left out, and so is another profile's: the new-tab page is shared with anyone
   // looking at this profile's window, and a url from a different one would leak that it was visited.
   return {
-    closed: (browser?.closedStackSnapshot() ?? []).filter(
-      (entry) => !entry.private && entry.profileId === profileId
-    ),
+    closed: windows
+      .regular()
+      .flatMap((entry) => entry.value.browser.closedStackSnapshot())
+      .filter((entry) => !entry.private && entry.profileId === profileId),
     frequent,
     language: settings?.getLanguage() ?? 'system'
   }
@@ -2162,13 +2590,14 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       selectionRefusals.note(reason)
       if (!event.sender.isDestroyed()) event.sender.send(SELECTION_PLACE_CHANNEL, { kind: 'ignored', reason })
     }
-    const tabId = browser?.tabIdOfWebContents(event.sender.id) ?? null
-    if (tabId === null) return refuse(browser === null ? 'browser-not-ready' : 'tab-not-found')
+    const manager = managerOfContents(event.sender.id)
+    const tabId = manager?.tabIdOfWebContents(event.sender.id) ?? null
+    if (tabId === null) return refuse(manager === null ? 'browser-not-ready' : 'tab-not-found')
     const message = selectionEventOf(payload)
     if (message === null) return refuse('payload-rejected')
     const pageHost = (() => {
       try {
-        return new URL(browser?.webContentsOf(tabId)?.getURL() ?? '').hostname.replace(/^www\./, '')
+        return new URL(manager?.webContentsOf(tabId)?.getURL() ?? '').hostname.replace(/^www\./, '')
       } catch {
         return ''
       }
@@ -2182,7 +2611,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         if (!event.sender.isDestroyed()) event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
         return
       }
-      browser?.selectionAction(tabId, message.action, message.text)
+      manager?.selectionAction(tabId, message.action, message.text)
       return
     }
     if (message.kind === "clear") {
@@ -2194,7 +2623,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
       return
     }
-    const viewport = browser?.viewportOf(tabId) ?? null
+    const viewport = manager?.viewportOf(tabId) ?? null
     if (viewport === null) return refuse('tab-went-away')
     const placement = placeSelectionBar(message.rect, viewport, SELECTION_BAR_SIZE)
     const english = settings?.getLanguage() === 'en'
@@ -2224,7 +2653,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       // view that is waiting for this response.
       const action = url.pathname.replace(/^\//, '')
       if (action === 'close' || action === 'promote') {
-        setTimeout(() => browser?.quickLookAction(action), 0)
+        setTimeout(() => {
+          for (const entry of windows.all()) entry.value.browser.quickLookAction(action)
+        }, 0)
       }
       return new Response(renderQuickLookControls(pageLanguage()), {
         headers: {
@@ -2323,7 +2754,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     }
     if (url.hostname === 'reader' || url.pathname === '/reader') {
       const id = Number(url.searchParams.get('id') ?? '')
-      const article = Number.isFinite(id) ? browser?.readerArticle(id) : undefined
+      const article = Number.isFinite(id)
+        ? windows.all().map((entry) => entry.value.browser.readerArticle(id)).find((value) => value !== undefined)
+        : undefined
       const reason = url.searchParams.get('reason')
       const html =
         article === undefined
@@ -2342,7 +2775,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         const into = translateIntoFor(lang)
         const style = PAGE_TOKENS + TRANSLATE_CSS
         const retryHref = `aster://translate?page=${pageKey}`
-        const article = browser?.readerSource(pageKey)
+        const article = windows.all().map((entry) => entry.value.browser.readerSource(pageKey)).find((value) => value !== undefined)
         if (article === undefined) {
           return new Response(
             renderTranslatePage({ state: 'error', reason: copy.expired, retryHref, escape: esc, style, lang }),
@@ -2614,11 +3047,35 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   for (const target of pageSessions) installSitePermissions(target)
   syncThemeSurface()
 
-  mainWindow = createWindow()
-  if (!mainWindow) throw new Error('The Aster window could not be created.')
+  // Every regular window the last session had, or one empty window. Managers exist before the stores
+  // below because their sinks are closures over the globals; nothing loads a page until `openInitial`
+  // runs after `setUpExtensions`.
+  const savedWindowStates = readWindowStates()
+  const restoredSession = settings.get().restoreSession ? readSession() : parseSessionWindows(null)
+  const windowCount = Math.max(1, restoredSession.windows.length)
+  const regularContexts: WindowContext[] = []
+  for (let index = 0; index < windowCount; index += 1) {
+    regularContexts.push(openRegularWindow(restoredSession.windows[index] ?? null, savedWindowStates[index]))
+  }
+  const primary = regularContexts[0]
+  if (primary === undefined) throw new Error('The Aster window could not be created.')
+  mainWindow = primary.win
+  browser = primary.browser
+  // One menu for the process. A row sends its action to the focused window, so Window > New tab acts on
+  // the window a person is using rather than on whichever window was created first.
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      buildAppMenuTemplate({
+        run: (id) => {
+          const win = BrowserWindow.getFocusedWindow() ?? mainWindow
+          if (win !== null && !win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
+        }
+      }) as unknown as Electron.MenuItemConstructorOptions[]
+    )
+  )
   // The shell draws the extension buttons, and their icons are crx:// urls on the *shell's* session;
   // registering only the page session's left every icon a 404 in split layout.
-  ElectronChromeExtensions.handleCRXProtocol(mainWindow.webContents.session)
+  ElectronChromeExtensions.handleCRXProtocol(primary.win.webContents.session)
   history = new HistoryStore(join(app.getPath('userData'), 'history.jsonl'))
   favicons = new FaviconStore(join(app.getPath('userData'), 'favicons'), {
     fetchIcon: async (url) => {
@@ -2662,89 +3119,44 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     })
   }
   permissions = new PermissionStore(join(app.getPath('userData'), 'permissions.json'))
-  browser = new BrowserManager(
-    mainWindow,
-    // The renderer sees tab state; extensions see the group difference. One wrapper because there is
-    // one publisher: a second listener would be a second place that can forget to fire.
-    (event) => {
-      broadcast(event)
-      if (event.type === 'tabs') extensionShims?.groupsChanged(event.groups ?? [])
-    },
-    settings.get().agentTabLimit,
-    (visit) => {
-      const stores = storesFor(visit.profileId)
-      stores.history.append(visit)
-      // chrome.history.onVisited belongs to the Default profile: the extensions bound to that session
-      // must not be told about a page another profile browsed, and must not be able to read it back.
-      if (visit.profileId === DEFAULT_PROFILE_ID) {
-        extensionShims?.visited({
-          id: '',
-          title: visit.title,
-          url: visit.url,
-          visitedAt: Date.now(),
-          ...(visit.owner === undefined ? {} : { owner: visit.owner })
-        })
-      }
-    },
-    permissions,
-    // The permission card and the activity log are two different sinks and used to be swapped here:
-    // every navigation arrived as a "permission" event with no action, and real cards never rendered.
-    (card) => broadcast({ type: 'permission', card }),
-    (entry) => activity?.append(entry),
-    // Read at call time, not copied: a pin added in the settings page has to protect its tab immediately,
-    // and a snapshot taken at startup would keep protecting the tabs that used to be pinned.
-    () => spaces?.state().pins.map((pin) => pin.url) ?? []
-  )
   // Read through the settings store rather than copied: a toggle changed while a tab is open has
   // to take effect on the next title, not on the next launch.
   // Applied at startup and again whenever it changes. `setProxy` is a promise and its failure is
   // not fatal: an unreachable proxy is a page that will not load, not an app that will not open.
   applyProxyToSessions()
 
-  browser.setWebSession(pageSession)
-  browser.setProfileSession(profileSessionFor)
-  browser.setCurrentProfile(activeProfileId)
-  browser.setPermissionStoreSource((profileId) => storesFor(profileId).permissions)
   // Before the session is restored: restored tabs are created by BrowserManager, and each one has to
   // reach the extension library as it exists. A setup that failed leaves extension support off, which
   // settings reports; the browser itself keeps working.
   await setUpExtensions()
-  browser.presenceSink = (snapshot) => broadcast({ type: 'presence', ...snapshot })
-  browser.hangSink = (dialog) => broadcast({ type: 'hang', dialog })
   // The recorder is not a second navigation listener: the manager already sees every load, and a step is what
   // `recordStep` says it is. Connecting them here keeps both modules free of each other's vocabulary.
   recorder = new SkillRecorderSession()
   recorder.sink = (event) => broadcast(event)
-  browser.recordingSink = (url) => {
-    recorder?.push({ action: 'go', url })
-  }
-  browser.setBehaviourSource(() => settings?.getBehaviour() ?? BEHAVIOUR_DEFAULTS)
+  for (const context of regularContexts) openInitial(context)
+  // The window that had the keyboard last launch answers "most recent regular" for the first routed
+  // link, rather than whichever window happened to be constructed last.
+  const restoredActive =
+    regularContexts[Math.min(restoredSession.activeWindow, regularContexts.length - 1)] ?? primary
+  windows.touch(restoredActive.win.id)
+
+  // The regular windows as the agent, remote access and activity see them. Morphing the window set at
+  // runtime is safe: the router reads the registry on every call, so a window opened later is visible.
+  browserRouter = new BrowserRouter(windows, () => ensureRegularWindow().browser)
+  const router = browserRouter
 
   // The idle sweep asks each page whether it holds unsent input first: that condition lives in the DOM,
   // and a sweep that cannot see it either spares every tab with a chat box or closes over the one field
   // somebody was halfway through. The probe runs on the same minute as the sweep, not more often.
   setInterval(() => {
-    void browser?.refreshInputHolding()
+    void router.refreshInputHolding()
   }, 60_000).unref()
 
   // The idle sweep. One timer for the whole app, and it does nothing when the setting is 0 - which
   // is the default, so an untouched install never pays for the feature.
-  setInterval(() => browser?.suspendIdleTabs(), 60_000).unref()
+  setInterval(() => router.suspendIdleTabs(), 60_000).unref()
 
-  // Site icons: read where a tab's page is, recorded when a page declares one. Kept away from the
-  // behaviour source above because the two are unrelated settings, not two halves of one.
-  browser.setFaviconSource((pageUrl) => favicons?.urlFor(pageUrl) ?? null)
-  browser.setFaviconSink((pageUrl, icons) => {
-    void favicons
-      ?.record(pageUrl, icons)
-      .then((changed) => {
-        // Only a new icon redraws the tab list; a declaration already on record changes nothing.
-        if (changed) browser?.refreshIcons()
-      })
-      .catch(() => undefined)
-  })
-
-  agent = new AgentHost(browser, settings, (event) => {
+  agent = new AgentHost(router, settings, (event) => {
     broadcast(event)
     // A finished reply is the moment a second occurrence becomes visible: re-read the chat files then,
     // rather than polling them while somebody is typing.
@@ -2755,13 +3167,16 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   })
   // The host announces what the agent is doing to a tab; the manager owns the state and the push. Neither
   // knows the other's job, and no third place computes a state.
-  agent.presence = (tabId, event) => browser?.applyPresence(tabId, event)
-  setSessionSaver((state) => writeSession(state))
+  agent.presence = (tabId, event) => router.applyPresence(tabId, event)
 
   writeRuntimeRecord()
-  const session = settings.get().restoreSession ? readSession() : parseSession(null)
-  browser.restore(session.tabs, session.activeIndex, session.groups)
   agent.start()
+
+  // What this launch was asked to open (default browser, "Open with"). Windows and Linux hand it as an
+  // argument; the Mac sends open-url, which this build's platforms do not use.
+  for (const url of launchTargets(appArguments(process.argv, process.defaultApp === true), process.cwd(), existsSync)) {
+    openFromSystem(url)
+  }
 
   // Remote access is set up before the IPC layer so Settings' first read finds it ready, and it is
   // never started by a page: only the settings handlers below turn it on.
@@ -2769,13 +3184,13 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   const activitySettings = settings
   activityRuntime = new ActivityRuntime(join(app.getPath('userData'), 'activity-trace.db'), {
     settings: () => ({ excludedSites: activitySettings.getActivityExcludedSites() }),
-    frontTab: () => browser?.frontTabId() ?? null,
-    tab: (id) => browser?.traceTab(id) ?? null,
-    agentDriven: (id) => browser?.agentDriven(id) ?? false,
+    frontTab: () => router.frontTabId(),
+    tab: (id) => router.traceTab(id),
+    agentDriven: (id) => router.agentDriven(id),
     idleSeconds: () => powerMonitor.getSystemIdleTime(),
     execute: async (tabId, code) => {
-      const contents = browser?.webContentsOf(tabId)
-      if (contents === undefined || contents === null || contents.isDestroyed()) return null
+      const contents = router.webContentsOf(tabId)
+      if (contents === null || contents.isDestroyed()) return null
       return contents.executeJavaScriptInIsolatedWorld(ACTIVITY_WORLD, [{ code }])
     },
     interpret: async (request) => {
@@ -2787,32 +3202,6 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     // nothing to push into it; reloading under a reader would lose their scroll. They reload when ready.
     changed: () => undefined
   })
-  browser.traceSink = (event) => {
-    if (event.kind === 'opened') {
-      activityRuntime?.opened({
-        id: event.tabId,
-        url: event.url,
-        title: event.title,
-        private: event.private,
-        agent: event.agent
-      })
-    } else if (event.kind === 'title') {
-      activityRuntime?.title(event.tabId, event.title)
-    } else if (event.kind === 'dom-ready') {
-      activityRuntime?.domReady(event.tabId)
-    } else if (event.kind === 'navigate') {
-      activityRuntime?.navigation({
-        tabId: event.tabId,
-        url: event.url,
-        isSameDocument: event.isSameDocument,
-        rendererInitiated: false,
-        index: event.index,
-        length: event.length
-      })
-    } else {
-      activityRuntime?.closed(event.tabId)
-    }
-  }
   // The system's own idle signal, not a heuristic: suspend and lock-screen end the session at the
   // moment attention stops, so the time spent away is not attributed to the last page.
   powerMonitor.on('suspend', () => activityRuntime?.suspend())
@@ -2836,15 +3225,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       has: (id) => remoteProfiles.has(id),
       create: (name) => remoteProfiles.create(name)
     },
-    browser: {
-      listTabs: () => browser?.listTabs() ?? [],
-      readTab: (id, maxChars) => browser?.readTab(id, maxChars) ?? Promise.reject(new Error('no browser')),
-      screenshotTab: (id) => browser?.screenshotTab(id) ?? Promise.reject(new Error('no browser')),
-      openAgentTab: (url, group, profileId) =>
-        browser?.openAgentTab(url, group, profileId) ?? Promise.reject(new Error('no browser')),
-      navigateAgentTab: (id, url) => browser?.navigateAgentTab(id, url) ?? Promise.reject(new Error('no browser')),
-      closeAgentTab: (id) => browser?.closeAgentTab(id) ?? Promise.reject(new Error('no browser'))
-    },
+    // The router lists regular windows only; a private or Little window is not a tab a remote session
+    // can name, and the profile check in remote-tools narrows it further.
+    browser: router,
     secrets,
     fetch: (url, init) => net.fetch(url, init),
     platform: process.platform,
@@ -2859,67 +3242,86 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 }
 
 function registerIpc(): void {
-  ipcMain.handle('aster:window:minimize', () => mainWindow?.minimize())
-  ipcMain.handle('aster:window:maximize', () => {
-    if (mainWindow?.isMaximized()) mainWindow.unmaximize()
-    else mainWindow?.maximize()
-    return mainWindow?.isMaximized() ?? false
+  const browserFor = (event: Electron.IpcMainInvokeEvent): BrowserManager | null =>
+    contextOfEvent(event)?.browser ?? browser
+  const windowFor = (event: Electron.IpcMainInvokeEvent): BrowserWindow | null =>
+    contextOfEvent(event)?.win ?? mainWindow
+
+  ipcMain.handle('aster:window:minimize', (event) => windowFor(event)?.minimize())
+  ipcMain.handle('aster:window:maximize', (event) => {
+    const win = windowFor(event)
+    if (win?.isMaximized()) win.unmaximize()
+    else win?.maximize()
+    return win?.isMaximized() ?? false
   })
-  ipcMain.handle('aster:window:close', () => mainWindow?.close())
-  ipcMain.handle('aster:window:fullscreen', () => {
-    if (!mainWindow) return false
-    const next = !mainWindow.isFullScreen()
-    mainWindow.setFullScreen(next)
+  ipcMain.handle('aster:window:close', (event) => windowFor(event)?.close())
+  ipcMain.handle('aster:window:fullscreen', (event) => {
+    const win = windowFor(event)
+    if (win === null) return false
+    const next = !win.isFullScreen()
+    win.setFullScreen(next)
     return next
   })
-  ipcMain.handle('aster:app:quit', () => app.quit())
-  ipcMain.handle('aster:window:isMaximized', () => mainWindow?.isMaximized() ?? false)
-
-  ipcMain.handle('aster:tabs:list', () => browser?.listTabs() ?? [])
-  ipcMain.handle('aster:tabs:create', (_event, options: CreateTabOptions) => browser?.createTab(options))
-  ipcMain.handle('aster:tabs:activate', (_event, id: number) => browser?.activate(id))
-  ipcMain.handle('aster:tabs:close', (_event, id: number) => browser?.closeTab(id))
-  ipcMain.handle('aster:tabs:replay', (_event, urls: string[], activeIndex: number) => {
-    browser?.reopenUserTabs(urls, activeIndex)
+  ipcMain.handle('aster:window:new', () => {
+    openNewRegularWindow()
     return true
   })
-  ipcMain.handle('aster:tabs:navigate', (_event, id: number | undefined, input: string) => browser?.navigate(id, input))
-  ipcMain.handle('aster:tabs:back', (_event, id?: number) => browser?.goBack(id))
-  ipcMain.handle('aster:tabs:forward', (_event, id?: number) => browser?.goForward(id))
-  ipcMain.handle('aster:tabs:reload', (_event, id?: number) => browser?.reload(id))
-  ipcMain.handle('aster:tabs:stop', (_event, id?: number) => browser?.stop(id))
-  ipcMain.handle('aster:tabs:peek', (_event, id: number) => browser?.peekCapture(id) ?? null)
-  ipcMain.handle('aster:tabs:setSplit', (_event, id: number | null) => browser?.setSplit(id) ?? null)
-  ipcMain.handle('aster:tabs:splitId', () => browser?.splitTabId() ?? null)
-  ipcMain.handle('aster:tabs:takeOver', (_event, id: number) => browser?.takeOverTab(id) ?? null)
-  ipcMain.handle('aster:tabs:handBack', (_event, id: number) => browser?.handBackTab(id) ?? null)
-  ipcMain.handle('aster:tabs:move', (_event, id: number, target: DropTarget) => browser?.moveTab(id, target) ?? false)
-  ipcMain.handle('aster:tabs:setPinned', (_event, id: number, pinned: boolean) => browser?.setTabPinned(id, pinned) ?? null)
-  ipcMain.handle('aster:groups:list', () => browser?.listGroups() ?? [])
-  ipcMain.handle('aster:groups:create', (_event, name: string, color: string) => browser?.createGroup(name, color) ?? null)
-  ipcMain.handle('aster:groups:setName', (_event, id: string, name: string) => browser?.renameGroup(id, name) ?? [])
-  ipcMain.handle('aster:groups:setColor', (_event, id: string, color: string) => browser?.setGroupColor(id, color) ?? [])
-  ipcMain.handle('aster:groups:setCollapsed', (_event, id: string, collapsed: boolean) =>
-    browser?.setGroupCollapsed(id, collapsed) ?? []
+  // What kind of window asked. The renderer hides the agent surface in a private window; nothing in
+  // the page can change this answer.
+  ipcMain.handle('aster:window:kind', (event) => contextOfEvent(event)?.kind ?? 'regular')
+  ipcMain.handle('aster:little:moveToAster', (event) => {
+    const context = contextOfEvent(event)
+    return context === null ? false : moveLittleToRegular(context)
+  })
+  ipcMain.handle('aster:app:quit', () => app.quit())
+  ipcMain.handle('aster:window:isMaximized', (event) => windowFor(event)?.isMaximized() ?? false)
+
+  ipcMain.handle('aster:tabs:list', (event) => browserFor(event)?.listTabs() ?? [])
+  ipcMain.handle('aster:tabs:create', (event, options: CreateTabOptions) => browserFor(event)?.createTab(options))
+  ipcMain.handle('aster:tabs:activate', (event, id: number) => browserFor(event)?.activate(id))
+  ipcMain.handle('aster:tabs:close', (event, id: number) => browserFor(event)?.closeTab(id))
+  ipcMain.handle('aster:tabs:replay', (event, urls: string[], activeIndex: number) => {
+    browserFor(event)?.reopenUserTabs(urls, activeIndex)
+    return true
+  })
+  ipcMain.handle('aster:tabs:navigate', (event, id: number | undefined, input: string) => browserFor(event)?.navigate(id, input))
+  ipcMain.handle('aster:tabs:back', (event, id?: number) => browserFor(event)?.goBack(id))
+  ipcMain.handle('aster:tabs:forward', (event, id?: number) => browserFor(event)?.goForward(id))
+  ipcMain.handle('aster:tabs:reload', (event, id?: number) => browserFor(event)?.reload(id))
+  ipcMain.handle('aster:tabs:stop', (event, id?: number) => browserFor(event)?.stop(id))
+  ipcMain.handle('aster:tabs:peek', (event, id: number) => browserFor(event)?.peekCapture(id) ?? null)
+  ipcMain.handle('aster:tabs:setSplit', (event, id: number | null) => browserFor(event)?.setSplit(id) ?? null)
+  ipcMain.handle('aster:tabs:splitId', (event) => browserFor(event)?.splitTabId() ?? null)
+  ipcMain.handle('aster:tabs:takeOver', (event, id: number) => browserFor(event)?.takeOverTab(id) ?? null)
+  ipcMain.handle('aster:tabs:handBack', (event, id: number) => browserFor(event)?.handBackTab(id) ?? null)
+  ipcMain.handle('aster:tabs:move', (event, id: number, target: DropTarget) => browserFor(event)?.moveTab(id, target) ?? false)
+  ipcMain.handle('aster:tabs:setPinned', (event, id: number, pinned: boolean) => browserFor(event)?.setTabPinned(id, pinned) ?? null)
+  ipcMain.handle('aster:groups:list', (event) => browserFor(event)?.listGroups() ?? [])
+  ipcMain.handle('aster:groups:create', (event, name: string, color: string) => browserFor(event)?.createGroup(name, color) ?? null)
+  ipcMain.handle('aster:groups:setName', (event, id: string, name: string) => browserFor(event)?.renameGroup(id, name) ?? [])
+  ipcMain.handle('aster:groups:setColor', (event, id: string, color: string) => browserFor(event)?.setGroupColor(id, color) ?? [])
+  ipcMain.handle('aster:groups:setCollapsed', (event, id: string, collapsed: boolean) =>
+    browserFor(event)?.setGroupCollapsed(id, collapsed) ?? []
   )
-  ipcMain.handle('aster:groups:remove', (_event, id: string) => browser?.removeGroup(id) ?? [])
+  ipcMain.handle('aster:groups:remove', (event, id: string) => browserFor(event)?.removeGroup(id) ?? [])
   // Same call as takeOver, so a failure here fails through the same throw path the UI already
   // renders. Registered only under ASTER_TEST_HOOKS=1: with the variable unset the channel
   // does not exist and invoke rejects, which is what makes the hook provably absent.
   if (process.env.ASTER_TEST_HOOKS === '1') {
-    ipcMain.handle('aster:tabs:debugTakeOver', (_event, id: number) => browser?.takeOverTab(id) ?? null)
+    ipcMain.handle('aster:tabs:debugTakeOver', (event, id: number) => browserFor(event)?.takeOverTab(id) ?? null)
   }
 
-  ipcMain.handle('aster:layout:setContentBounds', (_event, bounds) => browser?.setContentBounds(bounds))
-  ipcMain.handle('aster:layout:setPageHidden', (_event, hidden: boolean) => browser?.setPageHidden(hidden))
+  ipcMain.handle('aster:layout:setContentBounds', (event, bounds) => browserFor(event)?.setContentBounds(bounds))
+  ipcMain.handle('aster:layout:setPageHidden', (event, hidden: boolean) => browserFor(event)?.setPageHidden(hidden))
 
-  ipcMain.handle('aster:agent:prompt', (_event, request: PromptRequest) => {
+  ipcMain.handle('aster:agent:prompt', (event, request: PromptRequest) => {
     // The site is filled here, not by the renderer: main knows which page the tab has actually loaded,
     // and the suggestion ledger counts requests per site from the record rather than from the message.
     let site: string | undefined
-    if (request?.activeTabId != null && browser !== null) {
+    const manager = browserFor(event)
+    if (request?.activeTabId != null && manager !== null) {
       try {
-        const url = browser.webContentsOf(request.activeTabId)?.getURL() ?? ''
+        const url = manager.webContentsOf(request.activeTabId)?.getURL() ?? ''
         site = new URL(url).hostname.replace(/^www\./, '') || undefined
       } catch {
         site = undefined
@@ -2958,12 +3360,12 @@ function registerIpc(): void {
   ipcMain.handle('aster:draft:clear', (_event, chatId: string) =>
     clearDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), chatId)
   )
-  ipcMain.handle('aster:permission:respond', (_event, id: string, allowed: boolean, remember: boolean) =>
-    browser?.respondPermission(id, allowed, remember) ?? false
+  ipcMain.handle('aster:permission:respond', (event, id: string, allowed: boolean, remember: boolean) =>
+    browserFor(event)?.respondPermission(id, allowed, remember) ?? false
   )
-  ipcMain.handle('aster:permission:list', () => browser?.listPermissions() ?? [])
-  ipcMain.handle('aster:permission:forget', (_event, origin: string, action: ConfirmAction) =>
-    browser?.forgetPermission(origin, action)
+  ipcMain.handle('aster:permission:list', (event) => browserFor(event)?.listPermissions() ?? [])
+  ipcMain.handle('aster:permission:forget', (event, origin: string, action: ConfirmAction) =>
+    browserFor(event)?.forgetPermission(origin, action)
   )
   ipcMain.handle('aster:settings:get', () => settings?.publicPath())
   // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
@@ -3055,14 +3457,17 @@ function registerIpc(): void {
    */
   // The channel name is written here rather than passed in: the wiring gate reads literals, and a
   // channel it cannot see is a channel it cannot prove is handled.
-  ipcMain.handle('aster:page:hang', (_event, op: 'wait' | 'stop') =>
-    browser?.hangAction(op === 'stop' ? 'stop' : 'wait') ?? { stopped: false, reason: 'not-hanging' }
+  ipcMain.handle('aster:page:hang', (event, op: 'wait' | 'stop') =>
+    browserFor(event)?.hangAction(op === 'stop' ? 'stop' : 'wait') ?? { stopped: false, reason: 'not-hanging' }
   )
   ipcMain.handle(
     'aster:page:command',
     // WebContents satisfies CommandableContents structurally; the interface names only the five
     // methods the commands use, so the cast is the type system asking to be told what it already is.
-    createPageCommandListener(() => (browser?.activePageContents() ?? null) as never)
+    createPageCommandListener((event) => {
+      const context = contextOfEvent(event as Electron.IpcMainInvokeEvent)
+      return (context?.browser.activePageContents() ?? null) as never
+    })
   )
   ipcMain.handle('aster:proxy:read', () => settings?.getProxy() ?? null)
   ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
@@ -3076,7 +3481,9 @@ function registerIpc(): void {
   ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => {
     const saved = settings?.setBehaviour(patch) ?? null
     // The page preload keeps this one as a boolean; a change has to reach pages that are already open.
-    if (patch.openLinksInQuickLook !== undefined) browser?.refreshLinkMode()
+    if (patch.openLinksInQuickLook !== undefined) {
+      for (const entry of windows.all()) entry.value.browser.refreshLinkMode()
+    }
     return saved
   })
 
@@ -3090,16 +3497,17 @@ function registerIpc(): void {
     if (settings?.getBehaviour().openLinksInQuickLook !== true) return
     const report = linkClickReportOf(payload)
     if (report === null) return
-    const tabId = browser?.tabIdOfWebContents(event.sender.id) ?? null
+    const manager = managerOfContents(event.sender.id)
+    const tabId = manager?.tabIdOfWebContents(event.sender.id) ?? null
     if (tabId === null) return
-    browser?.openQuickLookFromClick(tabId, report.url, report.rect)
+    manager?.openQuickLookFromClick(tabId, report.url, report.rect)
   })
   ipcMain.handle('aster:routes:list', () => settings?.getBehaviour().routes ?? [])
   // Reachable from the tab context menu and from the palette. The snapshot comes back to the renderer so
   // `tabs:reopen` can undo it - one undo mechanism, not two.
-  ipcMain.handle('aster:tabs:closeOthers', () => {
+  ipcMain.handle('aster:tabs:closeOthers', (event) => {
     const pinned = spaces?.state().pins.map((pin) => pin.url) ?? []
-    return browser?.closeOtherTabs(pinned) ?? { closed: 0, restorable: [] }
+    return browserFor(event)?.closeOtherTabs(pinned) ?? { closed: 0, restorable: [] }
   })
   ipcMain.handle('aster:routes:add', (_event, input: RouteRuleInput) => {
     const current = settings?.getBehaviour().routes ?? []
@@ -3176,11 +3584,13 @@ function registerIpc(): void {
   let cpuState: CpuState = emptyCpuState
   let cpuWatch: NodeJS.Timeout | null = null
 
-  ipcMain.handle('aster:sleep:run', (_event, policy?: Partial<SleepPolicy>) => {
-    if (!browser) return { slept: [], skipped: [], review: [] }
+  ipcMain.handle('aster:sleep:run', (event, policy?: Partial<SleepPolicy>) => {
+    const context = contextOfEvent(event)
+    const manager = context?.browser ?? browser
+    if (!manager) return { slept: [], skipped: [], review: [] }
     const merged: SleepPolicy = { ...DEFAULT_SLEEP_POLICY, ...(policy ?? {}) }
-    const active = browser.activeTab()
-    const candidates = browser.sleepCandidates(active === null ? null : active.id)
+    const active = manager.activeTab()
+    const candidates = manager.sleepCandidates(active === null ? null : active.id)
     const plan = planSleep(candidates, Date.now(), merged)
     const slept: Array<{ id: string; url: string }> = []
     const skipped = [...plan.skipped]
@@ -3195,10 +3605,19 @@ function registerIpc(): void {
         skipped.push({ id: entry.id, reason: 'not-idle-long-enough' })
         continue
       }
-      if (browser.sleepTab(Number(entry.id), entry.url)) slept.push({ id: entry.id, url: entry.url })
+      if (manager.sleepTab(Number(entry.id), entry.url)) slept.push({ id: entry.id, url: entry.url })
       else skipped.push({ id: entry.id, reason: 'already-asleep' })
     }
-    if (slept.length > 0) broadcast({ type: 'tabs', tabs: browser.listTabs() })
+    if (slept.length > 0) {
+      if (context !== null) {
+        sendTo(context, {
+          type: 'tabs',
+          tabs: manager.listTabs(),
+          activeId: manager.activeTab()?.id ?? null,
+          groups: manager.listGroups()
+        })
+      }
+    }
     return { slept, skipped, review }
   })
 
@@ -3233,9 +3652,10 @@ function registerIpc(): void {
   })
   
   ipcMain.handle('aster:site:trust', async (_event, tabId: number) => {
-    const info = browser?.getTab(tabId)
+    const manager = managerOfTab(tabId)
+    const info = manager?.getTab(tabId)
     if (!info) return siteTrust({ url: null, certificate: null, verification: null, checkedAt: Date.now() })
-    const webContents = browser?.webContentsOf(tabId) ?? null
+    const webContents = manager?.webContentsOf(tabId) ?? null
     let certificate: CertificateFacts | null = null
     let verification: string | null = null
     try {
@@ -3259,12 +3679,13 @@ function registerIpc(): void {
     return siteTrust({ url: info.url, certificate, verification, checkedAt: Date.now() })
   })
   ipcMain.handle('aster:preview:get', async (_event, tabId: number) => {
-    if (!browser) return null
-    const info = browser.getTab(tabId)
+    const manager = managerOfTab(tabId)
+    if (!manager) return null
+    const info = manager.getTab(tabId)
     if (!info || !canPreview(info.url)) return null
     const cached = previewFor(previewCache, info.url)
     if (cached) return cached
-    const dataUrl = await browser.capturePage(tabId, PREVIEW_WIDTH)
+    const dataUrl = await manager.capturePage(tabId, PREVIEW_WIDTH)
     if (dataUrl === null) return null
     const entry = toPreviewEntry(info.url, dataUrl, Date.now(), PREVIEW_WIDTH)
     if (entry !== undefined) previewCache = upsertPreview(previewCache, entry)
@@ -3283,7 +3704,11 @@ function registerIpc(): void {
       const now = Date.now()
       const samples: CpuSample[] = []
       for (const metric of app.getAppMetrics()) {
-        const tabId = browser.tabIdOfProcess(metric.pid)
+        let tabId: number | null = null
+        for (const entry of windows.regular()) {
+          tabId = entry.value.browser.tabIdOfProcess(metric.pid)
+          if (tabId !== null) break
+        }
         if (tabId === null) continue
         samples.push({ id: String(tabId), cpuPercent: metric.cpu.percentCPUUsage, at: now })
       }
@@ -3298,9 +3723,9 @@ function registerIpc(): void {
     return undefined
   })
 
-  ipcMain.handle('aster:agent:presence', () => browser?.presenceSnapshot() ?? { seq: 0, tabs: {} })
+  ipcMain.handle('aster:agent:presence', (event) => browserFor(event)?.presenceSnapshot() ?? { seq: 0, tabs: {} })
   ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
-    const record = browser?.getTab(tabId) ?? null
+    const record = tabId === undefined ? browser?.activeTab() ?? null : managerOfTab(tabId)?.getTab(tabId) ?? null
     if (record === null) return null
     const url = record.url
     const target = url === '' ? electronSession.defaultSession : webSession ?? electronSession.defaultSession
@@ -3317,9 +3742,9 @@ function registerIpc(): void {
     activity?.clear()
     return []
   })
-  ipcMain.handle('aster:activity:open', () => browser?.createTab({ url: 'aster://activity' }) ?? null)
+  ipcMain.handle('aster:activity:open', (event) => browserFor(event)?.createTab({ url: 'aster://activity' }) ?? null)
   ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
-  ipcMain.handle('aster:downloads:open', () => browser?.createTab({ url: 'aster://downloads' }) ?? null)
+  ipcMain.handle('aster:downloads:open', (event) => browserFor(event)?.createTab({ url: 'aster://downloads' }) ?? null)
   /**
    * What clearing would cost, read now rather than remembered.
    *
@@ -3453,18 +3878,21 @@ function registerIpc(): void {
     if (problem !== null) return { saved: false, reason: problem, problems }
     keyOverrides = overrides
     writeFileSync(join(app.getPath('userData'), 'keybindings.json'), JSON.stringify(overrides, null, 2), 'utf8')
-    // Re-register on the live window: the new key works now, not after a restart.
-    if (mainWindow !== null && !mainWindow.isDestroyed()) {
-      shortcutBinding?.dispose()
-      shortcutBinding = registerShortcuts(mainWindow, ACTIONS, keyOverrides)
-      setShortcutBinder({ attach: shortcutBinding.attach })
+    // Re-register on every live window: the new key works now, not after a restart. A window's page
+    // views must be handed the new binder, or a page that was clicked keeps the old table.
+    for (const entry of windows.all()) {
+      const context = entry.value
+      if (context.kind === 'little') continue
+      context.shortcuts?.dispose()
+      context.shortcuts = registerShortcuts(context.win, ACTIONS, keyOverrides)
+      context.browser.setShortcutBinder(context.shortcuts)
     }
     return { saved: true, problems }
   })
 
-  ipcMain.handle('aster:page:translatePage', (_event, id?: number) => browser?.openPageTranslation(id) ?? false)
+  ipcMain.handle('aster:page:translatePage', (event, id?: number) => browserFor(event)?.openPageTranslation(id) ?? false)
 
-  ipcMain.handle('aster:page:reader', (_event, id?: number) => browser?.openReader(id) ?? false)
+  ipcMain.handle('aster:page:reader', (event, id?: number) => browserFor(event)?.openReader(id) ?? false)
 
   /**
    * Find in the page, through Chromium's own finder.
@@ -3476,9 +3904,10 @@ function registerIpc(): void {
    * The listener is removed before the next search, because one left attached to a page that has since
    * navigated reports matches for a page nobody is looking at.
    */
-  ipcMain.handle('aster:find:start', (_event, text: unknown, options: unknown) => {
+  ipcMain.handle('aster:find:start', (event, text: unknown, options: unknown) => {
+    const manager = browserFor(event)
     const query = typeof text === 'string' ? text : ''
-    const wc = browser?.activeWebContents() ?? null
+    const wc = manager?.activeWebContents() ?? null
     if (wc === null) return { started: false, reason: '没有在显示的页面' }
     if (query === '') {
       wc.stopFindInPage('clearSelection')
@@ -3486,10 +3915,11 @@ function registerIpc(): void {
     }
     const forward = (options as { forward?: boolean } | null)?.forward !== false
     const findNext = (options as { findNext?: boolean } | null)?.findNext === true
+    const context = contextOfEvent(event)
 
     const listener = (_eventInner: Electron.Event, result: Electron.FoundInPageResult): void => {
-      if (mainWindow === null || mainWindow.isDestroyed()) return
-      mainWindow.webContents.send('aster:find:result', {
+      if (context === null || context.win.isDestroyed()) return
+      context.win.webContents.send('aster:find:result', {
         current: result.activeMatchOrdinal,
         total: result.matches
       })
@@ -3502,18 +3932,25 @@ function registerIpc(): void {
     return { started: true, reason: '' }
   })
 
-  ipcMain.handle('aster:find:stop', () => {
-    const wc = browser?.activeWebContents() ?? null
+  ipcMain.handle('aster:find:stop', (event) => {
+    const manager = browserFor(event)
+    const wc = manager?.activeWebContents() ?? null
     if (wc === null) return false
     wc.removeAllListeners('found-in-page')
     // keepSelection: closing the bar leaves the found text selected, the way every browser does.
-    browser?.stopFindInPage('keepSelection')
+    manager?.stopFindInPage('keepSelection')
     return true
   })
 
-  ipcMain.handle('aster:tabs:newPrivate', () => browser?.createTab({ private: true }) ?? null)
+  // Ctrl+Shift+N opens a private *window*. The tab-level private flag still exists for the manager's
+  // own tests and for a private window's tabs; the action's channel answers null because no tab was
+  // created in the caller's window.
+  ipcMain.handle('aster:tabs:newPrivate', () => {
+    openPrivateWindow()
+    return null
+  })
 
-  ipcMain.handle('aster:tabs:setMuted', (_event, id: number, muted: boolean) => browser?.setMuted(id, muted) ?? null)
+  ipcMain.handle('aster:tabs:setMuted', (event, id: number, muted: boolean) => browserFor(event)?.setMuted(id, muted) ?? null)
 
   ipcMain.handle('aster:data:counts', async () => {
     const session = profileSessionFor(activeProfileId())
@@ -3618,14 +4055,20 @@ function registerIpc(): void {
   ipcMain.handle('aster:bookmarks:remove', (_event, url: string) =>
     mutateBookmarks(activeProfileId(), (store) => store.remove(url))
   )
-  ipcMain.handle('aster:bookmarks:open', () => browser?.createTab({ url: 'aster://bookmarks' }) ?? null)
+  ipcMain.handle('aster:bookmarks:open', (event) => browserFor(event)?.createTab({ url: 'aster://bookmarks' }) ?? null)
 
   // Extensions: one state shape for every call, so the surface never reads a list from one moment and
   // an error from another. A mutation returns the state it produced, not void.
   ipcMain.handle('aster:extensions:state', () => extensionState())
   // What the toolbar strip needs: the tab the buttons act on (a webContents id, which is what the
   // library's <browser-action> element expects) and the pinned extensions in pin order.
-  ipcMain.handle('aster:extensions:toolbar', () => {
+  ipcMain.handle('aster:extensions:toolbar', (event) => {
+    // Extensions are not visible in a private or Little window: the buttons would act on the primary
+    // window's tab, which is a control for a page the person is not looking at.
+    const context = contextOfEvent(event)
+    if (context !== null && context.kind !== 'regular') {
+      return { tabId: -1, pinned: [], partition: null }
+    }
     const active = browser?.activeTab() ?? null
     const contents = active === null ? null : browser?.webContentsOf(active.id) ?? null
     return {
@@ -3690,10 +4133,10 @@ function registerIpc(): void {
   ipcMain.handle('aster:extensions:reload', (_event, id: string) =>
     extensionInstallTarget((target) => reloadUnpacked(target, id))
   )
-  ipcMain.handle('aster:extensions:openOptions', (_event, id: string) => {
+  ipcMain.handle('aster:extensions:openOptions', (event, id: string) => {
     const url = extensions?.optionsUrl(id) ?? null
     if (url === null) return null
-    return browser?.createTab({ url, active: true }) ?? null
+    return browserFor(event)?.createTab({ url, active: true }) ?? null
   })
   ipcMain.handle('aster:extensions:answerPrompt', (_event, id: string, allowed: boolean) => {
     settleExtensionPrompt(id, allowed)
@@ -3709,15 +4152,17 @@ function registerIpc(): void {
     if (process.env.ASTER_TEST_HOOKS !== '1') throw new Error('test hooks are off')
     return extensionInstallTarget((target) => loadUnpackedFolder(target, folder))
   })
-  ipcMain.handle('aster:zoom:step', (_event, direction: 1 | -1) => {
-    if (zoomStore === null || browser === null) return 1
-    browser.setZoomStore(zoomStore)
-    return browser.stepZoom(direction)
+  ipcMain.handle('aster:zoom:step', (event, direction: 1 | -1) => {
+    const manager = browserFor(event)
+    if (zoomStore === null || manager === null) return 1
+    manager.setZoomStore(zoomStore)
+    return manager.stepZoom(direction)
   })
-  ipcMain.handle('aster:zoom:reset', () => {
-    if (zoomStore === null || browser === null) return 1
-    browser.setZoomStore(zoomStore)
-    return browser.resetZoom()
+  ipcMain.handle('aster:zoom:reset', (event) => {
+    const manager = browserFor(event)
+    if (zoomStore === null || manager === null) return 1
+    manager.setZoomStore(zoomStore)
+    return manager.resetZoom()
   })
   ipcMain.handle('aster:settings:read', () => settings?.getAppearance() ?? null)
   ipcMain.handle('aster:settings:write', (_event, patch: Partial<AppearanceSettings>) => settings?.setAppearance(patch) ?? null)
@@ -3761,8 +4206,9 @@ function registerIpc(): void {
    * back: an empty answer means "this page has no discoverable search", and writing that down would make
    * the settings page show rows that cannot search.
    */
-  ipcMain.handle('aster:site-search:probe', async (_event, tabId?: number) => {
-    const read = await browser?.probeSearch(tabId)
+  ipcMain.handle('aster:site-search:probe', async (event, tabId?: number) => {
+    const manager = tabId === undefined ? browserFor(event) : managerOfTab(tabId)
+    const read = await manager?.probeSearch(tabId)
     if (!read) return { ok: false as const, reason: '这个页面读不到（可能已经关闭，或不是 http 页面）' }
     const template = learnSearchTemplate(sanitizeProbe(read.probe), read.url)
     if (template === null) return { ok: false as const, reason: '这个页面没有可学的搜索框' }
@@ -3909,11 +4355,23 @@ app.whenReady().then(() => {
   void bootstrap()
 })
 
-app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.focus()
+app.on('second-instance', (_event, argv, workingDirectory) => {
+  // Windows and Linux hand the second launch its link or file as arguments. Opening them is the whole
+  // point of the event; focusing a window is only the answer when there is nothing to open.
+  const targets = launchTargets(
+    appArguments(argv, process.defaultApp === true),
+    workingDirectory,
+    existsSync
+  )
+  for (const url of targets) openFromSystem(url)
+  if (targets.length > 0) return
+  const front = windows.mostRecentRegular()?.value
+  if (front === undefined) {
+    if (windows.all().length === 0) void bootstrap()
+    return
   }
+  if (front.win.isMinimized()) front.win.restore()
+  front.win.focus()
 })
 
 app.on('will-quit', () => {
@@ -3921,6 +4379,9 @@ app.on('will-quit', () => {
   // or a cleanup script sees two files that look like leftovers.
   activityRuntime?.stop()
   activity?.close()
+  // One agent for the process: a private or Little window closing must not end a running conversation,
+  // so the process ends it here instead of in a window's close handler.
+  agent?.close()
   // A tunnel and its MCP server must not outlive the window that owns them.
   void remote?.close()
 })
@@ -3930,7 +4391,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) void bootstrap()
+  if (windows.all().length === 0) void bootstrap()
 })
 
 /** Where a Chromium browser keeps its history database on Windows. */

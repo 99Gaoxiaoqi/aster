@@ -27,15 +27,15 @@ export interface PageCommandReply {
  * in this file - tidier to read, and invisible to the one check that proves the channel is handled.
  */
 export const createPageCommandListener =
-  (getActive: () => CommandableContents | null) =>
-  (_event: unknown, command: unknown): PageCommandReply => {
+  (getActive: (event: unknown) => CommandableContents | null) =>
+  (event: unknown, command: unknown): PageCommandReply => {
     // An unrecognised command is a caller bug, and saying so beats silently doing nothing: a typo in
     // the renderer would otherwise look exactly like a key that is not wired yet.
     if (!isPageCommand(command)) {
       return { ok: false, detail: `unknown page command: ${String(command)}` }
     }
 
-    const contents = getActive()
+    const contents = getActive(event)
     if (contents === null) {
       return { ok: false, detail: 'there is no page in front to act on' }
     }

@@ -11,6 +11,7 @@ import type { MarketView } from '../shared/skill-market'
 import type { SkillSuggestionsView } from '../shared/skill-suggestions'
 import type { RemoteState } from '../shared/remote'
 import type { DropTarget } from '../shared/tab-drag'
+import type { WindowKind } from '../shared/window-model'
 import type {
   AgentModelsSettings,
   AgentState,
@@ -41,7 +42,15 @@ const api = {
     fullscreen: () => ipcRenderer.invoke('aster:window:fullscreen') as Promise<boolean>,
     close: () => ipcRenderer.invoke('aster:window:close'),
     isMaximized: () => ipcRenderer.invoke('aster:window:isMaximized') as Promise<boolean>,
+    /** A new regular window (Ctrl+N). */
+    new: () => ipcRenderer.invoke('aster:window:new') as Promise<boolean>,
+    /** Which kind of window this renderer is in; private windows hide the agent surface. */
+    kind: () => ipcRenderer.invoke('aster:window:kind') as Promise<WindowKind>,
     quit: () => ipcRenderer.invoke('aster:app:quit') as Promise<void>
+  },
+  little: {
+    /** The Little Window's one action: move its page into the most recent regular window. */
+    moveToAster: () => ipcRenderer.invoke('aster:little:moveToAster') as Promise<boolean>
   },
   tabs: {
     list: () => ipcRenderer.invoke('aster:tabs:list') as Promise<TabInfo[]>,

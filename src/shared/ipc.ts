@@ -23,6 +23,7 @@ import type { MarketView } from './skill-market'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { SkillInputSpec } from './skill-file'
 import type { DropTarget } from './tab-drag'
+import type { WindowKind } from './window-model'
 import type {
   AgentState,
   AppearanceSettings,
@@ -305,6 +306,11 @@ export interface IpcContract {
   // same to a caller who only awaits. `Promise<void>` says the answer carries no information, which is true.
   'aster:layout:setContentBounds': (bounds: Rect) => Promise<void>
   'aster:layout:setPageHidden': (hidden: boolean) => Promise<void>
+  // Window identity and creation. `kind` is what the renderer reads once to hide the agent surface in a
+  // private window; it is answered from the sender's window, never from the payload.
+  'aster:window:new': () => Promise<boolean>
+  'aster:window:kind': () => Promise<WindowKind>
+  'aster:little:moveToAster': () => Promise<boolean>
   // Bookmarks and downloads. Both are lists owned by main and rendered as `aster://` pages, so the
   // only channels the chrome needs are read/add/remove plus a way to open the page itself. `query`
   // is separate from `list` because an empty search and an empty list are different answers.

@@ -88,6 +88,9 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
       case 'window:minimize':
         void window.aster.window.minimize()
         return
+      case 'window:new':
+        void window.aster.window.new()
+        return
       case 'window:maximize':
         void window.aster.window.maximize()
         return

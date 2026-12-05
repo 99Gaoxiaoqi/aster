@@ -29,8 +29,9 @@ export const buildAppMenuTemplate = (deps: AppMenuDeps): AppMenuItem[] => [
   {
     label: '文件',
     submenu: [
+      { label: '新窗口', click: () => deps.run('window:new') },
       { label: '新标签页', click: () => deps.run('tabs:create') },
-      { label: '新建隐私标签页', click: () => deps.run('tabs:newPrivate') },
+      { label: '新建隐私窗口', click: () => deps.run('tabs:newPrivate') },
       { type: 'separator' },
       { label: '关闭标签页', click: () => deps.run('tabs:close') },
       { type: 'separator' },

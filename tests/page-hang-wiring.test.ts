@@ -32,7 +32,7 @@ test('browser-manager listens to both reports and feeds the state machine', () =
 
 test('the dialog is broadcast, and the answer comes back through one channel', () => {
   const main = code(read('src/main/index.ts'))
-  assert.match(main, /browser\.hangSink = \(dialog\) => broadcast\(\{ type: 'hang', dialog \}\)/, 'the state never reaches a window')
+  assert.match(main, /manager\.hangSink = \(dialog\) => sendTo\(context, \{ type: 'hang', dialog \}\)/, 'the state never reaches a window')
   assert.match(main, /handle\('aster:page:hang'/, 'there is no way to answer the dialog')
   assert.match(read('src/preload/index.ts'), /invoke\('aster:page:hang'/, 'the preload does not expose the answer')
   assert.match(read('src/shared/ipc.ts'), /'aster:page:hang':/, 'the contract does not declare the answer')

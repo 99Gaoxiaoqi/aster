@@ -106,12 +106,12 @@ test('restore receives the whole saved tab, not just its url', () => {
   assert.ok(main.includes('restore('), MAIN + ' no longer calls restore(), so this check judged nothing')
   assert.match(
     main,
-    /browser\.restore\(\s*session\.tabs,\s*session\.activeIndex,\s*session\.groups\s*\)/,
+    /context\.browser\.restore\(saved\?\.tabs \?\? \[\], saved\?\.activeIndex \?\? 0, saved\?\.groups \?\? \[\]\)/,
     MAIN + ' passes something narrower than the saved session into restore(); ownership, pins or groups would be dropped',
   )
   assert.doesNotMatch(
     main,
-    /session\.tabs\.map\(\(tab\)\s*=>\s*tab\.url\)/,
+    /saved\?\.tabs\.map\(\(tab\)\s*=>\s*tab\.url\)/,
     MAIN + ' maps the session back to urls before restoring, which drops ownership and group membership',
   )
 })

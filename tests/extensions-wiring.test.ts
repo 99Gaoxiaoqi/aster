@@ -32,8 +32,11 @@ const shims = source('src/main/extensions/shims.ts')
 const preload = source('src/preload/extension-shims.ts')
 
 test('extension support starts on the browsing session, before the saved tabs come back', () => {
-  const bootstrap = sectionOf(main, 'browser.setWebSession(pageSession)', 'browser.restore(')
-  assert.match(bootstrap, /await setUpExtensions\(\)/, 'the sink must exist before restored tabs are created')
+  const bootstrap = sectionOf(main, 'permissions = new PermissionStore', 'browserRouter = new BrowserRouter')
+  const setupAt = bootstrap.indexOf('await setUpExtensions()')
+  const restoreAt = bootstrap.indexOf('for (const context of regularContexts) openInitial(context)')
+  assert.ok(setupAt >= 0, 'extension support is not started during bootstrap')
+  assert.ok(restoreAt > setupAt, 'the sink must exist before restored tabs are created')
   const setup = sectionOf(main, 'async function setUpExtensions', 'const extensionInstallTarget')
   assert.match(setup, /const target = pageSession\(\)/, 'the browsing session, named once')
   assert.match(setup, /session: target/, 'the library and the shims get that session')
@@ -58,15 +61,15 @@ test('a private tab is never added to the extension library, switched in it, or 
   // handed to their library only when it is neither private nor browsing in another profile.
   assert.match(
     manager,
-    /if \(!isPrivate && profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/
+    /if \(this\.extensionVisible && !isPrivate && profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/
   )
   assert.match(
     manager,
-    /if \(!record\.private && record\.profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/
+    /if \(this\.extensionVisible && !record\.private && record\.profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/
   )
   assert.match(
     manager,
-    /if \(!record\.private && record\.profileId === DEFAULT_PROFILE_ID\) \{[^}]*extensionTabs\?\.removeTab/
+    /if \(this\.extensionVisible && !record\.private && record\.profileId === DEFAULT_PROFILE_ID\) \{[^}]*extensionTabs\?\.removeTab/
   )
 })
 

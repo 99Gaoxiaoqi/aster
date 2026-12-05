@@ -92,12 +92,7 @@ export const parseSession = (raw: unknown): SessionSnapshot => {
  * What to write. Explicit field by field rather than a spread: a record that grows a transient field must
  * not leak it into the file, and `undefined` keys are how a JSON file starts carrying `"field": null`.
  */
-export const serializeSession = (state: SessionSnapshot): {
-  version: number
-  tabs: SessionTab[]
-  groups: TabGroupInfo[]
-  activeIndex: number
-} => ({
+const serializeSnapshot = (state: SessionSnapshot): SessionSnapshot & { version: number } => ({
   version: SESSION_VERSION,
   tabs: state.tabs.map((tab) => {
     const written: { -readonly [K in keyof SessionTab]: SessionTab[K] } = { url: tab.url }
@@ -110,3 +105,51 @@ export const serializeSession = (state: SessionSnapshot): {
   groups: state.groups.map((group) => ({ ...group })),
   activeIndex: state.activeIndex
 })
+
+export const serializeSession = serializeSnapshot
+
+/** A session file with more than one regular window. Version 3, written by `serializeSessionWindows`. */
+export const SESSION_WINDOWS_VERSION = 3
+
+export interface SessionWindows {
+  readonly windows: SessionSnapshot[]
+  /** Index into `windows` of the window that had the keyboard, clamped on read. */
+  readonly activeWindow: number
+}
+
+const oneWindow = (snapshot: SessionSnapshot): SessionWindows => ({ windows: [snapshot], activeWindow: 0 })
+
+/**
+ * Read whatever window list the file holds.
+ *
+ * A file written before multiple windows existed is a single snapshot at the top level; it must keep
+ * restoring exactly what it restored before. A file with an empty window list is one empty window,
+ * because a browser with no window is not a state the app can start in.
+ */
+export const parseSessionWindows = (raw: unknown): SessionWindows => {
+  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>
+    if (Array.isArray(record.windows)) {
+      const windows = record.windows.map((entry) => parseSession(entry))
+      if (windows.length === 0) return oneWindow({ ...EMPTY_SESSION })
+      const rawActive =
+        typeof record.activeWindow === 'number' && Number.isFinite(record.activeWindow)
+          ? Math.trunc(record.activeWindow)
+          : 0
+      const activeWindow = Math.max(0, Math.min(rawActive, windows.length - 1))
+      return { windows, activeWindow }
+    }
+  }
+  return oneWindow(parseSession(raw))
+}
+
+export const serializeSessionWindows = (state: SessionWindows): {
+  version: number
+  windows: Array<SessionSnapshot & { version: number }>
+  activeWindow: number
+} => {
+  const windows = state.windows.map(serializeSnapshot)
+  const activeWindow =
+    windows.length === 0 ? 0 : Math.max(0, Math.min(state.activeWindow, windows.length - 1))
+  return { version: SESSION_WINDOWS_VERSION, windows, activeWindow }
+}

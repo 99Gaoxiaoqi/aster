@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { AgentState, ChatSummary, PermissionCard, TabGroupInfo, TabInfo } from '../../shared/types'
+import type { WindowKind } from '../../shared/window-model'
 import { applyPresenceSnapshot, type PresenceView } from '../../shared/presence-snapshot'
 import type { PublicSettings } from './bridge'
 import type { MarketView } from '../../shared/skill-market'
@@ -47,6 +48,9 @@ interface ShellStore {
   tabs: TabInfo[]
   activeId: number | null
   maximized: boolean
+  /** Which window this shell is drawn in. A private window hides the agent surface. */
+  windowKind: WindowKind
+  setWindowKind: (kind: WindowKind) => void
   /** The "hold to quit" prompt is up. Renderer-only: main decides when it shows. */
   quitWarning: boolean
   setQuitWarning: (warning: boolean) => void
@@ -214,6 +218,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   tabs: [],
   activeId: null,
   maximized: false,
+  windowKind: 'regular',
   quitWarning: false,
   agentOpen: true,
   skillRunRequest: null,
@@ -280,6 +285,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   setChats: (chats) => set({ chats }),
   setPermission: (permission) => set({ permission }),
   setMaximized: (maximized) => set({ maximized }),
+  setWindowKind: (windowKind) => set({ windowKind }),
   setQuitWarning: (quitWarning) => set({ quitWarning }),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
   requestSkillRun: (request) => {

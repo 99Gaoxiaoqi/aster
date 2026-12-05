@@ -1,0 +1,88 @@
+/**
+ * The one page a Little Window shows, and the two things it can do.
+ *
+ * The page itself is a native view drawn above this document, so this file is only the header and the
+ * rectangle the view is given. Its bounds are sent from the element the page sits in, exactly as the
+ * shell does it; without that the view has no position and the window looks empty.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { TabInfo } from '../../shared/types'
+import { useTranslate } from './use-i18n'
+import './styles.css'
+
+function LittleWindow(): React.ReactElement {
+  const t = useTranslate()
+  const pageRef = useRef<HTMLDivElement>(null)
+  const [tab, setTab] = useState<TabInfo | null>(null)
+
+  useEffect(() => {
+    let mounted = true
+    void window.aster.tabs
+      .list()
+      .then((tabs) => {
+        if (!mounted) return
+        setTab(tabs[0] ?? null)
+        if (tabs[0] !== undefined) void window.aster.tabs.activate(tabs[0].id)
+      })
+      .catch(() => undefined)
+    const unsubscribe = window.aster.onEvent((event) => {
+      if (event.type !== 'tabs') return
+      setTab(event.tabs[0] ?? null)
+    })
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    const element = pageRef.current
+    if (element === null) return
+    const sendBounds = (): void => {
+      const bounds = element.getBoundingClientRect()
+      void window.aster.layout.setContentBounds({
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height
+      })
+    }
+    const observer = new ResizeObserver(sendBounds)
+    observer.observe(element)
+    sendBounds()
+    return () => observer.disconnect()
+  }, [tab])
+
+  const openInAster = useCallback((): void => {
+    void window.aster.little.moveToAster()
+  }, [])
+
+  return (
+    <div className="little">
+      <header className="little-header">
+        <span className="little-title" title={tab?.url ?? ''}>
+          {tab?.title || tab?.displayUrl || t('little.newPage')}
+        </span>
+        <div className="little-actions">
+          <button className="little-action" onClick={openInAster} type="button">
+            {t('little.openInAster')}
+          </button>
+          <button
+            className="little-close"
+            aria-label={t('little.close')}
+            onClick={() => void window.aster.window.close()}
+            type="button"
+          >
+            ×
+          </button>
+        </div>
+      </header>
+      <div className="little-page" ref={pageRef} />
+    </div>
+  )
+}
+
+const root = document.getElementById('root')
+if (!root) throw new Error('Little Window root is missing.')
+createRoot(root).render(<LittleWindow />)

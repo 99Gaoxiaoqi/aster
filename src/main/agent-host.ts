@@ -1,6 +1,6 @@
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
-import type { BrowserManager } from './browser-manager'
+import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
 import { tabIdOf } from './tool-tab'
 import type { SettingsStore } from './settings-store'
@@ -70,7 +70,7 @@ export class AgentHost {
   private runProfile: string | null = null
 
   constructor(
-    private readonly browser: BrowserManager,
+    private readonly browser: AgentBrowser,
     private readonly settings: SettingsStore,
     private readonly relay: (event: unknown) => void
   ) {}

@@ -21,6 +21,7 @@ import type { MarketView } from '../../shared/skill-market'
 import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
 import type { ExtensionState } from '../../shared/extensions'
 import type { DropTarget } from '../../shared/tab-drag'
+import type { WindowKind } from '../../shared/window-model'
 import type { SiteTrust } from '../../shared/site-info'
 import type { RemoteState } from '../../shared/remote'
 
@@ -43,8 +44,15 @@ export interface AsterApi {
     fullscreen: () => Promise<boolean>
     close: () => Promise<void>
     isMaximized: () => Promise<boolean>
+    /** A new regular window (Ctrl+N). */
+    new: () => Promise<boolean>
+    /** Which kind of window this renderer is in. */
+    kind: () => Promise<WindowKind>
     /** Quit from a deliberate choice (the palette's row): no hold, as the menu's Quit is. */
     quit: () => Promise<void>
+  }
+  little: {
+    moveToAster: () => Promise<boolean>
   }
   tabs: {
     list: () => Promise<TabInfo[]>

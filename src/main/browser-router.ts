@@ -1,0 +1,160 @@
+/**
+ * The browser as the agent, remote access and the activity recorder see it: regular windows only.
+ *
+ * Their tools address a tab by id with no window in the call, so this router owns the two facts the
+ * per-window `BrowserManager` cannot: which window holds an id, and which window is "the one you were
+ * using". Both answers come from the registry's kind and focus order, which is why a private or Little
+ * window is not filtered out here - it was never there.
+ *
+ * `listTabs()` flattens regular windows. `readTab(undefined)` means the active tab of the most recent
+ * regular window, and `openAgentTab` lands there too. Tab ids are process-wide, so the lookup is a
+ * map the router builds from the registry on each call rather than a second id table that could drift.
+ */
+
+import type { WebContents } from 'electron'
+import type {
+  ConfirmActionRequest,
+  ConfirmActionResult,
+  TabInfo
+} from '../shared/types'
+import type { AgentEvent } from '../shared/agent-presence'
+import type {
+  BrowserManager,
+  PresenceResult,
+  TabReadResult,
+  TabScreenshotResult,
+  TracedTab
+} from './browser-manager'
+import type { WindowRegistry } from './window-registry'
+
+/** What the router needs from a window entry. `index.ts` stores the whole context under this shape. */
+export interface BrowserWindowValue {
+  readonly browser: BrowserManager
+}
+
+export interface AgentBrowser {
+  currentProfileId(): string
+  activeTab(): TabInfo | null
+  listTabs(): TabInfo[]
+  readTab(id?: number, maxChars?: number): Promise<TabReadResult>
+  screenshotTab(id?: number): Promise<TabScreenshotResult>
+  openAgentTab(url: string, group?: string, profileId?: string): Promise<TabInfo>
+  navigateAgentTab(id: number, url: string): Promise<TabInfo>
+  closeAgentTab(id: number): Promise<{ closed: boolean }>
+  confirmAction(request: ConfirmActionRequest): Promise<ConfirmActionResult>
+}
+
+export class BrowserRouter implements AgentBrowser {
+  constructor(
+    private readonly windows: WindowRegistry<BrowserWindowValue>,
+    /** Makes a regular window when the agent asks for a tab and none exists. */
+    private readonly ensureRegular: () => BrowserManager | null = () => null
+  ) {}
+
+  private regular(): BrowserManager[] {
+    return this.windows.regular().map((entry) => entry.value.browser)
+  }
+
+  private front(): BrowserManager | null {
+    return this.windows.mostRecentRegular()?.value.browser ?? null
+  }
+
+  private find(tabId: number): BrowserManager | null {
+    for (const browser of this.regular()) {
+      if (browser.listTabs().some((tab) => tab.id === tabId)) return browser
+    }
+    return null
+  }
+
+  currentProfileId(): string {
+    return this.front()?.currentProfileId() ?? ''
+  }
+
+  listTabs(): TabInfo[] {
+    return this.regular().flatMap((browser) => browser.listTabs())
+  }
+
+  activeTab(): TabInfo | null {
+    return this.front()?.activeTab() ?? null
+  }
+
+  frontTabId(): number | null {
+    return this.front()?.frontTabId() ?? null
+  }
+
+  traceTab(id: number): TracedTab | null {
+    return this.find(id)?.traceTab(id) ?? null
+  }
+
+  agentDriven(id: number): boolean {
+    return this.find(id)?.agentDriven(id) ?? false
+  }
+
+  webContentsOf(id: number): WebContents | null {
+    return this.find(id)?.webContentsOf(id) ?? null
+  }
+
+  suspendIdleTabs(now?: number): number[] {
+    return this.regular().flatMap((browser) => browser.suspendIdleTabs(now))
+  }
+
+  async refreshInputHolding(): Promise<void> {
+    await Promise.all(this.regular().map((browser) => browser.refreshInputHolding()))
+  }
+
+  detachProfile(profileId: string): { urls: string[]; activeIndex: number } {
+    // One profile is open in one window at a time in this build; a window that has no tab from it is
+    // not the one whose tabs need saving.
+    for (const browser of this.regular()) {
+      const detached = browser.detachProfile(profileId)
+      if (detached.urls.length > 0) return detached
+    }
+    return { urls: [], activeIndex: 0 }
+  }
+
+  async readTab(id?: number, maxChars?: number): Promise<TabReadResult> {
+    const browser = id === undefined ? this.front() : this.find(id)
+    if (browser === null) throw new Error(id === undefined ? 'There is no tab.' : `There is no tab ${id}.`)
+    return browser.readTab(id, maxChars)
+  }
+
+  async screenshotTab(id?: number): Promise<TabScreenshotResult> {
+    const browser = id === undefined ? this.front() : this.find(id)
+    if (browser === null) throw new Error(id === undefined ? 'There is no tab.' : `There is no tab ${id}.`)
+    return browser.screenshotTab(id)
+  }
+
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string): Promise<TabInfo> {
+    const browser = this.front() ?? this.ensureRegular()
+    if (browser === null) throw new Error('No regular window is open to hold the tab.')
+    return browser.openAgentTab(url, group, profileId)
+  }
+
+  async navigateAgentTab(id: number, url: string): Promise<TabInfo> {
+    const browser = this.find(id)
+    if (browser === null) throw new Error(`There is no tab ${id}.`)
+    return browser.navigateAgentTab(id, url)
+  }
+
+  async closeAgentTab(id: number): Promise<{ closed: boolean }> {
+    const browser = this.find(id)
+    if (browser === null) return { closed: false }
+    return browser.closeAgentTab(id)
+  }
+
+  async confirmAction(request: ConfirmActionRequest): Promise<ConfirmActionResult> {
+    const browser = request.tabId === undefined ? this.front() : this.find(request.tabId)
+    if (browser === null) {
+      throw new Error(
+        request.tabId === undefined ? 'There is no tab to confirm on.' : `There is no tab ${request.tabId}.`
+      )
+    }
+    return browser.confirmAction(request)
+  }
+
+  /** Presence is per tab and the manager owns it; the router only finds the right one. */
+  applyPresence(tabId: number, event: AgentEvent): PresenceResult {
+    const browser = this.find(tabId)
+    return browser === null ? { ok: false, reason: 'unknown-tab' } : browser.applyPresence(tabId, event)
+  }
+}

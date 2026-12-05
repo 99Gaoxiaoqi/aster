@@ -71,6 +71,8 @@ export default function App() {
   const setPresence = useShell((state) => state.setPresence)
   const setMaximized = useShell((state) => state.setMaximized)
   const agentOpen = useShell((state) => state.agentOpen)
+  const windowKind = useShell((state) => state.windowKind)
+  const setWindowKind = useShell((state) => state.setWindowKind)
   const activeId = useShell((state) => state.activeId)
   // Derived from the list rather than written out: declaring a flag in the store is one added line,
   // while adding it to a hand-written expression is a line someone has to remember to edit, and
@@ -112,6 +114,8 @@ export default function App() {
     void window.aster.skills.suggestions().then((view) => useShell.getState().setSuggestions(view)).catch(() => undefined)
     void window.aster.permission.list().catch(() => undefined)
     void window.aster.window.isMaximized().then(setMaximized).catch(() => undefined)
+    // Read once: the kind never changes, and the answer decides whether the agent surface exists here.
+    void window.aster.window.kind().then(setWindowKind).catch(() => undefined)
 
     const unsubscribe = window.aster.onEvent((event) => {
       if (event.type === 'tabs') setTabs(event.tabs, event.activeId, event.groups)
@@ -215,7 +219,7 @@ export default function App() {
         <FindBar />
         <div className="page" ref={pageRef} />
         </section>
-        {agentOpen ? <AgentPanel /> : null}
+        {agentOpen && windowKind !== 'private' ? <AgentPanel /> : null}
       </main>
       {/* Above the settings dialog: on a first run nothing else is open anyway, and the wizard is the one
         thing that should be. */}

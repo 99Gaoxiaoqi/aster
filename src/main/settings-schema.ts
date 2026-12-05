@@ -27,6 +27,7 @@ import { parseLayout } from './session-partition'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 import { parseWithSchema, type ParsedStore, type Schema } from './store-schema'
+import { parseNewWindowTarget } from '../shared/window-model'
 
 /**
  * `firstRunDone` defaults to **true** on a read, which contradicts `DEFAULTS.firstRunDone = false`.
@@ -100,7 +101,8 @@ function sanitizeBehaviour(raw: unknown): BehaviourSettings {
       typeof minutes === 'number' && Number.isFinite(minutes) && minutes >= 0
         ? Math.round(minutes)
         : BEHAVIOUR_DEFAULTS.cleanAfterMinutes,
-    routes: readRoutes(source.routes)
+    routes: readRoutes(source.routes),
+    newWindowTarget: parseNewWindowTarget(source.newWindowTarget)
   }
 }
 

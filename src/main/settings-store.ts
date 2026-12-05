@@ -9,6 +9,7 @@ import type { AgentModelsSettings, AppearanceSettings, BehaviourSettings, Provid
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 import { normalizeSiteInput } from './activity-filter'
+import { parseNewWindowTarget } from '../shared/window-model'
 import { DEFAULT_REMOTE_AUTO_OFF } from '../shared/remote'
 
 // Re-exported so every existing importer keeps its path; the definitions moved to break a cycle with
@@ -182,7 +183,9 @@ export class SettingsStore {
         typeof patch.cleanAfterMinutes === 'number' && Number.isFinite(patch.cleanAfterMinutes)
           ? Math.max(0, Math.min(1440, Math.round(patch.cleanAfterMinutes)))
           : current.cleanAfterMinutes,
-      routes: Array.isArray(patch.routes) ? patch.routes.slice(0, 50) : current.routes
+      routes: Array.isArray(patch.routes) ? patch.routes.slice(0, 50) : current.routes,
+      newWindowTarget:
+        patch.newWindowTarget === undefined ? current.newWindowTarget : parseNewWindowTarget(patch.newWindowTarget)
     }
     this.data = { ...this.data, behaviour: next }
     this.write()

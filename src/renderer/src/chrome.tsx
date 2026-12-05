@@ -849,6 +849,7 @@ export function Topbar() {
   const activeId = useShell((state) => state.activeId)
   const maximized = useShell((state) => state.maximized)
   const agentOpen = useShell((state) => state.agentOpen)
+  const windowKind = useShell((state) => state.windowKind)
   const setAgentOpen = useShell((state) => state.setAgentOpen)
   const requestSkillRun = useShell((state) => state.requestSkillRun)
   const activeTab = tabs.find((tab) => tab.id === activeId)
@@ -1433,10 +1434,12 @@ export function Topbar() {
       <Pins />
 
       <div className="top-actions">
-        <button className={`agent-toggle${agentOpen ? ' on' : ''}`} aria-label={t('chrome.agentPanelToggle')} onClick={() => setAgentOpen(!agentOpen)} type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7z" /></svg>
-          Agent
-        </button>
+        {windowKind === 'regular' ? (
+          <button className={`agent-toggle${agentOpen ? ' on' : ''}`} aria-label={t('chrome.agentPanelToggle')} onClick={() => setAgentOpen(!agentOpen)} type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7z" /></svg>
+            Agent
+          </button>
+        ) : null}
 
         <div className="window-controls">
           <button aria-label={t('chrome.minimize')} className="window-button" onClick={() => void window.aster.window.minimize()} type="button">

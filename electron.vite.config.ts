@@ -45,7 +45,9 @@ export default defineConfig({
         // own html entry - served by the aster:// handler with its data baked in, never through a preload.
         input: {
           index: resolve('src/renderer/index.html'),
-          newtab: resolve('src/renderer/newtab.html')
+          newtab: resolve('src/renderer/newtab.html'),
+          // The Little Window's own document: one header and the page rectangle, not the shell.
+          little: resolve('src/renderer/little.html')
         }
       }
     }

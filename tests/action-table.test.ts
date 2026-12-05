@@ -156,7 +156,7 @@ test('the keyboard layer is actually wired into the app, not just importable', (
   assert.match(MAIN, /registerShortcuts\s*\(/, 'src/main/index.ts never calls registerShortcuts()')
   assert.match(
     MAIN,
-    /shortcutBinding\?\.dispose\(\)/,
+    /context\.shortcuts\?\.dispose\(\)/,
     'the shortcut listener is never disposed when the window closes'
   )
 })

@@ -107,6 +107,40 @@ export type HangActionResult =
   | { stopped: true; tabId: number }
   | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
 
+/** What `readTab` hands an agent or a remote session: the page, already reduced to text. */
+export interface TabReadResult {
+  tabId: number
+  title: string
+  url: string
+  text: string
+  truncated: boolean
+}
+
+/** What `screenshotTab` hands back, including the capture's own pixel size. */
+export interface TabScreenshotResult {
+  tabId: number
+  title: string
+  url: string
+  dataUrl: string
+  width: number
+  height: number
+}
+
+/** The state machine's answer when presence is applied to a tab. */
+export interface PresenceResult {
+  ok: boolean
+  reason?: string
+}
+
+/** The little a navigation trace needs, named so the router can forward it without repeating the shape. */
+export interface TracedTab {
+  id: number
+  url: string
+  title: string
+  private: boolean
+  agent: boolean
+}
+
 /** Our own world for the selection bar, so the page cannot see or rewrite it. */
 const SELECTION_WORLD = 1901
 
@@ -144,6 +178,19 @@ const TOTAL_AGENT_TAB_LIMIT = 24
  * read as "nothing of mine here", or a tab is kept alive by markup nobody typed into.
  */
 
+/**
+ * One counter for the whole process, not one per manager.
+ *
+ * Agent tools, the activity database and remote access address a tab by id with no window in the
+ * call, so a second regular window starting again at 1 would make two different pages answer to the
+ * same name. Per-window state (groups, the active tab) still lives on the manager.
+ */
+let tabIdCounter = 0
+const nextTabId = (): number => {
+  tabIdCounter += 1
+  return tabIdCounter
+}
+
 export class BrowserManager {
   private readonly tabs = new Map<number, TabRecord>()
   /** True while a caller is replacing the window's tabs; closing the last one must not make a new tab. */
@@ -151,7 +198,21 @@ export class BrowserManager {
   private readonly permissions = new Map<string, (result: ConfirmActionResult) => void>()
   private readonly activeCards = new Map<string, PermissionCard>()
   private readonly permissionTimers = new Map<string, NodeJS.Timeout>()
-  private nextTabId = 1
+  /**
+   * Window defaults set by the owner at construction. A private window's every tab is private, may not
+   * reach extensions, and has no session file; a Little Window has no session file either. Defaults keep
+   * a manager built without an owner (the tests) behaving like a regular window.
+   */
+  defaultPrivate = false
+  extensionVisible = true
+  persistSession = true
+  /** The in-memory session this window owns; private windows set this before the first tab. */
+  privateSessionSource: (() => Electron.Session) | null = null
+  /** This window's keyboard binder. A single module-level one would attach another window's keys. */
+  shortcutBinder: { attach: (contents: Electron.WebContents) => void } | null = null
+  /** Where a page's `window.open` goes. The owner decides by window kind and disposition. */
+  windowOpenSink: ((url: string, disposition: string, features: string) => void) | null = null
+  private saver: ((state: SessionSnapshot) => void) | null = null
   private nextGroupId = 1
   /** User-defined groups, in creation order. The tabs refer to these by id. */
   private readonly groups: TabGroupInfo[] = []
@@ -179,6 +240,21 @@ export class BrowserManager {
 
   setWebSession(source: () => Electron.Session): void {
     this.webSessionSource = source
+  }
+
+  /** The in-memory session a private window owns, chosen once before its first tab exists. */
+  setPrivateSession(source: () => Electron.Session): void {
+    this.privateSessionSource = source
+  }
+
+  /** This window's keyboard binder. Set instead of the module fallback so keys reach the right window. */
+  setShortcutBinder(binder: { attach: (contents: Electron.WebContents) => void } | null): void {
+    this.shortcutBinder = binder
+  }
+
+  /** Where this window's session snapshot goes. A Little Window and a private window never call it. */
+  setSessionSaver(saver: ((state: SessionSnapshot) => void) | null): void {
+    this.saver = saver
   }
 
   private webSession(): Electron.Session {
@@ -341,15 +417,16 @@ export class BrowserManager {
   }
 
   createTab(options: CreateTabOptions = {}, profileIdOverride?: string): TabInfo {
-    const id = this.nextTabId++
+    const id = nextTabId()
     const url = options.url || NEW_TAB_URL
     const agent = options.agent === true
-    const isPrivate = options.private === true
+    const isPrivate = options.private === true || this.defaultPrivate
 
     // A partition without the `persist:` prefix lives in memory only: no cookies on disk, no cache on
     // disk, and nothing to inherit from the normal session. `cache: false` on top of that is what
-    // makes the in-memory claim true for the page cache as well.
-    const privateSession = isPrivate ? privateSessionFor() : undefined
+    // makes the in-memory claim true for the page cache as well. A private *window* supplies its own
+    // partition; a private tab in a regular window uses the shared in-memory one.
+    const privateSession = isPrivate ? (this.privateSessionSource?.() ?? privateSessionFor()) : undefined
     // A private tab belongs to no profile. Every other tab belongs to the space on screen's profile, or
     // to the profile an agent's run was started in (index.ts captures that when the prompt arrives).
     const profileId = isPrivate ? null : profileIdOverride ?? this.currentProfileId()
@@ -378,7 +455,8 @@ export class BrowserManager {
 
     // A tab's webContents is where the keyboard actually is: this view takes focus as soon as the
     // page is clicked, and before-input-event fires on the focused webContents, not on the window.
-    shortcutBinder?.attach(view.webContents)
+    const binder = this.shortcutBinder ?? shortcutBinder
+    binder?.attach(view.webContents)
 
     const record: TabRecord = {
       id,
@@ -406,7 +484,7 @@ export class BrowserManager {
     this.bindTab(record)
     // Chrome extension bookkeeping, for the Default profile only: extensions live in that profile's
     // session and must not be able to name (or read) a page that is signed in somewhere else.
-    if (!isPrivate && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
+    if (this.extensionVisible && !isPrivate && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
 
     // The contents are captured before loading: a tab or window closed mid-load leaves `view.webContents`
     // gone by the time this catch runs, and asking it whether it is destroyed throws instead of answering.
@@ -724,7 +802,7 @@ export class BrowserManager {
     record.view.setBackgroundColor('#ffffff') // colour-literal:ok #ffffff --surface: arbitrary sites are mostly white, so a blue wait behind a white page would flash twice
     this.activeId = id
     record.lastActiveAt = Date.now()
-    if (!record.private && record.profileId === DEFAULT_PROFILE_ID) extensionTabs?.selectTab(record.view.webContents)
+    if (this.extensionVisible && !record.private && record.profileId === DEFAULT_PROFILE_ID) extensionTabs?.selectTab(record.view.webContents)
     this.reviveSuspended(record)
     if (this.contentBounds) this.applyBounds(record.view)
     record.view.webContents.focus()
@@ -914,7 +992,7 @@ export class BrowserManager {
     if (!record) return
     if (this.quickLookParentId === id) this.discardQuickLook()
     this.rememberClosed(record)
-    if (!record.private && record.profileId === DEFAULT_PROFILE_ID) {
+    if (this.extensionVisible && !record.private && record.profileId === DEFAULT_PROFILE_ID) {
       extensionTabs?.removeTab(record.view.webContents)
       extensionTabs?.tabClosed()
     }
@@ -1128,7 +1206,7 @@ export class BrowserManager {
   }
 
   /** The facts the recorder needs about one tab, read now rather than copied at creation. */
-  traceTab(id: number): { id: number; url: string; title: string; private: boolean; agent: boolean } | null {
+  traceTab(id: number): TracedTab | null {
     const record = this.tabs.get(id)
     if (record === undefined) return null
     return {
@@ -1236,7 +1314,7 @@ export class BrowserManager {
    * A refusal is returned rather than swallowed: `next()` says why in a code, and a caller that ignores the
    * return value is choosing to lose the information, which is at least a visible choice.
    */
-  applyPresence(tabId: number, event: AgentEvent): { ok: boolean; reason?: string } {
+  applyPresence(tabId: number, event: AgentEvent): PresenceResult {
     const current = this.presence.get(tabId) ?? 'idle'
     const result = next(current, event)
     if (!result.ok) return { ok: false, reason: result.code }
@@ -1568,13 +1646,7 @@ export class BrowserManager {
     this.linkStatus.relayout()
   }
 
-  async readTab(id?: number, maxChars = 24_000): Promise<{
-    tabId: number
-    title: string
-    url: string
-    text: string
-    truncated: boolean
-  }> {
+  async readTab(id?: number, maxChars = 24_000): Promise<TabReadResult> {
     const record = this.getTab(id)
     if (!record || !this.accessibleToAgent(record.id)) {
       throw new Error('The agent may read only its active tab or its own agent tabs.')
@@ -1609,15 +1681,7 @@ export class BrowserManager {
     }
   }
 
-  async screenshotTab(id?: number): Promise<{
-    tabId: number
-    title: string
-    url: string
-    dataUrl: string
-    /** The capture's own size. Present because a size rule cannot fire on a field nobody fills. */
-    width: number
-    height: number
-  }> {
+  async screenshotTab(id?: number): Promise<TabScreenshotResult> {
     const record = this.getTab(id)
     if (!record || !this.accessibleToAgent(record.id)) {
       throw new Error('The agent may capture only its active tab or its own agent tabs.')
@@ -2094,8 +2158,15 @@ export class BrowserManager {
     // crash: a page can recover, and the state machine needs to hear that or the dialog outlives the hang.
     wc.on('unresponsive', () => this.noteHang(record.id, 'unresponsive'))
     wc.on('responsive', () => this.noteHang(record.id, 'responsive'))
-    wc.setWindowOpenHandler(({ url }) => {
-      this.createTab({ url, active: false })
+    // A page asking for a window asks its own window first: `windowOpenSink` knows the kind (a private
+    // window keeps the popup in its session, a Little Window replaces its one page) and the setting for
+    // regular windows. With no owner (tests) the old rule stands: a background tab in this window.
+    wc.setWindowOpenHandler((details) => {
+      if (this.windowOpenSink !== null) {
+        this.windowOpenSink(details.url, details.disposition, details.features)
+        return { action: 'deny' }
+      }
+      this.createTab({ url: details.url, active: details.disposition === 'foreground-tab' })
       return { action: 'deny' }
     })
     // Bound here rather than in createTab: every tab gets one, and the context is computed per
@@ -2324,8 +2395,10 @@ export class BrowserManager {
   private saveNow(): void {
     clearTimeout(this.saveTimer)
     this.saveTimer = undefined
+    if (!this.persistSession) return
+    const save = this.saver ?? sessionSaver
     try {
-      sessionSaver?.(this.sessionState())
+      save?.(this.sessionState())
     } catch {
       // Persistence failures must not break browsing.
     }
@@ -2345,6 +2418,17 @@ export function privateSessionFor(): Electron.Session {
     privateSession = session.fromPartition('aster-private', { cache: false })
   }
   return privateSession
+}
+
+/**
+ * A private window's own in-memory session.
+ *
+ * The partition name is supplied by the registry and has no `persist:` prefix, so Chromium never
+ * writes it. It is deliberately not the shared `aster-private` above: two private windows are two
+ * independent sessions, and closing one must not clear cookies the other is still using.
+ */
+export function inMemorySessionFor(partition: string): Electron.Session {
+  return session.fromPartition(partition, { cache: false })
 }
 
 /**

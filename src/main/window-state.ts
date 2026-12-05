@@ -66,3 +66,27 @@ export const serializeWindowState = (state: WindowState): WindowState => ({
   maximized: state.maximized,
   fullscreen: state.fullscreen
 })
+
+/**
+ * Bounds for every restoreable window.
+ *
+ * A file from before multiple windows is the single object above; it must keep opening the window it
+ * always opened. A list is read window by window, and an entry that is not an object falls back to the
+ * default rather than dropping every later window.
+ */
+export const parseWindowStates = (raw: unknown): WindowState[] => {
+  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>
+    if (Array.isArray(record.windows)) {
+      const states = record.windows.map((entry) => parseWindowState(entry))
+      return states.length > 0 ? states : [{ ...DEFAULT_WINDOW_STATE }]
+    }
+  }
+  return [parseWindowState(raw)]
+}
+
+export const serializeWindowStates = (states: readonly WindowState[]): {
+  windows: WindowState[]
+} => ({
+  windows: states.map(serializeWindowState)
+})

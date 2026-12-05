@@ -120,6 +120,12 @@ export interface BehaviourSettings {
   cleanAfterMinutes: number
   /** `external` hands the url to the system browser; `rewrite` loads the replacement instead. */
   routes: Array<{ pattern: string; kind: 'external' | 'rewrite'; target?: string }>
+  /**
+   * Where a regular window's `window.open` / `target=_blank` link lands: a Little Window over the work
+   * in progress (the default) or a foreground tab in the same window. Private windows ignore it, because
+   * their popup must stay in the private session.
+   */
+  newWindowTarget: 'little' | 'tab'
 }
 
 /**
