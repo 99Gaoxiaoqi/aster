@@ -443,7 +443,10 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // 83 since Settings' pane list: the pane row's hover (--hover) and chosen row (--accent-wash), and the
 // narrow-layout select (--wash). Each is text over a wash whose parent it does not paint, so the same
 // counted-not-judged case - not three new colour decisions the matrix could measure.
-const TRANSLUCENT_PAIRS = 83;
+// 81 since the selected-state language was unified: `.tab:hover` and `.tab.active` now paint
+// `--surface-secondary` (opaque) instead of `--hover` / `--hover-strong`, so two rows moved out of the
+// counted set. The remaining rows are unchanged; this is the same decision, one number smaller.
+const TRANSLUCENT_PAIRS = 81;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

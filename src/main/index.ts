@@ -1424,7 +1424,7 @@ function syncThemeSurface(): void {
   nativeTheme.themeSource = theme
   // One board per theme, each registered on its own line: the exception mechanism is
   // per-line and per-value on purpose, so an edit that changes the colour cannot inherit it.
-  const darkBoard = '#0f1620' // colour-literal:ok #0f1620 the dark board, the value [data-theme='dark'] paints
+  const darkBoard = '#0d1420' // colour-literal:ok #0d1420 the dark board, the value [data-theme='dark'] paints
   const lightBoard = '#bdd9fa' // colour-literal:ok #bdd9fa the light board, the value :root paints
   for (const entry of windows.all()) {
     if (!entry.value.win.isDestroyed()) {
@@ -1853,14 +1853,14 @@ function unknownInternalPage(url: URL): string {
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
-      --backboard: #0f1620;
-      --surface: #1b2431;
-      --surface-secondary: #212b3a;
+      --backboard: #0d1420;
+      --surface: #16202e;
+      --surface-secondary: #1b2431;
       --border: #33404f;
       --separator: #2b3646;
       --ink: #e7edf5;
       --ink-muted: #b3c1d1;
-      --ink-faint: #93a3b5;
+      --ink-faint: #8fa3bf;
       --accent: #4ba3ff;
       --accent-ink: #08131f;
       --danger: #ff6b7a;
@@ -1957,14 +1957,14 @@ const PAGE_TOKENS = `
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
-      --backboard: #0f1620;
-      --surface: #1b2431;
-      --surface-secondary: #212b3a;
+      --backboard: #0d1420;
+      --surface: #16202e;
+      --surface-secondary: #1b2431;
       --border: #33404f;
       --separator: #2b3646;
       --ink: #e7edf5;
       --ink-muted: #b3c1d1;
-      --ink-faint: #93a3b5;
+      --ink-faint: #8fa3bf;
       --accent: #4ba3ff;
       --accent-ink: #08131f;
       --danger: #ff6b7a;
@@ -2351,14 +2351,14 @@ function historyPage(url: URL): string {
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
-      --backboard: #0f1620;
-      --surface: #1b2431;
-      --surface-secondary: #212b3a;
+      --backboard: #0d1420;
+      --surface: #16202e;
+      --surface-secondary: #1b2431;
       --border: #33404f;
       --separator: #2b3646;
       --ink: #e7edf5;
       --ink-muted: #b3c1d1;
-      --ink-faint: #93a3b5;
+      --ink-faint: #8fa3bf;
       --accent: #4ba3ff;
       --accent-ink: #08131f;
       --danger: #ff6b7a;

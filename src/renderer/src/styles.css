@@ -20,6 +20,12 @@
   --surface-secondary: #f2f3f5;
   --surface-raised:    #ffffff;
   --plate:             #eef1f5;
+  /* A switch's track at rest. Named because a dark mode needs a value that reads as "off"
+     against the card, not as another shade of the card. */
+  --control-track:     #e2e8f0;
+  /* The status dot while an agent is working. A blue that reads on both backboards; the
+     accent is the action colour, this is the presence colour. */
+  --status-online:     #3b82f6;
 
   /* Borders, separators. Kept dim on purpose - if a panel needs a frame
      to be legible, the panel's own face is wrong. */
@@ -177,15 +183,17 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  --backboard:      #0f1620;
-  --backboard-side: #131b26;
-  --backboard-top:  #161e2a;
-  --backboard-foot: #161e2a;
+  --backboard:      #0d1420;
+  --backboard-side: #101927;
+  --backboard-top:  #131d2c;
+  --backboard-foot: #131d2c;
 
-  --surface:           #1b2431;
-  --surface-secondary: #212b3a;
+  --surface:           #16202e;
+  --surface-secondary: #1b2431;
   --surface-raised:    #24303f;
-  --plate:             #1e2836;
+  --plate:             #0d1626;
+  --control-track:     #334155;
+  --status-online:     #60a5fa;
 
   --border:        #33404f;
   --border-strong: #41505f;
@@ -193,7 +201,7 @@
 
   --ink:       #e7edf5;
   --ink-muted: #b3c1d1;   /* 7.30:1 on the darkest surface text sits on; the light theme's job, done again. */
-  --ink-faint: #93a3b5;   /* 5.19:1 on --surface-raised, 6.06:1 on --surface. */
+  --ink-faint: #8fa3bf;   /* 5.4:1 on --surface-raised; a placeholder, not body text. */
 
   --accent:      #4ba3ff;
   --accent-ink:  #08131f;   /* 7.11:1 on the accent - the light theme's 3.68:1 white is not repeated here. */
@@ -505,19 +513,19 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 12px 24px;
+  padding: 16px 16px 24px;
   scrollbar-width: thin;
   scrollbar-color: var(--hover-strong) transparent;
 }
 .group-label {
-  margin: 8px 8px 8px;
+  margin: 12px 12px 8px;
   color: var(--ink-faint);
   font-size: calc(12px * var(--font-scale));
   font-weight: 720;
   letter-spacing: .18em;
   text-transform: uppercase;
 }
-.tab-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
+.tab-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 24px; }
 .tab {
   position: relative;
   width: 100%;
@@ -525,7 +533,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   grid-template-columns: 14px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: 36px;
   padding: 0 8px 0 var(--pad-row);
   border: 0;
   border-radius: var(--radius-md);
@@ -533,12 +541,13 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   color: var(--ink-muted);
   text-align: left;
 }
-.tab:hover { background: var(--hover); color: var(--ink); }
-.tab.active { background: var(--hover-strong); color: var(--ink); }
-/* Picked with Ctrl/Shift: an inset bar rather than a second background, so the active row keeps its
-   own stronger fill and the two states stay tellable apart. */
-.tab.selected { background: var(--accent-wash); box-shadow: inset 2px 0 0 var(--accent); }
-.tab.active.selected { background: var(--hover-strong); }
+.tab:hover { background: var(--surface-secondary); color: var(--ink); }
+.tab.active { background: var(--surface-secondary); color: var(--ink); }
+/* Picked with Ctrl/Shift: the accent wash, and nothing else. A fill is the one selected-state
+   language the sidebar, the chat list and settings share; a second inset bar made "current" and
+   "selected" compete for the same row. */
+.tab.selected { background: var(--accent-wash); }
+.tab.active.selected { background: var(--accent-wash); }
 .tab-dot { width: 8px; height: 8px; border-radius: var(--radius-md); }
 .tab.agent .tab-dot { border-radius: var(--radius-lg); }
 /* A tab's icon sits over its owner dot: the dot is the fallback while a site has no icon, and the
@@ -611,10 +620,11 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   min-height: 44px;
   padding: 8px;
   margin-bottom: 12px;
-  border: 1px dashed var(--separator);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-lg);
+  background: var(--surface-secondary);
 }
-.pinned-strip.drop-target { border-color: var(--accent-line); background: var(--accent-wash); }
+.pinned-strip.drop-target { border-style: dashed; border-color: var(--accent-line); background: var(--accent-wash); }
 .pinned-empty {
   padding: 0 4px;
   color: var(--ink-faint);
@@ -635,8 +645,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   font-weight: 650;
 }
 .pinned-tile:hover { color: var(--ink); background: var(--hover); }
-.pinned-tile.active { color: var(--ink); background: var(--hover-strong); border-color: var(--border-strong); }
-.pinned-tile.selected { background: var(--accent-wash); box-shadow: var(--shadow-soft); }
+.pinned-tile.active { color: var(--ink); background: var(--accent-wash); border-color: var(--separator); }
+.pinned-tile.selected { background: var(--accent-wash); }
 .pinned-tile.dragging { opacity: .45; }
 .pinned-tile.drop-target { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .pinned-initial { line-height: 1; }
@@ -648,8 +658,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   position: absolute;
   right: 4px;
   bottom: 4px;
-  width: 5px;
-  height: 5px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--radius-sm);
 }
 
@@ -674,7 +684,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .group-new:hover { background: var(--hover); color: var(--ink); }
 
-.group-section { margin-bottom: 8px; }
+.group-section { margin-bottom: 24px; }
 .group-head { border-radius: var(--radius-md); }
 .group-head.drop-target { background: var(--accent-wash); outline: 1px solid var(--accent-line); }
 .group-toggle {
@@ -780,7 +790,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .group-swatch.active { border-color: var(--ink); }
 
 .sidebar-foot {
-  padding: 16px 12px;
+  padding: 12px 16px;
   border-top: 1px solid var(--separator);
   background: var(--backboard-foot);
 }
@@ -856,18 +866,19 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   box-shadow: var(--shadow-soft);
 }
 .agent-head {
-  display: flex; align-items: center; gap: var(--row-gap);
-  padding: 16px 24px;
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 16px;
   border-bottom: 1px solid var(--separator);
   background: var(--backboard-top);
 }
-.status-dot { width: 8px; height: 8px; border-radius: var(--radius-lg); background: var(--ink-faint); }
-.status-dot.running { background: var(--accent); }
+.status-dot { width: 8px; height: 8px; margin-top: 4px; flex: 0 0 auto; border-radius: var(--radius-lg); background: var(--ink-faint); }
+.status-dot.running { background: var(--status-online); }
 .status-dot.error { background: var(--danger); }
 .status-dot.idle { background: var(--ink-faint); }
 .agent-title { flex: 1; min-width: 0; }
-.agent-title strong { display: block; font-size: calc(13px * var(--font-scale)); letter-spacing: -.02em; }
-.agent-title span { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-title strong { display: block; font-size: calc(15px * var(--font-scale)); line-height: 1.25; letter-spacing: -.02em; }
+.agent-title span { display: block; color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); line-height: 1.5; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-head .icon-button { align-self: flex-start; }
 /* A row of pinned actions under the space switcher. It owns no colours and no sizes of its own
    beyond the ladder: the buttons inside are `.icon-button`, so a change there moves both. */
 /* Skills panel: list, filter, and an editor for the selected file. Same rhythm as the other settings
@@ -984,7 +995,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .markdown p, .markdown ul, .markdown ol, .markdown blockquote { margin: 12px 0; }
 .markdown ul, .markdown ol { padding-left: 24px; }
 .markdown code { font-family: "Cascadia Code", "SF Mono", Menlo, Consolas, monospace; font-size: calc(13px * var(--font-scale)); background: var(--hover); padding: 4px 8px; border-radius: var(--radius-md); }
-.markdown pre { overflow: auto; padding: var(--pad-row); background: var(--plate); border: 1px solid var(--separator); border-radius: var(--radius-md); }
+.markdown pre { overflow: auto; padding: var(--pad-row); background: var(--plate); border: 1px solid var(--separator); border-radius: var(--radius-md); box-shadow: var(--shadow-soft); }
 .markdown a { color: var(--accent); }
 /* The branch control sits under an answer, quiet until the pointer is on it: it is an offer about the
    reply, not a third thing in the conversation. */
@@ -1155,9 +1166,9 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 
 .composer-wrap { padding: 16px; border-top: 1px solid var(--separator); background: var(--surface); }
 .composer {
-  min-height: 84px;
-  max-height: 180px;
-  padding: 16px 16px 12px;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
   border: 1px solid var(--separator);
   border-radius: var(--radius-lg);
   background: var(--surface-secondary);
@@ -1165,13 +1176,14 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .composer:focus-within { border-color: var(--accent-line); }
 .composer textarea {
-  width: 100%; min-height: 56px; max-height: 130px;
+  width: 100%; min-height: 20px; max-height: 130px;
   border: 0; outline: 0; resize: none;
   background: transparent; color: var(--ink);
   font-size: calc(13px * var(--font-scale)); line-height: 1.55;
 }
 .composer textarea::placeholder { color: var(--ink-faint); }
-.composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; }
+.composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hint { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 .send, .stop {
   height: 32px; padding: 0 16px;
@@ -2128,7 +2140,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--surface-secondary);
+  background: var(--control-track);
   transition: transform var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
 }
 .switch.on { background: var(--accent); border-color: var(--accent); }
@@ -2176,7 +2188,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .effort-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 8px; }
 .effort-option { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .effort-option.active { border-color: var(--accent-line); color: var(--accent); }
-.effort-chip { padding: 4px 8px; border: 1px dashed var(--border); border-radius: var(--radius-sm); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.effort-chip { padding: 4px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .effort-note { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 
 /* The engine-switch divider: a display line in the one transcript, never a second history. */
@@ -2557,10 +2569,12 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   padding: 0;
+  /* The page level of the elevation scale; the cards inside it are one step up. */
+  background: var(--surface);
 }
 .settings-head {
   display: flex; align-items: center; gap: 16px;
-  padding: 24px 32px;
+  padding: 16px 24px;
   border-bottom: 1px solid var(--separator);
 }
 .settings-head h2 { margin: 0 auto 0 0; }
@@ -2570,9 +2584,9 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   min-height: 0;
 }
 .settings-nav {
-  display: flex; flex-direction: column; gap: 12px;
+  display: flex; flex-direction: column; gap: 8px;
   min-height: 0;
-  padding: 16px 12px;
+  padding: 12px;
   border-right: 1px solid var(--separator);
 }
 .settings-nav .settings-search {
@@ -2600,12 +2614,13 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   background: var(--wash);
   font-size: calc(13px * var(--font-scale));
 }
-.settings-panes { min-height: 0; overflow-y: auto; padding: 24px 32px 32px; }
+.settings-panes { min-height: 0; overflow-y: auto; padding: 24px; }
 .settings-pane { display: flex; flex-direction: column; gap: 24px; max-width: 680px; }
 .settings-card {
   padding: 8px 24px;
   border: 1px solid var(--separator); border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-soft);
 }
 .settings-card h3 {
   margin: 16px 0 8px;
@@ -2617,6 +2632,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
   align-items: center; column-gap: 32px;
   margin: 0; padding: 16px 0;
+  min-height: 56px;
+  box-sizing: border-box;
 }
 .settings-pane .field + .field { border-top: 1px solid var(--separator); }
 .settings-pane .field > span {

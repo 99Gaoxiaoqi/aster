@@ -10,20 +10,20 @@
 | 指标 | before | after |
 |---|---|---|
 | 字阶 kinds | 6（12/13/15 + 3 个未缩放值） | **3**（12/13/15 × `--font-scale`）；未缩放 5 → **0** |
-| 间距 kinds（padding/margin/gap 并集） | 13（2/4/6/8/9/10/12/16/24 + 4 个 em） | **6**（4/8/12/16/24/32）；离群 4 档 → **0** |
-| 间距 per property | gap 9 · padding 11 · margin 8 | gap 5 · padding 6 · margin 5 |
+| 间距 kinds（padding/margin/gap 并集） | 13（2/4/6/8/9/10/12/16/24 + 4 个 em） | **5**（4/8/12/16/24；audit 含 `column-gap: 32` 为 6）；离群 4 档 → **0** |
+| 间距 per property | gap 9 · padding 11 · margin 8 | gap 5 · padding 5 · margin 5 |
 | 圆角色彩 kinds（style-metrics 只数字面量） | 7（2/4/6/8/10/12/999） | **2**（50% 与 999px 是形状；四档 token 见下） |
 | 圆角离群（audit） | 3 档 / 47 处 | **0** |
 | box-shadow 声明 | 12（11 个自定义偏移） | 15（**全部** `var(--shadow-soft)` / `var(--shadow-deep)`） |
-| hex literals | 135（116 distinct） | **133（114 distinct）** |
-| `var()` 使用 | 1024（75 个 token 名） | 1059（75 个 token 名） |
+| hex literals | 135（116 distinct） | 137（**119 distinct**；新增 `--control-track` / `--status-online` 的两模式值，阴影 ink 已收敛为一份） |
+| `var()` 使用 | 1024（75 个 token 名） | 1061（77 个 token 名） |
 
 `node scripts/style-audit.mjs`（本轮新增，把 `var()` 解析成实际长度再统计）：
 
 | 维度 | before | after |
 |---|---|---|
 | type | 3 kinds，173 scaled / 5 raw | 3 kinds，**173 scaled / 0 raw** |
-| spacing | 9 kinds，离群 2/6/9/10px，4 个 em | **5 kinds（4/8/12/16/24）**，离群 0，em 0 |
+| spacing | 9 kinds，离群 2/6/9/10px，4 个 em | **6 kinds（4/8/12/16/24/32）**，离群 0，em 0 |
 | radius | 8 kinds，离群 2/6/10px | **4 档 + 50% + 999px**，离群 0，pill 3 处 |
 | shadow | 12 声明，8 deep + 3 soft + 1 inset | 15 声明，全部 token（+2 张卡片） |
 | colour | 114 distinct | 114 distinct（阴影收敛为单一 `--shadow-ink`） |
@@ -59,9 +59,10 @@
 ## 门禁
 
 - `npm run typecheck`：绿。
-- `npm test`：1698 tests，1696 pass / 1 fail / 1 skip。唯一失败是已知的
-  `motion-probe --check toast` 在并行负载下的时序抖动；单独运行 `node scripts/motion-probe.mjs
-  --check toast` 通过（`ok: true`），theme / reduced 两门也通过。基线同样有这一次抖动。
+- `npm test`：1698 tests，**1697 pass / 0 fail / 1 skip**。评审迭代前的一次运行出现过
+  `motion-probe --check toast` 在并行负载下的时序抖动（基线同样有）；单独运行
+  `node scripts/motion-probe.mjs --check toast` 通过（`ok: true`），theme / reduced 两门
+  也通过，最终完整套件复跑全绿。
 - `node scripts/check-tokens.mjs`：0 violations（含 6 个 inline `<style>` 块、388 个声明）。
 - 新增门禁：字阶必须缩放、恰好 3 个 pill、`box-shadow` 必须引用深度 token、命名 rhythm 必须
   在 ladder 上、style-ladder 与 check-tokens 使用同一份 `LADDER`。
@@ -78,9 +79,32 @@
 预算不允许再开 Electron；类名是复制的，组件改名会在这里显示为无样式块）。浅色 / 深色都通过
 `data-theme` 切换，三套主题色共用同一 token 集。
 
+## 视觉评审迭代（第一轮）
+
+coordinator 的视觉模型逐张看完 6 张图，结论「需迭代（一轮可收敛）」。按意见落地：
+
+- **Agent 头部**：header 16px 内边距、8px 行距，标题 15px / 副标题 13px / 状态行 13px，状态
+  点收到标题首行（`margin-top: 4px`），右侧 icon 与首行顶部对齐；`high` 由虚线改为 solid
+  hairline + surface 填充（虚线只留给 drop-target）。
+- **Composer**：改 grid，`gap: 12px`，textarea `min-height: 20px`，内边距 16px，去掉原来的
+  多行预留与 `padding-top`，输入区到 chips 行不再空心。
+- **Dark 层级**：新增 `--control-track`（light `#e2e8f0` / dark `#334155`）与
+  `--status-online`（light `#3b82f6` / dark `#60a5fa`）；代码块用 `--plate`
+  （light `#eef1f5` / dark `#0d1626`）+ soft 阴影；dark 三档 surface 重排为
+  `#16202e / #1b2431 / #24303f`，`--ink-faint` 提到 `#8fa3bf`。代码块 / chip / off 开关
+  在两种模式下都可辨。
+- **侧栏**：行高 40 → 36、item gap 8 → 4、section 间距 24，密度回到 Arc 档；选中态统一为
+  `accent-wash` 单 token，去掉 `inset` 强调竖条与双高亮；pinned 容器改实底 surface-2（仅
+  dragover 虚线），puck 8px；footer / section 左缘与列表同一条 16px 栅格。
+- **设置**：header 56px / padding-inline 24，nav gap 8，card gap 24，卡内 padding-inline
+  24 对称，字段行 `min-height: 56px` + 16px 上下留白，卡片用 `--surface-raised` + soft 阴影
+  承载 dark 的层级。
+
 ## 遗留
 
-- 视觉评审由 coordinator 用视觉模型完成；本机模型无图像输入，截图尚未经过人工目视。
 - 内部页面（`src/main/index.ts`、`bookmarks-page.ts`）的字号仍是未缩放字面量，圆角已并入
   token；间距 ladder 尚未覆盖 inline `<style>` 块（style-ladder 只扫 `*.css`）。
 - `--motion-*` 与新的间距 / 阴影 token 无联动；动效本轮未改。
+- Agent 头部的状态点没有进入 pill 行内：那需要改 JSX 结构，而本轮约束是「不动 DOM」；用
+  首行对齐达成同一左缘与行距，作为等价实现记录在这里。
+
