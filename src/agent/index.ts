@@ -34,6 +34,7 @@ import { probeCliEngines } from './cli-detect'
 import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './engines/cli'
 import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
+import { planSkillUndo } from './skill-undo'
 import { canStartSkillWrite, skillWriteIsCurrent } from './skill-write-gate'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
@@ -1582,8 +1583,9 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
 }
 
 /**
- * Undo a save: restore what was there, or remove what was created. A skill edited after the save is
- * left alone and said so - silently discarding the person's later edit is the failure Undo must not have.
+ * Undo a save: restore the snapshot that was there, or remove what was created. A file changed by
+ * something other than this card is left alone and said so. A failed delete or restore throws before
+ * the card is marked undone - "undone" is a claim about the file, not about the attempt.
  */
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
@@ -1592,16 +1594,36 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
   }
   const card = message.result as Partial<SkillSavedCard>
   if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可撤销的技能。')
-  if (card.undone === true) return currentState()
-  const current = await readSkill(card.name).catch(() => null)
-  if (current === null) throw new Error('这个技能已经不在了。')
-  if (current !== card.content && current !== `${card.content}\n`) {
-    throw new Error('这个技能在保存后又改过，先别撤销。')
+  const current = await readSkill(card.name).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+  const plan = planSkillUndo(
+    {
+      action: card.action === 'updated' ? 'updated' : 'created',
+      name: card.name,
+      content: card.content,
+      previous: typeof card.previous === 'string' ? card.previous : null,
+      ...(card.undone === true ? { undone: true } : {})
+    },
+    current
+  )
+  if (plan.kind === 'already-undone') return currentState()
+  if (plan.kind === 'refused') {
+    throw new Error(
+      plan.reason === 'changed'
+        ? '这个技能在保存后又改过，先别撤销。'
+        : plan.reason === 'missing'
+          ? '这个技能已经不在了。'
+          : '这张卡片没有可恢复的旧内容。'
+    )
   }
-  if (card.previous === null || card.previous === undefined) {
-    await unlink(join(skillsDirectory, `${basename(card.name)}.md`)).catch(() => undefined)
-  } else {
-    await saveSkillFile(card.name, card.previous)
+  if (plan.kind === 'delete') {
+    await unlink(join(skillsDirectory, `${basename(card.name)}.md`)).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    })
+  } else if (plan.kind === 'restore') {
+    await saveSkillFile(card.name, plan.content)
   }
   transcript = transcript.map((entry) =>
     entry.id === messageId ? { ...entry, result: { ...card, undone: true } } : entry
