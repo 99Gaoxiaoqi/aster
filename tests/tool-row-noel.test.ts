@@ -144,7 +144,7 @@ test('the row component keeps no fold state of its own', () => {
 test('the panel draws the row through this component rather than its own copy', () => {
   const panel = readFileSync('src/renderer/src/agent-panel.tsx', 'utf8');
   assert.match(panel, /import \{ PersistedToolRow \} from '\.\/tool-row'/);
-  assert.match(panel, /<PersistedToolRow key=\{message\.id\} message=\{message\} \/>/);
+  assert.match(panel, /<PersistedToolRow key=\{message\.id\} message=\{message\} enter=\{entering\.has\(message\.id\)\} \/>/);
   assert.equal(panel.includes('function ToolMessage'), false, 'a second implementation would drift');
   assert.equal(panel.includes('<details className="tool-details">'), false);
 });
