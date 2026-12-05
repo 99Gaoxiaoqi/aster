@@ -36,7 +36,8 @@ import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './
 import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
 import { planSkillUndo } from './skill-undo'
-import { canStartSkillWrite, skillWriteIsCurrent } from './skill-write-gate'
+import { exclusiveWorkConflict, skillWriteIsCurrent } from './skill-write-gate'
+import { turnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
@@ -883,7 +884,8 @@ function newChat(): AgentState {
 }
 
 function openChat(id: string): AgentState {
-  if (status === 'running') throw new Error('Stop the current run before switching chats.')
+  const conflict = exclusiveWorkConflict(status, 'switch-chat')
+  if (conflict !== null) throw new Error(conflict)
   if (!chats) throw new Error('Chat storage is not configured.')
   persistChat()
   const loaded = chats.load(id)
@@ -1107,10 +1109,13 @@ interface CompletionResult {
 async function streamCompletion(token: string): Promise<CompletionResult> {
   if (!provider) throw new Error('Configure a model provider first.')
   if (!selection) throw new Error('Configure a model provider first.')
-  const engine = engines.get(selection.engineId)
+  // One snapshot for the whole turn. Discovery may replace the global selection while the skill
+  // catalog is being read; using the global after that await mixed the old engine with the new model.
+  const scope = turnScope(selection, chat?.id ?? 'new')
+  const engine = engines.get(scope.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, selection)
-  const decision = negotiateEffort(selection.effort, modelInfo?.effortLevels ?? [])
+  const modelInfo = modelInfoOf(engineCatalog, { engineId: scope.engineId, model: scope.model })
+  const decision = negotiateEffort(scope.effort, modelInfo?.effortLevels ?? [])
   effortAdjusted = decision.adjusted
 
   const streaming: { id: string | null } = { id: null }
@@ -1137,12 +1142,14 @@ async function streamCompletion(token: string): Promise<CompletionResult> {
     emitState()
   }
 
+  const prompt = systemPrompt(await skillCatalog())
+  if (token !== generationToken) throw new Error('Stopped by the user.')
   const result = await engine.completeTurn({
     history: wireHistory,
-    systemPrompt: systemPrompt(await skillCatalog()),
+    systemPrompt: prompt,
     tools: engineTools(),
-    model: selection.model,
-    conversationId: chat?.id ?? 'new',
+    model: scope.model,
+    conversationId: scope.conversationId,
     effort: decision.effort,
     budgetTokens: contextBudgetTokens,
     signal: abortController?.signal ?? new AbortController().signal,
@@ -1403,7 +1410,8 @@ async function describeExistingSkills(): Promise<{ text: string; names: string[]
  * while one is running is refused at `beginSkillWrite` rather than answering over the top of it.
  */
 function beginSkillWrite(): string {
-  if (!canStartSkillWrite(status)) throw new Error('Stop the current reply before writing a skill.')
+  const conflict = exclusiveWorkConflict(status, 'skill-write')
+  if (conflict !== null) throw new Error(conflict)
   generation++
   generationToken = generation.toString()
   abortController = new AbortController()
@@ -1557,7 +1565,8 @@ async function saveSkillFile(name: string, content: string): Promise<void> {
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
-  if (!canStartSkillWrite(status)) throw new Error('Stop the current reply before writing a skill.')
+  const conflict = exclusiveWorkConflict(status, 'skill-write')
+  if (conflict !== null) throw new Error(conflict)
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
   if (message === undefined) throw new Error('这个问题已经不在对话里了。')
   const text = answer.trim()
@@ -1582,6 +1591,8 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
  * `card.previous`, and Undo writes that, never `content` back again.
  */
 async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {
+  const conflict = exclusiveWorkConflict(status, 'skill-edit')
+  if (conflict !== null) throw new Error(conflict)
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
   if (message === undefined || typeof message.result !== 'object' || message.result === null) {
     throw new Error('这张卡片已经不在对话里了。')
@@ -1604,6 +1615,8 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
  * the card is marked undone - "undone" is a claim about the file, not about the attempt.
  */
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
+  const conflict = exclusiveWorkConflict(status, 'skill-undo')
+  if (conflict !== null) throw new Error(conflict)
   const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
   if (message === undefined || typeof message.result !== 'object' || message.result === null) {
     throw new Error('这张卡片已经不在对话里了。')

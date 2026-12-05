@@ -11,5 +11,23 @@ import type { AgentRunStatus } from '../shared/types'
 export const canStartSkillWrite = (status: AgentRunStatus): boolean =>
   status !== 'running' && status !== 'starting'
 
+export type ExclusiveAction = 'skill-write' | 'skill-edit' | 'skill-undo' | 'switch-chat'
+
+/**
+ * The sentence a refused action shows, or null when it may proceed.
+ *
+ * Skill generation, card edits, Undo and opening another chat all mutate the same files/selection
+ * that a running skill write owns. Each used to consult its own condition (or none), which is how an
+ * edit could race the generator and how a chat switch could turn a running skill write into an idle
+ * one and let a second write start. One gate, four call sites.
+ */
+export const exclusiveWorkConflict = (status: AgentRunStatus, action: ExclusiveAction): string | null => {
+  if (canStartSkillWrite(status)) return null
+  if (action === 'switch-chat') return 'Stop the current run before switching chats.'
+  if (action === 'skill-edit') return 'Stop the current reply before editing a skill.'
+  if (action === 'skill-undo') return 'Stop the current reply before undoing a skill.'
+  return 'Stop the current reply before writing a skill.'
+}
+
 /** A completion may write only while its token still owns the agent generation. */
 export const skillWriteIsCurrent = (token: string, currentToken: string): boolean => token === currentToken

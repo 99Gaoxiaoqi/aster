@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { canStartSkillWrite, skillWriteIsCurrent } from '../src/agent/skill-write-gate'
+import { canStartSkillWrite, exclusiveWorkConflict, skillWriteIsCurrent } from '../src/agent/skill-write-gate'
 
 test('a skill write is refused while a reply is running or starting', () => {
   assert.equal(canStartSkillWrite('running'), false)
@@ -25,3 +25,21 @@ test('only the current generation may publish a skill result', () => {
   assert.equal(skillWriteIsCurrent('7', '7'), true)
   assert.equal(skillWriteIsCurrent('7', '8'), false, 'Stop bumped the generation; the old write is stale')
 })
+
+test('every action that touches skill files or the open chat shares one refusal', () => {
+  for (const action of ['skill-write', 'skill-edit', 'skill-undo', 'switch-chat'] as const) {
+    assert.equal(exclusiveWorkConflict('running', action), expectedConflict(action))
+    assert.equal(exclusiveWorkConflict('starting', action), expectedConflict(action))
+    assert.equal(exclusiveWorkConflict('idle', action), null)
+    assert.equal(exclusiveWorkConflict('error', action), null)
+  }
+})
+
+const expectedConflict = (action: 'skill-write' | 'skill-edit' | 'skill-undo' | 'switch-chat'): string =>
+  action === 'switch-chat'
+    ? 'Stop the current run before switching chats.'
+    : action === 'skill-edit'
+      ? 'Stop the current reply before editing a skill.'
+      : action === 'skill-undo'
+        ? 'Stop the current reply before undoing a skill.'
+        : 'Stop the current reply before writing a skill.'
