@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { AgentMessage } from '../../shared/types';
 import { rowOf } from './tool-row-model';
 import { browserStorage, expandedFor, setExpandedFor, type StorageLike } from './tool-row-state';
+import { subagentsOf } from '../../shared/agent-subagents';
 import { useTranslate } from './use-i18n';
 
 /**
@@ -29,6 +30,7 @@ export const ToolRow = ({
 }): React.ReactElement => {
   const t = useTranslate();
   const row = rowOf(message, t);
+  const helpers = subagentsOf(message.details);
   return (
     <article className={`message tool ${message.status ?? 'done'}${enter ? ' message-enter' : ''}`}>
       <details
@@ -44,6 +46,33 @@ export const ToolRow = ({
           <span className="tool-status">{row.statusLine}</span>
           {row.durationMs === null ? null : <span className="tool-time">{row.durationMs} ms</span>}
         </summary>
+        {helpers === null ? null : (
+          <div className="subagent-rows">
+            {helpers.subagents.map((helper, index) => (
+              <div className={`subagent-row ${helper.status}`} key={`${helpers.callId}-${index}`}>
+                <span className="subagent-name">{helper.name}</span>
+                <span className="subagent-status">{t(`subagent.${helper.status}`)}</span>
+                {helper.step === undefined ? null : (
+                  <span className="subagent-step">
+                    {t('subagent.step', { tool: helper.step, target: helper.stepTarget ?? '' })}
+                  </span>
+                )}
+                <span className="subagent-count">{t('subagent.steps', { count: helper.steps })}</span>
+                {helper.status === 'running' || helper.status === 'queued' ? (
+                  <button
+                    className="subagent-stop"
+                    onClick={() => {
+                      void window.aster.agent.stopSubagent({ callId: helpers.callId, index }).catch(() => undefined);
+                    }}
+                    type="button"
+                  >
+                    {t('subagent.stop')}
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
         {row.detail.args === null ? null : <div className="tool-body">{row.detail.args}</div>}
         {row.detail.text === null ? null : <div className="tool-body">{row.detail.text}</div>}
         {row.detail.result === null ? null : <div className="tool-body">{row.detail.result}</div>}

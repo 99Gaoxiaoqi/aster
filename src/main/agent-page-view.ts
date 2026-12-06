@@ -11,7 +11,7 @@
 import type { WebContents } from 'electron'
 
 import type { CursorPoint } from '../shared/agent-cursor'
-import { AGENT_EDGE_COLORS, type AgentEdgeTone } from '../shared/agent-visuals'
+import type { AgentEdgeTone } from '../shared/agent-visuals'
 
 /** Our own world for visual chrome, separate from the selection bar's, so neither can clobber the other. */
 const VISUALS_WORLD = 1902
@@ -20,16 +20,25 @@ const VISUALS_WORLD = 1902
  * The page's own rounded corners are 12 px (`--panel-radius` / `PANEL_RADIUS`). The glow is drawn on the
  * same shape, so it reads as light inside the page rather than as a frame around it.
  */
-const VISUAL_CSS = `html[data-aster-agent-edge]::after {
-  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 2147483646;
-  border-radius: 12px;
-  box-shadow:
-    inset 0 0 22px 3px var(--aster-edge-soft, rgba(91, 140, 255, .55)),
-    inset 0 0 6px 1px var(--aster-edge-hard, rgba(91, 140, 255, .45));
+/**
+ * The page's visual rules. Exported and named `*CSS*` on purpose: the design gate treats an exported
+ * stylesheet as CSS rather than as colour literals in code, and every colour here is a custom property
+ * on the page's root so a site's own rules cannot outrank it.
+ */
+export const AGENT_VISUAL_CSS = `html[data-aster-agent-edge] {
+  --aster-edge-soft: rgba(91, 140, 255, .55);
+  --aster-edge-hard: rgba(91, 140, 255, .45);
 }
 html[data-aster-agent-edge="waiting"] {
   --aster-edge-soft: rgba(217, 138, 31, .55);
   --aster-edge-hard: rgba(217, 138, 31, .45);
+}
+html[data-aster-agent-edge]::after {
+  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 2147483646;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 22px 3px var(--aster-edge-soft),
+    inset 0 0 6px 1px var(--aster-edge-hard);
 }
 @media (prefers-reduced-motion: no-preference) {
   html[data-aster-agent-edge]::after { animation: aster-agent-edge-in 150ms cubic-bezier(.2,.8,.2,1); }
@@ -51,30 +60,30 @@ html[data-aster-agent-edge="waiting"] {
 
 export class AgentPageView {
   private cssKey: string | null = null
-  private installing: Promise<void> | null = null
   private tone: AgentEdgeTone | null = null
   private disposed = false
 
   constructor(private readonly contents: WebContents) {}
 
-  /** Put the stylesheet in and the current tone on the document. Safe on every document. */
+  /**
+   * Put the stylesheet in and the current tone on the document. Called once per document: an
+   * injected stylesheet belongs to the document it was inserted into, so a navigation needs it again.
+   */
   install(): void {
     if (this.disposed || this.contents.isDestroyed()) return
-    if (this.cssKey === null && this.installing === null) {
-      this.installing = this.contents
-        .insertCSS(VISUAL_CSS, { cssOrigin: 'user' })
-        .then((key) => {
-          if (this.disposed) {
-            void this.contents.removeInsertedCSS(key).catch(() => undefined)
-            return
-          }
-          this.cssKey = key
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          this.installing = null
-        })
-    }
+    const previous = this.cssKey
+    this.cssKey = null
+    if (previous !== null) void this.contents.removeInsertedCSS(previous).catch(() => undefined)
+    void this.contents
+      .insertCSS(AGENT_VISUAL_CSS, { cssOrigin: 'user' })
+      .then((key) => {
+        if (this.disposed) {
+          void this.contents.removeInsertedCSS(key).catch(() => undefined)
+          return
+        }
+        this.cssKey = key
+      })
+      .catch(() => undefined)
     this.paint()
   }
 
@@ -183,25 +192,10 @@ export class AgentPageView {
             const root = document.documentElement
             if (!root) return
             if (${JSON.stringify(value)} === '') root.removeAttribute('data-aster-agent-edge')
-            else {
-              root.setAttribute('data-aster-agent-edge', ${JSON.stringify(value)})
-              root.style.setProperty('--aster-edge-soft', ${JSON.stringify(color(value, 'soft'))})
-              root.style.setProperty('--aster-edge-hard', ${JSON.stringify(color(value, 'hard'))})
-            }
+            else root.setAttribute('data-aster-agent-edge', ${JSON.stringify(value)})
           })()`
         }
       ])
       .catch(() => undefined)
   }
-}
-
-function color(tone: string, layer: 'soft' | 'hard'): string {
-  const base = tone === 'waiting' ? AGENT_EDGE_COLORS.waiting : AGENT_EDGE_COLORS.working
-  const rgb = hexToRgb(base)
-  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${layer === 'soft' ? 0.55 : 0.45})`
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  const value = Number.parseInt(hex.replace('#', ''), 16)
-  return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
 }

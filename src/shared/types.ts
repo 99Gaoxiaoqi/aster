@@ -274,6 +274,8 @@ export interface AgentMessage {
   toolName?: string
   args?: unknown
   result?: unknown
+  /** Progress that belongs to the call rather than to its answer (a delegate's helpers). */
+  details?: unknown
   status?: AgentMessageStatus
   startedAt: number
   endedAt?: number

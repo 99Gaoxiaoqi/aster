@@ -35,6 +35,8 @@ export interface RemoteToolsOptions {
   browser: RemoteBrowser
   /** A line for the audit log: tool name, outcome. Never an argument. */
   log?(event: { tool: string; ok: boolean; reason?: string }): void
+  /** A call beginning or ending on a tab: the visual layer's only source for an outside client. */
+  activity?(event: { phase: 'start' | 'end'; tool: string; tabId: number; ok: boolean }): void
   /** The session ended (by the client, the key, the Profile, or Stop). */
   onClose?(): void
 }
@@ -123,11 +125,15 @@ export function createRemoteTools(options: RemoteToolsOptions): RemoteToolSessio
         options.log?.({ tool: name, ok: false, reason: refusal })
         throw new Error(refusal)
       }
+      const tabId = typeof args.tabId === 'number' && Number.isInteger(args.tabId) ? args.tabId : null
+      if (tabId !== null) options.activity?.({ phase: 'start', tool: name, tabId, ok: true })
       try {
         const value = await execute(name, args)
+        if (tabId !== null) options.activity?.({ phase: 'end', tool: name, tabId, ok: true })
         options.log?.({ tool: name, ok: true })
         return value
       } catch (error) {
+        if (tabId !== null) options.activity?.({ phase: 'end', tool: name, tabId, ok: false })
         options.log?.({ tool: name, ok: false, reason: error instanceof Error ? error.message : String(error) })
         throw error
       }

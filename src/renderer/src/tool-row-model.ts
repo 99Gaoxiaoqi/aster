@@ -41,6 +41,7 @@ export const toolLabel = (name: string, t: Translate = english): string => {
   if (name === 'list_media') return t('tool.list_media');
   if (name === 'download_video') return t('tool.download_video');
   if (name === 'media') return t('tool.media');
+  if (name === 'delegate') return t('tool.delegate');
   return name;
 };
 

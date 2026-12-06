@@ -33,6 +33,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'configure'; params: AgentConfig }
   | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
   | { type: 'call'; id: number; method: 'stop'; params: undefined }
+  | { type: 'call'; id: number; method: 'stopSubagent'; params: { callId: string; index: number } }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
@@ -174,6 +175,11 @@ export class AgentHost {
     return this.call('stop', undefined) as Promise<void>
   }
 
+  /** Stop one helper of a delegate call; its siblings carry on. */
+  stopSubagent(input: { callId: string; index: number }): Promise<boolean> {
+    return this.call('stopSubagent', input) as Promise<boolean>
+  }
+
   state(): Promise<AgentState> {
     return this.call('state', undefined) as Promise<AgentState>
   }
@@ -259,6 +265,7 @@ export class AgentHost {
       | 'configure'
       | 'prompt'
       | 'stop'
+      | 'stopSubagent'
       | 'switchEngine'
       | 'sendNow'
       | 'state'

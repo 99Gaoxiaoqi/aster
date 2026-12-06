@@ -108,6 +108,7 @@ export interface AsterApi {
     keepRunTabs: (replyId: string) => Promise<boolean>
     prompt: (request: PromptRequest) => Promise<{ accepted?: boolean; queued?: boolean }>
     stop: () => Promise<unknown>
+    stopSubagent: (input: { callId: string; index: number }) => Promise<boolean>
     /** Switch this conversation's runner; the agent refuses while a reply is running. */
     switchEngine: (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>
     /** Stop the running reply and answer one queued message next. */

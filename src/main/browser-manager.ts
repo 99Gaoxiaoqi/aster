@@ -464,18 +464,6 @@ export class BrowserManager {
     return this.agentOverlay
   }
 
-  private agentOverlayAction(action: 'stop' | 'takeover' | 'handback', tabId: number): void {
-    try {
-      if (action === 'stop') this.agentStopSource?.()
-      else if (action === 'takeover') this.takeOverTab(tabId)
-      else this.handBackTab(tabId)
-    } catch {
-      // The tab went away between the page drawing its button and the click arriving. There is nothing
-      // to show: the next refresh removes the button.
-    }
-    this.refreshAgentOverlay()
-  }
-
   /**
    * What the page in front should carry: the dock over it, and (from later batches) its edge. One
    * entry point, because five events - a tab switch, a presence change, a run's step, a layout change,
@@ -1886,6 +1874,22 @@ export class BrowserManager {
     return this.info(record)
   }
 
+  /**
+   * A dock button. Kept below the ownership methods on purpose: the wiring test reads each method from
+   * its own name to the next two-space brace, and a call above the definition would become its start.
+   */
+  private agentOverlayAction(action: 'stop' | 'takeover' | 'handback', tabId: number): void {
+    try {
+      if (action === 'stop') this.agentStopSource?.()
+      else if (action === 'takeover') this.takeOverTab(tabId)
+      else this.handBackTab(tabId)
+    } catch {
+      // The tab went away between the page drawing its button and the click arriving. There is nothing
+      // to show: the next refresh removes the button.
+    }
+    this.refreshAgentOverlay()
+  }
+
   navigate(id: number | undefined, input: string): TabInfo | null {
     const record = this.getTab(id)
     if (!record) return null
@@ -2525,9 +2529,11 @@ export class BrowserManager {
       const at = this.cursorPoints.get(record.id)
       const x = (input as { x?: unknown }).x
       const y = (input as { y?: unknown }).y
-      if (at !== undefined && typeof x === 'number' && typeof y === 'number' && pointerOnCursor(at, { x, y })) {
-        this.dismissCursor()
-      }
+      if (at === undefined || typeof x !== 'number' || typeof y !== 'number') return
+      // The agent's own injected move arrives as an input event too. The point it just set is the fact
+      // that tells the two apart; a user's pointer landing elsewhere is the one that dismisses.
+      if (Math.hypot(at.x - x, at.y - y) < 2) return
+      if (pointerOnCursor(at, { x, y })) this.dismissCursor()
     })
     wc.once('destroyed', () => {
       pageView.destroy()

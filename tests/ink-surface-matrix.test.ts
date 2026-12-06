@@ -446,11 +446,14 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // 81 since the selected-state language was unified: `.tab:hover` and `.tab.active` now paint
 // `--surface-secondary` (opaque) instead of `--hover` / `--hover-strong`, so two rows moved out of the
 // counted set. The remaining rows are unchanged; this is the same decision, one number smaller.
+// 89 since the agent visual layer: the helper row and the close/keep offer are text on --hover, and
+// the helper's stop button paints transparent over the row. Each is text over a parent it does not
+// paint, counted rather than judged.
 // 86 since the chrome/composer pass: the sidebar pins row replaced the topbar strip (three transparent
 // pill controls in, three out), and the footer's three label rows became `.foot-icon` / `.foot-model`
 // with their hover washes, plus the model pill's hover - each is text over a parent it does not paint,
 // which is what this count is for rather than a judgement.
-const TRANSLUCENT_PAIRS = 86;
+const TRANSLUCENT_PAIRS = 89;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

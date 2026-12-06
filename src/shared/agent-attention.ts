@@ -24,6 +24,6 @@ export function firstSentence(text: string, max = 180): string {
       .split('\n')
       .map((entry) => entry.replace(/^\s*(#+|>|[*-]|\d+\.)\s+/, '').replace(/[*_`[\]]/g, '').trim())
       .find((entry) => entry !== '') ?? ''
-  const sentence = /^(.+?[.!?。！？])(\s|$)/.exec(line)?.[1] ?? line
+  const sentence = /^(.+?[.!?。！？])/.exec(line)?.[1] ?? line
   return sentence.length > max ? `${sentence.slice(0, max - 1)}…` : sentence
 }

@@ -142,12 +142,6 @@ export function overlayVisible(input: {
 
 export type AgentEdgeTone = 'working' | 'waiting'
 
-/** The colours the page's injected stylesheet reads. Values only; no markup reaches a page. */
-export const AGENT_EDGE_COLORS: Readonly<Record<AgentEdgeTone, string>> = {
-  working: '#5b8cff',
-  waiting: '#d98a1f'
-}
-
 /**
  * What the page's edge says: the agent is working here (`working`), needs an answer here
  * (`waiting`), or nothing at all. A page the user holds is theirs and carries no glow.

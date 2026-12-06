@@ -778,32 +778,34 @@ function createWindow(options: {
       shownCard = card
       // The question that just left the screen is answered as far as the page is concerned, and the
       // one arriving asks. Both are the state machine's own events, not a state written around it.
-      if (previous?.tabId !== undefined) {
-        manager.applyPresence(previous.tabId, 'input:answer')
-        agentNotifications.discard(previous.tabId)
+      if (previous !== null) {
+        if (previous.tabId !== undefined) manager.applyPresence(previous.tabId, 'input:answer')
+        agentNotifications.discard(previous.tabId ?? 0)
       }
       sendTo(context, { type: 'permission', card })
-      if (card?.tabId !== undefined) {
-        const tabId = card.tabId
-        manager.applyPresence(tabId, 'input:request')
-        const tab = manager.getTab(tabId)
-        const site = card.site ?? hostOf(card.url ?? '') ?? tab?.title ?? ''
-        agentNotifications.needsYou({
-          tabId,
-          window: win,
-          site,
-          body: card.summary,
-          on: true,
-          show: () => {
-            if (win.isDestroyed()) return
-            if (win.isMinimized()) win.restore()
-            manager.activate(tabId)
-            win.show()
-            win.focus()
-            // The card is still waiting in main; putting it back on screen is all a click may do.
-            sendTo(context, { type: 'permission', card })
-          }
-        })
+      if (card !== null) {
+        const tabId = card.tabId ?? manager.activeTab()?.id
+        if (tabId !== undefined) {
+          if (card.tabId !== undefined) manager.applyPresence(card.tabId, 'input:request')
+          const tab = manager.getTab(tabId)
+          const site = card.site ?? hostOf(card.url ?? '') ?? tab?.title ?? ''
+          agentNotifications.needsYou({
+            tabId,
+            window: win,
+            site,
+            body: card.summary,
+            on: true,
+            show: () => {
+              if (win.isDestroyed()) return
+              if (win.isMinimized()) win.restore()
+              manager.activate(tabId)
+              win.show()
+              win.focus()
+              // The card is still waiting in main; putting it back on screen is all a click may do.
+              sendTo(context, { type: 'permission', card })
+            }
+          })
+        }
       }
     },
     kind === 'regular' ? (entry) => activity?.append(entry) : undefined,
@@ -3578,6 +3580,12 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     // The router lists regular windows only; a private or Little window is not a tab a remote session
     // can name, and the profile check in remote-tools narrows it further.
     browser: router,
+    activity: ({ phase, tabId, ok }) => {
+      // An outside client is not the built-in agent, but it drives the same page: presence makes the
+      // dock and edge honest, and nothing here activates a tab or moves the window.
+      if (phase === 'start') router.applyPresence(tabId, 'task:start')
+      else router.applyPresence(tabId, ok ? 'task:finish' : 'task:fail')
+    },
     secrets,
     fetch: (url, init) => net.fetch(url, init),
     platform: process.platform,
@@ -3687,6 +3695,9 @@ function registerIpc(): void {
     })
   })
   ipcMain.handle('aster:agent:stop', () => agent?.stop())
+  ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; index: number }) =>
+    agent?.stopSubagent(input) ?? false
+  )
   ipcMain.handle('aster:agent:switchEngine', (_event, input: { engineId: string; model: string; effort?: string | null }) =>
     agent?.switchEngine(input)
   )

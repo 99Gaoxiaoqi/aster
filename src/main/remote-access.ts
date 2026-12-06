@@ -68,6 +68,8 @@ export interface RemoteAccessHost {
     create(name: string): Profile | null
   }
   browser: RemoteBrowser
+  /** The visual layer hears about an outside client's calls on a tab. */
+  activity?(event: { phase: 'start' | 'end'; tool: string; tabId: number; ok: boolean }): void
   secrets: RemoteSecretStore
   fetch: (url: string, init?: RequestInit) => Promise<Response>
   platform: NodeJS.Platform
@@ -458,6 +460,7 @@ export class RemoteAccess {
     return createRemoteTools({
       profileId,
       browser: this.host.browser,
+      ...(this.host.activity === undefined ? {} : { activity: this.host.activity }),
       log: ({ tool, ok, reason }) =>
         this.host.audit({
           event: ok ? 'tool-call' : 'tool-refused',

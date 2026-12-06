@@ -127,6 +127,8 @@ const api = {
     keepRunTabs: (replyId: string) => ipcRenderer.invoke('aster:agent:keepRunTabs', replyId) as Promise<boolean>,
     prompt: (request: PromptRequest) => ipcRenderer.invoke('aster:agent:prompt', request),
     stop: () => ipcRenderer.invoke('aster:agent:stop'),
+    stopSubagent: (input: { callId: string; index: number }) =>
+      ipcRenderer.invoke('aster:agent:stopSubagent', input) as Promise<boolean>,
     switchEngine: (input: { engineId: string; model: string; effort?: string | null }) =>
       ipcRenderer.invoke('aster:agent:switchEngine', input) as Promise<AgentState>,
     sendNow: (id: string) => ipcRenderer.invoke('aster:agent:sendNow', id) as Promise<AgentState>,

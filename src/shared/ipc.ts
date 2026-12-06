@@ -257,6 +257,7 @@ export interface IpcContract {
   'aster:agent:keepRunTabs': (replyId: string) => Promise<boolean>
   'aster:agent:state': () => Promise<AgentState>
   'aster:agent:stop': () => Promise<StopReport | null>
+  'aster:agent:stopSubagent': (input: { callId: string; index: number }) => Promise<boolean>
   'aster:agent:switchEngine': (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>
   'aster:agent:sendNow': (id: string) => Promise<AgentState>
   'aster:agent:chats': () => Promise<ChatSummary[]>
