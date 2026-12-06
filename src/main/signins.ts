@@ -278,12 +278,12 @@ export class SignIns {
     if (answer === 'unknown') return
     const now = Date.now()
     if (answer === 'in') {
-      this.update(site, { checkedAt: now, seenAt: now, missed: 0 })
+      this.update(site, { lastCheckedAt: now, seenAt: now, missed: 0 })
       return this.publish()
     }
     const known = this.find(site)
     if (known === undefined) return
-    this.update(site, { checkedAt: now, missed: Math.max(known.missed, 1) })
+    this.update(site, { lastCheckedAt: now, missed: Math.max(known.missed, 1) })
     const shownOn = known.identity.length > 0 ? known.testUrl : null
     await this.found(site, await this.tester.find(site, this.pagesOf(site), shownOn))
   }
@@ -341,7 +341,7 @@ export class SignIns {
         who: finding.who,
         auth,
         heldIn,
-        checkedAt: now,
+        lastCheckedAt: now,
         seenAt: now,
         missed: 0,
         ...(again ? { since: now, slides: null } : {})
@@ -364,7 +364,7 @@ export class SignIns {
           keepAlive: true,
           lastVisitAt: now,
           lastRenewedAt: null,
-          checkedAt: null,
+          lastCheckedAt: null,
           seenAt: null,
           missed: 0
         }
@@ -372,10 +372,10 @@ export class SignIns {
         this.store.update({ sites: [...this.store.get().sites, entry], ignored: this.store.get().ignored })
       }
     } else if (known !== undefined && finding.state === 'out') {
-      this.update(site, { checkedAt: now, missed: Math.max(known.missed, MISSES_OUT) })
+      this.update(site, { lastCheckedAt: now, missed: Math.max(known.missed, MISSES_OUT) })
     } else if (known !== undefined && finding.state === 'none') {
       // Its pages do not tell: kept as it is, looked at again later.
-      this.update(site, { checkedAt: now })
+      this.update(site, { lastCheckedAt: now })
     }
     await this.publish()
   }
@@ -564,7 +564,7 @@ export class SignIns {
             keepAlive: true,
             lastVisitAt: now,
             lastRenewedAt: null,
-            checkedAt: null,
+            lastCheckedAt: null,
             seenAt: null,
             missed: 0
           }
