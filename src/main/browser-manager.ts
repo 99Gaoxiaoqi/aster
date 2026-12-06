@@ -42,6 +42,7 @@ import type { SelectionRect } from '../shared/selection-protocol'
 import type { SelectionWriteMode } from '../shared/selection-write'
 import { AgentOverlayView } from './agent-overlay-view'
 import { AgentPageView } from './agent-page-view'
+import { watchAgentPointer } from './agent-pointer'
 import { agentOverlayLabels } from './agent-overlay-copy'
 import {
   dockStateFor,
@@ -51,6 +52,7 @@ import {
   type AgentRunView
 } from '../shared/agent-visuals'
 import { next, presenceOf, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
+import { glideMs, pointerOnCursor, type CursorPoint } from '../shared/agent-cursor'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
@@ -390,6 +392,11 @@ export class BrowserManager {
   /** Per-tab stylesheets: the edge and the pointer. One entry per live tab, dropped with the tab. */
   private readonly pageViews = new Map<number, AgentPageView>()
   private edgeTabId: number | null = null
+  /** Where the agent last pointed in each tab, in that page's CSS pixels. */
+  private readonly cursorPoints = new Map<number, CursorPoint>()
+  private cursorTabId: number | null = null
+  private cursorDismissed = false
+  private lastAgentPointAt = 0
 
   setAgentLanguage(source: () => 'zh-CN' | 'en'): void {
     this.agentLanguage = source
@@ -508,6 +515,7 @@ export class BrowserManager {
             run
           })
     this.setEdge(active?.id ?? null, edge)
+    this.syncCursor(active, windowReady && !this.pageHidden && !covered)
     if (state !== null) this.ensureAgentOverlay()
     this.agentOverlay?.update(area, state, covered, this.pageHidden)
   }
@@ -519,6 +527,65 @@ export class BrowserManager {
     }
     this.edgeTabId = tabId
     if (tabId !== null) this.pageViews.get(tabId)?.setEdge(tone)
+  }
+
+  /**
+   * One cursor at a time, on the page in front, only where the agent may drive. Switching tabs puts
+   * it away rather than moving it onto a page the agent is not working on; coming back restores it at
+   * the point it last held there.
+   */
+  private syncCursor(
+    tab: { id: number; agent: boolean; agentOwned: boolean } | undefined,
+    allowed: boolean
+  ): void {
+    const point = tab === undefined ? undefined : this.cursorPoints.get(tab.id)
+    const wanted =
+      tab !== undefined &&
+      allowed &&
+      !this.cursorDismissed &&
+      point !== undefined &&
+      (tab.agent || tab.agentOwned)
+    if (!wanted) {
+      if (this.cursorTabId !== null) this.pageViews.get(this.cursorTabId)?.hideCursor()
+      this.cursorTabId = null
+      return
+    }
+    if (this.cursorTabId === tab.id) return
+    if (this.cursorTabId !== null) this.pageViews.get(this.cursorTabId)?.hideCursor()
+    this.cursorTabId = tab.id
+    void this.pageViews.get(tab.id)?.setCursor(point, point, false, 0)
+  }
+
+  /** A CDP mouse command: the picture follows the input, never precedes it by a guess. */
+  private noteAgentPoint(tabId: number, point: CursorPoint, press: boolean): Promise<void> {
+    const previous = this.cursorPoints.get(tabId)
+    this.cursorPoints.set(tabId, point)
+    this.lastAgentPointAt = Date.now()
+    this.cursorDismissed = false
+    const record = this.tabs.get(tabId)
+    if (
+      record === undefined ||
+      tabId !== this.activeId ||
+      (!record.agent && !record.agentOwned) ||
+      this.pageHidden ||
+      this.quickLook !== null ||
+      this.selectionCard !== null ||
+      !this.win.isVisible() ||
+      this.win.isMinimized() ||
+      this.win.isFullScreen()
+    ) {
+      return Promise.resolve()
+    }
+    this.cursorTabId = tabId
+    const from = previous ?? point
+    return this.pageViews.get(tabId)?.setCursor(point, from, press, glideMs(Math.hypot(point.x - from.x, point.y - from.y))) ?? Promise.resolve()
+  }
+
+  /** The user's own pointer on the tiny arrow: away until the agent next moves. */
+  private dismissCursor(): void {
+    this.cursorDismissed = true
+    if (this.cursorTabId !== null) this.pageViews.get(this.cursorTabId)?.hideCursor()
+    this.cursorTabId = null
   }
 
   /** Where a page's site icon is read from, and where a page's declaration is recorded. Both injected. */
@@ -2416,11 +2483,37 @@ export class BrowserManager {
     // whose images never finish loading is still a page people select text on.
     const pageView = new AgentPageView(wc)
     this.pageViews.set(record.id, pageView)
-    wc.on('dom-ready', () => pageView.install())
+    wc.on('dom-ready', () => {
+      pageView.install()
+      if (this.cursorTabId === record.id) this.cursorTabId = null
+      this.refreshAgentOverlay()
+    })
+    watchAgentPointer(wc, {
+      // Its own tabs, and tabs an outside agent opened: the same pointer, whoever sends the input.
+      active: () => record.agent || record.agentOwned,
+      pointer: (at, press) => this.noteAgentPoint(record.id, at, press)
+    })
+    wc.on('input-event', (_event, input) => {
+      // Only the arrow itself, or a deliberate press, puts it away: a pointer crossing the page must
+      // not make the agent's cursor flicker.
+      if (input.type === 'mouseDown') {
+        this.dismissCursor()
+        return
+      }
+      if (Date.now() - this.lastAgentPointAt < 250) return
+      const at = this.cursorPoints.get(record.id)
+      const x = (input as { x?: unknown }).x
+      const y = (input as { y?: unknown }).y
+      if (at !== undefined && typeof x === 'number' && typeof y === 'number' && pointerOnCursor(at, { x, y })) {
+        this.dismissCursor()
+      }
+    })
     wc.once('destroyed', () => {
       pageView.destroy()
       this.pageViews.delete(record.id)
+      this.cursorPoints.delete(record.id)
       if (this.edgeTabId === record.id) this.edgeTabId = null
+      if (this.cursorTabId === record.id) this.cursorTabId = null
     })
     wc.on('dom-ready', () => {
       this.installSelectionBar(record.id)
