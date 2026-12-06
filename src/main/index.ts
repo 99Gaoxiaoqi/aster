@@ -15,6 +15,7 @@ import { writeRefusal } from '../shared/selection-write'
 import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
+import { AgentRunTracker } from './agent-run'
 import { WindowRegistry } from './window-registry'
 import { appArguments, launchTargets } from './launch-targets'
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
@@ -242,6 +243,8 @@ const privateWindowSessions = new Map<number, Electron.Session>()
 /** The activity database migrates once per process, after the first frame, not once per window. */
 let migrationStarted = false
 let agent: AgentHost | null = null
+/** The running agent's visible step, shared by every window's dock and edge. */
+const agentRun = new AgentRunTracker()
 /** The selection result cards' state; constructed in bootstrap where a model turn can be answered. */
 let selectionCards: SelectionCards | null = null
 let settings: SettingsStore | null = null
@@ -1035,6 +1038,10 @@ function configureBrowser(context: WindowContext): void {
   }
   manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
   manager.setAgentLanguage(() => pageLanguage())
+  manager.setAgentRunSource(() => agentRun.view())
+  manager.agentStopSource = () => {
+    void agent?.stop()
+  }
   manager.hangSink = (dialog) => sendTo(context, { type: 'hang', dialog })
   manager.windowOpenSink = (url, disposition) => decideWindowOpen(context, disposition)
   manager.windowOpenAct = (kind, url) => performWindowOpen(context, kind, url)
@@ -3385,6 +3392,12 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   setInterval(() => router.suspendIdleTabs(), 60_000).unref()
 
   agent = new AgentHost(router, settings, (event) => {
+    // A run that ended, well or badly, takes its dock and glow with it. The state event is the one
+    // place that knows both, so the tracker is told before the renderer sees the new state.
+    const stateEvent = event as { type?: unknown; state?: { status?: unknown } }
+    if (stateEvent.type === 'agent' && (stateEvent.state?.status === 'idle' || stateEvent.state?.status === 'error')) {
+      agentRun.finish()
+    }
     broadcast(event)
     // A finished reply is the moment a second occurrence becomes visible: re-read the chat files then,
     // rather than polling them while somebody is typing.
@@ -3396,6 +3409,13 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // The host announces what the agent is doing to a tab; the manager owns the state and the push. Neither
   // knows the other's job, and no third place computes a state.
   agent.presence = (tabId, event) => router.applyPresence(tabId, event)
+  agent.activity = (phase, method, params, result) => {
+    if (phase === 'start') agentRun.noteTool(method, params)
+    else agentRun.noteResult(method, result)
+  }
+  agentRun.onChange = () => {
+    for (const entry of windows.all()) entry.value.browser.agentRunChanged()
+  }
 
   writeRuntimeRecord()
   agent.start()
@@ -3555,7 +3575,11 @@ function registerIpc(): void {
         site = undefined
       }
     }
-    return agent?.prompt(site === undefined ? request : { ...request, site })
+    const runRequest = site === undefined ? request : { ...request, site }
+    return agent?.prompt(runRequest).then((answer) => {
+      if (!answer.queued) agentRun.begin(Date.now())
+      return answer
+    })
   })
   ipcMain.handle('aster:agent:stop', () => agent?.stop())
   ipcMain.handle('aster:agent:switchEngine', (_event, input: { engineId: string; model: string; effort?: string | null }) =>

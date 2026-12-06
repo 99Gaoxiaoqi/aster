@@ -400,6 +400,11 @@ export class BrowserManager {
     this.agentRunSource = source
   }
 
+  /** The run's visible step changed: repaint this window's dock and edge. */
+  agentRunChanged(): void {
+    this.refreshAgentOverlay()
+  }
+
   constructor(
     private readonly win: BrowserWindow,
     private readonly emit: (event: {
