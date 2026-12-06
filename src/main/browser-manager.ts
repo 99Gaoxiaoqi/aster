@@ -40,6 +40,13 @@ import { SelectionCardView, selectionCardUrl } from './selection-card-view'
 import { placeSelectionCard } from '../shared/selection-card'
 import type { SelectionRect } from '../shared/selection-protocol'
 import type { SelectionWriteMode } from '../shared/selection-write'
+import { AgentOverlayView } from './agent-overlay-view'
+import { agentOverlayLabels } from './agent-overlay-copy'
+import {
+  dockStateFor,
+  type AgentDockState,
+  type AgentRunView
+} from '../shared/agent-visuals'
 import { next, presenceOf, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
@@ -366,6 +373,26 @@ export class BrowserManager {
   private restored = false
   /** The link-address pill over the page's foot; created with the window, empty until a link is hovered. */
   private readonly linkStatus: LinkStatusView
+  /**
+   * The agent's one native layer: the dock. Edge glow and the pointer are injected stylesheets in the
+   * page, because a view over the whole page cannot pass a click through and the memory budget allows
+   * this window exactly one more `WebContentsView`.
+   */
+  private agentOverlay: AgentOverlayView | null = null
+  private agentLanguage: (() => 'zh-CN' | 'en') | null = null
+  /** Where the current run's step comes from; index.ts owns the run, this only asks. */
+  private agentRunSource: (() => AgentRunView) | null = null
+  /** Stop the run from the dock. One agent process for the whole app, so one sink. */
+  agentStopSource: (() => void) | null = null
+
+  setAgentLanguage(source: () => 'zh-CN' | 'en'): void {
+    this.agentLanguage = source
+  }
+
+  /** index.ts owns the run; the manager owns where it shows. */
+  setAgentRunSource(source: () => AgentRunView): void {
+    this.agentRunSource = source
+  }
 
   constructor(
     private readonly win: BrowserWindow,
@@ -397,6 +424,70 @@ export class BrowserManager {
       (contents) => this.boundsOfPage(contents),
       () => this.activePageContents()?.focus()
     )
+    win.on('minimize', () => this.refreshAgentOverlay())
+    win.on('restore', () => this.refreshAgentOverlay())
+    win.on('hide', () => this.refreshAgentOverlay())
+    win.on('show', () => this.refreshAgentOverlay())
+    win.on('enter-full-screen', () => this.refreshAgentOverlay())
+    win.on('leave-full-screen', () => this.refreshAgentOverlay())
+    win.once('closed', () => this.agentOverlay?.destroy())
+  }
+
+  private ensureAgentOverlay(): AgentOverlayView {
+    if (this.agentOverlay !== null) return this.agentOverlay
+    this.agentOverlay = new AgentOverlayView(
+      this.win,
+      {
+        action: (action, tabId) => this.agentOverlayAction(action, tabId),
+        restoreFocus: () => this.activePageContents()?.focus()
+      },
+      agentOverlayLabels(this.agentLanguage?.() ?? 'zh-CN')
+    )
+    return this.agentOverlay
+  }
+
+  private agentOverlayAction(action: 'stop' | 'takeover' | 'handback', tabId: number): void {
+    try {
+      if (action === 'stop') this.agentStopSource?.()
+      else if (action === 'takeover') this.takeOverTab(tabId)
+      else this.handBackTab(tabId)
+    } catch {
+      // The tab went away between the page drawing its button and the click arriving. There is nothing
+      // to show: the next refresh removes the button.
+    }
+    this.refreshAgentOverlay()
+  }
+
+  /**
+   * What the page in front should carry: the dock over it, and (from later batches) its edge. One
+   * entry point, because five events - a tab switch, a presence change, a run's step, a layout change,
+   * and a card opening - all change the same answer.
+   */
+  private refreshAgentOverlay(): void {
+    if (this.win.isDestroyed()) return
+    const active = this.activeId === null ? undefined : this.tabs.get(this.activeId)
+    const area = active === undefined ? null : this.pageAreaFor(active.id)
+    const covered = this.quickLook !== null || this.selectionCard !== null
+    const run: AgentRunView = this.agentRunSource?.() ?? {
+      active: false,
+      tabId: null,
+      startedAt: 0,
+      step: null
+    }
+    const presence = active === undefined ? undefined : presenceOf(this.presence.get(active.id) ?? 'idle')
+    let state: AgentDockState | null = null
+    if (active !== undefined) {
+      const tab = {
+        id: active.id,
+        title: active.title,
+        url: active.displayUrl || active.url,
+        agent: active.agent,
+        agentOwned: active.agentOwned
+      }
+      state = dockStateFor({ tab, presence, run, covered })
+    }
+    if (state !== null) this.ensureAgentOverlay()
+    this.agentOverlay?.update(area, state, covered, this.pageHidden)
   }
 
   /** Where a page's site icon is read from, and where a page's declaration is recorded. Both injected. */
@@ -1017,6 +1108,7 @@ export class BrowserManager {
     record.view.webContents.focus()
     this.linkStatus.pageChanged()
     this.linkStatus.raise()
+    this.refreshAgentOverlay()
     this.publish()
     this.scheduleSave()
     return this.info(record)
@@ -1064,6 +1156,7 @@ export class BrowserManager {
           const parent = this.tabs.get(record.id)
           if (parent !== undefined) this.applyBounds(parent.view)
           this.linkStatus.setCovered(this.pageHidden)
+          this.refreshAgentOverlay()
           if (!this.pageHidden) this.activePageContents()?.focus()
         },
         openAsTab: (address) => {
@@ -1083,6 +1176,7 @@ export class BrowserManager {
     this.quickLookParentId = record.id
     this.applyBounds(record.view)
     this.linkStatus.setCovered(true)
+    this.refreshAgentOverlay()
     return true
   }
 
@@ -1138,6 +1232,7 @@ export class BrowserManager {
     const parent = parentId === null ? undefined : this.tabs.get(parentId)
     if (parent !== undefined) this.applyBounds(parent.view)
     this.linkStatus.setCovered(this.pageHidden)
+    this.refreshAgentOverlay()
   }
 
   /**
@@ -1222,6 +1317,7 @@ export class BrowserManager {
     this.win.contentView.removeChildView(record.view)
     if (!record.view.webContents.isDestroyed()) record.view.webContents.close()
     this.linkStatus.pageChanged()
+    this.refreshAgentOverlay()
 
     if (this.activeId === id) {
       const next = remaining.findLast((tab) => !tab.agent) ?? remaining.at(-1)
@@ -1532,6 +1628,7 @@ export class BrowserManager {
     if (result.state !== current) {
       this.presence.set(tabId, result.state)
       this.emitPresence()
+      this.refreshAgentOverlay()
     }
     return { ok: true }
   }
@@ -1640,6 +1737,7 @@ export class BrowserManager {
     record.group = 'Workspace'
     record.color = USER_TAB_COLOR
     this.activate(record.id)
+    this.refreshAgentOverlay()
     this.publish()
     this.scheduleSave()
     return this.info(record)
@@ -1663,6 +1761,7 @@ export class BrowserManager {
     void this.applyPresence(id, 'user:release')
     record.group = 'Agent work'
     record.color = AGENT_TAB_COLOR
+    this.refreshAgentOverlay()
     this.publish()
     this.scheduleSave()
     return this.info(record)
@@ -1856,6 +1955,7 @@ export class BrowserManager {
     if (area !== null) this.quickLook?.relayout(area)
     this.relayoutSelectionCard()
     this.linkStatus.relayout()
+    this.refreshAgentOverlay()
   }
 
   async readTab(id?: number, maxChars = 24_000): Promise<TabReadResult> {
@@ -2173,6 +2273,7 @@ export class BrowserManager {
   close(): void {
     this.saveNow()
     this.linkStatus.destroy()
+    this.agentOverlay?.destroy()
     for (const id of [...this.activeCards.keys()]) this.resolvePermission(id, { allowed: false })
     for (const tab of this.tabs.values()) {
       this.win.contentView.removeChildView(tab.view)
@@ -2497,6 +2598,7 @@ export class BrowserManager {
     if (area !== null) this.quickLook?.relayout(area)
     this.relayoutSelectionCard()
     this.linkStatus.relayout()
+    this.refreshAgentOverlay()
     this.publish()
     return this.splitId
   }
@@ -2519,6 +2621,8 @@ export class BrowserManager {
     this.quickLook?.setVisible(!hidden)
     this.selectionCard?.setVisible(!hidden)
     this.linkStatus.setCovered(hidden)
+    this.agentOverlay?.setPageHidden(hidden)
+    this.refreshAgentOverlay()
   }
 
   /**

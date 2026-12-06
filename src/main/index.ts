@@ -1034,6 +1034,7 @@ function configureBrowser(context: WindowContext): void {
     }
   }
   manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
+  manager.setAgentLanguage(() => pageLanguage())
   manager.hangSink = (dialog) => sendTo(context, { type: 'hang', dialog })
   manager.windowOpenSink = (url, disposition) => decideWindowOpen(context, disposition)
   manager.windowOpenAct = (kind, url) => performWindowOpen(context, kind, url)
