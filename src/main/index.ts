@@ -4782,6 +4782,10 @@ function registerIpc(): void {
   )
 }
 
+// Windows toasts are attributed by this id; without it the agent's notifications are either
+// anonymous or dropped. The value is electron-builder's `appId`, the identity the installer registers.
+if (process.platform === 'win32') app.setAppUserModelId('dev.aster.browser')
+
 app.whenReady().then(() => {
   void bootstrap()
 })
