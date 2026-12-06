@@ -1,142 +1,126 @@
+/**
+ * The tracked sign-ins: one row per site, how it stands, when it was last checked, and when it ends.
+ *
+ * The list is the store's, read on mount and on every push from main. Nothing here decides a state:
+ * the browser is the only thing that can see the cookies and the page, and a row that recomputed
+ * "signed out" from whatever it had would eventually disagree with the notification that just fired.
+ */
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import { currentLanguage, useTranslate } from './use-i18n'
-import type { SignInRow, SignInState } from '../../shared/signins'
+import type { SignInRow } from '../../shared/signins'
+import { describeAge } from './relative-time'
+import { useTranslate } from './use-i18n'
 
-const formatTime = (value: number | null): string =>
-  value === null
-    ? '—'
-    : new Intl.DateTimeFormat(currentLanguage() === 'en' ? 'en' : 'zh-CN', {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      }).format(new Date(value))
+const STATE_KEY = {
+  signedIn: 'signins.state.signedIn',
+  expiring: 'signins.state.expiring',
+  signedOut: 'signins.state.signedOut',
+  unknown: 'signins.state.unknown'
+} as const
 
-const stateKey = (state: SignInState): string =>
-  state === 'signedIn'
-    ? 'settings.signinsSignedIn'
-    : state === 'expiring'
-      ? 'settings.signinsExpiring'
-      : state === 'signedOut'
-        ? 'settings.signinsSignedOut'
-        : 'settings.signinsUnknown'
-
-/**
- * The sign-in list: which sites still know you, when each was last confirmed, and when its sign-in
- * ends. The rows are main's answer, refreshed by a push after every scan; nothing here infers a
- * state locally, because the evidence lives in the cookie store this process cannot see.
- */
 export function SignInsSettings(): ReactElement {
   const t = useTranslate()
-  const [rows, setRows] = useState<SignInRow[] | null>(null)
-  const [draft, setDraft] = useState('')
+  const [rows, setRows] = useState<SignInRow[]>([])
+  const [read, setRead] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState('')
+  const now = Date.now()
 
-  useEffect(() => {
-    let mounted = true
+  const load = (): void => {
     void window.aster.signins
       .list()
-      .then((saved) => {
-        if (mounted) setRows(saved)
+      .then((next) => {
+        setRows(next)
+        setRead(true)
       })
-      .catch(() => undefined)
-    const off = window.aster.onEvent((event) => {
+      .catch(() => {
+        setRead(true)
+        setNotice(t('signins.readFailed'))
+      })
+  }
+
+  useEffect(() => {
+    load()
+    return window.aster.onEvent((event) => {
       if (event.type === 'signins') setRows(event.rows)
     })
-    return () => {
-      mounted = false
-      off()
-    }
   }, [])
 
-  const adopt = (next: SignInRow[]): void => setRows(next)
-
-  if (rows === null) return <p className="hint">{t('settings.signinsLoading')}</p>
+  const act = (site: string, work: () => Promise<SignInRow[]>): void => {
+    setBusy(site)
+    setNotice('')
+    void work()
+      .then((next) => setRows(next))
+      .catch(() => setNotice(t('signins.actionFailed')))
+      .finally(() => setBusy(''))
+  }
 
   return (
-    <>
-      <div className="field-block">
-        <h3>{t('settings.signinsTitle')}</h3>
-        <p className="hint">{t('settings.signinsHint')}</p>
-        <div className="skills-row">
-          <input
-            aria-label={t('settings.signinsPlaceholder')}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || draft.trim() === '') return
-              void window.aster.signins.add({ url: draft }).then(adopt).catch(() => undefined)
-              setDraft('')
-            }}
-            placeholder={t('settings.signinsPlaceholder')}
-            type="text"
-            value={draft}
-          />
-          <button
-            className="skills-button"
-            disabled={draft.trim() === ''}
-            onClick={() => {
-              if (draft.trim() === '') return
-              void window.aster.signins.add({ url: draft }).then(adopt).catch(() => undefined)
-              setDraft('')
-            }}
-            type="button"
-          >
-            {t('settings.signinsAdd')}
-          </button>
-        </div>
-      </div>
+    <section aria-label={t('signins.section')} className="signins-view">
+      <p className="signins-hint">{t('signins.hint')}</p>
+      <button
+        className="signins-button"
+        disabled={busy === '*'}
+        onClick={() => act('*', () => window.aster.signins.check())}
+        type="button"
+      >
+        {busy === '*' ? t('signins.checking') : t('signins.checkAll')}
+      </button>
 
-      {rows.length === 0 ? (
-        <p className="hint">{t('settings.signinsEmpty')}</p>
-      ) : (
-        <ul className="skills-list">
-          {rows.map((row) => (
-            <li key={row.site}>
-              <div className="skills-list-item">
-                <div className="skills-row">
-                  <span className="skills-name">{row.site}</span>
-                  <span className="hint">{t(stateKey(row.state))}</span>
-                </div>
-                <div className="hint">
-                  {row.who === null ? row.title : `${row.who} · ${row.title}`}
-                </div>
-                <div className="hint">
-                  {t('settings.signinsLastCheck', { when: formatTime(row.checkedAt ?? row.seenAt) })}
-                  {row.expires === null ? '' : ` · ${t('settings.signinsExpires', { when: formatTime(row.expires) })}`}
-                  {row.auth.length === 0 ? '' : ` · ${t('settings.signinsCookies', { names: row.auth.map((cookie) => cookie.name).join(', ') })}`}
-                </div>
-                <div className="skills-row">
-                  <label className="hint">
-                    <input
-                      checked={row.keepAlive}
-                      onChange={(event) =>
-                        void window.aster.signins.keepAlive(row.site, event.target.checked).then(adopt).catch(() => undefined)
-                      }
-                      type="checkbox"
-                    />{' '}
-                    {t('settings.signinsKeepAlive')}
-                  </label>
-                  <button
-                    className="skills-button"
-                    onClick={() => void window.aster.signins.renew(row.site).then(adopt).catch(() => undefined)}
-                    type="button"
-                  >
-                    {t('settings.signinsRenew')}
-                  </button>
-                  <button
-                    className="skills-button"
-                    onClick={() => void window.aster.signins.remove(row.site).then(adopt).catch(() => undefined)}
-                    type="button"
-                  >
-                    {t('settings.signinsRemove')}
-                  </button>
-                </div>
+      {!read ? <p className="signins-status">{t('signins.reading')}</p> : null}
+      {read && rows.length === 0 ? <p className="signins-empty">{t('signins.empty')}</p> : null}
+
+      <ul className="signins-list">
+        {rows.map((row) => (
+          <li className={`signins-item signins-${row.state}`} key={row.site}>
+            <div className="signins-main">
+              <div className="signins-site">
+                <span className="signins-state">{t(STATE_KEY[row.state])}</span>
+                <span>{row.site}</span>
+                {row.who === null ? null : <span className="signins-who">{row.who}</span>}
               </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
+              <div className="signins-meta">
+                <span>
+                  {t('signins.lastChecked', {
+                    age: row.lastCheckedAt === null ? t('signins.never') : describeAge(row.lastCheckedAt, now, t)
+                  })}
+                </span>
+                <span>
+                  {t('signins.expires', {
+                    when:
+                      row.expiresAt === null
+                        ? t('signins.sessionOnly')
+                        : new Date(row.expiresAt).toLocaleDateString()
+                  })}
+                </span>
+              </div>
+            </div>
+            <div className="signins-actions">
+              <button
+                className="signins-button"
+                disabled={busy === row.site}
+                onClick={() => act(row.site, () => window.aster.signins.renew(row.site))}
+                type="button"
+              >
+                {busy === row.site ? t('signins.renewing') : t('signins.renew')}
+              </button>
+              <button className="signins-button" onClick={() => void window.aster.signins.open(row.site)} type="button">
+                {t('signins.open')}
+              </button>
+              <button
+                className="signins-button signins-remove"
+                onClick={() => act(row.site, () => window.aster.signins.remove(row.site))}
+                type="button"
+              >
+                {t('signins.remove')}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {notice !== '' ? <p className="chat-error" role="alert">{notice}</p> : null}
+    </section>
   )
 }

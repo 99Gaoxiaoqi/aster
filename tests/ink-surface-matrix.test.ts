@@ -453,7 +453,10 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // pill controls in, three out), and the footer's three label rows became `.foot-icon` / `.foot-model`
 // with their hover washes, plus the model pill's hover - each is text over a parent it does not paint,
 // which is what this count is for rather than a judgement.
-const TRANSLUCENT_PAIRS = 89;
+// 91 since Settings › Sign-ins: the state pill paints `--accent-wash` (and `--warn-wash` when
+// expiring) behind its label, which is text over a parent it does not paint - the same
+// counted-not-judged case as the pane row above.
+const TRANSLUCENT_PAIRS = 91;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

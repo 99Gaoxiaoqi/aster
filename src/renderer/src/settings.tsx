@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import { Compass, Keyboard, LogIn, Puzzle, ScrollText, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
+import { Compass, Keyboard, Puzzle, ScrollText, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
@@ -9,8 +9,6 @@ import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
 import { SelectionSettings } from './selection-settings'
-import { TranslateSettings } from './translate-settings'
-import { SignInsSettings } from './signins-settings'
 import { ClearDataSettings } from './clear-data-settings'
 import { ImportSettings } from './import-settings'
 import { KeybindingSettings } from './keybinding-settings'
@@ -25,6 +23,7 @@ import { RemoteSettings } from './remote-settings'
 import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
+import { SignInsSettings } from './signins-settings'
 import { Toggle } from './setting-controls'
 import { matchSettingsSections, resolveSettingsSection } from './settings-sections'
 import { readableError } from './surface-error'
@@ -365,7 +364,6 @@ const PANES: ReadonlyArray<{
     Pane: () => (
       <>
         <SettingsCard><BehaviourSettings /></SettingsCard>
-        <SettingsCard><TranslateSettings /></SettingsCard>
         <SettingsCard><SelectionSettings /></SettingsCard>
       </>
     )
@@ -412,11 +410,9 @@ const PANES: ReadonlyArray<{
   {
     id: 'signins',
     label: 'settings.pane.signins',
-    Icon: LogIn,
+    Icon: ShieldCheck,
     words: 'settings.words.signins',
-    Pane: () => (
-      <SettingsCard><SignInsSettings /></SettingsCard>
-    )
+    Pane: () => <SettingsCard><SignInsSettings /></SettingsCard>
   },
   {
     id: 'extensions',
