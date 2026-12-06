@@ -16,6 +16,9 @@ import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
 import { AgentRunTracker } from './agent-run'
+import { AgentNotifications } from './agent-notifications'
+import { attentionCopy } from './agent-notification-copy'
+import { firstSentence } from '../shared/agent-attention'
 import { WindowRegistry } from './window-registry'
 import { appArguments, launchTargets } from './launch-targets'
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
@@ -150,7 +153,7 @@ import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AdblockReport, AgentModelsSettings, AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, CreateTabOptions, PermissionCard, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -245,6 +248,8 @@ let migrationStarted = false
 let agent: AgentHost | null = null
 /** The running agent's visible step, shared by every window's dock and edge. */
 const agentRun = new AgentRunTracker()
+/** The agent's two system notes. Enabled by default; a future setting can turn them off. */
+const agentNotifications = new AgentNotifications(() => attentionCopy(pageLanguage()))
 /** The selection result cards' state; constructed in bootstrap where a model turn can be answered. */
 let selectionCards: SelectionCards | null = null
 let settings: SettingsStore | null = null
@@ -636,6 +641,37 @@ let activity: ActivityStore | null = null
 let activityRuntime: ActivityRuntime | null = null
 let recorder: SkillRecorderSession | null = null
 
+/**
+ * A reply that took long enough to be worth interrupting someone for. The window is the one the
+ * conversation is drawn in; its click brings that window to the front with the agent panel open.
+ */
+function notifyFinished(startedAt: number, state: AgentState): void {
+  const entry = windows.mostRecentRegular()
+  if (entry === null) return
+  const reply = [...state.messages].reverse().find((message) => message.role === 'assistant' && message.text.trim() !== '')
+  const firstUser = state.messages.find((message) => message.role === 'user')
+  const task = state.chatName !== undefined && state.chatName !== 'New chat' ? state.chatName : firstLine(firstUser?.text ?? '')
+  agentNotifications.finished({
+    ms: Date.now() - startedAt,
+    window: entry.value.win,
+    task,
+    body: firstSentence(reply?.text ?? ''),
+    show: () => {
+      const win = entry.value.win
+      if (win.isDestroyed()) return
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+      sendTo(entry.value, { type: 'agentShow' })
+    }
+  })
+}
+
+function firstLine(text: string): string {
+  const line = text.split('\n')[0]?.trim() ?? ''
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line
+}
+
 function createWindow(options: {
   kind: WindowKind
   state?: WindowState
@@ -683,8 +719,11 @@ function createWindow(options: {
   })
 
   let context: WindowContext
+  /** The card this window is showing, so its notification goes when the card does. */
+  let shownCard: PermissionCard | null = null
+  let manager!: BrowserManager
 
-  const manager = new BrowserManager(
+  manager = new BrowserManager(
     win,
     (event) => {
       sendTo(context, event)
@@ -710,7 +749,39 @@ function createWindow(options: {
         }
       : undefined,
     permissions ?? undefined,
-    (card) => sendTo(context, { type: 'permission', card }),
+    (card) => {
+      const previous = shownCard
+      shownCard = card
+      // The question that just left the screen is answered as far as the page is concerned, and the
+      // one arriving asks. Both are the state machine's own events, not a state written around it.
+      if (previous?.tabId !== undefined) {
+        manager.applyPresence(previous.tabId, 'input:answer')
+        agentNotifications.discard(previous.tabId)
+      }
+      sendTo(context, { type: 'permission', card })
+      if (card?.tabId !== undefined) {
+        const tabId = card.tabId
+        manager.applyPresence(tabId, 'input:request')
+        const tab = manager.getTab(tabId)
+        const site = card.site ?? hostOf(card.url ?? '') ?? tab?.title ?? ''
+        agentNotifications.needsYou({
+          tabId,
+          window: win,
+          site,
+          body: card.summary,
+          on: true,
+          show: () => {
+            if (win.isDestroyed()) return
+            if (win.isMinimized()) win.restore()
+            manager.activate(tabId)
+            win.show()
+            win.focus()
+            // The card is still waiting in main; putting it back on screen is all a click may do.
+            sendTo(context, { type: 'permission', card })
+          }
+        })
+      }
+    },
     kind === 'regular' ? (entry) => activity?.append(entry) : undefined,
     // Read at call time, not copied: a pin added in the settings page has to protect its tab immediately,
     // and a snapshot taken at startup would keep protecting the tabs that used to be pinned.
@@ -3394,9 +3465,13 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   agent = new AgentHost(router, settings, (event) => {
     // A run that ended, well or badly, takes its dock and glow with it. The state event is the one
     // place that knows both, so the tracker is told before the renderer sees the new state.
-    const stateEvent = event as { type?: unknown; state?: { status?: unknown } }
+    const stateEvent = event as { type?: unknown; state?: AgentState }
+    const endedRun = agentRun.view()
     if (stateEvent.type === 'agent' && (stateEvent.state?.status === 'idle' || stateEvent.state?.status === 'error')) {
       agentRun.finish()
+      if (stateEvent.state?.status === 'idle' && endedRun.active) {
+        notifyFinished(endedRun.startedAt, stateEvent.state)
+      }
     }
     broadcast(event)
     // A finished reply is the moment a second occurrence becomes visible: re-read the chat files then,

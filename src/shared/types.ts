@@ -373,6 +373,7 @@ export type UxNotice =
 export type AsterEvent =
   | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null; groups?: TabGroupInfo[] }
   | { type: 'agent'; state: AgentState }
+  | { type: 'agentShow' }
   | { type: 'permission'; card: PermissionCard | null }
   | { type: 'window'; maximized: boolean }
   | { type: 'quit'; warning: boolean }

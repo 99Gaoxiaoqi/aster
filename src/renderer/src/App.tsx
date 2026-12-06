@@ -120,6 +120,7 @@ export default function App() {
     const unsubscribe = window.aster.onEvent((event) => {
       if (event.type === 'tabs') setTabs(event.tabs, event.activeId, event.groups)
       else if (event.type === 'agent') setAgent(event.state)
+      else if (event.type === 'agentShow') useShell.getState().setAgentOpen(true)
       else if (event.type === 'permission') setPermission(event.card)
       else if (event.type === 'window') setMaximized(event.maximized)
       else if (event.type === 'quit') useShell.getState().setQuitWarning(event.warning)
