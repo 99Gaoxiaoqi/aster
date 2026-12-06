@@ -23,6 +23,7 @@ import { RemoteSettings } from './remote-settings'
 import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
+import { SignInsSettings } from './signins-settings'
 import { Toggle } from './setting-controls'
 import { matchSettingsSections, resolveSettingsSection } from './settings-sections'
 import { readableError } from './surface-error'
@@ -405,6 +406,13 @@ const PANES: ReadonlyArray<{
         <SettingsCard><ClearDataSettings /></SettingsCard>
       </>
     )
+  },
+  {
+    id: 'signins',
+    label: 'settings.pane.signins',
+    Icon: ShieldCheck,
+    words: 'settings.words.signins',
+    Pane: () => <SettingsCard><SignInsSettings /></SettingsCard>
   },
   {
     id: 'extensions',
