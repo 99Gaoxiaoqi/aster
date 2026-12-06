@@ -285,6 +285,9 @@ const api = {
     /** Which engine/model does sub-agent, background and translation work; empty means follow. */
     writeAgentModels: (patch: Partial<AgentModelsSettings>) =>
       ipcRenderer.invoke('aster:settings:agentModels', patch) as Promise<AgentModelsSettings | null>,
+    /** Whether a finished run teaches site notes. */
+    writeSiteLearning: (on: boolean) =>
+      ipcRenderer.invoke('aster:settings:siteLearning', on) as Promise<boolean>,
     /** The five keys the settings surface owns in P0; the rest arrive with their own batches. */
     read: () => ipcRenderer.invoke('aster:settings:read') as Promise<AppearanceSettings>,
     write: (patch: Partial<AppearanceSettings>) => ipcRenderer.invoke('aster:settings:write', patch) as Promise<AppearanceSettings>,

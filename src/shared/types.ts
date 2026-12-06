@@ -42,6 +42,8 @@ export interface Settings {
   proxy: ProxySettings
   /** Which engine/model does work that is not the visible conversation. Empty means follow it. */
   agentModels: AgentModelsSettings
+  /** Whether a run teaches the notes a site's skill carries. On unless Settings turns it off. */
+  siteLearning: boolean
   /**
    * Where the skills market index is fetched from. Empty is the default and means no market: Aster
    * does not ship somebody else's catalogue, and an install that never sets this never reaches out.

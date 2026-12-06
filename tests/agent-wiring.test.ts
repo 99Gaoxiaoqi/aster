@@ -40,9 +40,9 @@ test('a run freezes its scope once and every model round reads that scope', () =
   const source = read('src/agent/index.ts')
   const start = windowOf(source, 'function startPrompt(request: PromptRequest): void {', 1_500)
   assert.match(start, /turnScope\(selection,\s*chat\?\.id \?\? 'new'\)/, 'the run scope is created at start')
-  assert.match(start, /run\(token, scope\)/, 'the same scope is handed to the run')
+  assert.match(start, /run\(token, scope, runStart\)/, 'the same scope is handed to the run')
 
-  const run = windowOf(source, 'async function run(token: string, scope: TurnScope | null)', 5_000)
+  const run = windowOf(source, 'async function run(token: string, scope: TurnScope | null, runStart: number)', 5_000)
   assert.match(run, /streamCompletion\(token, scope\)/, 'each round gets the frozen scope')
 
   const round = windowOf(source, 'async function streamCompletion(token: string, scope: TurnScope | null)', 3_000)

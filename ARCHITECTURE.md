@@ -99,6 +99,15 @@ Settings › Agent › Models can point non-conversation work at its own engine+
 uses the background choice (an empty or stale one follows the conversation); translation is not
 wired to it.
 
+After a reply that finished normally, the background model may rewrite the notes of the sites that
+run worked on (`agent/site-learning.ts`). It reads only that run's own transcript — four tool calls
+or one failed call at least — and never the person's browsing history; only what is true for anyone
+using the site is kept. Notes live in ordinary site skills, each confirmed line dated, lines
+unconfirmed for 90 days dropped. A day's spend is guarded at 3M estimated tokens, changes are
+serialised per skills folder, and Settings › Agent › Models has the on/off switch. Suggested
+unattended jobs wait beside the skills in `.site-jobs.json` and are listed on Activity's overview;
+their executor is not wired yet.
+
 A conversation can branch from any reply: the new chat is a copy of the transcript and wire history
 up to that turn, with the source's engine, model and effort, and the original is left untouched. The
 two lists are paired message by message (`agent/chat-branch.ts`) because a turn with tools appends an

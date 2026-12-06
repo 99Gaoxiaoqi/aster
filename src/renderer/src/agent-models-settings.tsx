@@ -73,6 +73,19 @@ export function AgentModelsSettingsView(): ReactElement {
     { job: 'translate', label: t('settings.agentModelsTranslate') }
   ]
 
+  const toggleSiteLearning = async (): Promise<void> => {
+    try {
+      await window.aster.settings.writeSiteLearning(!(settings?.siteLearning !== false))
+      setSaved(true)
+      setError(null)
+      // Re-read: the store is the one place that decides what was kept.
+      setSettings(await window.aster.settings.get())
+    } catch (caught) {
+      setSaved(false)
+      setError(readableError(caught))
+    }
+  }
+
   return (
     <section aria-label={t('settings.agentModelsTitle')} className="provider-section">
       <h3>{t('settings.agentModelsTitle')}</h3>
@@ -97,6 +110,16 @@ export function AgentModelsSettingsView(): ReactElement {
           </label>
         )
       })}
+      <label className="field">
+        <span>{t('settings.siteLearning')}</span>
+        <input
+          aria-label={t('settings.siteLearning')}
+          checked={settings?.siteLearning !== false}
+          onChange={() => void toggleSiteLearning()}
+          type="checkbox"
+        />
+      </label>
+      <p className="hint">{t('settings.siteLearningHint')}</p>
       {error !== null ? <p className="chat-error" role="alert">{error}</p> : null}
       {error === null && saved ? <p className="hint">{t('settings.agentModelsSaved')}</p> : null}
     </section>

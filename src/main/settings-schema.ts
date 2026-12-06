@@ -56,6 +56,7 @@ export const SETTINGS_SCHEMA: Schema = {
   behaviour: { kind: 'custom', default: BEHAVIOUR_DEFAULTS, parse: sanitizeBehaviour },
   proxy: { kind: 'custom', default: PROXY_DEFAULTS, parse: sanitizeProxy },
   agentModels: { kind: 'custom', default: DEFAULT_AGENT_MODELS, parse: sanitizeAgentModels },
+  siteLearning: { kind: 'boolean', default: true },
   skillsMarketUrl: { kind: 'string', default: '' },
   hiddenSelectionSites: { kind: 'stringArray', default: [], limit: 500 },
   activityExcludedSites: { kind: 'stringArray', default: [], limit: 500 },

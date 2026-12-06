@@ -180,6 +180,8 @@ export interface AsterApi {
     saveProvider: (provider: ProviderConfig) => Promise<PublicSettings>
     /** Which engine/model does sub-agent, background and translation work; empty means follow. */
     writeAgentModels: (patch: Partial<AgentModelsSettings>) => Promise<AgentModelsSettings | null>
+    /** Whether a finished run teaches the notes its sites' skills carry. */
+    writeSiteLearning: (on: boolean) => Promise<boolean>
     /** The appearance keys the settings surface owns; read/write are the whole contract. */
     read: () => Promise<AppearanceSettings>
     write: (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>

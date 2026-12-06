@@ -31,6 +31,7 @@ const DEFAULTS: Settings = {
   behaviour: BEHAVIOUR_DEFAULTS,
   proxy: PROXY_DEFAULTS,
   agentModels: DEFAULT_AGENT_MODELS,
+  siteLearning: true,
   skillsMarketUrl: '',
   hiddenSelectionSites: [],
   activityExcludedSites: [],
@@ -159,6 +160,17 @@ export class SettingsStore {
     this.data = { ...this.data, agentModels: sanitizeAgentModels({ ...this.data.agentModels, ...patch }) }
     this.write()
     return this.getAgentModels()
+  }
+
+  /** Whether a finished run teaches the notes its sites' skills carry. */
+  getSiteLearning(): boolean {
+    return this.data.siteLearning !== false
+  }
+
+  setSiteLearning(on: boolean): boolean {
+    this.data = { ...this.data, siteLearning: on === true }
+    this.write()
+    return this.data.siteLearning
   }
 
   /**

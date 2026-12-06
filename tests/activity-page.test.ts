@@ -190,3 +190,19 @@ test('a working observer and a queued block are stated without pretending to be 
   assert.match(queued, /3 段等待整理/);
   assert.match(queued, /还没有成形的线程/);
 });
+
+test('queued site learning work is shown in the overview with its task escaped', () => {
+  const jobs = [
+    { site: 'shop.example', kind: 'recon' as const, task: 'Find <b>the API</b> for the catalogue.', queued: '2026-12-06' },
+    { site: 'news.example', kind: 'verify' as const, task: 'Check the login steps still work.', queued: '2026-12-06' }
+  ];
+  const html = render({ view: 'overview', lang: 'en', siteJobs: jobs });
+  assert.match(html, /Site learning jobs/);
+  assert.match(html, /shop\.example/);
+  assert.match(html, /Find endpoints/, 'a kind is named, not shown as its wire value');
+  assert.match(html, /Check again/);
+  assert.match(html, /&lt;b&gt;the API&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /<b>the API<\/b>/, 'a task on disk is data, never markup');
+  assert.doesNotMatch(html, /Nothing recent to summarise/, 'jobs alone are not an empty page');
+});
+

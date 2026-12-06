@@ -27,6 +27,7 @@ import type {
   ThreadStatus
 } from '../shared/activity'
 import { fill, pageCopy, type PageCopy, type PageLanguage } from '../shared/page-copy'
+import type { QueuedSiteJob, SiteJobKind } from '../shared/site-jobs'
 
 export type Escape = (value: string) => string
 
@@ -55,6 +56,8 @@ export interface ActivityPageOptions {
   notes?: readonly ActivityNote[] | undefined
   /** Observer state, so every section can say why a summary is missing. */
   observer?: ObserverStatus | undefined
+  /** Work site learning queued for an unattended run; shown in the overview. */
+  siteJobs?: readonly QueuedSiteJob[] | undefined
 }
 
 const kindLabel = (kind: ActivityEntry['kind'], copy: PageCopy['activity']): string => {
@@ -162,6 +165,31 @@ const noteCard = (
               .map((page) => `<li><a href="${escape(page.url)}">${escape(page.title === '' ? page.url : page.title)}</a></li>`)
               .join('')}</ul>`}
       </li>`
+}
+
+const jobKindLabel = (kind: SiteJobKind, copy: PageCopy['activity']): string =>
+  kind === 'recon' ? copy.jobRecon : kind === 'command' ? copy.jobCommand : copy.jobVerify
+
+const siteJobsBody = (
+  jobs: readonly QueuedSiteJob[],
+  escape: Escape,
+  copy: PageCopy['activity']
+): string => {
+  if (jobs.length === 0) return ''
+  return `
+    <section>
+      <h2>${escape(copy.siteJobs)}</h2>
+      <ul class="cards">${jobs
+        .map(
+          (job) => `
+      <li class="card" data-kind="${escape(job.kind)}">
+        <div class="goal">${escape(job.site)} <span class="badge">${escape(jobKindLabel(job.kind, copy))}</span></div>
+        <p class="summary-text">${escape(job.task)}</p>
+      </li>`
+        )
+        .join('')}
+      </ul>
+    </section>`
 }
 
 const overviewBody = (
@@ -291,7 +319,8 @@ export const renderActivityPage = ({
   overview,
   threads,
   notes,
-  observer
+  observer,
+  siteJobs = []
 }: ActivityPageOptions): string => {
   const { htmlLang, activity: copy } = pageCopy(lang)
   const active = normaliseFilter(filter)
@@ -327,9 +356,13 @@ export const renderActivityPage = ({
 
   const body =
     view === 'overview'
-      ? overview === undefined
-        ? `<p class="empty">${escape(copy.overviewEmpty)}</p>`
-        : overviewBody(overview, escape, now, lang, copy)
+      ? `${siteJobsBody(siteJobs, escape, copy)}${
+          overview === undefined
+            ? siteJobs.length === 0
+              ? `<p class="empty">${escape(copy.overviewEmpty)}</p>`
+              : ''
+            : overviewBody(overview, escape, now, lang, copy)
+        }`
       : view === 'threads'
         ? threadsBody(shownThreads, escape, now, lang, copy)
         : view === 'notes'

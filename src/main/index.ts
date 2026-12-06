@@ -143,6 +143,7 @@ import { RECALL_CSS, renderRecallPage } from './recall-page'
 import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
 import { READER_CSS, renderReaderNotice, renderReaderPage } from './reader'
 import { ACTIVITY_CSS, renderActivityPage, type ActivityView } from './activity-page'
+import { readSiteJobs } from './site-jobs'
 import { ACTIVITY_WINDOW, filterActivity, normalizeSiteInput } from './activity-filter'
 import { ActivityRuntime } from './activity-runtime'
 import { ACTIVITY_WORLD } from './activity-recorder'
@@ -3062,6 +3063,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         threads,
         notes,
         observer,
+        siteJobs: readSiteJobs(join(app.getPath('userData'), 'skills')),
         escape: (value) =>
           value.replace(/[&<>"']/g, (char) => {
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -4419,6 +4421,12 @@ function registerIpc(): void {
     if (kept !== null && settings) void agent?.configure(settings.get().provider).catch(() => undefined)
     // A block may have failed because no model was set up; a choice is the moment to try again.
     activityRuntime?.modelsChanged()
+    return kept
+  })
+  ipcMain.handle('aster:settings:siteLearning', (_event, on: boolean) => {
+    const kept = settings?.setSiteLearning(on === true) ?? false
+    // The agent process decides after a run, so the switch has to reach it before the next one ends.
+    if (settings) void agent?.configure(settings.get().provider).catch(() => undefined)
     return kept
   })
 

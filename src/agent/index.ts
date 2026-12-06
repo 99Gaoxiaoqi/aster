@@ -50,6 +50,7 @@ import {
 import { turnScope, type TurnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
+import { learnFromRun, pagesFromRun } from './site-learning'
 import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
 import { suggestionSkillName } from '../shared/skill-suggestions'
 
@@ -124,6 +125,8 @@ interface AgentConfiguration {
   mcpConfigPath?: string
   /** Which engine and model non-conversation jobs use; empty strings follow the conversation. */
   agentModels?: AgentModelsSettings
+  /** Whether a finished run teaches site notes; absent means on. */
+  siteLearning?: boolean
   /** The chosen search service and its key; absent means no `web_search` tool. */
   search?: SearchConfig
   cliRuntimeDirectory?: string
@@ -396,6 +399,8 @@ let engineCatalog: EngineInfo[] = []
 let engineGeneration = 0
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
 let agentModels: AgentModelsSettings | null = null
+/** Whether a finished run teaches site notes (Settings › Agent › Models; on unless turned off). */
+let siteLearning = true
 /** The configured search service, or null when Settings has no key for the chosen one. */
 let searchConfig: SearchConfig | null = null
 let cliHost: CliHost | null = null
@@ -603,6 +608,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
   }
 
   agentModels = input.agentModels ?? null
+  siteLearning = input.siteLearning !== false
   searchConfig = input.search ?? null
   cliAllowedTools = []
   cliHost =
@@ -771,6 +777,7 @@ function startPrompt(request: PromptRequest): void {
   if (chat && chat.name === 'New chat' && transcript.length === 0) {
     chat = { ...chat, name: request.text.trim().slice(0, 80) }
   }
+  const runStart = transcript.length
   transcript = [
     ...transcript,
     {
@@ -791,7 +798,7 @@ function startPrompt(request: PromptRequest): void {
   })
   persistChat()
   emitState()
-  void run(token, scope).catch((error: unknown) => {
+  void run(token, scope, runStart).catch((error: unknown) => {
     if (token !== generationToken) return
     status = 'error'
     runtimeError = error instanceof Error ? error.message : String(error)
@@ -1142,7 +1149,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   return currentState()
 }
 
-async function run(token: string, scope: TurnScope | null): Promise<void> {
+async function run(token: string, scope: TurnScope | null, runStart: number): Promise<void> {
   if (!provider) throw new Error('Configure a model provider first.')
   let modelTurns = 0
 
@@ -1184,6 +1191,7 @@ async function run(token: string, scope: TurnScope | null): Promise<void> {
       applyPendingEngineRefresh()
       // A reply that finished normally releases the queue. Stopping or failing does not: those are
       // deliberate pauses, and firing the backlog afterwards would override the user's stop.
+      learnAfterRun(runStart)
       continueQueue()
       return
     }
@@ -1257,6 +1265,25 @@ async function run(token: string, scope: TurnScope | null): Promise<void> {
     }
     persistChat()
   }
+}
+
+/**
+ * After a run that ended normally: let the background model read this run's own work and rewrite
+ * the notes of the sites it touched. Deliberately outside the run: a slow or failed model must not
+ * hold the next message, and its answer is never part of the conversation.
+ */
+function learnAfterRun(runStart: number): void {
+  if (!siteLearning || skillsDirectory === '') return
+  const messages = transcript.slice(runStart)
+  if (messages.length === 0) return
+  void learnFromRun({
+    skillsDir: skillsDirectory,
+    messages,
+    pages: pagesFromRun(messages),
+    interpret: async (request) => (await activityInterpret(request)).text
+  }).catch((error: unknown) => {
+    console.warn('[site-learning]', error instanceof Error ? error.message : String(error))
+  })
 }
 
 interface CompletionResult {

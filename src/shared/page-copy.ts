@@ -120,6 +120,10 @@ export interface PageCopy {
     readonly observerWorking: string
     readonly observerQueued: string
     readonly olderHidden: string
+    readonly siteJobs: string
+    readonly jobRecon: string
+    readonly jobCommand: string
+    readonly jobVerify: string
   }
   readonly unknown: {
     readonly title: string
@@ -307,7 +311,11 @@ const zh: PageCopy = {
     pagesCount: '{count} 个页面',
     observerWorking: '正在整理…',
     observerQueued: '{count} 段等待整理',
-    olderHidden: '还有更早的记录没有显示'
+    olderHidden: '还有更早的记录没有显示',
+    siteJobs: '站点学习任务',
+    jobRecon: '探测接口',
+    jobCommand: '做成命令',
+    jobVerify: '再核实'
   },
   unknown: {
     title: '未知页面',
@@ -493,7 +501,11 @@ const en: PageCopy = {
     pagesCount: '{count} pages',
     observerWorking: 'Reading…',
     observerQueued: '{count} blocks waiting',
-    olderHidden: 'Older activity is not shown'
+    olderHidden: 'Older activity is not shown',
+    siteJobs: 'Site learning jobs',
+    jobRecon: 'Find endpoints',
+    jobCommand: 'Make a command',
+    jobVerify: 'Check again'
   },
   unknown: {
     title: 'Unknown page',
