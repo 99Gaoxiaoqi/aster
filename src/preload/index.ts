@@ -13,6 +13,12 @@ import type { MarketView } from '../shared/skill-market'
 import type { SkillSuggestionsView } from '../shared/skill-suggestions'
 import type { RemoteState } from '../shared/remote'
 import type { DropTarget } from '../shared/tab-drag'
+import type {
+  ImportPreview,
+  ImportRequest,
+  ImportRunAnswer,
+  ImportSourceInfo
+} from '../shared/import'
 import type { WindowKind } from '../shared/window-model'
 import type {
   AgentModelsSettings,
@@ -212,33 +218,15 @@ const api = {
       ipcRenderer.invoke('aster:data:undoClear', kind) as Promise<boolean>
   },
   import: {
-    /** Which of that browser's profiles have bookmarks this app could read. */
-    scan: (browser: 'chrome' | 'edge') =>
-      ipcRenderer.invoke('aster:import:scan', browser) as Promise<{
-        profiles: Array<{ path: string; bookmarkCount: number; readable: boolean }>
-        problems: string[]
-      }>,
-    /** Adds the chosen files' bookmarks, skipping any url already present. */
-    apply: (choice: { files: string[] }) =>
-      ipcRenderer.invoke('aster:import:apply', choice) as Promise<{
-        added: number
-        skipped: number
-        problems: string[]
-      }>,
-    /**
-     * The source browser's history, into this app's own file.
-     *
-     * Separate from the bookmark pair above because the answer has a different shape: bookmarks are merged into a
-     * store, history goes to a file of its own so the original visit times survive.
-     */
-    history: (choice?: { browser?: 'chrome' | 'edge' }) =>
-      ipcRenderer.invoke('aster:import:history', choice) as Promise<{
-        status: string
-        added: number
-        skipped: number
-        problems: string[]
-        message: string
-      }>
+    /** The browsers found on this machine, their profiles, and whether each is running. Read in the worker. */
+    sources: () => ipcRenderer.invoke('aster:import:sources') as Promise<ImportSourceInfo[]>,
+    /** What one source profile would bring, counted without importing. */
+    preview: (choice: { sourceId: string; profileDir: string }) =>
+      ipcRenderer.invoke('aster:import:preview', choice) as Promise<
+        { counts: ImportPreview['counts']; problems: string[] } | null
+      >,
+    /** The run. `busy` is a real answer: a second import is refused while the first writes. */
+    run: (request: ImportRequest) => ipcRenderer.invoke('aster:import:run', request) as Promise<ImportRunAnswer>
   },
   /** Sleeping idle tabs, a page thumbnail, and the CPU alarm. All three answer in main. */
   /** The connection verdict for a tab, for the address bar panel. */

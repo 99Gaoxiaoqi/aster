@@ -38,9 +38,13 @@ test('the wizard reads and writes the flag through the calls the bridge actually
   assert.match(source, /window\.aster\.firstRun\.done\(\)/);
 });
 
-test('the optional import API is shape-checked, not assumed', () => {
-  // `import` is guarded because it may not be exposed yet; when it is, a differently named member must fall
-  // back to "not ready" instead of throwing inside a catch.
-  assert.match(source, /typeof candidate\.scan !== 'function'/);
-  assert.match(source, /typeof candidate\.apply !== 'function'/);
-});
+test('the import panel uses the bridge’s own type, with no cast that hides a rename', () => {
+  // The panel is where the import channels are reached from both doors. It must use `window.aster.import`
+  // directly: a local interface plus a cast is how a renamed member became a green, dead feature before.
+  const panel = readFileSync(join(process.cwd(), 'src', 'renderer', 'src', 'import-panel.tsx'), 'utf8')
+  assert.doesNotMatch(panel, /as unknown as/, 'a cast here hides a renamed bridge member from typecheck')
+  assert.match(panel, /window\.aster\.import/, 'the panel does not use the bridge it is typed by')
+  assert.match(panel, /api\.sources\(\)/, 'the panel never asks for browsers')
+  assert.match(panel, /api\.preview\(/, 'the panel never asks for a preview')
+  assert.match(panel, /api\.run\(/, 'the panel never runs the import')
+})

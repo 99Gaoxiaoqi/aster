@@ -24,6 +24,12 @@ import type { ExtensionState } from '../../shared/extensions'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { WindowKind } from '../../shared/window-model'
 import type { SiteTrust } from '../../shared/site-info'
+import type {
+  ImportPreview,
+  ImportRequest,
+  ImportRunAnswer,
+  ImportSourceInfo
+} from '../../shared/import'
 import type { SearchProviderId, SearchState } from '../../shared/search'
 import type { RemoteState } from '../../shared/remote'
 
@@ -159,18 +165,11 @@ export interface AsterApi {
     undoClear: (kind: 'downloads' | 'activity') => Promise<boolean>
   }
   import: {
-    scan: (browser: 'chrome' | 'edge') => Promise<{
-      profiles: Array<{ path: string; bookmarkCount: number; readable: boolean }>
-      problems: string[]
-    }>
-    apply: (choice: { files: string[] }) => Promise<{ added: number; skipped: number; problems: string[] }>
-    history: (choice?: { browser?: 'chrome' | 'edge' }) => Promise<{
-      status: string
-      added: number
-      skipped: number
-      problems: string[]
-      message: string
-    }>
+    sources: () => Promise<ImportSourceInfo[]>
+    preview: (choice: { sourceId: string; profileDir: string }) => Promise<
+      { counts: ImportPreview['counts']; problems: string[] } | null
+    >
+    run: (request: ImportRequest) => Promise<ImportRunAnswer>
   },
   firstRun: {
     done: () => Promise<boolean>
