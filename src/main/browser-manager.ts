@@ -41,9 +41,12 @@ import { placeSelectionCard } from '../shared/selection-card'
 import type { SelectionRect } from '../shared/selection-protocol'
 import type { SelectionWriteMode } from '../shared/selection-write'
 import { AgentOverlayView } from './agent-overlay-view'
+import { AgentPageView } from './agent-page-view'
 import { agentOverlayLabels } from './agent-overlay-copy'
 import {
   dockStateFor,
+  edgeToneFor,
+  type AgentEdgeTone,
   type AgentDockState,
   type AgentRunView
 } from '../shared/agent-visuals'
@@ -384,6 +387,9 @@ export class BrowserManager {
   private agentRunSource: (() => AgentRunView) | null = null
   /** Stop the run from the dock. One agent process for the whole app, so one sink. */
   agentStopSource: (() => void) | null = null
+  /** Per-tab stylesheets: the edge and the pointer. One entry per live tab, dropped with the tab. */
+  private readonly pageViews = new Map<number, AgentPageView>()
+  private edgeTabId: number | null = null
 
   setAgentLanguage(source: () => 'zh-CN' | 'en'): void {
     this.agentLanguage = source
@@ -486,8 +492,28 @@ export class BrowserManager {
       }
       state = dockStateFor({ tab, presence, run, covered })
     }
+    const windowReady =
+      this.win.isVisible() && !this.win.isMinimized() && !this.win.isFullScreen()
+    const edge =
+      active === undefined || !windowReady || this.pageHidden || covered
+        ? null
+        : edgeToneFor({
+            tab: { id: active.id, agent: active.agent, agentOwned: active.agentOwned },
+            presence,
+            run
+          })
+    this.setEdge(active?.id ?? null, edge)
     if (state !== null) this.ensureAgentOverlay()
     this.agentOverlay?.update(area, state, covered, this.pageHidden)
+  }
+
+  /** The glow follows one page at a time; the tab it leaves is cleared before the next one is painted. */
+  private setEdge(tabId: number | null, tone: AgentEdgeTone | null): void {
+    if (this.edgeTabId !== null && this.edgeTabId !== tabId) {
+      this.pageViews.get(this.edgeTabId)?.setEdge(null)
+    }
+    this.edgeTabId = tabId
+    if (tabId !== null) this.pageViews.get(tabId)?.setEdge(tone)
   }
 
   /** Where a page's site icon is read from, and where a page's declaration is recorded. Both injected. */
@@ -2383,6 +2409,14 @@ export class BrowserManager {
     // The bar goes in once the document is there, on every load: a tab that navigates loses the injected
     // script with the document it belonged to. `dom-ready` rather than `did-finish-load` because a page
     // whose images never finish loading is still a page people select text on.
+    const pageView = new AgentPageView(wc)
+    this.pageViews.set(record.id, pageView)
+    wc.on('dom-ready', () => pageView.install())
+    wc.once('destroyed', () => {
+      pageView.destroy()
+      this.pageViews.delete(record.id)
+      if (this.edgeTabId === record.id) this.edgeTabId = null
+    })
     wc.on('dom-ready', () => {
       this.installSelectionBar(record.id)
       this.traceSink?.({ kind: 'dom-ready', tabId: record.id })
