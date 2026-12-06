@@ -203,7 +203,7 @@ export class SignIns {
 
   private visited(site: string): void {
     if (this.find(site) === undefined) return
-    this.update(site, { lastVisit: Date.now() })
+    this.update(site, { lastVisitAt: Date.now() })
     this.publishSoon()
   }
 
@@ -263,9 +263,9 @@ export class SignIns {
     const after = endOf(site.auth, await this.jar(site.site))
     const now = Date.now()
     this.update(site.site, {
-      lastRenewed: now,
+      lastRenewedAt: now,
       slides: renewalSlides(before, after, answer, now, site.slides),
-      ...(answer === 'in' ? { lastVisit: now } : {})
+      ...(answer === 'in' ? { lastVisitAt: now } : {})
     })
     await this.looked(site.site, answer)
   }
@@ -362,8 +362,8 @@ export class SignIns {
           heldIn: null,
           slides: null,
           keepAlive: true,
-          lastVisit: now,
-          lastRenewed: null,
+          lastVisitAt: now,
+          lastRenewedAt: null,
           checkedAt: null,
           seenAt: null,
           missed: 0
@@ -562,8 +562,8 @@ export class SignIns {
             heldIn: null,
             slides: null,
             keepAlive: true,
-            lastVisit: now,
-            lastRenewed: null,
+            lastVisitAt: now,
+            lastRenewedAt: null,
             checkedAt: null,
             seenAt: null,
             missed: 0
