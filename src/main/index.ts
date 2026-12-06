@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 
 import { placeSelectionBar, selectionBarSize } from '../shared/selection-bar-model'
-import { fill, pageCopy, resolvePageLanguage, type PageCopy, type PageLanguage } from '../shared/page-copy'
+import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
 import { historySummary } from './history-summary'
 import { UndoSnapshot } from './undo-snapshot'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
@@ -140,10 +140,12 @@ import {
   profileDataPath
 } from '../shared/profiles'
 import { ScheduledStore } from './scheduled-store'
+import { SignIns } from './sign-ins'
+import { SignInsStore } from './signins-store'
+import { blankSession, readPageIdentity } from './signin-probe'
 import { SkillRecorderSession } from './skill-record-session'
 import {
   alreadyInTarget,
-  chunkForTranslation,
   selectionProblem,
   translateBody,
   translateEndpoint,
@@ -152,6 +154,8 @@ import {
   translateResult,
   type TranslateInto
 } from './translate'
+import { pageTranslatePrompt, parseBatchAnswer, siteMatches, siteOfUrl } from './page-translate-model'
+import type { PageTranslateHost } from './browser-manager'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { RECALL_CSS, renderRecallPage } from './recall-page'
 import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
@@ -909,6 +913,8 @@ function sweepRemovedProfileFiles(): void {
 
 
 let scheduled: ScheduledStore | null = null
+/** Sign-in tracking: rows, scans, renewals and the settings list. Null until bootstrap. */
+let signIns: SignIns | null = null
 let activity: ActivityStore | null = null
 let activityRuntime: ActivityRuntime | null = null
 let recorder: SkillRecorderSession | null = null
@@ -1030,6 +1036,9 @@ function createWindow(options: {
       ? (visit) => {
           const stores = storesFor(visit.profileId)
           stores.history.append(visit)
+          // A visit is what keeps a sliding sign-in alive, and a login just now is what puts a site
+          // on the list. Agent tabs are excluded: the agent's own navigation is not the person's use.
+          if (visit.owner === 'user') signIns?.visited(visit.url, visit.title)
           if (visit.profileId === DEFAULT_PROFILE_ID) {
             extensionShims?.visited({
               id: '',
@@ -1405,6 +1414,7 @@ function configureBrowser(context: WindowContext): void {
   manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
   manager.setAgentLanguage(() => pageLanguage())
   manager.setAgentRunSource(() => agentRun.view())
+  manager.setTranslateHost(pageTranslateHost)
   manager.agentStopSource = () => {
     void agent?.stop()
   }
@@ -2491,46 +2501,47 @@ const requestTranslation = async (
 }
 
 /**
- * Translate every chunk of a page, in order, and join the answers with the original paragraph breaks.
+ * Translate a batch of page blocks, in order, with the configured model first and the conversation
+ * model as the fallback.
  *
- * Sequential rather than parallel on purpose: a page is twenty requests and providers rate-limit, and
- * a failure in the middle that still shows the rest is easier to read than a 429 for the whole page.
- * A model that fails anywhere restarts the page on the next model in the plan rather than splicing a
- * second voice into the middle; the note that it happened travels with the result, so the reader is
- * not told a model answered that did not.
+ * The answer is a JSON array; a short array is a partial answer and its missing slots stay `null`
+ * (those blocks keep their original text), not an error for the whole batch. Every model failing is
+ * the only thrown case, because the caller has a page to leave as it was.
  */
-async function translateWholePage(
-  text: string,
-  into: TranslateInto,
-  copy: PageCopy['translate']
-): Promise<{ translated?: string; note?: string; error?: string }> {
+async function translateBlockTexts(
+  texts: readonly string[],
+  into: TranslateInto
+): Promise<readonly (string | null)[]> {
   const provider = settings?.get().provider
-  if (!providerReady(provider)) return { error: copy.noProvider }
+  const copy = pageCopy(pageLanguage()).translate
+  if (!providerReady(provider)) throw new Error(copy.noProvider)
   const models = translationModels(settings?.getAgentModels()?.translate, provider.model)
-  if (models.length === 0) return { error: copy.noProvider }
-
-  const chunks = chunkForTranslation(text)
+  if (models.length === 0) throw new Error(copy.noProvider)
   let lastError = copy.failed
-  for (const [attempt, model] of models.entries()) {
-    const parts: string[] = []
-    let failed = false
-    for (const [index, chunk] of chunks.entries()) {
-      const outcome = await requestTranslation(provider, model, chunk, into, copy.noAnswer)
-      if (outcome.translated === undefined) {
-        const segment = fill(copy.chunkFailed, { index: index + 1, total: chunks.length })
-        lastError = outcome.error === undefined ? segment : `${segment} ${outcome.error}`
-        failed = true
-        break
-      }
-      parts.push(outcome.translated)
+  for (const model of models) {
+    const outcome = await requestTranslation(provider, model, pageTranslatePrompt(texts, into), into, copy.noAnswer)
+    if (outcome.translated === undefined) {
+      lastError = outcome.error ?? copy.failed
+      continue
     }
-    if (!failed) {
-      return attempt === 0
-        ? { translated: parts.join('\n\n') }
-        : { translated: parts.join('\n\n'), note: copy.fallback }
-    }
+    const parsed = parseBatchAnswer(outcome.translated, texts.length)
+    if (parsed.ok) return parsed.texts
+    lastError = copy.noAnswer
   }
-  return { error: lastError }
+  throw new Error(lastError)
+}
+
+/** In-page translation's model side and site rules, read through the settings store on every call. */
+const pageTranslateHost: PageTranslateHost = {
+  ready: () => {
+    const provider = settings?.get().provider
+    return providerReady(provider) && translationModels(settings?.getAgentModels()?.translate, provider.model).length > 0
+  },
+  target: () => translateIntoFor(pageLanguage()),
+  translate: (texts, into) => translateBlockTexts(texts, into),
+  sites: () => settings?.getTranslateSites() ?? { auto: [], never: [] },
+  setSites: (patch) => settings?.setTranslateSites(patch) ?? { auto: [], never: [] },
+  language: () => pageLanguage()
 }
 
 async function translatePage(url: URL): Promise<string> {
@@ -3315,56 +3326,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
     if (url.hostname === 'translate' || url.pathname === '/translate') {
-      const pageKey = Number(url.searchParams.get('page') ?? '')
-      if (Number.isFinite(pageKey) && url.searchParams.get('page') !== null) {
-        const lang = pageLanguage()
-        const copy = pageCopy(lang).translate
-        const into = translateIntoFor(lang)
-        const style = PAGE_TOKENS + TRANSLATE_CSS
-        const retryHref = `aster://translate?page=${pageKey}`
-        const article = windows.all().map((entry) => entry.value.browser.readerSource(pageKey)).find((value) => value !== undefined)
-        if (article === undefined) {
-          return new Response(
-            renderTranslatePage({ state: 'error', reason: copy.expired, retryHref, escape: esc, style, lang }),
-            { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }
-          )
-        }
-        // The extraction can be in the target language already (a Chinese page read in a Chinese
-        // window). That is not a failure, and sending it to the model is not a translation.
-        let html: string
-        if (alreadyInTarget(article.text, into)) {
-          html = renderTranslatePage({
-            state: 'done',
-            translated: article.text,
-            note: copy.already,
-            escape: esc,
-            style,
-            lang
-          })
-        } else {
-          const outcome = await translateWholePage(article.text, into, copy)
-          html =
-            outcome.translated === undefined
-              ? renderTranslatePage({
-                  state: 'error',
-                  reason: outcome.error ?? copy.failed,
-                  retryHref,
-                  escape: esc,
-                  style,
-                  lang
-                })
-              : renderTranslatePage({
-                  state: 'done',
-                  translated: outcome.translated,
-                  original: article.text,
-                  ...(outcome.note === undefined ? {} : { note: outcome.note }),
-                  escape: esc,
-                  style,
-                  lang
-                })
-        }
-        return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
-      }
+      // Only a selection lands on this page now. Whole-page translation rewrites the page in place,
+      // so there is no extracted article to render here and no `?page=` key to look up.
       const html = await translatePage(url)
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
@@ -3719,6 +3682,53 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // runtime is safe: the router reads the registry on every call, so a window opened later is visible.
   browserRouter = new BrowserRouter(windows, () => ensureRegularWindow().browser)
   const router = browserRouter
+  // Sign-in tracking runs on the browsing session: a private window's cookies are not a record this
+  // app writes anywhere. The blank probe gets a throwaway partition each time, so its "stranger" view
+  // cannot inherit a cookie from a previous probe.
+  signIns = new SignIns(
+    pageSession(),
+    new SignInsStore(join(app.getPath('userData'), 'signins.json')),
+    {
+      changed: (rows) => broadcast({ type: 'signins', rows }),
+      isOpen: (site) =>
+        windows.all().some((entry) =>
+          entry.value.browser.listTabs().some((tab) => {
+            const visited = siteOfUrl(tab.url)
+            return visited !== null && siteMatches(visited, [site])
+          })
+        ),
+      open: (url) => {
+        void browser?.createTab({ url, active: true })
+      },
+      probe: (url) => readPageIdentity(pageSession(), url),
+      probeBlank: (url) => readPageIdentity(blankSession(), url),
+      notify: (row, kind) => {
+        if (!Notification.isSupported()) return
+        const chinese = pageLanguage() === 'zh-CN'
+        const note = new Notification({
+          title: chinese
+            ? kind === 'ended'
+              ? `已退出 ${row.site} 的登录`
+              : `${row.site} 的登录即将过期`
+            : kind === 'ended'
+              ? `Signed out of ${row.site}`
+              : `Your sign-in to ${row.site} ends soon`,
+          body: chinese
+            ? kind === 'ended'
+              ? '打开站点重新登录。'
+              : '到期后无法自动续期，届时需要重新登录。'
+            : kind === 'ended'
+              ? 'Open the site to sign in again.'
+              : 'It cannot be renewed when it ends; sign in again then.',
+          silent: true
+        })
+        note.on('click', () => signIns?.open(row.site))
+        note.show()
+      },
+      onBattery: () => powerMonitor.isOnBatteryPower()
+    }
+  )
+  signIns.install()
   router.setMediaHost({
     list: (tabId) => mediaManager?.list(tabId) ?? [],
     download: async (tabId, input) => {
@@ -4332,6 +4342,23 @@ function registerIpc(): void {
     setRunTabsOffer(null)
     return true
   })
+  /** The tracked sign-ins: the settings list, and the actions a row can take. */
+  ipcMain.handle('aster:signins:list', () => signIns?.rows() ?? [])
+  ipcMain.handle('aster:signins:remove', (_event, site: string) => signIns?.remove(site) ?? [])
+  ipcMain.handle('aster:signins:check', async (_event, site?: string) => {
+    if (signIns === null) return []
+    if (typeof site === 'string' && site !== '') await signIns.checkSite(site)
+    else await signIns.scan()
+    return signIns.rows()
+  })
+  ipcMain.handle('aster:signins:renew', (_event, site: string) => signIns?.renewNow(site) ?? [])
+  ipcMain.handle('aster:signins:keepAlive', (_event, site: string, keepAlive: boolean) =>
+    signIns?.setKeepAlive(site, keepAlive === true) ?? []
+  )
+  ipcMain.handle('aster:signins:open', (_event, site: string) => {
+    signIns?.open(site)
+    return true
+  })
   ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
     const record = tabId === undefined ? browser?.activeTab() ?? null : managerOfTab(tabId)?.getTab(tabId) ?? null
     if (record === null) return null
@@ -4512,7 +4539,9 @@ function registerIpc(): void {
     return { saved: true, problems }
   })
 
-  ipcMain.handle('aster:page:translatePage', (event, id?: number) => browserFor(event)?.openPageTranslation(id) ?? false)
+  ipcMain.handle('aster:page:translatePage', (event, id?: number) => browserFor(event)?.translatePage(id) ?? false)
+  ipcMain.handle('aster:page:translateOriginal', (event, id?: number) => browserFor(event)?.showOriginal(id) ?? false)
+  ipcMain.handle('aster:page:translateSite', (event, id?: number) => browserFor(event)?.toggleSiteTranslation(id) ?? false)
 
   ipcMain.handle('aster:page:reader', (event, id?: number) => browserFor(event)?.openReader(id) ?? false)
 
@@ -5055,6 +5084,7 @@ app.on('will-quit', () => {
   void remote?.close()
   // yt-dlp children lead process groups of their own; quitting ends them and their folders.
   mediaManager?.stopAll()
+  signIns?.dispose()
   // An import worker left running would outlive the windows it was reading for.
   stopImportWorker()
 })

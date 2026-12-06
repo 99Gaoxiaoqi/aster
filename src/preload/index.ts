@@ -20,6 +20,7 @@ import type {
   ImportSourceInfo
 } from '../shared/import'
 import type { WindowKind } from '../shared/window-model'
+import type { SignInRow } from '../shared/signins'
 import type {
   AgentModelsSettings,
   AgentState,
@@ -80,6 +81,8 @@ const api = {
     stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id),
     /** A small picture of a tab, for the hover preview. Null when it cannot be captured. */
     translatePage: (id?: number) => ipcRenderer.invoke('aster:page:translatePage', id) as Promise<boolean>,
+    translateOriginal: (id?: number) => ipcRenderer.invoke('aster:page:translateOriginal', id) as Promise<boolean>,
+    translateSite: (id?: number) => ipcRenderer.invoke('aster:page:translateSite', id) as Promise<boolean>,
     reader: (id?: number) => ipcRenderer.invoke('aster:page:reader', id) as Promise<boolean>,
     createPrivate: () => ipcRenderer.invoke('aster:tabs:newPrivate') as Promise<TabInfo | null>,
     setMuted: (id: number, muted: boolean) => ipcRenderer.invoke('aster:tabs:setMuted', id, muted) as Promise<TabInfo | null>,
@@ -406,6 +409,15 @@ const api = {
         state: string
         evidence: Array<{ name: string; domain: string; expired: boolean }>
       } | null>
+  },
+  signins: {
+    list: () => ipcRenderer.invoke('aster:signins:list') as Promise<SignInRow[]>,
+    check: (site?: string) => ipcRenderer.invoke('aster:signins:check', site) as Promise<SignInRow[]>,
+    renew: (site: string) => ipcRenderer.invoke('aster:signins:renew', site) as Promise<SignInRow[]>,
+    remove: (site: string) => ipcRenderer.invoke('aster:signins:remove', site) as Promise<SignInRow[]>,
+    keepAlive: (site: string, on: boolean) =>
+      ipcRenderer.invoke('aster:signins:keepAlive', site, on) as Promise<SignInRow[]>,
+    open: (site: string) => ipcRenderer.invoke('aster:signins:open', site) as Promise<boolean>
   },
   activity: {
     /** How the store is doing: whether activity is available, and how far a migration has got. */

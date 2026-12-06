@@ -60,6 +60,8 @@ export const SETTINGS_SCHEMA: Schema = {
   siteLearning: { kind: 'boolean', default: true },
   skillsMarketUrl: { kind: 'string', default: '' },
   hiddenSelectionSites: { kind: 'stringArray', default: [], limit: 500 },
+  translateAutoSites: { kind: 'stringArray', default: [], limit: 500 },
+  translateNeverSites: { kind: 'stringArray', default: [], limit: 500 },
   activityExcludedSites: { kind: 'stringArray', default: [], limit: 500 },
   // Remote access is off until Settings › Remote access turns it on. The Profile is stored here
   // rather than in the secrets file because it is a choice, not a secret; the key and tunnel token
