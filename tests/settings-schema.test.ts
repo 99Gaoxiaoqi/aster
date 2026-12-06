@@ -71,6 +71,8 @@ const COMPLETE: Settings = {
   siteLearning: true,
   skillsMarketUrl: 'https://example.com/skills/index.json',
   hiddenSelectionSites: ['news.example.com'],
+  translateAutoSites: ['example.com'],
+  translateNeverSites: ['bank.example.com'],
   activityExcludedSites: ['bank.example.com'],
   remoteAccess: false,
   remoteProfileId: '',

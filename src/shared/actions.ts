@@ -66,9 +66,7 @@ export type ActionId =
   | 'page:translateSelection'
   | 'page:translatePage'
   | 'page:translateOriginal'
-  | 'page:translateSuppress'
-  | 'page:translateSiteAlways'
-  | 'page:translateSiteNever'
+  | 'page:translateSite'
   | 'bookmarks:add'
   | 'bookmarks:open'
   | 'downloads:open'
@@ -174,11 +172,9 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'page:print', label: '打印页面', accelerator: 'CmdOrCtrl+P', scope: 'page', keywords: ['print'] },
   { id: 'page:viewSource', label: '查看页面源码', accelerator: 'CmdOrCtrl+U', scope: 'page', keywords: ['source'] },
   { id: 'page:translatePage', label: '翻译整页', accelerator: null, scope: 'page', keywords: ['translate', 'page', '整页'] },
-  { id: 'page:translateSelection', label: '翻译选中文字', accelerator: null, scope: 'page', keywords: ['translate'] },
   { id: 'page:translateOriginal', label: '显示原文', accelerator: null, scope: 'page', keywords: ['translate', 'original', '原文'] },
-  { id: 'page:translateSuppress', label: '本页不译', accelerator: null, scope: 'page', keywords: ['translate', 'never', '不译'] },
-  { id: 'page:translateSiteAlways', label: '此站始终翻译', accelerator: null, scope: 'page', keywords: ['translate', 'always', '始终'] },
-  { id: 'page:translateSiteNever', label: '此站不再翻译', accelerator: null, scope: 'page', keywords: ['translate', 'never', '不再'] },
+  { id: 'page:translateSite', label: '此站自动翻译开关', accelerator: null, scope: 'page', keywords: ['translate', 'site', '站点'] },
+  { id: 'page:translateSelection', label: '翻译选中文字', accelerator: null, scope: 'page', keywords: ['translate'] },
   { id: 'page:reader', label: '阅读模式', accelerator: null, scope: 'page', keywords: ['reader', 'article', 'readability', '正文'] },
   { id: 'page:devTools', label: '开发者工具', accelerator: 'F12', scope: 'page', keywords: ['devtools', 'inspector'] },
   { id: 'bookmarks:add', label: '收藏此页', accelerator: 'CmdOrCtrl+D', scope: 'page', keywords: ['bookmark', 'favorite'] },
@@ -258,13 +254,11 @@ export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
   { id: 'page:print', reason: 'all three page commands share one channel; the command name is the argument, not the address' },
   { id: 'page:viewSource', reason: 'same single channel as the print command, one argument further along' },
   { id: 'page:translateSelection', reason: 'reads the selection in main and opens the result as a tab; the renderer never sees the text' },
-  { id: 'page:translateSiteAlways', reason: 'the site rule is one channel with an argument; the always row passes "always" to page:translateSite' },
-  { id: 'page:translateSiteNever', reason: 'same channel as the always row, with "never"; a second endpoint would be one handler carries both rules' },
   { id: 'page:devTools', reason: 'same single channel as the print command, one argument further along' },
   // Pinning and grouping are renderer gestures whose state lives in main; the row names the desired
   // state, and the one handler for pins plus the move channel are what actually change it.
   { id: 'tabs:pin', reason: 'the menu row and the palette ask for one desired state; the tab list redraws from the push that follows' },
-  { id: 'tabs:unpin', reason: 'the same handler as pin with the opposite boolean; a second channel would be one handler carries both rules' },
+  { id: 'tabs:unpin', reason: 'the same handler as pin with the opposite boolean; a second channel would be a second spelling of one fact' },
   { id: 'tabs:moveToGroup', reason: 'the tab menu cannot draw submenus, so the row opens a renderer picker and the chosen picker row performs the move' },
   { id: 'tabs:groupNew', reason: 'creating a group starts as an inline form in the sidebar; nothing crosses the bridge until the form is submitted' },
   { id: 'groups:rename', reason: 'the group header opens an inline editor, and the editor writes the finished name through the groups channel' },

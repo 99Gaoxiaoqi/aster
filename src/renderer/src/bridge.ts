@@ -13,10 +13,8 @@ import type {
   Rect,
   TabGroupInfo,
   TabInfo,
-  AppearanceSettings,
-  TranslateSettings
+  AppearanceSettings
 } from '../../shared/types'
-import type { SignInRow } from '../../shared/signins'
 import type { ActionId, AppAction } from '../../shared/actions'
 import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../../shared/media'
@@ -34,6 +32,7 @@ import type {
 } from '../../shared/import'
 import type { SearchProviderId, SearchState } from '../../shared/search'
 import type { RemoteState } from '../../shared/remote'
+import type { SignInRow } from '../../shared/signins'
 
 /**
  * The renderer's settings shape now comes from the IPC contract, which is also what preload is meant to use.
@@ -78,9 +77,8 @@ export interface AsterApi {
     stop: (id?: number) => Promise<unknown>
     /** Take an agent-opened page over from the agent: the agent can no longer drive it. */
     translatePage: (id?: number) => Promise<boolean>
-    translateOriginal: () => Promise<boolean>
-    translateSuppress: () => Promise<boolean>
-    translateSite: (rule: 'always' | 'never' | null) => Promise<TranslateSettings | null>
+    translateOriginal: (id?: number) => Promise<boolean>
+    translateSite: (id?: number) => Promise<boolean>
     reader: (id?: number) => Promise<boolean>
     createPrivate: () => Promise<TabInfo | null>
     setMuted: (id: number, muted: boolean) => Promise<TabInfo | null>
@@ -95,18 +93,6 @@ export interface AsterApi {
     /** One drag, applied atomically: pinned/group membership and the row to insert before. */
     move: (id: number, target: DropTarget) => Promise<boolean>
     setPinned: (id: number, pinned: boolean) => Promise<TabInfo | null>
-  }
-  signins: {
-    list: () => Promise<SignInRow[]>
-    add: (input: { url: string; title?: string }) => Promise<SignInRow[]>
-    remove: (site: string) => Promise<SignInRow[]>
-    restore: (site: string) => Promise<SignInRow[]>
-    keepAlive: (site: string, keepAlive: boolean) => Promise<SignInRow[]>
-    renew: (site: string) => Promise<SignInRow[]>
-  }
-  translate: {
-    settings: () => Promise<TranslateSettings>
-    write: (patch: Partial<TranslateSettings>) => Promise<TranslateSettings | null>
   }
   groups: {
     list: () => Promise<TabGroupInfo[]>
@@ -285,6 +271,14 @@ export interface AsterApi {
       state: string
       evidence: Array<{ name: string; domain: string; expired: boolean }>
     } | null>
+  }
+  signins: {
+    list: () => Promise<SignInRow[]>
+    check: (site?: string) => Promise<SignInRow[]>
+    renew: (site: string) => Promise<SignInRow[]>
+    remove: (site: string) => Promise<SignInRow[]>
+    keepAlive: (site: string, on: boolean) => Promise<SignInRow[]>
+    open: (site: string) => Promise<boolean>
   },
   activity: {
     health: () => Promise<{

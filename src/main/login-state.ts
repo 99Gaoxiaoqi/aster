@@ -61,7 +61,7 @@ const AUTH_NAME_PATTERNS: RegExp[] = [
 const isLive = (cookie: CookieMeta, nowSeconds: number): boolean =>
   cookie.expiresAt === null || cookie.expiresAt > nowSeconds
 
-const looksLikeAuth = (name: string): boolean => AUTH_NAME_PATTERNS.some((pattern) => pattern.test(name))
+export const looksLikeAuth = (name: string): boolean => AUTH_NAME_PATTERNS.some((pattern) => pattern.test(name))
 
 /**
  * Strip everything that is not needed to answer the question.

@@ -9,6 +9,7 @@ import type { AgentModelsSettings, AppearanceSettings, BehaviourSettings, Provid
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 import { normalizeSiteInput } from './activity-filter'
+import { normalizeSiteList } from './page-translate-model'
 import { parseNewWindowTarget } from '../shared/window-model'
 import { DEFAULT_REMOTE_AUTO_OFF } from '../shared/remote'
 import { sanitizeTranslateSettings } from '../shared/inpage-translate'
@@ -38,6 +39,8 @@ const DEFAULTS: Settings = {
   siteLearning: true,
   skillsMarketUrl: '',
   hiddenSelectionSites: [],
+  translateAutoSites: [],
+  translateNeverSites: [],
   activityExcludedSites: [],
   remoteAccess: false,
   remoteProfileId: '',
@@ -271,6 +274,26 @@ export class SettingsStore {
   /** Sites activity never records. Read as a copy: the recorder must not hold a stale list. */
   getActivityExcludedSites(): string[] {
     return [...this.data.activityExcludedSites]
+  }
+
+  /** Sites in-page translation remembers: manually translated, and never automatic. */
+  getTranslateSites(): { auto: string[]; never: string[] } {
+    return { auto: [...this.data.translateAutoSites], never: [...this.data.translateNeverSites] }
+  }
+
+  /**
+   * Replace one or both site lists, normalised to hosts. A host is added once, whatever the caller
+   * passed: the same site stored twice would be two rows in a UI that has one switch per site.
+   */
+  setTranslateSites(patch: { auto?: readonly string[]; never?: readonly string[] }): {
+    auto: string[]
+    never: string[]
+  } {
+    const auto = patch.auto === undefined ? this.data.translateAutoSites : normalizeSiteList(patch.auto)
+    const never = patch.never === undefined ? this.data.translateNeverSites : normalizeSiteList(patch.never)
+    this.data = { ...this.data, translateAutoSites: auto, translateNeverSites: never }
+    this.write()
+    return { auto: [...auto], never: [...never] }
   }
 
   setActivityExcludedSites(sites: readonly string[]): string[] {

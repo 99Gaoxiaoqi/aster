@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -140,23 +140,22 @@ import {
   profileDataPath
 } from '../shared/profiles'
 import { ScheduledStore } from './scheduled-store'
+import { SignIns } from './sign-ins'
+import { SignInsStore } from './signins-store'
+import { blankSession, readPageIdentity } from './signin-probe'
 import { SkillRecorderSession } from './skill-record-session'
 import {
   alreadyInTarget,
   selectionProblem,
+  translateBody,
   translateEndpoint,
   translateIntoFor,
   translationModels,
   translateResult,
-  requestTranslation as translateRequest,
-  type TranslationFetch,
   type TranslateInto
 } from './translate'
-import { TranslationService } from './translate-service'
-import { PageTranslator } from './page-translate'
-import { SignIns } from './signins'
-import { SignInsStore } from './signins-store'
-import { TRANSLATE_BATCH_CHANNEL, TRANSLATE_FRAME_PROGRESS_CHANNEL, TRANSLATE_HELLO_CHANNEL, isTranslatableFrame } from '../shared/inpage-translate'
+import { pageTranslatePrompt, parseBatchAnswer, siteMatches, siteOfUrl } from './page-translate-model'
+import type { PageTranslateHost } from './browser-manager'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { RECALL_CSS, renderRecallPage } from './recall-page'
 import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
@@ -169,7 +168,7 @@ import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, CreateTabOptions, PermissionCard, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction, Settings } from '../shared/types'
+import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, CreateTabOptions, PermissionCard, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -271,8 +270,6 @@ let runTabsOffer: RunTabsOffer | null = null
 /** The selection result cards' state; constructed in bootstrap where a model turn can be answered. */
 let selectionCards: SelectionCards | null = null
 let settings: SettingsStore | null = null
-let pageTranslator: PageTranslator | null = null
-let signIns: SignIns | null = null
 /** The language every generated page is drawn in: the same setting the renderer uses. */
 const pageLanguage = (): PageLanguage =>
   resolvePageLanguage(settings?.getLanguage() ?? 'system', app.getLocale())
@@ -494,28 +491,6 @@ let nextProfileBucket = 1
 const profileFile = (profileId: string, file: string): string =>
   join(app.getPath('userData'), ...profileDataPath(profileId, file))
 
-/**
- * The in-page translator preload, registered per session as a `frame` script.
- *
- * `webPreferences.preload` reaches only the top document; a page's article can live in an iframe, and
- * an iframe that has no translator is a page that translates its header and not its content. One
- * registration per session, guarded: registering twice would run every frame's engine twice.
- */
-const translateSessions = new WeakSet<Electron.Session>()
-function installTranslatePreload(target: Electron.Session): void {
-  if (translateSessions.has(target)) return
-  translateSessions.add(target)
-  try {
-    target.registerPreloadScript({
-      id: 'aster-translate',
-      type: 'frame',
-      filePath: join(__dirname, '../preload/translate-frame.js')
-    })
-  } catch (error) {
-    console.warn(`[translate] could not register the frame preload: ${(error as Error).message}`)
-  }
-}
-
 /** The profile the space on screen browses in. A removed profile's spaces fall back to Default. */
 function activeProfileId(): string {
   const id = spaces?.activeSpace().profileId ?? DEFAULT_PROFILE_ID
@@ -541,7 +516,6 @@ function profileSessionFor(profileId: string): Electron.Session {
   installSitePermissions(madeSession, profileId)
   installDownloadListener(madeSession)
   mediaManager?.installSession(madeSession)
-  installTranslatePreload(madeSession)
   const proxy = settings?.getProxy()
   if (proxy !== undefined) void madeSession.setProxy(toElectronProxy(proxy)).catch(() => undefined)
   profileSessions.set(profileId, madeSession)
@@ -939,6 +913,8 @@ function sweepRemovedProfileFiles(): void {
 
 
 let scheduled: ScheduledStore | null = null
+/** Sign-in tracking: rows, scans, renewals and the settings list. Null until bootstrap. */
+let signIns: SignIns | null = null
 let activity: ActivityStore | null = null
 let activityRuntime: ActivityRuntime | null = null
 let recorder: SkillRecorderSession | null = null
@@ -1021,7 +997,6 @@ function createWindow(options: {
   // chrome would write its storage to disk while the page it shows claimed to be private.
   const privateSession =
     kind === 'private' ? inMemorySessionFor(privatePartitionFor(randomUUID())) : null
-  if (privateSession !== null) installTranslatePreload(privateSession)
   if (privateSession !== null) installInternalProtocols(privateSession)
 
   const win = new BrowserWindow({
@@ -1061,6 +1036,9 @@ function createWindow(options: {
       ? (visit) => {
           const stores = storesFor(visit.profileId)
           stores.history.append(visit)
+          // A visit is what keeps a sliding sign-in alive, and a login just now is what puts a site
+          // on the list. Agent tabs are excluded: the agent's own navigation is not the person's use.
+          if (visit.owner === 'user') signIns?.visited(visit.url, visit.title)
           if (visit.profileId === DEFAULT_PROFILE_ID) {
             extensionShims?.visited({
               id: '',
@@ -1122,12 +1100,6 @@ function createWindow(options: {
     snapshot: options.snapshot ?? null,
     closing: false
   }
-  manager.setTabWatcher((webContents) => {
-    pageTranslator?.watchTab(webContents)
-    // Sign-in evidence is a regular window's session: a private page is not one to keep, and a Little
-    // Window has no list to put it on.
-    if (context.kind === 'regular') signIns?.watchTab(webContents)
-  })
   manager.setMediaWatch(
     (tabId, webContents, title) => mediaManager?.watchTab(tabId, webContents, title),
     (tabId, title) => mediaManager?.setTabTitle(tabId, title)
@@ -1442,6 +1414,7 @@ function configureBrowser(context: WindowContext): void {
   manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
   manager.setAgentLanguage(() => pageLanguage())
   manager.setAgentRunSource(() => agentRun.view())
+  manager.setTranslateHost(pageTranslateHost)
   manager.agentStopSource = () => {
     void agent?.stop()
   }
@@ -2494,19 +2467,82 @@ const providerReady = (provider: ProviderConfig | undefined): provider is Provid
   provider !== undefined && provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== ''
 
 /**
- * One translation request.
+ * One translation request, with the failure turned into a sentence rather than thrown.
  *
- * The request shape moved to `translate.ts` when in-page translation began using it too; this wrapper
- * binds the network so the selection page and the page translator cannot drift apart.
+ * A provider can answer 200 with an error object, 404 for a model that no longer exists, or not answer
+ * at all. All three are the same decision for the caller - try the next model - so they come back in
+ * one shape. The body of an HTTP error is included, cut short: a provider's own words ("model not
+ * found") are the only actionable part and a failure page that says only "HTTP 404" is not.
  */
-const requestTranslation = (
+const requestTranslation = async (
   provider: ProviderConfig,
   model: string,
   text: string,
   into: TranslateInto,
   noAnswer: string
-): Promise<{ translated?: string; error?: string }> =>
-  translateRequest(net.fetch as TranslationFetch, provider, model, text, into, noAnswer)
+): Promise<{ translated?: string; error?: string }> => {
+  try {
+    const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(provider.protocol === 'anthropic-messages'
+          ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
+          : { authorization: `Bearer ${provider.apiKey}` })
+      },
+      body: JSON.stringify(translateBody(provider.protocol, model, text, into))
+    })
+    if (!response.ok) return { error: `HTTP ${response.status}: ${(await response.text()).slice(0, 200)}` }
+    const translated = translateResult(provider.protocol, await response.json())
+    return translated === null ? { error: noAnswer } : { translated }
+  } catch (error) {
+    return { error: (error as Error).message }
+  }
+}
+
+/**
+ * Translate a batch of page blocks, in order, with the configured model first and the conversation
+ * model as the fallback.
+ *
+ * The answer is a JSON array; a short array is a partial answer and its missing slots stay `null`
+ * (those blocks keep their original text), not an error for the whole batch. Every model failing is
+ * the only thrown case, because the caller has a page to leave as it was.
+ */
+async function translateBlockTexts(
+  texts: readonly string[],
+  into: TranslateInto
+): Promise<readonly (string | null)[]> {
+  const provider = settings?.get().provider
+  const copy = pageCopy(pageLanguage()).translate
+  if (!providerReady(provider)) throw new Error(copy.noProvider)
+  const models = translationModels(settings?.getAgentModels()?.translate, provider.model)
+  if (models.length === 0) throw new Error(copy.noProvider)
+  let lastError = copy.failed
+  for (const model of models) {
+    const outcome = await requestTranslation(provider, model, pageTranslatePrompt(texts, into), into, copy.noAnswer)
+    if (outcome.translated === undefined) {
+      lastError = outcome.error ?? copy.failed
+      continue
+    }
+    const parsed = parseBatchAnswer(outcome.translated, texts.length)
+    if (parsed.ok) return parsed.texts
+    lastError = copy.noAnswer
+  }
+  throw new Error(lastError)
+}
+
+/** In-page translation's model side and site rules, read through the settings store on every call. */
+const pageTranslateHost: PageTranslateHost = {
+  ready: () => {
+    const provider = settings?.get().provider
+    return providerReady(provider) && translationModels(settings?.getAgentModels()?.translate, provider.model).length > 0
+  },
+  target: () => translateIntoFor(pageLanguage()),
+  translate: (texts, into) => translateBlockTexts(texts, into),
+  sites: () => settings?.getTranslateSites() ?? { auto: [], never: [] },
+  setSites: (patch) => settings?.setTranslateSites(patch) ?? { auto: [], never: [] },
+  language: () => pageLanguage()
+}
 
 async function translatePage(url: URL): Promise<string> {
   const lang = pageLanguage()
@@ -2924,21 +2960,7 @@ function recordActivityTrace(event: ActivityTraceEvent): void {
 }
 
 async function bootstrap(): Promise<void> {
-  const settingsStore = new SettingsStore()
-  settings = settingsStore
-  const translationService = new TranslationService(() => settingsStore.get())
-  pageTranslator = new PageTranslator(
-    {
-      settings: () => settingsStore.get(),
-      saveTranslate: (patch) => settingsStore.setTranslate(patch),
-      into: () => translateIntoFor(pageLanguage()),
-      noAnswer: () => pageCopy(pageLanguage()).translate.noAnswer,
-      openSite: (url) => {
-        ensureRegularWindow().browser.createTab({ url, active: true })
-      }
-    },
-    translationService
-  )
+  settings = new SettingsStore()
   zoomStore = new ZoomStore()
   // Read once, before a window exists: a user's key has to be in place for the first keystroke, not
   // the second launch. A hand-edited file that cannot be parsed falls back to the table's own keys.
@@ -3304,6 +3326,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
     if (url.hostname === 'translate' || url.pathname === '/translate') {
+      // Only a selection lands on this page now. Whole-page translation rewrites the page in place,
+      // so there is no extracted article to render here and no `?page=` key to look up.
       const html = await translatePage(url)
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
@@ -3556,34 +3580,10 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     installAdblock(index, target, index === 0 ? dnr : null)
   })
   for (const target of pageSessions) installSitePermissions(target)
-  for (const target of pageSessions) installTranslatePreload(target)
-  // The shared in-memory session regular windows' private tabs use.
-  installTranslatePreload(privateSessionFor())
   // Only the browsing session is sniffed. The private one is not: a list of what a private page loaded
   // is the page, and it is exactly what private browsing promises not to keep.
   mediaManager?.installSession(pageSession())
   syncThemeSurface()
-
-  /**
-   * Sign-in tracking: one list for the browsing session, scanned every two hours.
-   *
-   * The blank session is made once and emptied before each look. It has no `persist:` prefix, so
-   * nothing a look reads or writes reaches disk, and its cookie jar starts empty on every launch.
-   */
-  const signinsBlank = electronSession.fromPartition('aster-signins-blank', { cache: false })
-  signIns = new SignIns(pageSession(), new SignInsStore(join(app.getPath('userData'), 'signins.json')), {
-    open: (url) => {
-      ensureRegularWindow().browser.createTab({ url, active: true })
-    },
-    changed: (rows) => {
-      for (const entry of windows.all()) {
-        if (entry.value.kind === 'regular') sendTo(entry.value, { type: 'signins', rows })
-      }
-    },
-    language: () => pageLanguage(),
-    blank: () => signinsBlank
-  })
-  signIns.install()
 
   // Every regular window the last session had, or one empty window. Managers exist before the stores
   // below because their sinks are closures over the globals; nothing loads a page until `openInitial`
@@ -3682,6 +3682,53 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // runtime is safe: the router reads the registry on every call, so a window opened later is visible.
   browserRouter = new BrowserRouter(windows, () => ensureRegularWindow().browser)
   const router = browserRouter
+  // Sign-in tracking runs on the browsing session: a private window's cookies are not a record this
+  // app writes anywhere. The blank probe gets a throwaway partition each time, so its "stranger" view
+  // cannot inherit a cookie from a previous probe.
+  signIns = new SignIns(
+    pageSession(),
+    new SignInsStore(join(app.getPath('userData'), 'signins.json')),
+    {
+      changed: (rows) => broadcast({ type: 'signins', rows }),
+      isOpen: (site) =>
+        windows.all().some((entry) =>
+          entry.value.browser.listTabs().some((tab) => {
+            const visited = siteOfUrl(tab.url)
+            return visited !== null && siteMatches(visited, [site])
+          })
+        ),
+      open: (url) => {
+        void browser?.createTab({ url, active: true })
+      },
+      probe: (url) => readPageIdentity(pageSession(), url),
+      probeBlank: (url) => readPageIdentity(blankSession(), url),
+      notify: (row, kind) => {
+        if (!Notification.isSupported()) return
+        const chinese = pageLanguage() === 'zh-CN'
+        const note = new Notification({
+          title: chinese
+            ? kind === 'ended'
+              ? `已退出 ${row.site} 的登录`
+              : `${row.site} 的登录即将过期`
+            : kind === 'ended'
+              ? `Signed out of ${row.site}`
+              : `Your sign-in to ${row.site} ends soon`,
+          body: chinese
+            ? kind === 'ended'
+              ? '打开站点重新登录。'
+              : '到期后无法自动续期，届时需要重新登录。'
+            : kind === 'ended'
+              ? 'Open the site to sign in again.'
+              : 'It cannot be renewed when it ends; sign in again then.',
+          silent: true
+        })
+        note.on('click', () => signIns?.open(row.site))
+        note.show()
+      },
+      onBattery: () => powerMonitor.isOnBatteryPower()
+    }
+  )
+  signIns.install()
   router.setMediaHost({
     list: (tabId) => mediaManager?.list(tabId) ?? [],
     download: async (tabId, input) => {
@@ -4295,6 +4342,23 @@ function registerIpc(): void {
     setRunTabsOffer(null)
     return true
   })
+  /** The tracked sign-ins: the settings list, and the actions a row can take. */
+  ipcMain.handle('aster:signins:list', () => signIns?.rows() ?? [])
+  ipcMain.handle('aster:signins:remove', (_event, site: string) => signIns?.remove(site) ?? [])
+  ipcMain.handle('aster:signins:check', async (_event, site?: string) => {
+    if (signIns === null) return []
+    if (typeof site === 'string' && site !== '') await signIns.checkSite(site)
+    else await signIns.scan()
+    return signIns.rows()
+  })
+  ipcMain.handle('aster:signins:renew', (_event, site: string) => signIns?.renewNow(site) ?? [])
+  ipcMain.handle('aster:signins:keepAlive', (_event, site: string, keepAlive: boolean) =>
+    signIns?.setKeepAlive(site, keepAlive === true) ?? []
+  )
+  ipcMain.handle('aster:signins:open', (_event, site: string) => {
+    signIns?.open(site)
+    return true
+  })
   ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
     const record = tabId === undefined ? browser?.activeTab() ?? null : managerOfTab(tabId)?.getTab(tabId) ?? null
     if (record === null) return null
@@ -4475,94 +4539,9 @@ function registerIpc(): void {
     return { saved: true, problems }
   })
 
-  /**
-   * In-page translation: the command palette's toggle, and the switches around it.
-   *
-   * The page is a native view, so a toolbar button cannot be drawn over it; these channels are what
-   * the palette, the menu and the context menu call. The text never crosses the renderer bridge - it
-   * goes page → main → provider and back inside the page.
-   */
-  ipcMain.handle('aster:page:translatePage', (event) => {
-    const wc = browserFor(event)?.activeWebContents() ?? null
-    if (wc === null || pageTranslator === null) return false
-    return pageTranslator.toggle(wc)
-  })
-  ipcMain.handle('aster:page:translateOriginal', (event) => {
-    const wc = browserFor(event)?.activeWebContents() ?? null
-    if (wc !== null) pageTranslator?.showOriginal(wc)
-    return true
-  })
-  ipcMain.handle('aster:page:translateSuppress', (event) => {
-    const wc = browserFor(event)?.activeWebContents() ?? null
-    if (wc !== null) pageTranslator?.suppress(wc)
-    return true
-  })
-  ipcMain.handle('aster:page:translateSite', (event, rule: unknown) => {
-    const wc = browserFor(event)?.activeWebContents() ?? null
-    if (wc === null || pageTranslator === null) return null
-    return pageTranslator.setSiteRule(wc, rule === 'always' ? 'always' : rule === 'never' ? 'never' : null)
-  })
-  ipcMain.handle('aster:translate:settings', () => settings?.getTranslate() ?? { display: 'bilingual', always: [], never: [] })
-  ipcMain.handle('aster:translate:settingsWrite', (_event, patch: unknown) => {
-    if (settings === null || patch === null || typeof patch !== 'object') return null
-    return settings.setTranslate(patch as Partial<Settings['translate']>)
-  })
-  ipcMain.handle(TRANSLATE_BATCH_CHANNEL, (event, request: unknown) => {
-    if (pageTranslator === null) return []
-    const frame = event.senderFrame
-    if (frame === null || !isTranslatableFrame(frame.url)) return []
-    const payload = request !== null && typeof request === 'object' ? (request as Record<string, unknown>) : {}
-    return pageTranslator.translate(payload.texts, payload.into)
-  })
-  ipcMain.on(TRANSLATE_FRAME_PROGRESS_CHANNEL, (event, progress: unknown) => {
-    const frame = event.senderFrame
-    if (frame === null) return
-    pageTranslator?.noteProgress(event.sender, frame, progress)
-  })
-  ipcMain.on(TRANSLATE_HELLO_CHANNEL, (event) => {
-    const frame = event.senderFrame
-    if (frame === null || !isTranslatableFrame(frame.url)) return
-    pageTranslator?.hello(event.sender, frame)
-  })
-
-  /**
-   * Sign-ins: the list, and the four things a person may do to one row.
-   *
-   * Adding takes a domain rather than a url: the settings pane has no page on screen, and a site is
-   * its registrable domain. `rows()` re-reads the cookie store each time, so the answer is current.
-   */
-  ipcMain.handle('aster:signins:list', () => signIns?.rows() ?? [])
-  ipcMain.handle('aster:signins:add', (_event, input: unknown) => {
-    if (signIns === null) return []
-    const record = input !== null && typeof input === 'object' ? (input as Record<string, unknown>) : {}
-    const raw = typeof record.url === 'string' ? record.url.trim() : ''
-    if (raw === '') return signIns.rows()
-    const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/+/, '')}/`
-    return signIns
-      .addByHand(url, typeof record.title === 'string' ? record.title : '')
-      .then(() => signIns?.rows() ?? [])
-      .catch(() => signIns?.rows() ?? [])
-  })
-  ipcMain.handle('aster:signins:remove', (_event, site: unknown) =>
-    typeof site === 'string' && signIns !== null
-      ? signIns.remove(site).then(() => signIns?.rows() ?? [])
-      : []
-  )
-  ipcMain.handle('aster:signins:restore', (_event, site: unknown) =>
-    typeof site === 'string' && signIns !== null
-      ? signIns.restore(site).then(() => signIns?.rows() ?? [])
-      : []
-  )
-  ipcMain.handle('aster:signins:keepAlive', (_event, site: unknown, keepAlive: unknown) =>
-    typeof site === 'string' && signIns !== null
-      ? signIns.setKeepAlive(site, keepAlive === true).then(() => signIns?.rows() ?? [])
-      : []
-  )
-  ipcMain.handle('aster:signins:renew', (_event, site: unknown) =>
-    typeof site === 'string' && signIns !== null
-      ? signIns.renewNow(site).then(() => signIns?.rows() ?? [])
-      : []
-  )
+  ipcMain.handle('aster:page:translatePage', (event, id?: number) => browserFor(event)?.translatePage(id) ?? false)
+  ipcMain.handle('aster:page:translateOriginal', (event, id?: number) => browserFor(event)?.showOriginal(id) ?? false)
+  ipcMain.handle('aster:page:translateSite', (event, id?: number) => browserFor(event)?.toggleSiteTranslation(id) ?? false)
 
   ipcMain.handle('aster:page:reader', (event, id?: number) => browserFor(event)?.openReader(id) ?? false)
 
@@ -5105,6 +5084,7 @@ app.on('will-quit', () => {
   void remote?.close()
   // yt-dlp children lead process groups of their own; quitting ends them and their folders.
   mediaManager?.stopAll()
+  signIns?.dispose()
   // An import worker left running would outlive the windows it was reading for.
   stopImportWorker()
 })

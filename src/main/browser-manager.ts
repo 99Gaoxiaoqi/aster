@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Menu, Notification, WebContentsView, clipboard, session, shell } from 'electron'
-import type { WebContents } from 'electron'
+import type { WebContents, WebFrameMain } from 'electron'
 import type {
   TabInfo,
   TabGroupInfo,
@@ -68,7 +68,28 @@ import {
 } from './page-hang'
 import { SEARCH_PROBE_SCRIPT } from './site-search-probe'
 import { wakeTabView } from './wake-tab-view'
-import { isTranslatablePage, selectionProblem } from './translate'
+import { isTranslatablePage, selectionProblem, type TranslateInto } from './translate'
+import {
+  batchBlocks,
+  buildBlockSource,
+  detectDocumentLanguage,
+  languageIsTarget,
+  normalizeSiteList,
+  siteMatches,
+  siteOfUrl,
+  writebackPlan,
+  type BlockItem,
+  type RawBlock
+} from './page-translate-model'
+import {
+  applyWritebackScript,
+  collectScript,
+  hideOverlayScript,
+  overlayScript,
+  pageTranslateLabels,
+  restoreScript,
+  type FrameWriteback
+} from './page-translate-script'
 import { tidyTitle } from './tidy'
 import { compileRoutes, resolveRoute } from './link-routes'
 import { hasRecentInput, planWindowOpen } from './window-open'
@@ -231,6 +252,74 @@ const nextTabId = (): number => {
   return tabIdCounter
 }
 
+/** A single block larger than this is a document, not a paragraph; it stays in the original. */
+const MAX_BLOCK_CHARS = 12_000
+
+/**
+ * What in-page translation needs from the owner: the configured model, the two site rules, and the
+ * words of the interface. Injected the same way as the other sinks so the manager stays testable and
+ * the key never enters this file.
+ */
+export interface PageTranslateHost {
+  readonly ready: () => boolean
+  readonly target: () => TranslateInto
+  readonly translate: (texts: readonly string[], into: TranslateInto) => Promise<readonly (string | null)[]>
+  readonly sites: () => { auto: string[]; never: string[] }
+  readonly setSites: (patch: { auto?: readonly string[]; never?: readonly string[] }) => {
+    auto: string[]
+    never: string[]
+  }
+  readonly language: () => 'zh-CN' | 'en'
+}
+
+interface CollectedPage {
+  readonly lang: string
+  readonly sample: string
+  readonly blocks: RawBlock[]
+}
+
+const numberPath = (value: unknown): number[] | null =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'number' && Number.isInteger(entry) && entry >= 0)
+    ? (value as number[])
+    : null
+
+const blockItem = (raw: unknown): BlockItem | null => {
+  if (typeof raw !== 'object' || raw === null) return null
+  const item = raw as Record<string, unknown>
+  const path = numberPath(item.p)
+  if (path === null) return null
+  if (item.k === 't' && typeof item.v === 'string') return { kind: 'text', path, text: item.v }
+  if ((item.k === 'o' || item.k === 'c' || item.k === 'a') && typeof item.tag === 'string') {
+    return item.k === 'o'
+      ? { kind: 'open', path, tag: item.tag }
+      : item.k === 'c'
+        ? { kind: 'close', path, tag: item.tag }
+        : { kind: 'atom', path, tag: item.tag }
+  }
+  return null
+}
+
+/** What the injected collector returned, checked rather than trusted: a page can redefine anything. */
+const collectedPage = (raw: unknown): CollectedPage | null => {
+  if (typeof raw !== 'object' || raw === null) return null
+  const record = raw as Record<string, unknown>
+  if (!Array.isArray(record.blocks)) return null
+  const blocks: RawBlock[] = []
+  for (const candidate of record.blocks) {
+    if (typeof candidate !== 'object' || candidate === null) continue
+    const block = candidate as Record<string, unknown>
+    const root = numberPath(block.root)
+    if (root === null || !Array.isArray(block.items)) continue
+    const items = block.items.map(blockItem).filter((item): item is BlockItem => item !== null)
+    if (items.length > 0) blocks.push({ root, items })
+  }
+  return {
+    lang: typeof record.lang === 'string' ? record.lang : '',
+    sample: typeof record.sample === 'string' ? record.sample : '',
+    blocks
+  }
+}
+
 export class BrowserManager {
   private readonly tabs = new Map<number, TabRecord>()
   /** True while a caller is replacing the window's tabs; closing the last one must not make a new tab. */
@@ -287,6 +376,10 @@ export class BrowserManager {
   /** Reader results, keyed by a number the page url carries. Bounded; see `openReader`. */
   private readonly readerResults = new Map<number, ReaderResult>()
   private readerKey = 0
+  /** In-page translation: the model side, the site rules, and which run owns each tab. */
+  private translateHost: PageTranslateHost | null = null
+  private readonly translateRuns = new Map<number, number>()
+  private readonly translateBusy = new Set<number>()
   /** Tabs whose page holds unsent form input, refreshed by a probe before each sweep. */
   private readonly inputHolding = new Set<number>()
   /** Where page content loads. Defaults to the default session, which is the layout every install starts in. */
@@ -331,17 +424,6 @@ export class BrowserManager {
 
   private profileSession(profileId: string): Electron.Session {
     return this.profileSessionSource?.(profileId) ?? this.webSession()
-  }
-
-  /** A tab's page came into being: translation and sign-in tracking attach their own listeners. */
-  private tabWatcher: ((webContents: WebContents) => void) | null = null
-
-  setTabWatcher(watch: ((webContents: WebContents) => void) | null): void {
-    this.tabWatcher = watch
-    if (watch === null) return
-    for (const record of this.tabs.values()) {
-      if (!record.view.webContents.isDestroyed()) watch(record.view.webContents)
-    }
   }
 
   /** Media sniffing hooks: a regular tab is watched, and its title follows for the downloads page. */
@@ -733,7 +815,6 @@ export class BrowserManager {
     }
     this.tabs.set(id, record)
     this.bindTab(record)
-    this.tabWatcher?.(view.webContents)
     // Private tabs are outside media sniffing for the same reason they are outside the agent: a list of
     // what a private page loaded is the page.
     if (!isPrivate) this.mediaWatchSink?.(id, view.webContents, record.title)
@@ -2200,6 +2281,264 @@ export class BrowserManager {
     return this.readerResults.get(id)
   }
 
+  /** Where in-page translation gets its model and site rules. Null in a manager built by a test. */
+  setTranslateHost(host: PageTranslateHost | null): void {
+    this.translateHost = host
+  }
+
+  private recordFor(id?: number): TabRecord | undefined {
+    return id === undefined ? (this.activeId === null ? undefined : this.tabs.get(this.activeId)) : this.tabs.get(id)
+  }
+
+  /** The http(s) frames a page has now: main first, then its descendants, in document order. */
+  private httpFrames(wc: WebContents): WebFrameMain[] {
+    const frames: WebFrameMain[] = []
+    const walk = (frame: WebFrameMain | null): void => {
+      if (frame === null) return
+      try {
+        if (frame.isDestroyed()) return
+        if (isTranslatablePage(frame.url)) frames.push(frame)
+        for (const child of frame.frames) walk(child)
+      } catch {
+        // A frame detached while it was being read is not a page to translate.
+      }
+    }
+    try {
+      walk(wc.mainFrame)
+    } catch {
+      // A destroyed webContents has no main frame; the caller already checked, but a page can close
+      // between the check and this line.
+    }
+    return frames
+  }
+
+  private async pageOverlay(
+    wc: WebContents,
+    text: string,
+    tone: 'progress' | 'done' | 'error',
+    autoHideMs = 0
+  ): Promise<void> {
+    if (wc.isDestroyed()) return
+    await wc.executeJavaScript(overlayScript(text, tone, autoHideMs), false).catch(() => undefined)
+  }
+
+  private translationAlive(record: TabRecord, run: number): boolean {
+    return this.translateRuns.get(record.id) === run && !record.view.webContents.isDestroyed()
+  }
+
+  /**
+   * Translate the tab's page in place: collect block text from every http(s) frame, send it in
+   * batches, write each block's answer back into the text nodes it came from, and leave a block in
+   * its original language when its own answer failed.
+   *
+   * `byUser` is the difference between "this site should be translated from now on" and "a rule said
+   * to". A manual translation records the site; an automatic one refuses before touching the page
+   * when the site is not on that list, so a navigation can never spend a model call on a site nobody
+   * asked about.
+   */
+  async translatePage(id?: number, byUser = true): Promise<boolean> {
+    const record = this.recordFor(id)
+    if (record === undefined) return false
+    const wc = record.view.webContents
+    if (wc.isDestroyed()) return false
+    if (!isTranslatablePage(wc.getURL())) return false
+    const host = this.translateHost
+    if (host === null) return false
+    const labels = pageTranslateLabels(host.language())
+    if (!host.ready()) {
+      await this.pageOverlay(wc, labels.noProvider, 'error', 4000)
+      return false
+    }
+    if (this.translateBusy.has(record.id)) return true
+    const site = siteOfUrl(wc.getURL())
+    const sites = host.sites()
+    if (!byUser && (site === null || siteMatches(site, sites.never) || !siteMatches(site, sites.auto))) {
+      return false
+    }
+
+    this.translateBusy.add(record.id)
+    const run = (this.translateRuns.get(record.id) ?? 0) + 1
+    this.translateRuns.set(record.id, run)
+    const into = host.target()
+    try {
+      const frames = this.httpFrames(wc)
+      const collected: Array<{ frame: WebFrameMain; page: CollectedPage }> = []
+      for (const frame of frames) {
+        let raw: unknown = null
+        try {
+          raw = await frame.executeJavaScript(collectScript(), false)
+        } catch {
+          raw = null
+        }
+        const page = collectedPage(raw)
+        if (page !== null) collected.push({ frame, page })
+      }
+      if (!this.translationAlive(record, run)) return true
+      if (collected.length === 0) {
+        await this.pageOverlay(wc, labels.nothing, 'done', 2500)
+        return true
+      }
+
+      const main = collected.find((entry) => entry.frame === wc.mainFrame) ?? collected[0]
+      const language = main === undefined ? 'other' : detectDocumentLanguage(main.page.sample, main.page.lang)
+      if (languageIsTarget(language, into)) {
+        await this.pageOverlay(wc, labels.already, 'done', 2500)
+        return true
+      }
+
+      interface RunBlock {
+        readonly source: string
+        readonly frameIndex: number
+        readonly block: RawBlock
+      }
+      const blocks: RunBlock[] = []
+      let skipped = 0
+      collected.forEach((entry, frameIndex) => {
+        for (const block of entry.page.blocks) {
+          const built = buildBlockSource(block.items)
+          // A block of images only has no text to send; an oversized one is a document, not a
+          // paragraph, and cutting it would be the only translation worse than none.
+          if (built.textCount === 0 || built.source.trim() === '') continue
+          if (built.source.length > MAX_BLOCK_CHARS) {
+            skipped += 1
+            continue
+          }
+          blocks.push({ source: built.source, frameIndex, block })
+        }
+      })
+      const total = blocks.length + skipped
+      if (blocks.length === 0) {
+        await this.pageOverlay(wc, skipped === 0 ? labels.nothing : labels.doneFailed(skipped, total), skipped === 0 ? 'done' : 'error', 3000)
+        return true
+      }
+
+      if (byUser && site !== null) {
+        const current = host.sites()
+        if (!siteMatches(site, current.auto) || siteMatches(site, current.never)) {
+          host.setSites({
+            auto: [...current.auto, site],
+            never: current.never.filter((entry) => !siteMatches(site, [entry]))
+          })
+        }
+      }
+
+      await this.pageOverlay(wc, labels.working(skipped, total), 'progress')
+      const perFrame = new Map<number, FrameWriteback[]>()
+      let done = skipped
+      let failed = skipped
+      for (const batch of batchBlocks(blocks.map((block, index) => ({ id: String(index), source: block.source })))) {
+        if (!this.translationAlive(record, run)) return true
+        let answers: readonly (string | null)[] = []
+        try {
+          answers = await host.translate(
+            batch.map((entry) => entry.source),
+            into
+          )
+        } catch {
+          answers = []
+        }
+        batch.forEach((entry, index) => {
+          const block = blocks[Number(entry.id)]
+          if (block === undefined) {
+            failed += 1
+            return
+          }
+          const answer = answers[index] ?? null
+          if (answer === null) {
+            failed += 1
+            return
+          }
+          const plan = writebackPlan(block.block.items, answer)
+          if (plan === null) {
+            failed += 1
+            return
+          }
+          if (!plan.complete) failed += 1
+          const list = perFrame.get(block.frameIndex) ?? []
+          list.push({ root: block.block.root, texts: plan.replacements })
+          perFrame.set(block.frameIndex, list)
+        })
+        done += batch.length
+        await this.pageOverlay(wc, labels.working(Math.min(done, total), total), 'progress')
+      }
+      if (!this.translationAlive(record, run)) return true
+
+      for (const [frameIndex, entries] of perFrame) {
+        const frame = collected[frameIndex]?.frame
+        if (frame === undefined) continue
+        try {
+          if (!frame.isDestroyed()) await frame.executeJavaScript(applyWritebackScript(entries), false)
+        } catch {
+          // The frame navigated between collection and writeback. Its blocks stay original by the
+          // time the new document is there anyway.
+        }
+      }
+      const failureText = failed === 0 ? labels.done() : labels.doneFailed(failed, Math.max(total, failed))
+      await this.pageOverlay(wc, failureText, failed === 0 ? 'done' : 'error', 3500)
+      return true
+    } finally {
+      this.translateBusy.delete(record.id)
+    }
+  }
+
+  /** Back to the page's own text. Bumping the run stops a batch loop still waiting on the model. */
+  async showOriginal(id?: number): Promise<boolean> {
+    const record = this.recordFor(id)
+    if (record === undefined) return false
+    const wc = record.view.webContents
+    if (wc.isDestroyed()) return false
+    this.translateRuns.set(record.id, (this.translateRuns.get(record.id) ?? 0) + 1)
+    this.translateBusy.delete(record.id)
+    for (const frame of this.httpFrames(wc)) {
+      try {
+        if (!frame.isDestroyed()) await frame.executeJavaScript(restoreScript(), false)
+      } catch {
+        // A frame that is gone has nothing to restore.
+      }
+    }
+    if (!wc.isDestroyed()) await wc.executeJavaScript(hideOverlayScript(), false).catch(() => undefined)
+    return true
+  }
+
+  /**
+   * The site switch: on means "translate this site's pages automatically", off means "never without
+   * asking". Turning it off also puts the current page back, because a switch that leaves the screen
+   * unchanged reads as broken.
+   */
+  async toggleSiteTranslation(id?: number): Promise<boolean> {
+    const record = this.recordFor(id)
+    if (record === undefined) return false
+    const host = this.translateHost
+    const site = siteOfUrl(record.view.webContents.getURL())
+    if (host === null || site === null) return false
+    const sites = host.sites()
+    const blocked = siteMatches(site, sites.never)
+    host.setSites({
+      auto: blocked
+        ? normalizeSiteList([...sites.auto, site])
+        : sites.auto.filter((entry) => !siteMatches(site, [entry])),
+      never: blocked
+        ? sites.never.filter((entry) => !siteMatches(site, [entry]))
+        : normalizeSiteList([...sites.never, site])
+    })
+    if (!blocked) await this.showOriginal(record.id)
+    return true
+  }
+
+  /** A page finished loading on a site that was translated by hand before: translate it again. */
+  private maybeAutoTranslate(record: TabRecord): void {
+    if (record.private) return
+    const host = this.translateHost
+    if (host === null || !host.ready()) return
+    const url = record.view.webContents.getURL()
+    if (!isTranslatablePage(url)) return
+    const site = siteOfUrl(url)
+    if (site === null) return
+    const sites = host.sites()
+    if (siteMatches(site, sites.never) || !siteMatches(site, sites.auto)) return
+    void this.translatePage(record.id, false)
+  }
+
   async translateSelection(record: TabRecord): Promise<void> {
     const wc = record.view.webContents
     if (wc.isDestroyed()) return
@@ -2458,6 +2797,12 @@ export class BrowserManager {
     wc.on('page-title-updated', refresh)
     wc.on('did-start-loading', refresh)
     wc.on('did-stop-loading', refresh)
+    // After a document has settled: a site the person translated by hand before is translated again.
+    // The language check lives in `translatePage`, so an English site in an English window costs one
+    // injected collection and no model call.
+    wc.on('did-stop-loading', () => {
+      if (!wc.isLoading() && !wc.isDestroyed()) this.maybeAutoTranslate(record)
+    })
     // The third leg of the identity: `window.chrome.app`. The session can set the UA and the header,
     // but this object lives in the page's own world and Electron ships it empty - which is precisely
     // what a sign-in page reads as "this is an embedded browser". Injected on every navigation,

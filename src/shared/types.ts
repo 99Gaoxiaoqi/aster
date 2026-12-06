@@ -8,6 +8,7 @@ import type { TranslateDisplay } from './inpage-translate'
 import type { SignInRow } from './signins'
 
 import type { RunTabsOffer } from './agent-run-tabs'
+import type { SignInRow } from './signins'
 
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
 
@@ -63,6 +64,10 @@ export interface Settings {
   skillsMarketUrl: string
   /** Sites where the person turned the selection bar off with its eye button. Lower-case hosts. */
   hiddenSelectionSites: string[]
+  /** Sites whose pages are translated automatically (a manual translation adds one). Lower-case hosts. */
+  translateAutoSites: string[]
+  /** Sites never translated automatically. Lower-case hosts, subdomains included. */
+  translateNeverSites: string[]
   /** Sites the activity recorder never touches. Lower-case hosts, subdomains included. */
   activityExcludedSites: string[]
   /** Remote access (shared/remote.ts) is on. Off until Settings turns it on. */

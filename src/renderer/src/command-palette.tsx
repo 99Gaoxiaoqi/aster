@@ -258,19 +258,11 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         return
 
       case 'page:translateOriginal':
-        void window.aster.tabs.translateOriginal()
+        void window.aster.tabs.translateOriginal(active?.id)
         return
 
-      case 'page:translateSuppress':
-        void window.aster.tabs.translateSuppress()
-        return
-
-      case 'page:translateSiteAlways':
-        void window.aster.tabs.translateSite('always')
-        return
-
-      case 'page:translateSiteNever':
-        void window.aster.tabs.translateSite('never')
+      case 'page:translateSite':
+        void window.aster.tabs.translateSite(active?.id)
         return
 
       case 'page:reader':

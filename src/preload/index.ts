@@ -33,7 +33,6 @@ import type {
   PromptRequest,
   ProviderConfig,
   TabGroupInfo,
-  TranslateSettings,
   TabInfo,
   Rect,
   ConfirmAction
@@ -82,10 +81,8 @@ const api = {
     stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id),
     /** A small picture of a tab, for the hover preview. Null when it cannot be captured. */
     translatePage: (id?: number) => ipcRenderer.invoke('aster:page:translatePage', id) as Promise<boolean>,
-    translateOriginal: () => ipcRenderer.invoke('aster:page:translateOriginal') as Promise<boolean>,
-    translateSuppress: () => ipcRenderer.invoke('aster:page:translateSuppress') as Promise<boolean>,
-    translateSite: (rule: 'always' | 'never' | null) =>
-      ipcRenderer.invoke('aster:page:translateSite', rule) as Promise<TranslateSettings | null>,
+    translateOriginal: (id?: number) => ipcRenderer.invoke('aster:page:translateOriginal', id) as Promise<boolean>,
+    translateSite: (id?: number) => ipcRenderer.invoke('aster:page:translateSite', id) as Promise<boolean>,
     reader: (id?: number) => ipcRenderer.invoke('aster:page:reader', id) as Promise<boolean>,
     createPrivate: () => ipcRenderer.invoke('aster:tabs:newPrivate') as Promise<TabInfo | null>,
     setMuted: (id: number, muted: boolean) => ipcRenderer.invoke('aster:tabs:setMuted', id, muted) as Promise<TabInfo | null>,
@@ -99,22 +96,6 @@ const api = {
     move: (id: number, target: DropTarget) => ipcRenderer.invoke('aster:tabs:move', id, target) as Promise<boolean>,
     setPinned: (id: number, pinned: boolean) =>
       ipcRenderer.invoke('aster:tabs:setPinned', id, pinned) as Promise<TabInfo | null>
-  },
-  /** Sites whose sign-in state is tracked, and the four actions on one row. */
-  signins: {
-    list: () => ipcRenderer.invoke('aster:signins:list') as Promise<SignInRow[]>,
-    add: (input: { url: string; title?: string }) => ipcRenderer.invoke('aster:signins:add', input) as Promise<SignInRow[]>,
-    remove: (site: string) => ipcRenderer.invoke('aster:signins:remove', site) as Promise<SignInRow[]>,
-    restore: (site: string) => ipcRenderer.invoke('aster:signins:restore', site) as Promise<SignInRow[]>,
-    keepAlive: (site: string, keepAlive: boolean) =>
-      ipcRenderer.invoke('aster:signins:keepAlive', site, keepAlive) as Promise<SignInRow[]>,
-    renew: (site: string) => ipcRenderer.invoke('aster:signins:renew', site) as Promise<SignInRow[]>
-  },
-  /** In-page translation preferences, shared by the settings pane and the page actions. */
-  translate: {
-    settings: () => ipcRenderer.invoke('aster:translate:settings') as Promise<TranslateSettings>,
-    write: (patch: Partial<TranslateSettings>) =>
-      ipcRenderer.invoke('aster:translate:settingsWrite', patch) as Promise<TranslateSettings | null>
   },
   groups: {
     list: () => ipcRenderer.invoke('aster:groups:list') as Promise<TabGroupInfo[]>,
@@ -428,6 +409,15 @@ const api = {
         state: string
         evidence: Array<{ name: string; domain: string; expired: boolean }>
       } | null>
+  },
+  signins: {
+    list: () => ipcRenderer.invoke('aster:signins:list') as Promise<SignInRow[]>,
+    check: (site?: string) => ipcRenderer.invoke('aster:signins:check', site) as Promise<SignInRow[]>,
+    renew: (site: string) => ipcRenderer.invoke('aster:signins:renew', site) as Promise<SignInRow[]>,
+    remove: (site: string) => ipcRenderer.invoke('aster:signins:remove', site) as Promise<SignInRow[]>,
+    keepAlive: (site: string, on: boolean) =>
+      ipcRenderer.invoke('aster:signins:keepAlive', site, on) as Promise<SignInRow[]>,
+    open: (site: string) => ipcRenderer.invoke('aster:signins:open', site) as Promise<boolean>
   },
   activity: {
     /** How the store is doing: whether activity is available, and how far a migration has got. */
