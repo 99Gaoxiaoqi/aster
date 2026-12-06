@@ -404,7 +404,7 @@ export class SignIns {
   private async renewedBy(site: string): Promise<void> {
     const known = this.find(site)
     if (known === undefined) return
-    const before = this.row(site)?.expires ?? null
+    const before = this.row(site)?.expiresAt ?? null
     const after = endOf(known.auth, await this.jar(site))
     if (before !== null && after !== null && after > before + 60_000 && known.slides !== true) {
       this.update(site, { slides: true })
@@ -506,9 +506,9 @@ export class SignIns {
     if (!Notification.isSupported()) return
     const english = this.host.language() === 'en'
     const when =
-      row.expires === null
+      row.expiresAt === null
         ? ''
-        : new Date(row.expires).toLocaleString(english ? 'en' : 'zh-CN', {
+        : new Date(row.expiresAt).toLocaleString(english ? 'en' : 'zh-CN', {
             month: 'short',
             day: 'numeric',
             hour: '2-digit',
