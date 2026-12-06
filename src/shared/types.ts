@@ -10,7 +10,6 @@ import type { SignInRow } from './signins'
 import type { RunTabsOffer } from './agent-run-tabs'
 import type { SignInRow } from './signins'
 
-export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
 
 export interface ProviderConfig {
   baseUrl: string
