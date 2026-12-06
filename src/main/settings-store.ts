@@ -21,7 +21,10 @@ const DEFAULTS: Settings = {
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
     model: 'gpt-4.1-mini',
-    protocol: 'openai-chat'
+    protocol: 'openai-chat',
+    // Text-only until the user says otherwise: the failure of guessing "yes" is a 400 on the first
+    // screenshot, while guessing "no" only costs a switch in Settings.
+    supportsImages: false
   },
   language: 'system',
   restoreSession: true,
@@ -207,7 +210,8 @@ export class SettingsStore {
   setProvider(provider: ProviderConfig): void {
     const apiKey = provider.apiKey.trim() || this.data.provider.apiKey
     const protocol = provider.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat'
-    this.data = { ...this.data, provider: { ...provider, apiKey, protocol } }
+    const supportsImages = provider.supportsImages === true
+    this.data = { ...this.data, provider: { ...provider, apiKey, protocol, supportsImages } }
     this.write()
   }
 

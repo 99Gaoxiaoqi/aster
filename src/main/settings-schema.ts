@@ -45,7 +45,8 @@ export const SETTINGS_SCHEMA: Schema = {
       baseUrl: { kind: 'string', default: 'https://api.openai.com/v1' },
       apiKey: { kind: 'string', default: '' },
       model: { kind: 'string', default: 'gpt-4.1-mini' },
-      protocol: { kind: 'enum', values: ['openai-chat', 'anthropic-messages'], default: 'openai-chat' }
+      protocol: { kind: 'enum', values: ['openai-chat', 'anthropic-messages'], default: 'openai-chat' },
+      supportsImages: { kind: 'boolean', default: false }
     }
   },
   language: { kind: 'enum', values: ['system', 'zh-CN', 'en'], default: 'system' },

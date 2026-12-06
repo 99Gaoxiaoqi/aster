@@ -24,6 +24,7 @@ const provider = (overrides: Partial<ProviderConfig> = {}): ProviderConfig => ({
   apiKey: 'secret',
   model: 'gpt-4.1-mini',
   protocol: 'openai-chat',
+  supportsImages: true,
   ...overrides
 })
 

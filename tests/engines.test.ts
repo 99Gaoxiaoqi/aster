@@ -39,8 +39,8 @@ import {
 } from '../src/agent/message-queue'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from '../src/main/agent-models'
 
-const catalog = (piAvailable = true, hasKey = true) =>
-  engineCatalog({ model: 'gpt-4.1-mini', hasKey, piAvailable })
+const catalog = (piAvailable = true, hasKey = true, supportsImages = true) =>
+  engineCatalog({ model: 'gpt-4.1-mini', hasKey, supportsImages, piAvailable })
 
 test('the catalog offers exactly the two runners, pi first, with the configured model', () => {
   const engines = catalog()
@@ -71,6 +71,7 @@ test('a pi runtime that did not load is unavailable, and direct keeps working', 
   const engines = engineCatalog({
     model: 'gpt-4.1-mini',
     hasKey: true,
+    supportsImages: true,
     piAvailable: false,
     piProblem: 'Cannot find module'
   })
@@ -273,6 +274,7 @@ test('discovered models appear after the configured model, per runner', () => {
   const engines = engineCatalog({
     model: 'gpt-4.1-mini',
     hasKey: true,
+    supportsImages: true,
     piAvailable: true,
     discovered: {
       pi: [{ id: 'gpt-4.1', name: 'GPT-4.1', effortLevels: EFFORT_LEVELS }],
@@ -290,6 +292,7 @@ test('an available CLI joins the catalog; an unavailable one is not a row', () =
   const engines = engineCatalog({
     model: 'gpt-4.1-mini',
     hasKey: true,
+    supportsImages: true,
     piAvailable: true,
     cli: [
       {
@@ -371,6 +374,7 @@ test('a stored CLI pair is not matched while the CLI is still undetected, and is
   const withCli = engineCatalog({
     model: 'gpt-4.1-mini',
     hasKey: true,
+    supportsImages: true,
     piAvailable: true,
     cli: [
       {
@@ -398,6 +402,7 @@ test('only the in-app runners declare image input; a CLI attachment is refused w
   const engines = engineCatalog({
     model: 'gpt-4.1-mini',
     hasKey: true,
+    supportsImages: true,
     piAvailable: true,
     cli: [
       {
@@ -417,4 +422,19 @@ test('only the in-app runners declare image input; a CLI attachment is refused w
   assert.match(problem ?? '', /switch this conversation to Direct or pi/)
   assert.equal(imageInputProblem(engines, { engineId: CLAUDE_ENGINE }, 0), null)
   assert.equal(imageInputProblem(engines, { engineId: DIRECT_ENGINE }, 1), null)
+})
+
+test('a text-only model makes the in-app runners refuse images, and says which switch to turn on', () => {
+  const engines = catalog(true, true, false)
+  assert.equal(engines.find((engine) => engine.id === PI_ENGINE)?.supportsImages, false)
+  assert.equal(engines.find((engine) => engine.id === DIRECT_ENGINE)?.supportsImages, false)
+
+  const problem = imageInputProblem(engines, { engineId: DIRECT_ENGINE }, 1)
+  assert.match(problem ?? '', /configured model does not accept image input/)
+  assert.match(problem ?? '', /Model supports images/)
+  assert.equal(
+    imageInputProblem(engines, { engineId: DIRECT_ENGINE }, 0),
+    null,
+    'no attachment means nothing to refuse'
+  )
 })

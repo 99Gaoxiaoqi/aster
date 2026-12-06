@@ -7,7 +7,7 @@
  * the negotiation therefore never hands it one.
  */
 import type { ProviderConfig } from '../../shared/types'
-import { DIRECT_EFFORT_LEVELS, inheritCapabilities, withConfiguredModel } from '../../shared/engines'
+import { DIRECT_EFFORT_LEVELS, inheritCapabilities, OMITTED_IMAGE_NOTICE, withConfiguredModel } from '../../shared/engines'
 import { discoverProviderModels } from '../model-discovery'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
 import type { StoredWireMessage } from '../chat-store'
@@ -87,31 +87,68 @@ const fittedHistory = (request: EngineTurnRequest): StoredWireMessage[] => {
   return fitted.messages as unknown as StoredWireMessage[]
 }
 
-export const createDirectEngine = (provider: ProviderConfig): AgentEngine => ({
-  id: 'direct',
-  listModels: async () => {
-    const discovered = await discoverProviderModels(provider)
-    const known = withConfiguredModel(provider.model, undefined, DIRECT_EFFORT_LEVELS)
-    return withConfiguredModel(
-      provider.model,
-      inheritCapabilities(known, discovered),
-      DIRECT_EFFORT_LEVELS
-    )
-  },
-  completeTurn: async (request: EngineTurnRequest): Promise<EngineTurnResult> => {
-    const startedAt = Date.now()
-    const history = fittedHistory(request)
-    const content =
-      provider.protocol === 'anthropic-messages'
-        ? await streamAnthropic(provider, request, history)
-        : await streamOpenAi(provider, request, history)
-    return {
-      content: content.content,
-      toolCalls: content.toolCalls,
-      startedAt
+/**
+ * The history the provider can actually take: image parts removed when the model cannot read them.
+ *
+ * The user turn keeps its words and gains a sentence saying a picture was withheld. Dropping the text
+ * too would leave a message the model cannot connect to the conversation; dropping the notice is what
+ * makes a model describe a screenshot it never saw.
+ */
+export const withoutUnsupportedImages = (
+  history: readonly StoredWireMessage[],
+  supportsImages: boolean
+): readonly StoredWireMessage[] => {
+  if (supportsImages) return history
+  return history.map((message) => {
+    if (message.role !== 'user' || (message.images?.length ?? 0) === 0) return message
+    const { images: _images, ...rest } = message
+    return { ...rest, content: `${message.content}\n\n${OMITTED_IMAGE_NOTICE}` }
+  })
+}
+
+/** The MaaS relay's 400 for a payload it cannot decode. The rest of the sentence is not stable. */
+export const isImageRejection = (error: unknown): boolean =>
+  error instanceof Error && /invalid base64 image_url/i.test(error.message)
+
+export const createDirectEngine = (provider: ProviderConfig): AgentEngine => {
+  return {
+    id: 'direct',
+    listModels: async () => {
+      const discovered = await discoverProviderModels(provider)
+      const known = withConfiguredModel(provider.model, undefined, DIRECT_EFFORT_LEVELS)
+      return withConfiguredModel(
+        provider.model,
+        inheritCapabilities(known, discovered),
+        DIRECT_EFFORT_LEVELS
+      )
+    },
+    completeTurn: async (request: EngineTurnRequest): Promise<EngineTurnResult> => {
+      const startedAt = Date.now()
+      const history = fittedHistory(request)
+      const send = async (
+        messages: readonly StoredWireMessage[]
+      ): Promise<EngineTurnResult> => {
+        const content =
+          provider.protocol === 'anthropic-messages'
+            ? await streamAnthropic(provider, request, messages)
+            : await streamOpenAi(provider, request, messages)
+        return { content: content.content, toolCalls: content.toolCalls, startedAt }
+      }
+      try {
+        return await send(withoutUnsupportedImages(history, provider.supportsImages))
+      } catch (error) {
+        // The setting can be wrong - a relay in front of the provider may know the model better than
+        // its user does. A rejected base64 payload gets one more attempt with every image removed;
+        // retrying when there was nothing to remove would send the same request and fail again.
+        const carriedImages = history.some(
+          (message) => message.role === 'user' && (message.images?.length ?? 0) > 0
+        )
+        if (!isImageRejection(error) || !carriedImages) throw error
+        return send(withoutUnsupportedImages(history, false))
+      }
     }
   }
-})
+}
 
 const failureText = async (response: Response): Promise<string> =>
   (await response.text().catch(() => '')).slice(0, 1_000) || response.statusText

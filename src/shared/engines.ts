@@ -28,6 +28,15 @@ export const CODEX_ENGINE = 'codex'
 /** The runner a new conversation starts on when it can run. */
 export const DEFAULT_ENGINE_ID = PI_ENGINE
 
+/**
+ * What a model is told when an image was withheld because its provider setting says it cannot read one.
+ *
+ * The same sentence is used wherever an image is dropped - the wire mapping and a screenshot tool
+ * result - because a model that gets two different descriptions of the same omission will eventually
+ * mention both.
+ */
+export const OMITTED_IMAGE_NOTICE = '[图片已省略：模型不支持图片输入]'
+
 export interface EngineModelInfo {
   id: string
   name: string
@@ -74,6 +83,13 @@ export interface EngineFacts {
   /** The configured model id; it is always offered, even when the provider lists something else. */
   model: string
   hasKey: boolean
+  /**
+   * Whether Settings says this model accepts image input.
+   *
+   * A provider block is a model plus an endpoint, so this is a fact about both in-app runners, not
+   * about one of them: they talk to the same model. CLIs stay `false` regardless.
+   */
+  supportsImages: boolean
   /** Whether the pi runtime loaded where the agent runs. */
   piAvailable: boolean
   piProblem?: string
@@ -158,7 +174,7 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
         : configured
           ? {}
           : { reason: 'Connect a model and key first.' }),
-      supportsImages: true,
+      supportsImages: facts.supportsImages,
       models: piModels
     },
     {
@@ -166,7 +182,7 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
       name: 'Direct',
       state: configured ? 'ready' : 'needs-config',
       ...(configured ? {} : { reason: 'Connect a model and key first.' }),
-      supportsImages: true,
+      supportsImages: facts.supportsImages,
       models: directModels
     },
     ...cli
@@ -194,6 +210,11 @@ export const imageInputProblem = (
   if (imageCount <= 0) return null
   const engine = selection === null ? undefined : engineById(engines, selection.engineId)
   if (engine === undefined || engine.supportsImages) return null
+  if (engine.id === PI_ENGINE || engine.id === DIRECT_ENGINE) {
+    // The model, not the runner, is the reason: switching to the other in-app runner would reach the
+    // same endpoint and fail the same way.
+    return 'The configured model does not accept image input. Remove the images, or turn on "Model supports images" in Settings › Agent.'
+  }
   return `${engine.name} cannot receive image attachments. Remove the images, or switch this conversation to Direct or pi.`
 }
 

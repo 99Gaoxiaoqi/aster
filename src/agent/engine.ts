@@ -141,6 +141,7 @@ export const buildEngineSet = async (
   const facts: EngineFacts = {
     model: provider.model,
     hasKey: provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== '',
+    supportsImages: provider.supportsImages === true,
     piAvailable: piSupport.available,
     ...(piSupport.problem ? { piProblem: piSupport.problem } : {}),
     // A CLI without a host would be a catalog row with no engine behind it. Do not offer it at all:

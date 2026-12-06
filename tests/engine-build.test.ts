@@ -16,7 +16,8 @@ const provider: ProviderConfig = {
   baseUrl: 'https://api.example.com/v1',
   apiKey: 'key',
   model: 'gpt-4.1-mini',
-  protocol: 'openai-chat'
+  protocol: 'openai-chat',
+  supportsImages: true
 }
 
 const claudeFact = {

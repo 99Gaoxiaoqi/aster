@@ -17,7 +17,7 @@ import {
 import { negotiateEffort } from '../shared/effort'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
 import { branchCut } from './chat-branch'
-import { decideScreenshot, shouldSendImage, type CaptureMeta } from './screenshot-policy'
+import { captureForModel } from './screenshot-policy'
 import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { webSearch } from './web-search'
@@ -628,7 +628,8 @@ async function configure(input: AgentConfiguration): Promise<void> {
     baseUrl,
     apiKey: input.provider.apiKey.trim(),
     model: input.provider.model.trim(),
-    protocol: input.provider.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat'
+    protocol: input.provider.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat',
+    supportsImages: input.provider.supportsImages === true
   }
   skillsDirectory = input.skillsDirectory
   chats = new ChatStore(input.chatsDirectory)
@@ -1275,7 +1276,10 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
         // sentence saying it had been shown to the user, while the tool description promised the model could
         // see the layout. Deciding what to do with the bytes is a policy (screenshot-policy.ts); carrying them
         // is plumbing, and that is what happens here.
-        const capture = call.name === 'screenshot_tab' ? captureForModel(result) : null
+        const capture =
+          call.name === 'screenshot_tab'
+            ? captureForModel(result, provider?.supportsImages === true)
+            : null
 
         updateToolMessage(messageId, {
           status: 'done',
@@ -1430,29 +1434,6 @@ function offeredTools(): ToolFunction[] {
  * refuses, not to trim by a few percent. Below it, the conversation is sent as-is, because trimming a
  * short conversation only loses detail.
  */
-/**
- * What to tell the model about a capture, and whether to hand it the image.
- *
- * Kept next to the call site rather than inside the policy module because it is the only place that knows
- * the shape the tool returns; the policy module only decides. A capture without a usable data URL is
- * treated as user-only: the model must not be told it is looking at something it was never given.
- */
-function captureForModel(result: unknown): { notice: string; image?: { mediaType: string; data: string } } | null {
-  if (typeof result !== 'object' || result === null || Array.isArray(result)) return null
-  const record = result as Record<string, unknown>
-  const dataUrl = typeof record.dataUrl === 'string' ? record.dataUrl : ''
-  const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
-  const meta: CaptureMeta = {
-    mimeType: match?.[1] ?? 'unknown',
-    byteLength: match?.[2] === undefined ? 0 : Math.floor((match[2].length * 3) / 4),
-    width: typeof record.width === 'number' ? record.width : 0,
-    height: typeof record.height === 'number' ? record.height : 0
-  }
-  const verdict = decideScreenshot(meta)
-  if (!shouldSendImage(verdict) || match === null) return { notice: verdict.notice }
-  return { notice: verdict.notice, image: { mediaType: match[1] ?? 'image/png', data: match[2] ?? '' } }
-}
-
 const contextBudgetTokens = 60_000
 
 

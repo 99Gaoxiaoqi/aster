@@ -133,7 +133,13 @@ test('saving leaves no temporary file behind', () => {
 
 test('the provider key never leaves through the public path, and the appearance does', () => {
   const { store } = freshStore();
-  store.setProvider({ baseUrl: 'https://api.example/v1', apiKey: 'secret-value', model: 'm', protocol: 'openai-chat' });
+  store.setProvider({
+    baseUrl: 'https://api.example/v1',
+    apiKey: 'secret-value',
+    model: 'm',
+    protocol: 'openai-chat',
+    supportsImages: true,
+  });
 
   const publicPath = store.publicPath() as unknown as {
     provider: Record<string, unknown>;
@@ -146,7 +152,13 @@ test('the provider key never leaves through the public path, and the appearance 
 
 test('existing provider settings and options survive an appearance write', () => {
   const { store, file } = freshStore();
-  store.setProvider({ baseUrl: 'https://api.example/v1', apiKey: 'k', model: 'm', protocol: 'anthropic-messages' });
+  store.setProvider({
+    baseUrl: 'https://api.example/v1',
+    apiKey: 'k',
+    model: 'm',
+    protocol: 'anthropic-messages',
+    supportsImages: false,
+  });
   store.patch({ agentTabLimit: 4 });
   store.setAppearance({ theme: 'dark' });
 
@@ -154,6 +166,7 @@ test('existing provider settings and options survive an appearance write', () =>
   assert.equal(reopened.get().agentTabLimit, 4);
   assert.equal(reopened.get().provider.protocol, 'anthropic-messages');
   assert.equal(reopened.get().provider.apiKey, 'k', 'an appearance write must not drop the key');
+  assert.equal(reopened.get().provider.supportsImages, false, 'the image switch survives a restart');
   assert.equal(reopened.getAppearance().theme, 'dark');
 });
 

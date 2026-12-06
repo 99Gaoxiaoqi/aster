@@ -14,12 +14,14 @@
  * layout it never saw, in confident prose, and the user has no way to know.
  */
 
+import { OMITTED_IMAGE_NOTICE } from '../shared/engines'
+
 export type ScreenshotVerdictKind = 'model' | 'user-only'
 
 export interface ScreenshotVerdict {
   kind: ScreenshotVerdictKind
   /** Machine-readable cause, for a log or a test name. */
-  code: 'ok' | 'unsupported-type' | 'too-large' | 'too-many-pixels'
+  code: 'ok' | 'unsupported-type' | 'too-large' | 'too-many-pixels' | 'model-no-images'
   /**
    * What the model is told, in every case. For `model` it is a short description of what it is looking
    * at; for `user-only` it must say that the picture was **not** delivered - the model may not infer
@@ -73,7 +75,24 @@ const describe = (meta: CaptureMeta): string => {
  * Order matters: an unsupported type is reported before size, because "too large" would suggest retrying
  * with a smaller capture when the type is the reason no size would ever work.
  */
-export const decideScreenshot = (meta: CaptureMeta): ScreenshotVerdict => {
+export const decideScreenshot = (
+  meta: CaptureMeta,
+  options: { supportsImages?: boolean } = {}
+): ScreenshotVerdict => {
+  if (options.supportsImages === false) {
+    // The first question, not the last: a text-only model cannot take any size or type, so a size
+    // rule would send the reader looking for a smaller capture that can never help.
+    return {
+      kind: 'user-only',
+      code: 'model-no-images',
+      notice:
+        'The screenshot was shown to the user but NOT to you: the configured model does not accept ' +
+        'image input (' +
+        OMITTED_IMAGE_NOTICE +
+        '). Read the page text instead, or switch to a model that supports images.'
+    }
+  }
+
   if (!ACCEPTED_IMAGE_TYPES.includes(meta.mimeType)) {
     return {
       kind: 'user-only',
@@ -128,3 +147,32 @@ export const decideScreenshot = (meta: CaptureMeta): ScreenshotVerdict => {
  * model should not see it has already paid the cost of carrying it.
  */
 export const shouldSendImage = (verdict: ScreenshotVerdict): boolean => verdict.kind === 'model'
+
+export interface CaptureForModel {
+  notice: string
+  image?: { mediaType: string; data: string }
+}
+
+/**
+ * What the model is told about a `screenshot_tab` result, and whether the bytes go with it.
+ *
+ * Here rather than at the call site because the shape knowledge (data URL, dimensions) and the policy
+ * are the same decision: split across two files, the parse kept working while the policy learned a
+ * new reason to withhold. `supportsImages` is the provider setting; `false` means the picture stays
+ * with the user whatever its size or type.
+ */
+export function captureForModel(result: unknown, supportsImages: boolean): CaptureForModel | null {
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) return null
+  const record = result as Record<string, unknown>
+  const dataUrl = typeof record.dataUrl === 'string' ? record.dataUrl : ''
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
+  const meta: CaptureMeta = {
+    mimeType: match?.[1] ?? 'unknown',
+    byteLength: match?.[2] === undefined ? 0 : Math.floor((match[2].length * 3) / 4),
+    width: typeof record.width === 'number' ? record.width : 0,
+    height: typeof record.height === 'number' ? record.height : 0
+  }
+  const verdict = decideScreenshot(meta, { supportsImages })
+  if (!shouldSendImage(verdict) || match === null) return { notice: verdict.notice }
+  return { notice: verdict.notice, image: { mediaType: match[1] ?? 'image/png', data: match[2] ?? '' } }
+}

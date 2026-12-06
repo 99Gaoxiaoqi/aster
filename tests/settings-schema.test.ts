@@ -31,7 +31,8 @@ const COMPLETE: Settings = {
     baseUrl: 'https://api.openai.com/v1',
     apiKey: 'sk-live-abcdef',
     model: 'gpt-4.1-mini',
-    protocol: 'openai-chat'
+    protocol: 'openai-chat',
+    supportsImages: true
   },
   language: 'zh-CN',
   restoreSession: false,
@@ -158,6 +159,13 @@ test('a file written before the wizard existed does not become a first run', () 
   // reporting that would make the log noisy enough to stop reading.
   assert.deepEqual(report.repaired, [])
   assert.ok(report.missing.includes('firstRunDone'))
+})
+
+test('the model image capability survives a read, and defaults to off', () => {
+  // Off is the safe default: a text-only model that receives a screenshot answers 400, and the user
+  // reads that as the agent being broken. Missing key is a completion, not a repair.
+  assert.equal(readSettings({}).value.provider.supportsImages, false)
+  assert.equal(readSettings(structuredClone(COMPLETE)).value.provider.supportsImages, true)
 })
 
 test('appearance defaults are the ones the rest of the app uses', () => {

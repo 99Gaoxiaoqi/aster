@@ -14,6 +14,14 @@ export interface ProviderConfig {
   apiKey: string
   model: string
   protocol: ProviderProtocol
+  /**
+   * Whether the configured model accepts image input.
+   *
+   * Off by default: a text-only model that is sent a screenshot answers with a 400, and the user reads
+   * that as the agent being broken. The setting is the one fact only the user knows - the provider's
+   * `/models` answer does not carry it.
+   */
+  supportsImages: boolean
 }
 
 export type UiLanguage = 'system' | 'zh-CN' | 'en'

@@ -14,6 +14,7 @@ import {
   ACCEPTED_IMAGE_TYPES,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_EDGE,
+  captureForModel,
   decideScreenshot,
   shouldSendImage,
   type CaptureMeta,
@@ -64,6 +65,27 @@ test('a capture with an absurd pixel count is withheld, even when it compresses 
   const verdict = decideScreenshot(capture({ width: MAX_IMAGE_EDGE + 1, height: MAX_IMAGE_EDGE + 1, byteLength: 1024 }));
   assert.equal(verdict.code, 'too-many-pixels', 'a 1024-byte image can still be 4097×4097 pixels of flat colour');
   assert.equal(shouldSendImage(verdict), false);
+});
+
+test('a model without image input gets the notice, never the bytes', () => {
+  const verdict = decideScreenshot(capture(), { supportsImages: false });
+  assert.equal(verdict.kind, 'user-only');
+  assert.equal(verdict.code, 'model-no-images');
+  assert.match(verdict.notice, /NOT to you/);
+  assert.match(verdict.notice, /does not accept image input/);
+
+  const result = {
+    dataUrl: 'data:image/png;base64,AAAA',
+    width: 1280,
+    height: 800,
+  };
+  const withheld = captureForModel(result, false);
+  assert.equal(withheld?.image, undefined, 'a text-only model must not be handed the base64 payload');
+  assert.match(withheld?.notice ?? '', /does not accept image input/);
+
+  const delivered = captureForModel(result, true);
+  assert.equal(delivered?.image?.mediaType, 'image/png');
+  assert.equal(delivered?.image?.data, 'AAAA');
 });
 
 test('a capture whose dimensions are unknown is described as unknown, not as 0×0', () => {
@@ -161,7 +183,7 @@ test('the default budget is short enough for a UI to show it', () => {
  */
 test('the capture reports its dimensions, and the policy is fed them', () => {
   const manager = readSource('src/main/browser-manager.ts');
-  const agent = readSource('src/agent/index.ts');
+  const policy = readSource('src/agent/screenshot-policy.ts');
 
   assert.match(
     manager,
@@ -169,6 +191,6 @@ test('the capture reports its dimensions, and the policy is fed them', () => {
     'the capture no longer reports width: without it the pixel rule can never fire, and nothing else fails',
   );
   assert.match(manager, /height:\s*size\.height/, 'the capture no longer reports height');
-  assert.match(agent, /record\.width/, 'the agent side stopped reading the width the capture sends');
-  assert.match(agent, /record\.height/, 'the agent side stopped reading the height the capture sends');
+  assert.match(policy, /record\.width/, 'the consumer stopped reading the width the capture sends');
+  assert.match(policy, /record\.height/, 'the consumer stopped reading the height the capture sends');
 });

@@ -23,6 +23,7 @@ export function ProviderSettings(): ReactElement {
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
   const [protocol, setProtocol] = useState<'openai-chat' | 'anthropic-messages'>('openai-chat')
+  const [supportsImages, setSupportsImages] = useState(false)
   const [apiKey, setApiKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -35,7 +36,13 @@ export function ProviderSettings(): ReactElement {
     setBaseUrl(settings.provider.baseUrl)
     setModel(settings.provider.model)
     setProtocol(settings.provider.protocol)
-  }, [settings?.provider.baseUrl, settings?.provider.model, settings?.provider.protocol])
+    setSupportsImages(settings.provider.supportsImages)
+  }, [
+    settings?.provider.baseUrl,
+    settings?.provider.model,
+    settings?.provider.protocol,
+    settings?.provider.supportsImages
+  ])
 
   const save = async (): Promise<void> => {
     setSaving(true)
@@ -46,6 +53,7 @@ export function ProviderSettings(): ReactElement {
         baseUrl: baseUrl.trim(),
         model: model.trim(),
         protocol,
+        supportsImages,
         apiKey: apiKey.trim()
       })
       setSettings(stored)
@@ -82,6 +90,16 @@ export function ProviderSettings(): ReactElement {
         <span>{t('provider.model')}</span>
         <input onChange={(event) => setModel(event.target.value)} placeholder="gpt-4.1-mini" value={model} />
       </label>
+      <label className="field">
+        <span>{t('provider.supportsImages')}</span>
+        <input
+          aria-label={t('provider.supportsImages')}
+          checked={supportsImages}
+          onChange={(event) => setSupportsImages(event.target.checked)}
+          type="checkbox"
+        />
+      </label>
+      <p className="hint">{t('provider.supportsImagesHint')}</p>
       <label className="field">
         <span>{t('provider.apiKey')}</span>
         <input
