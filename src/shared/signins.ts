@@ -37,6 +37,8 @@ export interface SignInSite {
   readonly lastVisitAt: number | null
   readonly lastRenewedAt: number | null
   readonly lastCheckedAt: number | null
+  /** The page used to test the sign-in, if different from url. */
+  readonly testUrl: string | null
   /** Consecutive checks that found neither a cookie nor a unique page identity. */
   readonly missed: number
   /** `true` when a visit moved the end, `false` for a fixed one, `null` before it is known. */
