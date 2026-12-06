@@ -5,6 +5,7 @@ import type { MarketView } from './skill-market'
 import type { MediaToolsState } from './media'
 import type { RemoteTunnel } from './remote'
 import type { TranslateDisplay } from './inpage-translate'
+import type { SignInRow } from './signins'
 
 import type { RunTabsOffer } from './agent-run-tabs'
 
@@ -422,6 +423,7 @@ export type AsterEvent =
   | { type: 'market'; view: MarketView }
   | { type: 'media'; tabId: number; count: number }
   | { type: 'media-tools'; state: MediaToolsState }
+  | { type: 'signins'; rows: SignInRow[] }
 
 export type BrowserApiMethodName =
   | 'list_tabs'

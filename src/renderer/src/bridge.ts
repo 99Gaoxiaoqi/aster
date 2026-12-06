@@ -16,6 +16,7 @@ import type {
   AppearanceSettings,
   TranslateSettings
 } from '../../shared/types'
+import type { SignInRow } from '../../shared/signins'
 import type { ActionId, AppAction } from '../../shared/actions'
 import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../../shared/media'
@@ -94,6 +95,14 @@ export interface AsterApi {
     /** One drag, applied atomically: pinned/group membership and the row to insert before. */
     move: (id: number, target: DropTarget) => Promise<boolean>
     setPinned: (id: number, pinned: boolean) => Promise<TabInfo | null>
+  }
+  signins: {
+    list: () => Promise<SignInRow[]>
+    add: (input: { url: string; title?: string }) => Promise<SignInRow[]>
+    remove: (site: string) => Promise<SignInRow[]>
+    restore: (site: string) => Promise<SignInRow[]>
+    keepAlive: (site: string, keepAlive: boolean) => Promise<SignInRow[]>
+    renew: (site: string) => Promise<SignInRow[]>
   }
   translate: {
     settings: () => Promise<TranslateSettings>

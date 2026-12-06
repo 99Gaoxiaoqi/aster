@@ -154,6 +154,8 @@ import {
 } from './translate'
 import { TranslationService } from './translate-service'
 import { PageTranslator } from './page-translate'
+import { SignIns } from './signins'
+import { SignInsStore } from './signins-store'
 import { TRANSLATE_BATCH_CHANNEL, TRANSLATE_FRAME_PROGRESS_CHANNEL, TRANSLATE_HELLO_CHANNEL, isTranslatableFrame } from '../shared/inpage-translate'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { RECALL_CSS, renderRecallPage } from './recall-page'
@@ -270,6 +272,7 @@ let runTabsOffer: RunTabsOffer | null = null
 let selectionCards: SelectionCards | null = null
 let settings: SettingsStore | null = null
 let pageTranslator: PageTranslator | null = null
+let signIns: SignIns | null = null
 /** The language every generated page is drawn in: the same setting the renderer uses. */
 const pageLanguage = (): PageLanguage =>
   resolvePageLanguage(settings?.getLanguage() ?? 'system', app.getLocale())
@@ -1119,7 +1122,12 @@ function createWindow(options: {
     snapshot: options.snapshot ?? null,
     closing: false
   }
-  manager.setTabWatcher((webContents) => pageTranslator?.watchTab(webContents))
+  manager.setTabWatcher((webContents) => {
+    pageTranslator?.watchTab(webContents)
+    // Sign-in evidence is a regular window's session: a private page is not one to keep, and a Little
+    // Window has no list to put it on.
+    if (context.kind === 'regular') signIns?.watchTab(webContents)
+  })
   manager.setMediaWatch(
     (tabId, webContents, title) => mediaManager?.watchTab(tabId, webContents, title),
     (tabId, title) => mediaManager?.setTabTitle(tabId, title)
@@ -3556,6 +3564,26 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   mediaManager?.installSession(pageSession())
   syncThemeSurface()
 
+  /**
+   * Sign-in tracking: one list for the browsing session, scanned every two hours.
+   *
+   * The blank session is made once and emptied before each look. It has no `persist:` prefix, so
+   * nothing a look reads or writes reaches disk, and its cookie jar starts empty on every launch.
+   */
+  const signinsBlank = electronSession.fromPartition('aster-signins-blank', { cache: false })
+  signIns = new SignIns(pageSession(), new SignInsStore(join(app.getPath('userData'), 'signins.json')), {
+    open: (url) => {
+      ensureRegularWindow().browser.createTab({ url, active: true })
+    },
+    changed: (rows) => {
+      for (const entry of windows.all()) {
+        if (entry.value.kind === 'regular') sendTo(entry.value, { type: 'signins', rows })
+      }
+    },
+    language: () => pageLanguage(),
+    blank: () => signinsBlank
+  })
+  signIns.install()
 
   // Every regular window the last session had, or one empty window. Managers exist before the stores
   // below because their sinks are closures over the globals; nothing loads a page until `openInitial`
@@ -4497,6 +4525,44 @@ function registerIpc(): void {
     pageTranslator?.hello(event.sender, frame)
   })
 
+  /**
+   * Sign-ins: the list, and the four things a person may do to one row.
+   *
+   * Adding takes a domain rather than a url: the settings pane has no page on screen, and a site is
+   * its registrable domain. `rows()` re-reads the cookie store each time, so the answer is current.
+   */
+  ipcMain.handle('aster:signins:list', () => signIns?.rows() ?? [])
+  ipcMain.handle('aster:signins:add', (_event, input: unknown) => {
+    if (signIns === null) return []
+    const record = input !== null && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+    const raw = typeof record.url === 'string' ? record.url.trim() : ''
+    if (raw === '') return signIns.rows()
+    const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/+/, '')}/`
+    return signIns
+      .addByHand(url, typeof record.title === 'string' ? record.title : '')
+      .then(() => signIns?.rows() ?? [])
+      .catch(() => signIns?.rows() ?? [])
+  })
+  ipcMain.handle('aster:signins:remove', (_event, site: unknown) =>
+    typeof site === 'string' && signIns !== null
+      ? signIns.remove(site).then(() => signIns?.rows() ?? [])
+      : []
+  )
+  ipcMain.handle('aster:signins:restore', (_event, site: unknown) =>
+    typeof site === 'string' && signIns !== null
+      ? signIns.restore(site).then(() => signIns?.rows() ?? [])
+      : []
+  )
+  ipcMain.handle('aster:signins:keepAlive', (_event, site: unknown, keepAlive: unknown) =>
+    typeof site === 'string' && signIns !== null
+      ? signIns.setKeepAlive(site, keepAlive === true).then(() => signIns?.rows() ?? [])
+      : []
+  )
+  ipcMain.handle('aster:signins:renew', (_event, site: unknown) =>
+    typeof site === 'string' && signIns !== null
+      ? signIns.renewNow(site).then(() => signIns?.rows() ?? [])
+      : []
+  )
 
   ipcMain.handle('aster:page:reader', (event, id?: number) => browserFor(event)?.openReader(id) ?? false)
 

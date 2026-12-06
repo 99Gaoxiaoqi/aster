@@ -20,6 +20,7 @@ import type {
   ImportSourceInfo
 } from '../shared/import'
 import type { WindowKind } from '../shared/window-model'
+import type { SignInRow } from '../shared/signins'
 import type {
   AgentModelsSettings,
   AgentState,
@@ -98,6 +99,16 @@ const api = {
     move: (id: number, target: DropTarget) => ipcRenderer.invoke('aster:tabs:move', id, target) as Promise<boolean>,
     setPinned: (id: number, pinned: boolean) =>
       ipcRenderer.invoke('aster:tabs:setPinned', id, pinned) as Promise<TabInfo | null>
+  },
+  /** Sites whose sign-in state is tracked, and the four actions on one row. */
+  signins: {
+    list: () => ipcRenderer.invoke('aster:signins:list') as Promise<SignInRow[]>,
+    add: (input: { url: string; title?: string }) => ipcRenderer.invoke('aster:signins:add', input) as Promise<SignInRow[]>,
+    remove: (site: string) => ipcRenderer.invoke('aster:signins:remove', site) as Promise<SignInRow[]>,
+    restore: (site: string) => ipcRenderer.invoke('aster:signins:restore', site) as Promise<SignInRow[]>,
+    keepAlive: (site: string, keepAlive: boolean) =>
+      ipcRenderer.invoke('aster:signins:keepAlive', site, keepAlive) as Promise<SignInRow[]>,
+    renew: (site: string) => ipcRenderer.invoke('aster:signins:renew', site) as Promise<SignInRow[]>
   },
   /** In-page translation preferences, shared by the settings pane and the page actions. */
   translate: {
