@@ -53,6 +53,8 @@ const readSite = (raw: unknown): SignInSite | null => {
     lastVisitAt: finite(source.lastVisitAt),
     lastRenewedAt: finite(source.lastRenewedAt),
     lastCheckedAt: finite(source.lastCheckedAt),
+    testUrl: typeof source.testUrl === 'string' ? source.testUrl : null,
+    seenAt: finite(source.seenAt),
     missed: Math.max(0, Math.min(2, Math.round(finite(source.missed) ?? 0))),
     slides: typeof source.slides === 'boolean' ? source.slides : null
   }

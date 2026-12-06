@@ -4,11 +4,13 @@ import type { SkillSuggestionsView } from './skill-suggestions'
 import type { MarketView } from './skill-market'
 import type { MediaToolsState } from './media'
 import type { RemoteTunnel } from './remote'
-
-import type { RunTabsOffer } from './agent-run-tabs'
+import type { TranslateDisplay } from './inpage-translate'
 import type { SignInRow } from './signins'
 
+import type { RunTabsOffer } from './agent-run-tabs'
+
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
+
 
 export interface ProviderConfig {
   baseUrl: string
@@ -80,6 +82,18 @@ export interface Settings {
   remoteHostname: string
   /** Turn remote access off after this many hours unused; 0 means never. */
   remoteAutoOffHours: number
+  /** In-page translation: how a translation is drawn and which sites it applies to by itself. */
+  translate: TranslateSettings
+}
+
+/** The page translation preferences. Site entries are registrable domains, lower-case. */
+export interface TranslateSettings {
+  /** Under the original, or in its place. */
+  display: TranslateDisplay
+  /** Sites translated as soon as a page loads. */
+  always: string[]
+  /** Sites never translated automatically. A manual request still works. */
+  never: string[]
 }
 
 /**

@@ -28,6 +28,7 @@ import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 import { parseWithSchema, type ParsedStore, type Schema } from './store-schema'
 import { parseNewWindowTarget } from '../shared/window-model'
+import { sanitizeTranslateSettings } from '../shared/inpage-translate'
 
 /**
  * `firstRunDone` defaults to **true** on a read, which contradicts `DEFAULTS.firstRunDone = false`.
@@ -71,7 +72,12 @@ export const SETTINGS_SCHEMA: Schema = {
   remoteOwnProfileId: { kind: 'string', default: '' },
   remoteTunnel: { kind: 'enum', values: REMOTE_TUNNELS, default: 'quick' },
   remoteHostname: { kind: 'string', default: '' },
-  remoteAutoOffHours: { kind: 'integer', default: DEFAULT_REMOTE_AUTO_OFF, min: 0, max: 720 }
+  remoteAutoOffHours: { kind: 'integer', default: DEFAULT_REMOTE_AUTO_OFF, min: 0, max: 720 },
+  translate: {
+    kind: 'custom',
+    default: { display: 'bilingual', always: [], never: [] },
+    parse: sanitizeTranslateSettings
+  }
 }
 
 /**

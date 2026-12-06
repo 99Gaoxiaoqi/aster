@@ -293,3 +293,91 @@ export const translateEndpoint = (baseUrl: string, protocol: TranslateProtocol):
   const trimmed = baseUrl.replace(/\/+$/, '')
   return protocol === 'anthropic-messages' ? `${trimmed}/messages` : `${trimmed}/chat/completions`
 }
+
+/** The provider facts one request needs. Structural so a test can pass a literal. */
+export interface TranslationProvider {
+  readonly baseUrl: string
+  readonly apiKey: string
+  readonly protocol: TranslateProtocol
+}
+
+/** The part of a `fetch` response the translator reads. */
+export interface TranslationResponse {
+  readonly ok: boolean
+  readonly status: number
+  text(): Promise<string>
+  json(): Promise<unknown>
+}
+
+export type TranslationFetch = (
+  url: string,
+  init: {
+    readonly method: string
+    readonly headers: Record<string, string>
+    readonly body: string
+  }
+) => Promise<TranslationResponse>
+
+/** One request, with every failure as a sentence instead of a throw. */
+export interface TranslationOutcome {
+  readonly translated?: string
+  readonly error?: string
+}
+
+/**
+ * One translation request.
+ *
+ * The shape is exactly the one `index.ts` already built for the result page; it lives here so the
+ * in-page path and the selection page cannot drift into two slightly different requests. The caller
+ * injects `fetch`, which is what makes the failure branches testable without a network.
+ */
+export const requestTranslation = async (
+  fetch: TranslationFetch,
+  provider: TranslationProvider,
+  model: string,
+  text: string,
+  into: TranslateInto,
+  noAnswer: string
+): Promise<TranslationOutcome> => {
+  try {
+    const response = await fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(provider.protocol === 'anthropic-messages'
+          ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
+          : { authorization: `Bearer ${provider.apiKey}` })
+      },
+      body: JSON.stringify(translateBody(provider.protocol, model, text, into))
+    })
+    if (!response.ok) return { error: `HTTP ${response.status}: ${(await response.text()).slice(0, 200)}` }
+    const translated = translateResult(provider.protocol, await response.json())
+    return translated === null ? { error: noAnswer } : { translated }
+  } catch (error) {
+    return { error: (error as Error).message }
+  }
+}
+
+/**
+ * One block through the model plan: the configured model first, then the conversation's.
+ *
+ * A block is one unit of page text. A failure on the first model is retried on the next before the
+ * caller is told, and a block that no model answered comes back with the last error rather than an
+ * empty string - the page shows the original and says so per block.
+ */
+export const requestBlock = async (
+  fetch: TranslationFetch,
+  provider: TranslationProvider,
+  models: readonly string[],
+  text: string,
+  into: TranslateInto,
+  noAnswer: string
+): Promise<TranslationOutcome> => {
+  let lastError = noAnswer
+  for (const model of models) {
+    const outcome = await requestTranslation(fetch, provider, model, text, into, noAnswer)
+    if (outcome.translated !== undefined) return outcome
+    lastError = outcome.error ?? noAnswer
+  }
+  return { error: lastError }
+}

@@ -88,6 +88,8 @@ const row = (patch: Partial<SignInRow> = {}): SignInRow => ({
   lastVisitAt: now,
   lastRenewedAt: null,
   lastCheckedAt: null,
+  testUrl: null,
+  seenAt: now,
   missed: 0,
   slides: null,
   state: 'signedIn',

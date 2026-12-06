@@ -70,6 +70,7 @@ const install = (): void => {
   if (ipc !== undefined && document !== undefined && page !== undefined) {
     installLinkRelay({ ipc, document, location: page });
   }
+
 };
 
 install();

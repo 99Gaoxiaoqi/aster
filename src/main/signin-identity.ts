@@ -6,6 +6,9 @@
  * avatar path, a "my account" link that exists for you and not for a stranger. A shared login button
  * appears in both runs and cancels out, which is exactly the mistake this comparison exists to avoid.
  */
+import { identityOf, showsYou } from '../shared/signins'
+
+export { whoOf } from '../shared/signins'
 
 /** Strings too generic to identify anyone, even when they happen to differ by accident. */
 const GENERIC = new Set([
@@ -61,27 +64,17 @@ export const identityTokens = (raw: unknown): string[] => {
  * different layout), because a false "signed in" is the claim this whole mechanism avoids.
  */
 export const uniqueIdentity = (yours: readonly string[], blank: readonly string[]): string[] => {
-  const elsewhere = new Set(blank.map(normalizeIdentityToken))
-  const out: string[] = []
-  for (const token of identityTokens(yours)) {
-    const key = normalizeIdentityToken(token)
-    if (GENERIC.has(key) || elsewhere.has(key)) continue
-    out.push(token)
-    if (out.length >= 12) break
-  }
-  return out
+  const tokens = identityTokens(yours)
+  // `identityOf` requires a marker to appear in both of the person's reads. Here there is one read,
+  // so it is passed twice; the blank read is the stranger's.
+  return identityOf(tokens, tokens, identityTokens(blank)).filter(
+    (token) => !GENERIC.has(normalizeIdentityToken(token))
+  )
 }
 
 /** Whether any stored identity token still appears on the user's page. */
-export const identityStillShown = (yours: readonly string[], identity: readonly string[]): boolean => {
-  if (identity.length === 0) return false
-  const shown = new Set(yours.map(normalizeIdentityToken))
-  return identity.some((token) => shown.has(normalizeIdentityToken(token)))
-}
-
-/** The one-line name a row can show: the shortest token that looks like a name rather than a path. */
-export const whoOf = (identity: readonly string[]): string | null =>
-  identity.find((token) => !/[/\\?#=&]/.test(token) && token.length <= 40) ?? identity[0] ?? null
+export const identityStillShown = (yours: readonly string[], identity: readonly string[]): boolean =>
+  showsYou(identityTokens(yours), identity)
 
 /** Injected into both page loads. Returns candidate identity strings; main does the subtracting. */
 export const IDENTITY_SCRIPT = `(() => {

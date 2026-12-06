@@ -79,7 +79,12 @@ const COMPLETE: Settings = {
   remoteOwnProfileId: '',
   remoteTunnel: 'quick',
   remoteHostname: '',
-  remoteAutoOffHours: 24
+  remoteAutoOffHours: 24,
+  translate: {
+    display: 'replace',
+    always: ['example.com'],
+    never: ['bank.test']
+  }
 }
 
 test('the schema declares exactly the fields the interface has', () => {

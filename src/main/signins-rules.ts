@@ -126,6 +126,8 @@ export const blankSite = (site: string, url: string, title: string, now: number)
   lastVisitAt: now,
   lastRenewedAt: null,
   lastCheckedAt: null,
+  testUrl: null,
+  seenAt: null,
   missed: 0,
   slides: null
 })
