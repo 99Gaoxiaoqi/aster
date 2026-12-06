@@ -333,6 +333,17 @@ export class BrowserManager {
     return this.profileSessionSource?.(profileId) ?? this.webSession()
   }
 
+  /** A tab's page came into being: translation and sign-in tracking attach their own listeners. */
+  private tabWatcher: ((webContents: WebContents) => void) | null = null
+
+  setTabWatcher(watch: ((webContents: WebContents) => void) | null): void {
+    this.tabWatcher = watch
+    if (watch === null) return
+    for (const record of this.tabs.values()) {
+      if (!record.view.webContents.isDestroyed()) watch(record.view.webContents)
+    }
+  }
+
   /** Media sniffing hooks: a regular tab is watched, and its title follows for the downloads page. */
   private mediaWatchSink: ((tabId: number, webContents: WebContents, title: string) => void) | null = null
   private mediaTitleSink: ((tabId: number, title: string) => void) | null = null
@@ -722,6 +733,7 @@ export class BrowserManager {
     }
     this.tabs.set(id, record)
     this.bindTab(record)
+    this.tabWatcher?.(view.webContents)
     // Private tabs are outside media sniffing for the same reason they are outside the agent: a list of
     // what a private page loaded is the page.
     if (!isPrivate) this.mediaWatchSink?.(id, view.webContents, record.title)
@@ -2186,46 +2198,6 @@ export class BrowserManager {
   /** The article behind `aster://reader?id=N`, or undefined once it has been evicted. */
   readerArticle(id: number): ReaderResult | undefined {
     return this.readerResults.get(id)
-  }
-
-  /**
-   * Translate the whole page: extract here, translate in main, show the result as a tab.
-   *
-   * Not in-place. Rewriting the page's own text nodes is what Chrome does, and it fails in ways this
-   * app cannot afford: a page that re-renders overwrites the translation, and one whose text lives in
-   * attributes keeps the original. A tab beside the original is a comparison, and it is honest about
-   * what is machine text.
-   */
-  async openPageTranslation(id?: number): Promise<boolean> {
-    const record = id === undefined ? (this.activeId === null ? undefined : this.tabs.get(this.activeId)) : this.tabs.get(id)
-    if (record === undefined) return false
-    const wc = record.view.webContents
-    if (wc.isDestroyed()) return false
-    // A generated page, an extension or a DevTools document has no article to translate. Refusing here
-    // keeps the failure quiet: extraction on those pages raises an error every time, and a log line per
-    // attempt is noise that hides the failure worth reading.
-    if (!isTranslatablePage(wc.getURL())) return false
-    let raw: unknown = null
-    try {
-      raw = await wc.executeJavaScript(EXTRACT_SCRIPT, true)
-    } catch {
-      raw = null
-    }
-    const outcome = readable(raw)
-    if (!outcome.ok) {
-      this.createTab({ url: `aster://reader?state=empty&reason=${encodeURIComponent(outcome.reason)}` })
-      return true
-    }
-
-    const key = this.readerKey += 1
-    this.readerResults.set(key, { ...outcome.value, url: wc.getURL() })
-    this.createTab({ url: `aster://translate?page=${key}` })
-    return true
-  }
-
-  /** The extracted article behind a page translation, if it is still held. */
-  readerSource(key: number): ReaderResult | undefined {
-    return this.readerResults.get(key)
   }
 
   async translateSelection(record: TabRecord): Promise<void> {

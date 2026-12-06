@@ -32,6 +32,9 @@ export default defineConfig({
         input: {
           index: resolve('src/preload/index.ts'),
           page: resolve('src/preload/page.ts'),
+          // A `frame` preload registered by session: the in-page translator must reach iframes, which
+          // the WebContents preload above never does.
+          'translate-frame': resolve('src/preload/translate-frame.ts'),
           // Injected into extension contexts only: the five Chrome APIs Electron has no backend for.
           'extension-shims': resolve('src/preload/extension-shims.ts')
         }

@@ -13,7 +13,8 @@ import type {
   Rect,
   TabGroupInfo,
   TabInfo,
-  AppearanceSettings
+  AppearanceSettings,
+  TranslateSettings
 } from '../../shared/types'
 import type { ActionId, AppAction } from '../../shared/actions'
 import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
@@ -76,6 +77,9 @@ export interface AsterApi {
     stop: (id?: number) => Promise<unknown>
     /** Take an agent-opened page over from the agent: the agent can no longer drive it. */
     translatePage: (id?: number) => Promise<boolean>
+    translateOriginal: () => Promise<boolean>
+    translateSuppress: () => Promise<boolean>
+    translateSite: (rule: 'always' | 'never' | null) => Promise<TranslateSettings | null>
     reader: (id?: number) => Promise<boolean>
     createPrivate: () => Promise<TabInfo | null>
     setMuted: (id: number, muted: boolean) => Promise<TabInfo | null>
@@ -90,6 +94,10 @@ export interface AsterApi {
     /** One drag, applied atomically: pinned/group membership and the row to insert before. */
     move: (id: number, target: DropTarget) => Promise<boolean>
     setPinned: (id: number, pinned: boolean) => Promise<TabInfo | null>
+  }
+  translate: {
+    settings: () => Promise<TranslateSettings>
+    write: (patch: Partial<TranslateSettings>) => Promise<TranslateSettings | null>
   }
   groups: {
     list: () => Promise<TabGroupInfo[]>

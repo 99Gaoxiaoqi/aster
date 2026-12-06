@@ -9,6 +9,7 @@ import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
 import { SelectionSettings } from './selection-settings'
+import { TranslateSettings } from './translate-settings'
 import { ClearDataSettings } from './clear-data-settings'
 import { ImportSettings } from './import-settings'
 import { KeybindingSettings } from './keybinding-settings'
@@ -363,6 +364,7 @@ const PANES: ReadonlyArray<{
     Pane: () => (
       <>
         <SettingsCard><BehaviourSettings /></SettingsCard>
+        <SettingsCard><TranslateSettings /></SettingsCard>
         <SettingsCard><SelectionSettings /></SettingsCard>
       </>
     )

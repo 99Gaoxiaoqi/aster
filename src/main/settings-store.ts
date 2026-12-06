@@ -11,6 +11,7 @@ import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 import { normalizeSiteInput } from './activity-filter'
 import { parseNewWindowTarget } from '../shared/window-model'
 import { DEFAULT_REMOTE_AUTO_OFF } from '../shared/remote'
+import { sanitizeTranslateSettings } from '../shared/inpage-translate'
 
 // Re-exported so every existing importer keeps its path; the definitions moved to break a cycle with
 // settings-schema.ts, which reads the same defaults.
@@ -43,7 +44,8 @@ const DEFAULTS: Settings = {
   remoteOwnProfileId: '',
   remoteTunnel: 'quick',
   remoteHostname: '',
-  remoteAutoOffHours: DEFAULT_REMOTE_AUTO_OFF
+  remoteAutoOffHours: DEFAULT_REMOTE_AUTO_OFF,
+  translate: { display: 'bilingual', always: [], never: [] }
 }
 
 /**
@@ -205,6 +207,18 @@ export class SettingsStore {
     this.data = { ...this.data, behaviour: next }
     this.write()
     return this.getBehaviour()
+  }
+
+  /** In-page translation preferences. */
+  getTranslate(): Settings['translate'] {
+    return structuredClone(this.data.translate)
+  }
+
+  setTranslate(patch: Partial<Settings['translate']>): Settings['translate'] {
+    const saved = sanitizeTranslateSettings({ ...this.data.translate, ...patch })
+    this.data = { ...this.data, translate: saved }
+    this.write()
+    return this.getTranslate()
   }
 
   setProvider(provider: ProviderConfig): void {

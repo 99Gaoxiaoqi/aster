@@ -32,6 +32,7 @@ import type {
   PromptRequest,
   ProviderConfig,
   TabGroupInfo,
+  TranslateSettings,
   TabInfo,
   Rect,
   ConfirmAction
@@ -80,6 +81,10 @@ const api = {
     stop: (id?: number) => ipcRenderer.invoke('aster:tabs:stop', id),
     /** A small picture of a tab, for the hover preview. Null when it cannot be captured. */
     translatePage: (id?: number) => ipcRenderer.invoke('aster:page:translatePage', id) as Promise<boolean>,
+    translateOriginal: () => ipcRenderer.invoke('aster:page:translateOriginal') as Promise<boolean>,
+    translateSuppress: () => ipcRenderer.invoke('aster:page:translateSuppress') as Promise<boolean>,
+    translateSite: (rule: 'always' | 'never' | null) =>
+      ipcRenderer.invoke('aster:page:translateSite', rule) as Promise<TranslateSettings | null>,
     reader: (id?: number) => ipcRenderer.invoke('aster:page:reader', id) as Promise<boolean>,
     createPrivate: () => ipcRenderer.invoke('aster:tabs:newPrivate') as Promise<TabInfo | null>,
     setMuted: (id: number, muted: boolean) => ipcRenderer.invoke('aster:tabs:setMuted', id, muted) as Promise<TabInfo | null>,
@@ -93,6 +98,12 @@ const api = {
     move: (id: number, target: DropTarget) => ipcRenderer.invoke('aster:tabs:move', id, target) as Promise<boolean>,
     setPinned: (id: number, pinned: boolean) =>
       ipcRenderer.invoke('aster:tabs:setPinned', id, pinned) as Promise<TabInfo | null>
+  },
+  /** In-page translation preferences, shared by the settings pane and the page actions. */
+  translate: {
+    settings: () => ipcRenderer.invoke('aster:translate:settings') as Promise<TranslateSettings>,
+    write: (patch: Partial<TranslateSettings>) =>
+      ipcRenderer.invoke('aster:translate:settingsWrite', patch) as Promise<TranslateSettings | null>
   },
   groups: {
     list: () => ipcRenderer.invoke('aster:groups:list') as Promise<TabGroupInfo[]>,
