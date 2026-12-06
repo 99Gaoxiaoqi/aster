@@ -102,8 +102,13 @@ export interface AsterApi {
       seq: number
       tabs: Record<number, { state: string; holder: string; canStartRound: boolean; label: string }>
     }>
+    /** The tabs the last run opened, offered under its reply, or null. */
+    runTabs: () => Promise<{ replyId: string; tabIds: number[] } | null>
+    closeRunTabs: (replyId: string) => Promise<{ closed: number; restorable: Array<{ url: string; title: string }> }>
+    keepRunTabs: (replyId: string) => Promise<boolean>
     prompt: (request: PromptRequest) => Promise<{ accepted?: boolean; queued?: boolean }>
     stop: () => Promise<unknown>
+    stopSubagent: (input: { callId: string; index: number }) => Promise<boolean>
     /** Switch this conversation's runner; the agent refuses while a reply is running. */
     switchEngine: (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>
     /** Stop the running reply and answer one queued message next. */

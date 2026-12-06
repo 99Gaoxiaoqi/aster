@@ -15,6 +15,11 @@ import { writeRefusal } from '../shared/selection-write'
 import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
+import { AgentRunTracker } from './agent-run'
+import { AgentNotifications } from './agent-notifications'
+import { attentionCopy } from './agent-notification-copy'
+import { firstSentence } from '../shared/agent-attention'
+import { offerTabIds, type RunTabsOffer } from '../shared/agent-run-tabs'
 import { WindowRegistry } from './window-registry'
 import { appArguments, launchTargets } from './launch-targets'
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
@@ -150,7 +155,7 @@ import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AdblockReport, AgentModelsSettings, AppearanceSettings, BehaviourSettings, CreateTabOptions, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, CreateTabOptions, PermissionCard, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -243,6 +248,12 @@ const privateWindowSessions = new Map<number, Electron.Session>()
 /** The activity database migrates once per process, after the first frame, not once per window. */
 let migrationStarted = false
 let agent: AgentHost | null = null
+/** The running agent's visible step, shared by every window's dock and edge. */
+const agentRun = new AgentRunTracker()
+/** The agent's two system notes. Enabled by default; a future setting can turn them off. */
+const agentNotifications = new AgentNotifications(() => attentionCopy(pageLanguage()))
+/** The tabs the last run opened, waiting under its reply. */
+let runTabsOffer: RunTabsOffer | null = null
 /** The selection result cards' state; constructed in bootstrap where a model turn can be answered. */
 let selectionCards: SelectionCards | null = null
 let settings: SettingsStore | null = null
@@ -634,6 +645,58 @@ let activity: ActivityStore | null = null
 let activityRuntime: ActivityRuntime | null = null
 let recorder: SkillRecorderSession | null = null
 
+/** Publish the offer only when it changes; a redraw per tool call would restart the renderer's state. */
+function setRunTabsOffer(offer: RunTabsOffer | null): void {
+  if (offer === null && runTabsOffer === null) return
+  runTabsOffer = offer
+  broadcast({ type: 'runTabs', offer })
+}
+
+/** After a reply: the tabs its run opened that are still the agent's, still open, and not pinned. */
+function offerRunTabs(state: AgentState): void {
+  const opened = new Set(agentRun.openedTabs())
+  const candidates = (browserRouter?.listTabs() ?? []).map((tab) => ({
+    id: tab.id,
+    openedByRun: opened.has(tab.id),
+    pinned: tab.pinned === true,
+    agent: tab.agent
+  }))
+  const tabIds = offerTabIds(candidates)
+  const reply = [...state.messages].reverse().find((message) => message.role === 'assistant' && message.text.trim() !== '')
+  setRunTabsOffer(reply !== undefined && tabIds.length > 0 ? { replyId: reply.id, tabIds } : null)
+}
+
+/**
+ * A reply that took long enough to be worth interrupting someone for. The window is the one the
+ * conversation is drawn in; its click brings that window to the front with the agent panel open.
+ */
+function notifyFinished(startedAt: number, state: AgentState): void {
+  const entry = windows.mostRecentRegular()
+  if (entry === null) return
+  const reply = [...state.messages].reverse().find((message) => message.role === 'assistant' && message.text.trim() !== '')
+  const firstUser = state.messages.find((message) => message.role === 'user')
+  const task = state.chatName !== undefined && state.chatName !== 'New chat' ? state.chatName : firstLine(firstUser?.text ?? '')
+  agentNotifications.finished({
+    ms: Date.now() - startedAt,
+    window: entry.value.win,
+    task,
+    body: firstSentence(reply?.text ?? ''),
+    show: () => {
+      const win = entry.value.win
+      if (win.isDestroyed()) return
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+      sendTo(entry.value, { type: 'agentShow' })
+    }
+  })
+}
+
+function firstLine(text: string): string {
+  const line = text.split('\n')[0]?.trim() ?? ''
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line
+}
+
 function createWindow(options: {
   kind: WindowKind
   state?: WindowState
@@ -681,8 +744,11 @@ function createWindow(options: {
   })
 
   let context: WindowContext
+  /** The card this window is showing, so its notification goes when the card does. */
+  let shownCard: PermissionCard | null = null
+  let manager!: BrowserManager
 
-  const manager = new BrowserManager(
+  manager = new BrowserManager(
     win,
     (event) => {
       sendTo(context, event)
@@ -708,7 +774,41 @@ function createWindow(options: {
         }
       : undefined,
     permissions ?? undefined,
-    (card) => sendTo(context, { type: 'permission', card }),
+    (card) => {
+      const previous = shownCard
+      shownCard = card
+      // The question that just left the screen is answered as far as the page is concerned, and the
+      // one arriving asks. Both are the state machine's own events, not a state written around it.
+      if (previous !== null) {
+        if (previous.tabId !== undefined) manager.applyPresence(previous.tabId, 'input:answer')
+        agentNotifications.discard(previous.tabId ?? 0)
+      }
+      sendTo(context, { type: 'permission', card })
+      if (card !== null) {
+        const tabId = card.tabId ?? manager.activeTab()?.id
+        if (tabId !== undefined) {
+          if (card.tabId !== undefined) manager.applyPresence(card.tabId, 'input:request')
+          const tab = manager.getTab(tabId)
+          const site = card.site ?? hostOf(card.url ?? '') ?? tab?.title ?? ''
+          agentNotifications.needsYou({
+            tabId,
+            window: win,
+            site,
+            body: card.summary,
+            on: true,
+            show: () => {
+              if (win.isDestroyed()) return
+              if (win.isMinimized()) win.restore()
+              manager.activate(tabId)
+              win.show()
+              win.focus()
+              // The card is still waiting in main; putting it back on screen is all a click may do.
+              sendTo(context, { type: 'permission', card })
+            }
+          })
+        }
+      }
+    },
     kind === 'regular' ? (entry) => activity?.append(entry) : undefined,
     // Read at call time, not copied: a pin added in the settings page has to protect its tab immediately,
     // and a snapshot taken at startup would keep protecting the tabs that used to be pinned.
@@ -1035,6 +1135,11 @@ function configureBrowser(context: WindowContext): void {
     }
   }
   manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
+  manager.setAgentLanguage(() => pageLanguage())
+  manager.setAgentRunSource(() => agentRun.view())
+  manager.agentStopSource = () => {
+    void agent?.stop()
+  }
   manager.hangSink = (dialog) => sendTo(context, { type: 'hang', dialog })
   manager.windowOpenSink = (url, disposition) => decideWindowOpen(context, disposition)
   manager.windowOpenAct = (kind, url) => performWindowOpen(context, kind, url)
@@ -3386,6 +3491,19 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   setInterval(() => router.suspendIdleTabs(), 60_000).unref()
 
   agent = new AgentHost(router, settings, (event) => {
+    // A run that ended, well or badly, takes its dock and glow with it. The state event is the one
+    // place that knows both, so the tracker is told before the renderer sees the new state.
+    const stateEvent = event as { type?: unknown; state?: AgentState }
+    const endedRun = agentRun.view()
+    if (stateEvent.type === 'agent' && (stateEvent.state?.status === 'idle' || stateEvent.state?.status === 'error')) {
+      agentRun.finish()
+      if (stateEvent.state?.status === 'idle' && endedRun.active) {
+        notifyFinished(endedRun.startedAt, stateEvent.state)
+        offerRunTabs(stateEvent.state)
+      } else if (stateEvent.state?.status === 'error') {
+        setRunTabsOffer(null)
+      }
+    }
     broadcast(event)
     // A finished reply is the moment a second occurrence becomes visible: re-read the chat files then,
     // rather than polling them while somebody is typing.
@@ -3397,6 +3515,13 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // The host announces what the agent is doing to a tab; the manager owns the state and the push. Neither
   // knows the other's job, and no third place computes a state.
   agent.presence = (tabId, event) => router.applyPresence(tabId, event)
+  agent.activity = (phase, method, params, result) => {
+    if (phase === 'start') agentRun.noteTool(method, params)
+    else agentRun.noteResult(method, result)
+  }
+  agentRun.onChange = () => {
+    for (const entry of windows.all()) entry.value.browser.agentRunChanged()
+  }
 
   writeRuntimeRecord()
   agent.start()
@@ -3457,6 +3582,12 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     // The router lists regular windows only; a private or Little window is not a tab a remote session
     // can name, and the profile check in remote-tools narrows it further.
     browser: router,
+    activity: ({ phase, tabId, ok }) => {
+      // An outside client is not the built-in agent, but it drives the same page: presence makes the
+      // dock and edge honest, and nothing here activates a tab or moves the window.
+      if (phase === 'start') router.applyPresence(tabId, 'task:start')
+      else router.applyPresence(tabId, ok ? 'task:finish' : 'task:fail')
+    },
     secrets,
     fetch: (url, init) => net.fetch(url, init),
     platform: process.platform,
@@ -3556,9 +3687,19 @@ function registerIpc(): void {
         site = undefined
       }
     }
-    return agent?.prompt(site === undefined ? request : { ...request, site })
+    const runRequest = site === undefined ? request : { ...request, site }
+    return agent?.prompt(runRequest).then((answer) => {
+      if (!answer.queued) {
+        setRunTabsOffer(null)
+        agentRun.begin(Date.now())
+      }
+      return answer
+    })
   })
   ipcMain.handle('aster:agent:stop', () => agent?.stop())
+  ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; index: number }) =>
+    agent?.stopSubagent(input) ?? false
+  )
   ipcMain.handle('aster:agent:switchEngine', (_event, input: { engineId: string; model: string; effort?: string | null }) =>
     agent?.switchEngine(input)
   )
@@ -3953,6 +4094,18 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('aster:agent:presence', (event) => browserFor(event)?.presenceSnapshot() ?? { seq: 0, tabs: {} })
+  ipcMain.handle('aster:agent:runTabs', () => runTabsOffer)
+  ipcMain.handle('aster:agent:closeRunTabs', (_event, replyId: string) => {
+    const offer = runTabsOffer
+    if (offer === null || offer.replyId !== replyId) return { closed: 0, restorable: [] }
+    setRunTabsOffer(null)
+    return browserRouter?.closeRunTabs(offer.tabIds) ?? { closed: 0, restorable: [] }
+  })
+  ipcMain.handle('aster:agent:keepRunTabs', (_event, replyId: string) => {
+    if (runTabsOffer === null || runTabsOffer.replyId !== replyId) return false
+    setRunTabsOffer(null)
+    return true
+  })
   ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
     const record = tabId === undefined ? browser?.activeTab() ?? null : managerOfTab(tabId)?.getTab(tabId) ?? null
     if (record === null) return null
@@ -4636,6 +4789,10 @@ function registerIpc(): void {
     remote === null ? null : remote.retry()
   )
 }
+
+// Windows toasts are attributed by this id; without it the agent's notifications are either
+// anonymous or dropped. The value is electron-builder's `appId`, the identity the installer registers.
+if (process.platform === 'win32') app.setAppUserModelId('dev.aster.browser')
 
 app.whenReady().then(() => {
   void bootstrap()

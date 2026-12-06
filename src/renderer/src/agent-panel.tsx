@@ -244,6 +244,7 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 export function AgentPanel() {
   const t = useTranslate()
   const agent = useShell((state) => state.agent)
+  const runTabs = useShell((state) => state.runTabs)
   const setAgent = useShell((state) => state.setAgent)
   const settings = useShell((state) => state.settings)
   const activeId = useShell((state) => state.activeId)
@@ -933,6 +934,12 @@ export function AgentPanel() {
                     </button>
                   </div>
                 ) : null}
+                {runTabs !== null && runTabs.replyId === message.id
+                  ? (() => {
+                      const live = runTabs.tabIds.filter((id) => tabs.some((tab) => tab.id === id))
+                      return live.length === 0 ? null : <RunTabsOffer replyId={runTabs.replyId} count={live.length} />
+                    })()
+                  : null}
               </article>
             )
           })
@@ -1234,6 +1241,49 @@ export function AgentPanel() {
 }
 
 /** A skill-save question: one point only the person can settle, with the answer the assistant suggests. */
+/**
+ * Under a reply: the tabs its run opened, as one decision. The count is read from the live tab list, so
+ * a tab closed by hand disappears from the offer instead of leaving a number that promises more.
+ */
+function RunTabsOffer({ replyId, count }: { replyId: string; count: number }): React.ReactElement {
+  const t = useTranslate()
+  const [busy, setBusy] = useState(false)
+  const answer = (channel: 'close' | 'keep'): void => {
+    if (busy) return
+    setBusy(true)
+    if (channel === 'keep') {
+      void window.aster.agent.keepRunTabs(replyId).catch(() => undefined).finally(() => setBusy(false))
+      return
+    }
+    void window.aster.agent
+      .closeRunTabs(replyId)
+      .then((result) => {
+        if (result.closed === 0) return
+        const shell = useShell.getState()
+        shell.showToast(t('runTabs.closed', { count: result.closed }), {
+          label: t('toast.undo'),
+          run: async () => {
+            for (const item of result.restorable) {
+              await window.aster.tabs.create({ url: item.url, active: false }).catch(() => undefined)
+            }
+          }
+        })
+      })
+      .catch(() => useShell.getState().showToast(t('runTabs.failed')))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <div className="run-tabs-offer">
+      <button disabled={busy} onClick={() => answer('close')} type="button">
+        {t('runTabs.close', { count })}
+      </button>
+      <button disabled={busy} onClick={() => answer('keep')} type="button">
+        {t('runTabs.keep')}
+      </button>
+    </div>
+  )
+}
+
 function SkillQuestionCard({
   message,
   enter,

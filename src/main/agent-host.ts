@@ -35,6 +35,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'configure'; params: AgentConfig }
   | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
   | { type: 'call'; id: number; method: 'stop'; params: undefined }
+  | { type: 'call'; id: number; method: 'stopSubagent'; params: { callId: string; index: number } }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
@@ -87,6 +88,13 @@ export class AgentHost {
 
   /** Set by index.ts. The host announces what the agent is doing to a tab; the manager holds the state. */
   presence: ((tabId: number, event: AgentEvent) => void) | null = null
+  /**
+   * Set by index.ts. Every browser call, by name and arguments, for the run's visible step. The same
+   * place that already knows the tab: nothing here invents a second account of the work.
+   */
+  activity:
+    | ((phase: 'start' | 'end', method: string, params: unknown, result: unknown) => void)
+    | null = null
 
   start(): void {
     this.stoppedIntentionally = false
@@ -168,6 +176,11 @@ export class AgentHost {
 
   stop(): Promise<void> {
     return this.call('stop', undefined) as Promise<void>
+  }
+
+  /** Stop one helper of a delegate call; its siblings carry on. */
+  stopSubagent(input: { callId: string; index: number }): Promise<boolean> {
+    return this.call('stopSubagent', input) as Promise<boolean>
   }
 
   state(): Promise<AgentState> {
@@ -255,6 +268,7 @@ export class AgentHost {
       | 'configure'
       | 'prompt'
       | 'stop'
+      | 'stopSubagent'
       | 'switchEngine'
       | 'sendNow'
       | 'state'
@@ -308,8 +322,10 @@ export class AgentHost {
     // is not a tab. While this call runs, that tab is what the agent is doing.
     const tabId = tabIdOf(params)
     if (tabId !== null) this.presence?.(tabId, 'task:start')
+    this.activity?.('start', method, params, undefined)
     try {
       const result = await this.executeBrowserMethod(method, params)
+      this.activity?.('end', method, params, result)
       if (tabId !== null) this.presence?.(tabId, 'task:finish')
       this.child?.postMessage({
         type: 'browserResult',
@@ -317,6 +333,7 @@ export class AgentHost {
         outcome: { ok: true, result }
       } satisfies MainToAgent)
     } catch (error) {
+      this.activity?.('end', method, params, null)
       // A failed call is `task:fail`, not silence: a tab stuck at running after an error is a page the user
       // cannot tell from one that is still working.
       if (tabId !== null) this.presence?.(tabId, 'task:fail')

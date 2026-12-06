@@ -40,7 +40,19 @@ import { SelectionCardView, selectionCardUrl } from './selection-card-view'
 import { placeSelectionCard } from '../shared/selection-card'
 import type { SelectionRect } from '../shared/selection-protocol'
 import type { SelectionWriteMode } from '../shared/selection-write'
+import { AgentOverlayView } from './agent-overlay-view'
+import { AgentPageView } from './agent-page-view'
+import { watchAgentPointer } from './agent-pointer'
+import { agentOverlayLabels } from './agent-overlay-copy'
+import {
+  dockStateFor,
+  edgeToneFor,
+  type AgentEdgeTone,
+  type AgentDockState,
+  type AgentRunView
+} from '../shared/agent-visuals'
 import { next, presenceOf, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
+import { glideMs, pointerOnCursor, type CursorPoint } from '../shared/agent-cursor'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
@@ -366,6 +378,39 @@ export class BrowserManager {
   private restored = false
   /** The link-address pill over the page's foot; created with the window, empty until a link is hovered. */
   private readonly linkStatus: LinkStatusView
+  /**
+   * The agent's one native layer: the dock. Edge glow and the pointer are injected stylesheets in the
+   * page, because a view over the whole page cannot pass a click through and the memory budget allows
+   * this window exactly one more `WebContentsView`.
+   */
+  private agentOverlay: AgentOverlayView | null = null
+  private agentLanguage: (() => 'zh-CN' | 'en') | null = null
+  /** Where the current run's step comes from; index.ts owns the run, this only asks. */
+  private agentRunSource: (() => AgentRunView) | null = null
+  /** Stop the run from the dock. One agent process for the whole app, so one sink. */
+  agentStopSource: (() => void) | null = null
+  /** Per-tab stylesheets: the edge and the pointer. One entry per live tab, dropped with the tab. */
+  private readonly pageViews = new Map<number, AgentPageView>()
+  private edgeTabId: number | null = null
+  /** Where the agent last pointed in each tab, in that page's CSS pixels. */
+  private readonly cursorPoints = new Map<number, CursorPoint>()
+  private cursorTabId: number | null = null
+  private cursorDismissed = false
+  private lastAgentPointAt = 0
+
+  setAgentLanguage(source: () => 'zh-CN' | 'en'): void {
+    this.agentLanguage = source
+  }
+
+  /** index.ts owns the run; the manager owns where it shows. */
+  setAgentRunSource(source: () => AgentRunView): void {
+    this.agentRunSource = source
+  }
+
+  /** The run's visible step changed: repaint this window's dock and edge. */
+  agentRunChanged(): void {
+    this.refreshAgentOverlay()
+  }
 
   constructor(
     private readonly win: BrowserWindow,
@@ -397,6 +442,138 @@ export class BrowserManager {
       (contents) => this.boundsOfPage(contents),
       () => this.activePageContents()?.focus()
     )
+    win.on('minimize', () => this.refreshAgentOverlay())
+    win.on('restore', () => this.refreshAgentOverlay())
+    win.on('hide', () => this.refreshAgentOverlay())
+    win.on('show', () => this.refreshAgentOverlay())
+    win.on('enter-full-screen', () => this.refreshAgentOverlay())
+    win.on('leave-full-screen', () => this.refreshAgentOverlay())
+    win.once('closed', () => this.agentOverlay?.destroy())
+  }
+
+  private ensureAgentOverlay(): AgentOverlayView {
+    if (this.agentOverlay !== null) return this.agentOverlay
+    this.agentOverlay = new AgentOverlayView(
+      this.win,
+      {
+        action: (action, tabId) => this.agentOverlayAction(action, tabId),
+        restoreFocus: () => this.activePageContents()?.focus()
+      },
+      agentOverlayLabels(this.agentLanguage?.() ?? 'zh-CN')
+    )
+    return this.agentOverlay
+  }
+
+  /**
+   * What the page in front should carry: the dock over it, and (from later batches) its edge. One
+   * entry point, because five events - a tab switch, a presence change, a run's step, a layout change,
+   * and a card opening - all change the same answer.
+   */
+  private refreshAgentOverlay(): void {
+    if (this.win.isDestroyed()) return
+    const active = this.activeId === null ? undefined : this.tabs.get(this.activeId)
+    const area = active === undefined ? null : this.pageAreaFor(active.id)
+    const covered = this.quickLook !== null || this.selectionCard !== null
+    const run: AgentRunView = this.agentRunSource?.() ?? {
+      active: false,
+      tabId: null,
+      startedAt: 0,
+      step: null
+    }
+    const presence = active === undefined ? undefined : presenceOf(this.presence.get(active.id) ?? 'idle')
+    let state: AgentDockState | null = null
+    if (active !== undefined) {
+      const tab = {
+        id: active.id,
+        title: active.title,
+        url: active.displayUrl || active.url,
+        agent: active.agent,
+        agentOwned: active.agentOwned
+      }
+      state = dockStateFor({ tab, presence, run, covered })
+    }
+    const windowReady =
+      this.win.isVisible() && !this.win.isMinimized() && !this.win.isFullScreen()
+    const edge =
+      active === undefined || !windowReady || this.pageHidden || covered
+        ? null
+        : edgeToneFor({
+            tab: { id: active.id, agent: active.agent, agentOwned: active.agentOwned },
+            presence,
+            run
+          })
+    this.setEdge(active?.id ?? null, edge)
+    this.syncCursor(active, windowReady && !this.pageHidden && !covered)
+    if (state !== null) this.ensureAgentOverlay()
+    this.agentOverlay?.update(area, state, covered, this.pageHidden)
+  }
+
+  /** The glow follows one page at a time; the tab it leaves is cleared before the next one is painted. */
+  private setEdge(tabId: number | null, tone: AgentEdgeTone | null): void {
+    if (this.edgeTabId !== null && this.edgeTabId !== tabId) {
+      this.pageViews.get(this.edgeTabId)?.setEdge(null)
+    }
+    this.edgeTabId = tabId
+    if (tabId !== null) this.pageViews.get(tabId)?.setEdge(tone)
+  }
+
+  /**
+   * One cursor at a time, on the page in front, only where the agent may drive. Switching tabs puts
+   * it away rather than moving it onto a page the agent is not working on; coming back restores it at
+   * the point it last held there.
+   */
+  private syncCursor(
+    tab: { id: number; agent: boolean; agentOwned: boolean } | undefined,
+    allowed: boolean
+  ): void {
+    const point = tab === undefined ? undefined : this.cursorPoints.get(tab.id)
+    const wanted =
+      tab !== undefined &&
+      allowed &&
+      !this.cursorDismissed &&
+      point !== undefined &&
+      (tab.agent || tab.agentOwned)
+    if (!wanted) {
+      if (this.cursorTabId !== null) this.pageViews.get(this.cursorTabId)?.hideCursor()
+      this.cursorTabId = null
+      return
+    }
+    if (this.cursorTabId === tab.id) return
+    if (this.cursorTabId !== null) this.pageViews.get(this.cursorTabId)?.hideCursor()
+    this.cursorTabId = tab.id
+    void this.pageViews.get(tab.id)?.setCursor(point, point, false, 0)
+  }
+
+  /** A CDP mouse command: the picture follows the input, never precedes it by a guess. */
+  private noteAgentPoint(tabId: number, point: CursorPoint, press: boolean): Promise<void> {
+    const previous = this.cursorPoints.get(tabId)
+    this.cursorPoints.set(tabId, point)
+    this.lastAgentPointAt = Date.now()
+    this.cursorDismissed = false
+    const record = this.tabs.get(tabId)
+    if (
+      record === undefined ||
+      tabId !== this.activeId ||
+      (!record.agent && !record.agentOwned) ||
+      this.pageHidden ||
+      this.quickLook !== null ||
+      this.selectionCard !== null ||
+      !this.win.isVisible() ||
+      this.win.isMinimized() ||
+      this.win.isFullScreen()
+    ) {
+      return Promise.resolve()
+    }
+    this.cursorTabId = tabId
+    const from = previous ?? point
+    return this.pageViews.get(tabId)?.setCursor(point, from, press, glideMs(Math.hypot(point.x - from.x, point.y - from.y))) ?? Promise.resolve()
+  }
+
+  /** The user's own pointer on the tiny arrow: away until the agent next moves. */
+  private dismissCursor(): void {
+    this.cursorDismissed = true
+    if (this.cursorTabId !== null) this.pageViews.get(this.cursorTabId)?.hideCursor()
+    this.cursorTabId = null
   }
 
   /** Where a page's site icon is read from, and where a page's declaration is recorded. Both injected. */
@@ -1017,6 +1194,7 @@ export class BrowserManager {
     record.view.webContents.focus()
     this.linkStatus.pageChanged()
     this.linkStatus.raise()
+    this.refreshAgentOverlay()
     this.publish()
     this.scheduleSave()
     return this.info(record)
@@ -1064,6 +1242,7 @@ export class BrowserManager {
           const parent = this.tabs.get(record.id)
           if (parent !== undefined) this.applyBounds(parent.view)
           this.linkStatus.setCovered(this.pageHidden)
+          this.refreshAgentOverlay()
           if (!this.pageHidden) this.activePageContents()?.focus()
         },
         openAsTab: (address) => {
@@ -1083,6 +1262,7 @@ export class BrowserManager {
     this.quickLookParentId = record.id
     this.applyBounds(record.view)
     this.linkStatus.setCovered(true)
+    this.refreshAgentOverlay()
     return true
   }
 
@@ -1138,6 +1318,7 @@ export class BrowserManager {
     const parent = parentId === null ? undefined : this.tabs.get(parentId)
     if (parent !== undefined) this.applyBounds(parent.view)
     this.linkStatus.setCovered(this.pageHidden)
+    this.refreshAgentOverlay()
   }
 
   /**
@@ -1197,6 +1378,27 @@ export class BrowserManager {
     return { closed: plan.close.length, restorable }
   }
 
+  /**
+   * Close the tabs a run opened, as one answer: what closed and what can be reopened. Refused tabs
+   * (pinned, taken over, already gone) are simply not in the count - the offer already excluded them,
+   * and this second check is the one that runs after the user may have changed their mind.
+   */
+  closeRunTabs(tabIds: readonly number[]): { closed: number; restorable: Array<{ url: string; title: string }> } {
+    const restorable: Array<{ url: string; title: string }> = []
+    let closed = 0
+    for (const id of tabIds) {
+      const record = this.tabs.get(id)
+      if (record === undefined || !record.agent || record.pinned) continue
+      const url = record.suspendedUrl ?? record.url
+      if (url !== '' && !url.startsWith('aster://') && url !== 'about:blank') {
+        restorable.push({ url, title: record.title || url })
+      }
+      this.closeTab(id)
+      closed += 1
+    }
+    return { closed, restorable }
+  }
+
   closeTab(id: number): void {
     const record = this.tabs.get(id)
     if (!record) return
@@ -1222,6 +1424,7 @@ export class BrowserManager {
     this.win.contentView.removeChildView(record.view)
     if (!record.view.webContents.isDestroyed()) record.view.webContents.close()
     this.linkStatus.pageChanged()
+    this.refreshAgentOverlay()
 
     if (this.activeId === id) {
       const next = remaining.findLast((tab) => !tab.agent) ?? remaining.at(-1)
@@ -1532,6 +1735,7 @@ export class BrowserManager {
     if (result.state !== current) {
       this.presence.set(tabId, result.state)
       this.emitPresence()
+      this.refreshAgentOverlay()
     }
     return { ok: true }
   }
@@ -1640,6 +1844,7 @@ export class BrowserManager {
     record.group = 'Workspace'
     record.color = USER_TAB_COLOR
     this.activate(record.id)
+    this.refreshAgentOverlay()
     this.publish()
     this.scheduleSave()
     return this.info(record)
@@ -1663,9 +1868,26 @@ export class BrowserManager {
     void this.applyPresence(id, 'user:release')
     record.group = 'Agent work'
     record.color = AGENT_TAB_COLOR
+    this.refreshAgentOverlay()
     this.publish()
     this.scheduleSave()
     return this.info(record)
+  }
+
+  /**
+   * A dock button. Kept below the ownership methods on purpose: the wiring test reads each method from
+   * its own name to the next two-space brace, and a call above the definition would become its start.
+   */
+  private agentOverlayAction(action: 'stop' | 'takeover' | 'handback', tabId: number): void {
+    try {
+      if (action === 'stop') this.agentStopSource?.()
+      else if (action === 'takeover') this.takeOverTab(tabId)
+      else this.handBackTab(tabId)
+    } catch {
+      // The tab went away between the page drawing its button and the click arriving. There is nothing
+      // to show: the next refresh removes the button.
+    }
+    this.refreshAgentOverlay()
   }
 
   navigate(id: number | undefined, input: string): TabInfo | null {
@@ -1856,6 +2078,7 @@ export class BrowserManager {
     if (area !== null) this.quickLook?.relayout(area)
     this.relayoutSelectionCard()
     this.linkStatus.relayout()
+    this.refreshAgentOverlay()
   }
 
   async readTab(id?: number, maxChars = 24_000): Promise<TabReadResult> {
@@ -2173,6 +2396,7 @@ export class BrowserManager {
   close(): void {
     this.saveNow()
     this.linkStatus.destroy()
+    this.agentOverlay?.destroy()
     for (const id of [...this.activeCards.keys()]) this.resolvePermission(id, { allowed: false })
     for (const tab of this.tabs.values()) {
       this.win.contentView.removeChildView(tab.view)
@@ -2282,6 +2506,42 @@ export class BrowserManager {
     // The bar goes in once the document is there, on every load: a tab that navigates loses the injected
     // script with the document it belonged to. `dom-ready` rather than `did-finish-load` because a page
     // whose images never finish loading is still a page people select text on.
+    const pageView = new AgentPageView(wc)
+    this.pageViews.set(record.id, pageView)
+    wc.on('dom-ready', () => {
+      pageView.install()
+      if (this.cursorTabId === record.id) this.cursorTabId = null
+      this.refreshAgentOverlay()
+    })
+    watchAgentPointer(wc, {
+      // Its own tabs, and tabs an outside agent opened: the same pointer, whoever sends the input.
+      active: () => record.agent || record.agentOwned,
+      pointer: (at, press) => this.noteAgentPoint(record.id, at, press)
+    })
+    wc.on('input-event', (_event, input) => {
+      // Only the arrow itself, or a deliberate press, puts it away: a pointer crossing the page must
+      // not make the agent's cursor flicker.
+      if (input.type === 'mouseDown') {
+        this.dismissCursor()
+        return
+      }
+      if (Date.now() - this.lastAgentPointAt < 250) return
+      const at = this.cursorPoints.get(record.id)
+      const x = (input as { x?: unknown }).x
+      const y = (input as { y?: unknown }).y
+      if (at === undefined || typeof x !== 'number' || typeof y !== 'number') return
+      // The agent's own injected move arrives as an input event too. The point it just set is the fact
+      // that tells the two apart; a user's pointer landing elsewhere is the one that dismisses.
+      if (Math.hypot(at.x - x, at.y - y) < 2) return
+      if (pointerOnCursor(at, { x, y })) this.dismissCursor()
+    })
+    wc.once('destroyed', () => {
+      pageView.destroy()
+      this.pageViews.delete(record.id)
+      this.cursorPoints.delete(record.id)
+      if (this.edgeTabId === record.id) this.edgeTabId = null
+      if (this.cursorTabId === record.id) this.cursorTabId = null
+    })
     wc.on('dom-ready', () => {
       this.installSelectionBar(record.id)
       this.traceSink?.({ kind: 'dom-ready', tabId: record.id })
@@ -2497,6 +2757,7 @@ export class BrowserManager {
     if (area !== null) this.quickLook?.relayout(area)
     this.relayoutSelectionCard()
     this.linkStatus.relayout()
+    this.refreshAgentOverlay()
     this.publish()
     return this.splitId
   }
@@ -2519,6 +2780,8 @@ export class BrowserManager {
     this.quickLook?.setVisible(!hidden)
     this.selectionCard?.setVisible(!hidden)
     this.linkStatus.setCovered(hidden)
+    this.agentOverlay?.setPageHidden(hidden)
+    this.refreshAgentOverlay()
   }
 
   /**

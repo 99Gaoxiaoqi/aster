@@ -1053,8 +1053,40 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .message-branch:hover { border-color: var(--separator); color: var(--ink); background: var(--hover); }
 .message-branch:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+/* Under a reply: close or keep the tabs its run opened. A quiet row, not a second answer. */
+.run-tabs-offer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.run-tabs-offer button {
+  padding: 4px 12px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-sm);
+  background: var(--hover);
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+  cursor: pointer;
+}
+.run-tabs-offer button:hover { color: var(--ink); border-color: var(--accent-line); }
+.run-tabs-offer button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.run-tabs-offer button:disabled { opacity: .55; cursor: default; }
 
 .tool { margin: 4px 0; }
+/* One helper per line under the delegate row: who, what it is on, and a stop of its own. */
+.subagent-rows { display: grid; gap: 4px; margin: 8px 0; }
+.subagent-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 4px 8px; border-radius: var(--radius-sm);
+  background: var(--hover); color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+}
+.subagent-row.running { color: var(--ink); }
+.subagent-name { font-weight: 600; }
+.subagent-status { color: var(--ink-faint); }
+.subagent-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent-count { margin-left: auto; color: var(--ink-faint); }
+.subagent-stop {
+  padding: 4px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm);
+  background: transparent; color: inherit; font-size: calc(12px * var(--font-scale)); cursor: pointer;
+}
+.subagent-stop:hover { border-color: var(--accent-line); color: var(--ink); }
 .tool-details { border: 0; background: transparent; }
 .tool-head {
   display: flex; align-items: center; gap: 8px;
