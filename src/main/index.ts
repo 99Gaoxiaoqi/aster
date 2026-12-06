@@ -1,7 +1,7 @@
 import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 
@@ -72,16 +72,8 @@ import { RemoteSecretStore } from './remote-secrets'
 import type { RemoteState } from '../shared/remote'
 import { HistoryStore } from './history-store'
 import type { RankedVisit } from './history-rank'
-import {
-  builtinSqliteDriver,
-  describeHistoryResult,
-  importHistoryToTemp,
-  mergeHistoryRows,
-  readHistoryRows,
-  toImportedRecords,
-  type HistoryListRow
-} from './history-import'
-import { appendImportedHistory, loadImportedHistory } from './imported-history-store'
+import { mergeHistoryRows, type HistoryListRow } from './history-import'
+import { loadImportedHistory } from './imported-history-store'
 import { FaviconStore, ICON_SCHEME } from './favicon-store'
 import { siteTrust, type CertificateFacts } from './site-trust'
 import { SUGGESTION_TIMEOUT_MS, fetchSuggestions } from './search-suggestions'
@@ -116,7 +108,24 @@ import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { ActivityStore } from './activity-store'
 import { inferLoginState, redactCookies } from './login-state'
-import { planImport, scanProfiles, type BrowserKind } from './browser-import'
+import {
+  ImportCoordinator,
+  type ImportHost,
+  type ImportProfileTarget,
+  type PreparedProfile
+} from './import/coordinator'
+import { browserCatalogue } from './import/sources'
+import {
+  acquireImport,
+  importRequestOf,
+  isImportSourceId,
+  planTargetProfiles
+} from './import/run'
+import type { ArcSidebar } from './import/arc-sidebar'
+import type { SessionWindow } from './import/snss'
+import { runImportTask, stopImportWorker } from './import/worker-client'
+import { UNNAMED_GROUP, type GroupColorId } from '../shared/user-groups'
+import type { ImportRequest, ImportSourceId } from '../shared/import'
 import { DownloadStore, safeDownloadName, safeSavePath, type DownloadRecord, stateFor } from './download-store'
 import { MediaGrantStore } from './media-grants'
 import { MediaManager } from './media-manager'
@@ -533,6 +542,265 @@ function storesFor(profileId: string): ProfileStores {
 }
 
 const currentStores = (): ProfileStores => storesFor(activeProfileId())
+
+/**
+ * Importing from another browser, on this side of the boundary.
+ *
+ * The import modules know files and formats; this is where the import meets what only this process has:
+ * the profile store, the sessions, the per-profile bookmark stores and the extension manager. A source
+ * profile's data lands in an Aster profile: the first one into Default, every later one into a profile
+ * of its own (item 5 of the import brief), and each non-Default profile gets a space so its opened tabs
+ * are reachable again after a switch.
+ */
+/** `TabGroupColorId` (0 grey, 1 blue, 2 red, 3 yellow, 4 green, 5 pink, 6 purple, 7 cyan, 8 orange). */
+const IMPORT_GROUP_COLORS: readonly GroupColorId[] = [
+  'slate',
+  'sky',
+  'rose',
+  'amber',
+  'leaf',
+  'rose',
+  'iris',
+  'mint',
+  'amber'
+]
+
+const ARC_SPACE_COLOURS = ['sky', 'mint', 'iris', 'amber', 'rose', 'slate'] as const
+
+/** The source browser's user data root, only when it is actually installed. */
+function importSourceRoot(id: ImportSourceId): string | null {
+  const browser = browserCatalogue(process.env, process.platform).find((candidate) => candidate.id === id)
+  return browser !== undefined && existsSync(join(browser.root, 'Local State')) ? browser.root : null
+}
+
+/** A new profile's name that does not collide with an existing one; the source's name is the input. */
+function uniqueProfileName(base: string): string {
+  const used = new Set((profiles?.list() ?? []).map((profile) => profile.name))
+  const trimmed = base.trim() || '导入'
+  if (!used.has(trimmed)) return trimmed
+  let number = 2
+  while (used.has(`${trimmed} ${number}`)) number += 1
+  return `${trimmed} ${number}`
+}
+
+/** Keep the space's already-saved urls and append the imported ones, rather than replacing the list. */
+function rememberImportedTabs(spaceId: string, urls: readonly string[], activeAt: number): void {
+  if (urls.length === 0) return
+  const existing = spaces?.state().spaces.find((space) => space.id === spaceId)?.tabs ?? []
+  const kept = existing.filter((url) => !urls.includes(url))
+  const merged = [...kept, ...urls]
+  spaces?.remember(spaceId, merged, Math.max(0, kept.length + activeAt))
+}
+
+/**
+ * Open source windows as this browser's tabs.
+ *
+ * Chrome's groups become this build's groups (names and colours kept), pinned tabs stay pinned, and the
+ * selected tab is selected. The first source window reuses the window on screen when the profile matches;
+ * every other one gets a window of its own, because a source window is a window. All tabs are created for
+ * the target profile explicitly: a profile is a session, and a tab cannot change session afterwards.
+ */
+function openSourceWindows(
+  sourceWindows: readonly SessionWindow[],
+  profileId: string,
+  spaceId: string | null
+): number {
+  let opened = 0
+  const spaceUrls: string[] = []
+  let spaceActive = 0
+  for (const [index, sourceWindow] of sourceWindows.entries()) {
+    const reuse = index === 0 && profileId === activeProfileId()
+    const context = reuse ? ensureRegularWindow() : openRegularWindow()
+    const groupIds = new Map<string, string>()
+    const urls: string[] = []
+    const tabIds: number[] = []
+    for (const tab of sourceWindow.tabs) {
+      let groupId = ''
+      if (!tab.pinned && tab.group !== undefined) {
+        const known = groupIds.get(tab.group.key)
+        if (known !== undefined) groupId = known
+        else {
+          const made = context.browser.createGroup(
+            tab.group.title || UNNAMED_GROUP,
+            IMPORT_GROUP_COLORS[tab.group.colorIndex] ?? 'sky'
+          )
+          if (made !== null) {
+            groupId = made.id
+            groupIds.set(tab.group.key, made.id)
+          }
+        }
+      }
+      const created = context.browser.createTab(
+        {
+          url: tab.url,
+          active: false,
+          ...(tab.pinned ? { pinned: true } : {}),
+          ...(groupId === '' ? {} : { groupId })
+        },
+        profileId
+      )
+      urls.push(created.url)
+      tabIds.push(created.id)
+    }
+    const activeIndex = Math.min(Math.max(0, sourceWindow.activeIndex), Math.max(0, tabIds.length - 1))
+    const activeTab = tabIds[activeIndex]
+    if (activeTab !== undefined) context.browser.activate(activeTab)
+    if (sourceWindow === sourceWindows[0]) spaceActive = spaceUrls.length + activeIndex
+    spaceUrls.push(...urls)
+    opened += tabIds.length
+    if (!reuse) {
+      context.win.show()
+      context.win.focus()
+    }
+  }
+  // One space holds every imported window's urls: remembering per window would leave only the last one.
+  if (spaceId !== null && spaceUrls.length > 0) rememberImportedTabs(spaceId, spaceUrls, spaceActive)
+  return opened
+}
+
+/**
+ * Arc's sidebar as spaces: each space's pinned tabs above the divider stay pinned, its Today tabs open
+ * below, and the Favorites every space shares open pinned in the first one. The first space reuses the
+ * target profile's space when the import made one; the rest become spaces of the same profile.
+ */
+function openArcSidebar(sidebar: ArcSidebar, profileId: string, spaceId: string | null): number {
+  const context = profileId === activeProfileId() ? ensureRegularWindow() : openRegularWindow()
+  const arcSpaces = sidebar.spaces.length > 0
+    ? sidebar.spaces
+    : [{ name: 'Arc', pinned: [], today: sidebar.favorites }]
+  let opened = 0
+  for (const [index, arcSpace] of arcSpaces.entries()) {
+    const made =
+      index === 0 && spaceId !== null
+        ? { id: spaceId, name: '' }
+        : spaces?.create(
+            arcSpace.name || `空间 ${index + 1}`,
+            ARC_SPACE_COLOURS[index % ARC_SPACE_COLOURS.length] ?? 'sky',
+            profileId
+          )
+    const urls: string[] = []
+    const pinned = index === 0 ? [...sidebar.favorites, ...arcSpace.pinned] : arcSpace.pinned
+    for (const tab of pinned) {
+      const created = context.browser.createTab({ url: tab.url, active: false, pinned: true }, profileId)
+      urls.push(created.url)
+      opened += 1
+    }
+    for (const tab of arcSpace.today) {
+      const created = context.browser.createTab({ url: tab.url, active: false }, profileId)
+      urls.push(created.url)
+      opened += 1
+    }
+    const madeId = made === undefined || made === null ? null : made.id
+    if (madeId !== null && urls.length > 0) rememberImportedTabs(madeId, urls, 0)
+  }
+  if (profileId !== activeProfileId()) {
+    context.win.show()
+    context.win.focus()
+  }
+  return opened
+}
+
+/** One Aster profile, as the import writes into it. */
+function importTargetFor(profileId: string, profileName: string, spaceId: string | null): ImportProfileTarget {
+  const stores = storesFor(profileId)
+  const isDefault = profileId === DEFAULT_PROFILE_ID
+  return {
+    profileId,
+    profileName,
+    session: profileSessionFor(profileId),
+    // Extensions are loaded in the browsing session only (Default); another profile gets none, and its
+    // extension category is reported skipped rather than copied somewhere they would never run.
+    storagePath: isDefault ? pageSession().storagePath : null,
+    extensionsPath: isDefault ? join(app.getPath('userData'), 'Extensions') : null,
+    historyFile: profileFile(profileId, 'history-imported.jsonl'),
+    bookmarks: stores.bookmarks,
+    installedExtensionIds: () => new Set((extensions?.list() ?? []).map((row) => row.id)),
+    installedExtensionVersion: (id) => extensions?.list().find((row) => row.id === id)?.version,
+    loadExtension: (folder) => pageSession().extensions.loadExtension(folder),
+    unloadExtension: (id) => pageSession().extensions.removeExtension(id),
+    isExtensionLoaded: (id) => pageSession().extensions.getExtension(id) !== null,
+    pinExtensions: (ids) => extensions?.pinFirst(ids),
+    openWindows: (sourceWindows) => openSourceWindows(sourceWindows, profileId, spaceId),
+    openArc: (sidebar) => openArcSidebar(sidebar, profileId, profileId === DEFAULT_PROFILE_ID ? null : spaceId)
+  }
+}
+
+/**
+ * Turn a request into target profiles. The first source profile goes to Default; every later one gets a
+ * new profile named after it. Running out of profile slots is a per-profile problem, not a failed run:
+ * the other profiles still import, and this one's categories say skipped with the reason.
+ */
+async function prepareImportProfiles(request: ImportRequest): Promise<PreparedProfile[]> {
+  const plan = planTargetProfiles(request.profiles, DEFAULT_PROFILE_ID)
+  const prepared: PreparedProfile[] = []
+  let createdAny = false
+  for (const [index, target] of plan.entries()) {
+    const choice = request.profiles[index]
+    if (choice === undefined) continue
+    const categories = [...choice.categories]
+    let profileId = target.targetProfileId ?? DEFAULT_PROFILE_ID
+    let profileName = ''
+    if (target.kind === 'create') {
+      const base = target.profileName
+      const pinned =
+        choice.targetProfileId === undefined || profiles?.has(choice.targetProfileId) !== true
+          ? undefined
+          : profiles?.get(choice.targetProfileId)
+      const existing =
+        pinned ??
+        profiles?.list().find((profile) => profile.id !== DEFAULT_PROFILE_ID && profile.name === base)
+      const made = existing ?? profiles?.create(uniqueProfileName(base)) ?? null
+      if (made === null) {
+        prepared.push({
+          entry: {
+            sourceDir: target.sourceDir,
+            targetProfileId: '',
+            targetProfileName: base,
+            categories
+          },
+          target: null,
+          problem: '配置文件数量已到上限，这一份没有导入。'
+        })
+        continue
+      }
+      profileId = made.id
+      profileName = made.name
+      createdAny = createdAny || existing === undefined
+    } else {
+      profileName = profiles?.get(profileId)?.name ?? DEFAULT_PROFILE_ID
+    }
+    // A profile brought before keeps its first space: a retry fills the same place instead of adding a
+    // second empty space next to it. Default has no dedicated import space, so its imported tabs go into
+    // Default's first space (the one on screen when there is one).
+    const existingSpace =
+      profileId === DEFAULT_PROFILE_ID
+        ? spaces?.state().spaces.find((space) => space.profileId === DEFAULT_PROFILE_ID)
+        : spaces?.state().spaces.find((space) => space.profileId === profileId)
+    const spaceId =
+      existingSpace?.id ?? spaces?.create(profileName, 'sky', profileId).id ?? null
+    prepared.push({
+      entry: {
+        sourceDir: target.sourceDir,
+        targetProfileId: profileId,
+        targetProfileName: profileName,
+        categories
+      },
+      target: importTargetFor(profileId, profileName, spaceId)
+    })
+  }
+  if (createdAny) broadcast({ type: 'profiles', profiles: profileState() })
+  return prepared
+}
+
+const importHost = (): ImportHost => ({
+  sourceRoot: importSourceRoot,
+  prepare: prepareImportProfiles,
+  historyImported: () => {
+    // The import button promised a result; suggestions for the sites just imported are part of it.
+    void suggestions?.learn()
+  }
+})
+
 
 /** The settings and space-menu view of the profiles: names, and how many spaces each one has. */
 function profileState(): {
@@ -2394,8 +2662,6 @@ async function recallPage(url: URL): Promise<string> {
     lang: pageLanguage()
   })
 }
-const importedHistoryFile = (): string => join(app.getPath('userData'), 'history-imported.jsonl')
-
 /**
  * The rows both history surfaces draw: the live store plus the imported file, deduplicated for display.
  *
@@ -2413,12 +2679,9 @@ function historyListRows(
   problems: readonly string[]
 } {
   const stores = storesFor(profileId)
-  // Imported history was one file before profiles existed, so it is Default's: a profile made later
-  // starts with nothing rather than inheriting another account's imported pages.
-  const imported =
-    profileId === DEFAULT_PROFILE_ID
-      ? loadImportedHistory(importedHistoryFile())
-      : { records: [] as const, problems: [] as const }
+  // A profile's imported history is its own file, next to its history store: one account's imported
+  // pages are not another's. Default's is the path every pre-profile import wrote.
+  const imported = loadImportedHistory(profileFile(profileId, 'history-imported.jsonl'))
   const own =
     stores.history.list(options.query === undefined ? { limit: 1_000 } : { query: options.query, limit: 1_000 })
   return {
@@ -3742,79 +4005,42 @@ function registerIpc(): void {
   // boolean would let a renderer un-answer a question that has been answered.
   ipcMain.handle('aster:settings:language', (_event, language: string) => settings?.setLanguage(language) ?? 'system')
   ipcMain.handle('aster:firstrun:done', () => settings?.markFirstRunDone() ?? false)
-  // The two halves of the import, wired here rather than in the module: the module is a pure function of
-  // files and text, and this is the only place that owns a filesystem.
-  ipcMain.handle('aster:import:scan', (_event, browser: BrowserKind) => {
-    const localAppData = process.env.LOCALAPPDATA ?? ''
-    if (localAppData === '') return { profiles: [], problems: ['no LOCALAPPDATA in this environment'] }
-    return scanProfiles(browser, localAppData, (file) => {
-      try {
-        return readFileSync(file, 'utf8')
-      } catch {
-        // Not there is the normal answer on a machine without that browser, not a failure to report.
-        return null
-      }
-    })
-  })
   /**
-   * Importing the source browser's history into a file of its own.
+   * Importing from another browser: detection, preview and the run.
    *
-   * It does not go through `HistoryStore.append()`: that stamps `visitedAt` with now and prunes to the newest
-   * 5,000, so an import would both wreck the ordering and delete the person's oldest real visits. Its own file
-   * keeps the original timestamps and touches nothing that already exists.
-   *
-   * The copy of the browser's database lives in a private temp directory that is removed on every path -
-   * success, locked source, and read failure - because a forgotten copy is somebody's browsing history left in
-   * %TEMP%.
+   * Detection and preview are read in the Node worker, so opening Welcome never blocks on another
+   * browser's Local State or a session file. The run is one at a time: a second request answers `busy`
+   * instead of copying extension data and cookies over the first.
    */
-  ipcMain.handle('aster:import:history', (_event, choice?: { browser?: BrowserKind }) => {
-    const browser = choice?.browser === 'edge' ? 'edge' : 'chrome'
-    const historyPath = join(app.getPath('userData'), 'history-imported.jsonl')
-    const driver = builtinSqliteDriver()
-    if (!driver) {
-      // Said out loud instead of returning zero rows: "cannot read" and "nothing there" must not look alike.
-      return { status: 'unavailable', added: 0, skipped: 0, problems: ['这个运行环境里没有可用的 SQLite 读取器'], message: '读不了，这个版本没带 SQLite 读库。' }
-    }
-    const result = importHistoryToTemp(sourceHistoryPath(browser), {
-      makeTempDir: () => mkdtempSync(join(app.getPath('temp'), 'aster-history-')),
-      copyPath: (directory) => join(directory, 'History'),
-      copy: (from, to) => copyFileSync(from, to),
-      readRows: (path) => readHistoryRows(driver.open(path)),
-      removeDir: (directory) => rmSync(directory, { recursive: true, force: true })
-    })
-    if (result.status !== 'ok') {
-      return { status: result.status, added: 0, skipped: 0, problems: [], message: describeHistoryResult(result) }
-    }
-    const appended = appendImportedHistory(historyPath, toImportedRecords(result.rows))
-    // Learning starts now rather than on the next idle pass: the import button promised a result, and
-    // suggestions for a site the person just imported are part of that result.
-    void suggestions?.learn()
-    return {
-      status: 'ok',
-      added: appended.added,
-      skipped: appended.skipped,
-      problems: appended.problems,
-      message: `导入了 ${appended.added} 条历史记录（${appended.skipped} 条已经有了）。`
-    }
+  ipcMain.handle('aster:import:sources', () => runImportTask({ type: 'sources' }))
+  ipcMain.handle('aster:import:preview', (_event, choice: unknown) => {
+    if (typeof choice !== 'object' || choice === null) return null
+    if (!('sourceId' in choice) || !isImportSourceId(choice.sourceId)) return null
+    if (!('profileDir' in choice) || typeof choice.profileDir !== 'string') return null
+    const dir = choice.profileDir
+    if (dir === '' || dir === '.' || dir === '..' || /[\\/:]/.test(dir)) return null
+    const sourceRoot = importSourceRoot(choice.sourceId)
+    if (sourceRoot === null) return null
+    return runImportTask({ type: 'preview', sourceRoot, profileDir: dir })
   })
-  ipcMain.handle('aster:import:apply', (_event, choice: { files: string[] }) => {
-    const files = (choice?.files ?? []).flatMap((file) => {
-      try {
-        return [{ path: file, text: readFileSync(file, 'utf8') }]
-      } catch {
-        return []
-      }
-    })
-    const targetBookmarks = currentStores().bookmarks
-    const existing = targetBookmarks.list().map((entry) => entry.url)
-    const plan = planImport(files, existing)
-    let added = 0
-    for (const bookmark of plan.bookmarks) {
-      if (targetBookmarks.add(bookmark.url, bookmark.title) !== null) added += 1
+  ipcMain.handle('aster:import:run', async (_event, raw: unknown) => {
+    const request = importRequestOf(raw, DEFAULT_PROFILE_ID)
+    if (request === null) return { status: 'refused' as const, message: '导入请求不完整。' }
+    const release = acquireImport()
+    if (release === null) {
+      return { status: 'busy' as const, message: '已经有一个导入在进行，等它完成后再试。' }
     }
-    // `added` is counted from what the store accepted, not from the plan: a store that refused one of them
-    // has to be visible in the number the wizard shows.
-    return { added, skipped: plan.skipped + (plan.bookmarks.length - added), problems: plan.problems }
+    try {
+      const result = await new ImportCoordinator(importHost()).run(request)
+      return { status: 'done' as const, result }
+    } catch (error) {
+      return {
+        status: 'refused' as const,
+        message: error instanceof Error ? error.message : String(error)
+      }
+    } finally {
+      release()
+    }
   })
   /**
    * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
@@ -4829,6 +5055,8 @@ app.on('will-quit', () => {
   void remote?.close()
   // yt-dlp children lead process groups of their own; quitting ends them and their folders.
   mediaManager?.stopAll()
+  // An import worker left running would outlive the windows it was reading for.
+  stopImportWorker()
 })
 
 app.on('window-all-closed', () => {
@@ -4838,10 +5066,3 @@ app.on('window-all-closed', () => {
 app.on('activate', () => {
   if (windows.all().length === 0) void bootstrap()
 })
-
-/** Where a Chromium browser keeps its history database on Windows. */
-function sourceHistoryPath(browser: BrowserKind): string {
-  const localAppData = process.env.LOCALAPPDATA ?? ''
-  const vendor = browser === 'edge' ? 'Microsoft\\Edge' : 'Google\\Chrome'
-  return join(localAppData, vendor, 'User Data', 'Default', 'History')
-}

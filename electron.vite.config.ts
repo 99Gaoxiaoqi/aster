@@ -13,7 +13,9 @@ export default defineConfig({
           // Spawned by a coding-agent CLI as its MCP server; runs as Node (ELECTRON_RUN_AS_NODE).
           'mcp-bridge': resolve('src/agent/mcp-bridge.ts'),
           // Run by the subscription manager: compiling a filter list must not block the main thread.
-          'adblock-worker': resolve('src/main/adblock-worker.ts')
+          'adblock-worker': resolve('src/main/adblock-worker.ts'),
+          // Reads another browser for Import/Welcome off the main thread (snapshots, counts, session).
+          'import-worker': resolve('src/main/import/import-worker.ts')
         }
       }
     }

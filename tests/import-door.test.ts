@@ -15,6 +15,10 @@ const read = (relative: string) => readFileSync(join(root, relative), 'utf8')
  * module (the code can run); this one asks whether any surface other than a dismissible one offers the feature
  * (a person can reach it). The wizard is dismissible and marks first-run as answered, so the settings page has
  * to be a second door - and if someone removes it, this says so instead of leaving a feature nobody can open.
+ *
+ * Since the two doors share `ImportPanel`, "reaches the import channels" now means "renders the panel that
+ * reaches them": a copy of the form would have let one door narrow without the other, which is the failure
+ * the shared component exists to prevent.
  */
 test('bookmark import has a door outside the first-run wizard', () => {
   const settings = read('src/renderer/src/settings.tsx')
@@ -22,21 +26,25 @@ test('bookmark import has a door outside the first-run wizard', () => {
   assert.match(settings, /<ImportSettings \/>/, 'settings imports the import block but never renders it')
 })
 
-test('the wizard is not the only thing that renders the import channels', () => {
+test('the wizard is not the only thing that renders the import panel', () => {
   const wizard = read('src/renderer/src/first-run.tsx')
   const settings = read('src/renderer/src/import-settings.tsx')
   for (const [name, source] of [
     ['wizard', wizard],
     ['settings block', settings]
   ] as const) {
-    assert.match(source, /aster:import|importApi/, `${name} does not reach the import channels`)
+    assert.match(source, /<ImportPanel/, `${name} does not render the shared import panel`)
   }
+  const panel = read('src/renderer/src/import-panel.tsx')
+  assert.match(panel, /window\.aster\.import/, 'the panel never reaches the import channels')
+  assert.match(panel, /api\.run\(/, 'the panel never asks main to run an import')
 })
 
-test('the settings block reports what the library took, not what the scan planned', () => {
-  const source = read('src/renderer/src/import-settings.tsx')
-  // `added` comes from the apply result. A block that showed `planned` as the outcome would keep saying
-  // "imported 412" after the store refused 3 of them.
-  assert.match(source, /outcome\.added/, 'the block never shows the applied count')
-  assert.doesNotMatch(source, /新增 \{planned\}/, 'the block shows the planned count as the outcome')
+test('the surface reports what the import took, per category, not what the preview planned', () => {
+  const source = read('src/renderer/src/import-panel.tsx')
+  // `entry.imported` and `entry.skipped` come from the run result. A block that showed the preview as the
+  // outcome would keep saying "412 imported" after a category failed.
+  assert.match(source, /entry\.imported/, 'the result never shows the applied count')
+  assert.match(source, /entry\.failed/, 'the result never shows failures')
+  assert.match(source, /import\.resultCounts/, 'the result never renders the per-category counts')
 })
