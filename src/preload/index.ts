@@ -118,6 +118,13 @@ const api = {
         seq: number
         tabs: Record<number, { state: string; holder: string; canStartRound: boolean; label: string }>
       }>,
+    runTabs: () => ipcRenderer.invoke('aster:agent:runTabs') as Promise<{ replyId: string; tabIds: number[] } | null>,
+    closeRunTabs: (replyId: string) =>
+      ipcRenderer.invoke('aster:agent:closeRunTabs', replyId) as Promise<{
+        closed: number
+        restorable: Array<{ url: string; title: string }>
+      }>,
+    keepRunTabs: (replyId: string) => ipcRenderer.invoke('aster:agent:keepRunTabs', replyId) as Promise<boolean>,
     prompt: (request: PromptRequest) => ipcRenderer.invoke('aster:agent:prompt', request),
     stop: () => ipcRenderer.invoke('aster:agent:stop'),
     switchEngine: (input: { engineId: string; model: string; effort?: string | null }) =>

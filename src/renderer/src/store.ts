@@ -3,6 +3,7 @@ import type { AgentState, ChatSummary, PermissionCard, TabGroupInfo, TabInfo } f
 import type { WindowKind } from '../../shared/window-model'
 import { applyPresenceSnapshot, type PresenceView } from '../../shared/presence-snapshot'
 import type { PublicSettings } from './bridge'
+import type { RunTabsOffer } from '../../shared/agent-run-tabs'
 import type { MarketView } from '../../shared/skill-market'
 import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
 import { toastAfter, type Toast, type ToastAction } from './toast-model'
@@ -96,6 +97,9 @@ interface ShellStore {
   recolorGroupId: string | null
   setRecolorGroupId: (groupId: string | null) => void
   permission: PermissionCard | null
+  /** The tabs the last run opened, waiting under its reply. */
+  runTabs: RunTabsOffer | null
+  setRunTabs: (offer: RunTabsOffer | null) => void
   agent: AgentState
   tabAccess: Record<number, TabAccess>
   setTabAccess: (id: number, patch: Partial<TabAccess>) => void
@@ -246,6 +250,8 @@ export const useShell = create<ShellStore>((set, get) => ({
   moveTabTarget: null,
   recolorGroupId: null,
   permission: null,
+  runTabs: null,
+  setRunTabs: (runTabs) => set({ runTabs }),
   agent: emptyAgent,
   tabAccess: {},
   presence: {},

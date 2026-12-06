@@ -103,6 +103,7 @@ export default function App() {
     })
     void window.aster.agent.state().then(setAgent).catch(() => undefined)
     void window.aster.agent.presence().then((snapshot) => setPresence(snapshot.seq, snapshot.tabs)).catch(() => undefined)
+    void window.aster.agent.runTabs().then((offer) => useShell.getState().setRunTabs(offer)).catch(() => undefined)
     void window.aster.settings.get().then((publicSettings) => {
       setSettings(publicSettings)
       // The language lives on the public settings, not on the appearance patch: it is not a behaviour switch,
@@ -121,6 +122,7 @@ export default function App() {
       if (event.type === 'tabs') setTabs(event.tabs, event.activeId, event.groups)
       else if (event.type === 'agent') setAgent(event.state)
       else if (event.type === 'agentShow') useShell.getState().setAgentOpen(true)
+      else if (event.type === 'runTabs') useShell.getState().setRunTabs(event.offer)
       else if (event.type === 'permission') setPermission(event.card)
       else if (event.type === 'window') setMaximized(event.maximized)
       else if (event.type === 'quit') useShell.getState().setQuitWarning(event.warning)

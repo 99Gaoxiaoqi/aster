@@ -5,6 +5,8 @@ import type { MarketView } from './skill-market'
 import type { MediaToolsState } from './media'
 import type { RemoteTunnel } from './remote'
 
+import type { RunTabsOffer } from './agent-run-tabs'
+
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
 
 export interface ProviderConfig {
@@ -374,6 +376,7 @@ export type AsterEvent =
   | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null; groups?: TabGroupInfo[] }
   | { type: 'agent'; state: AgentState }
   | { type: 'agentShow' }
+  | { type: 'runTabs'; offer: RunTabsOffer | null }
   | { type: 'permission'; card: PermissionCard | null }
   | { type: 'window'; maximized: boolean }
   | { type: 'quit'; warning: boolean }

@@ -1390,6 +1390,27 @@ export class BrowserManager {
     return { closed: plan.close.length, restorable }
   }
 
+  /**
+   * Close the tabs a run opened, as one answer: what closed and what can be reopened. Refused tabs
+   * (pinned, taken over, already gone) are simply not in the count - the offer already excluded them,
+   * and this second check is the one that runs after the user may have changed their mind.
+   */
+  closeRunTabs(tabIds: readonly number[]): { closed: number; restorable: Array<{ url: string; title: string }> } {
+    const restorable: Array<{ url: string; title: string }> = []
+    let closed = 0
+    for (const id of tabIds) {
+      const record = this.tabs.get(id)
+      if (record === undefined || !record.agent || record.pinned) continue
+      const url = record.suspendedUrl ?? record.url
+      if (url !== '' && !url.startsWith('aster://') && url !== 'about:blank') {
+        restorable.push({ url, title: record.title || url })
+      }
+      this.closeTab(id)
+      closed += 1
+    }
+    return { closed, restorable }
+  }
+
   closeTab(id: number): void {
     const record = this.tabs.get(id)
     if (!record) return

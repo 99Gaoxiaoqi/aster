@@ -209,6 +209,20 @@ export class BrowserRouter implements AgentBrowser {
     return this.media.run(tabId ?? this.frontTabId() ?? undefined, program, args)
   }
 
+  /** Close a run's tabs wherever their windows are; one answer for the whole offer. */
+  closeRunTabs(tabIds: readonly number[]): { closed: number; restorable: Array<{ url: string; title: string }> } {
+    const closed: Array<{ url: string; title: string }> = []
+    let count = 0
+    for (const id of tabIds) {
+      const browser = this.find(id)
+      if (browser === null) continue
+      const result = browser.closeRunTabs([id])
+      count += result.closed
+      closed.push(...result.restorable)
+    }
+    return { closed: count, restorable: closed }
+  }
+
   /** Presence is per tab and the manager owns it; the router only finds the right one. */
   applyPresence(tabId: number, event: AgentEvent): PresenceResult {
     const browser = this.find(tabId)

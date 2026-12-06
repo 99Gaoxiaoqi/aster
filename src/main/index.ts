@@ -19,6 +19,7 @@ import { AgentRunTracker } from './agent-run'
 import { AgentNotifications } from './agent-notifications'
 import { attentionCopy } from './agent-notification-copy'
 import { firstSentence } from '../shared/agent-attention'
+import { offerTabIds, type RunTabsOffer } from '../shared/agent-run-tabs'
 import { WindowRegistry } from './window-registry'
 import { appArguments, launchTargets } from './launch-targets'
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
@@ -250,6 +251,8 @@ let agent: AgentHost | null = null
 const agentRun = new AgentRunTracker()
 /** The agent's two system notes. Enabled by default; a future setting can turn them off. */
 const agentNotifications = new AgentNotifications(() => attentionCopy(pageLanguage()))
+/** The tabs the last run opened, waiting under its reply. */
+let runTabsOffer: RunTabsOffer | null = null
 /** The selection result cards' state; constructed in bootstrap where a model turn can be answered. */
 let selectionCards: SelectionCards | null = null
 let settings: SettingsStore | null = null
@@ -640,6 +643,27 @@ let scheduled: ScheduledStore | null = null
 let activity: ActivityStore | null = null
 let activityRuntime: ActivityRuntime | null = null
 let recorder: SkillRecorderSession | null = null
+
+/** Publish the offer only when it changes; a redraw per tool call would restart the renderer's state. */
+function setRunTabsOffer(offer: RunTabsOffer | null): void {
+  if (offer === null && runTabsOffer === null) return
+  runTabsOffer = offer
+  broadcast({ type: 'runTabs', offer })
+}
+
+/** After a reply: the tabs its run opened that are still the agent's, still open, and not pinned. */
+function offerRunTabs(state: AgentState): void {
+  const opened = new Set(agentRun.openedTabs())
+  const candidates = (browserRouter?.listTabs() ?? []).map((tab) => ({
+    id: tab.id,
+    openedByRun: opened.has(tab.id),
+    pinned: tab.pinned === true,
+    agent: tab.agent
+  }))
+  const tabIds = offerTabIds(candidates)
+  const reply = [...state.messages].reverse().find((message) => message.role === 'assistant' && message.text.trim() !== '')
+  setRunTabsOffer(reply !== undefined && tabIds.length > 0 ? { replyId: reply.id, tabIds } : null)
+}
 
 /**
  * A reply that took long enough to be worth interrupting someone for. The window is the one the
@@ -3471,6 +3495,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       agentRun.finish()
       if (stateEvent.state?.status === 'idle' && endedRun.active) {
         notifyFinished(endedRun.startedAt, stateEvent.state)
+        offerRunTabs(stateEvent.state)
+      } else if (stateEvent.state?.status === 'error') {
+        setRunTabsOffer(null)
       }
     }
     broadcast(event)
@@ -3652,7 +3679,10 @@ function registerIpc(): void {
     }
     const runRequest = site === undefined ? request : { ...request, site }
     return agent?.prompt(runRequest).then((answer) => {
-      if (!answer.queued) agentRun.begin(Date.now())
+      if (!answer.queued) {
+        setRunTabsOffer(null)
+        agentRun.begin(Date.now())
+      }
       return answer
     })
   })
@@ -4051,6 +4081,18 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('aster:agent:presence', (event) => browserFor(event)?.presenceSnapshot() ?? { seq: 0, tabs: {} })
+  ipcMain.handle('aster:agent:runTabs', () => runTabsOffer)
+  ipcMain.handle('aster:agent:closeRunTabs', (_event, replyId: string) => {
+    const offer = runTabsOffer
+    if (offer === null || offer.replyId !== replyId) return { closed: 0, restorable: [] }
+    setRunTabsOffer(null)
+    return browserRouter?.closeRunTabs(offer.tabIds) ?? { closed: 0, restorable: [] }
+  })
+  ipcMain.handle('aster:agent:keepRunTabs', (_event, replyId: string) => {
+    if (runTabsOffer === null || runTabsOffer.replyId !== replyId) return false
+    setRunTabsOffer(null)
+    return true
+  })
   ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
     const record = tabId === undefined ? browser?.activeTab() ?? null : managerOfTab(tabId)?.getTab(tabId) ?? null
     if (record === null) return null

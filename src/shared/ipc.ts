@@ -24,6 +24,7 @@ import type { SkillSuggestionsView } from './skill-suggestions'
 import type { SkillInputSpec } from './skill-file'
 import type { SearchProviderId, SearchState } from './search'
 import type { DropTarget } from './tab-drag'
+import type { RunTabsOffer } from './agent-run-tabs'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from './media'
 import type { WindowKind } from './window-model'
 import type {
@@ -251,6 +252,9 @@ export interface IpcContract {
   // yet (prompt has no declared type on either side, update:check returns a union I have not read to the end),
   // and a contract entry that guesses is the failure this file exists to stop.
   'aster:agent:presence': () => Promise<PresenceSnapshot>
+  'aster:agent:runTabs': () => Promise<RunTabsOffer | null>
+  'aster:agent:closeRunTabs': (replyId: string) => Promise<{ closed: number; restorable: Array<{ url: string; title: string }> }>
+  'aster:agent:keepRunTabs': (replyId: string) => Promise<boolean>
   'aster:agent:state': () => Promise<AgentState>
   'aster:agent:stop': () => Promise<StopReport | null>
   'aster:agent:switchEngine': (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>

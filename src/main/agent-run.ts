@@ -10,11 +10,14 @@ import { stepTargetOf, type AgentRunView, type AgentStep } from '../shared/agent
 
 export class AgentRunTracker {
   private viewValue: AgentRunView = { active: false, tabId: null, startedAt: 0, step: null }
+  /** Tabs this run opened, in order. A closed tab is filtered by the caller, which owns the tab list. */
+  private readonly opened = new Set<number>()
   /** Fired when the visible step changes. One sink: index.ts fans it out to every window. */
   onChange: (() => void) | null = null
 
   begin(now: number): void {
     this.viewValue = { active: true, tabId: null, startedAt: now, step: null }
+    this.opened.clear()
     this.onChange?.()
   }
 
@@ -37,8 +40,14 @@ export class AgentRunTracker {
     if (!this.viewValue.active || method !== 'open_tab') return
     const id = recordNumber(result, 'id')
     if (id === null) return
+    this.opened.add(id)
     this.viewValue = { ...this.viewValue, tabId: id }
     this.onChange?.()
+  }
+
+  /** The tabs this run opened (still only an id list; whether they are open is the manager's fact). */
+  openedTabs(): number[] {
+    return [...this.opened]
   }
 
   finish(): void {
