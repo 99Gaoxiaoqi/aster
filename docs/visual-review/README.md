@@ -163,3 +163,30 @@ CDP 在隔离目录（`ASTER_USER_DATA`）里读到的 `getBoundingClientRect`�
 - Agent 头部的状态点没有进入 pill 行内：那需要改 JSX 结构，而本轮约束是「不动 DOM」；用
   首行对齐达成同一左缘与行距，作为等价实现记录在这里。
 
+## 第四轮：Apple HIG 审查与修复（2026-12-07）
+
+完整报告见 `apple-hig-review.md`（Summary → Critical → Improvements → Craft notes → What
+works → Platform notes），按 `~/.agents/skills/apple-design/` 的流程与 HIG 原文逐条引用。
+
+本轮修的是实现与设计纪律之间的缝隙：
+
+- **对比度**：light accent `#0485f7` 两个方向都只有 3.68:1、`--ink-faint` 在 backboard 上
+  3.52/3.39:1、过期登录用了不存在的 `--warn-*`。accent → `#0d6ac4`、faint → `#47596d`、
+  warning → `#8a5200`；对比度矩阵最后两条「已记录偏差」清零。
+- **键盘焦点**：全文件只有 2 条 `:focus-visible`，多个输入框 `outline: 0` 且无替代。级联末尾
+  统一 2px accent ring，tab close 聚焦时显示 ×。
+- **生成页**：`PAGE_TOKENS` 缺 `--font-scale`（Reader 整页字号失效）、translate 的
+  `--radius`/`--accent-wash`/`--control-*`、activity 的 `--danger-line`/`--surface-raised`、
+  recall 的 `--hover`；全部补齐。`aster://error` 重建到页面字号步进 / ladder / radius token。
+- **表面**：首次启动、导入、右键菜单、CPU banner 的未定义 token、浏览器默认按钮、26px 行高与
+  18/14px 未缩放字号；统一到 primary/ghost、600/700 字重、28px 菜单行与 15/13/12 字阶。
+
+`node scripts/style-metrics.mjs`：圆角字面量种类 4 → **2**；`var()` 1173 → **1179**；
+hex 139 → 138；字重 7 种 → **2 种（600/700）**。`npm test`：1889 tests / 1887 pass / 1 skip
+/ 1 fail，唯一失败是 `motion-probe --check toast`，把 `styles.css` 换回 `HEAD` 后同样失败
+（本机 headless Chrome 的 `@starting-style` 时序，基线即有）。
+
+截图：`sidebar-{light,dark}.png`、`agent-{light,dark}.png`、`settings-{light,dark}.png` 已
+重拍（CDP 2x，六张均非黑帧；settings-dark 与上一版逐字节相同，因为 dark 侧本轮没有 token 变化）。
+
+
