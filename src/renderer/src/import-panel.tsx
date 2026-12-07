@@ -28,9 +28,9 @@ type Busy = 'idle' | 'sources' | 'preview' | 'run'
 const ALL_CATEGORIES: readonly ImportCategory[] = IMPORT_CATEGORIES
 
 const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }
-const small: React.CSSProperties = { margin: 0, fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }
-const choice: React.CSSProperties = { display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }
-const list: React.CSSProperties = { margin: 0, paddingLeft: 18, fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.7 }
+const small: React.CSSProperties = { margin: 0, fontSize: 'calc(12px * var(--font-scale))', color: 'var(--ink-muted)', lineHeight: 1.6 }
+const choice: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', fontSize: 'calc(12px * var(--font-scale))' }
+const list: React.CSSProperties = { margin: 0, paddingLeft: 16, fontSize: 'calc(12px * var(--font-scale))', color: 'var(--ink-muted)', lineHeight: 1.7 }
 
 const categoryCount = (counts: ImportPreviewCounts, category: ImportCategory): number => {
   if (category === 'cookies') return counts.cookies ?? 0
@@ -186,7 +186,7 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
   }, [categories, previews])
 
   return (
-    <div style={{ display: 'grid', gap: 10 }}>
+    <div style={{ display: 'grid', gap: 8 }}>
       {busy === 'sources' ? <p style={small}>{t('import.readingSources')}</p> : null}
       {busy === 'idle' && sources.length === 0 ? <p style={small}>{t('import.sourcesEmpty')}</p> : null}
 
@@ -213,7 +213,7 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
             {source.running ? t('import.sourceRunning') : t('import.sourceClosed')}
           </p>
           <div style={{ display: 'grid', gap: 4 }}>
-            <span style={{ fontSize: 12 }}>{t('import.profiles')}</span>
+            <span style={{ fontSize: 'calc(12px * var(--font-scale))' }}>{t('import.profiles')}</span>
             {source.profiles.map((profile) => (
               <label key={profile.dir} style={choice}>
                 <input
@@ -223,12 +223,12 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
                   onChange={() => toggleProfile(profile.dir)}
                 />
                 {profile.name}
-                <span style={{ color: 'var(--text-dim)' }}>{profile.dir}</span>
+                <span style={{ color: 'var(--ink-muted)' }}>{profile.dir}</span>
               </label>
             ))}
           </div>
           <div style={{ display: 'grid', gap: 4 }}>
-            <span style={{ fontSize: 12 }}>{t('import.categories')}</span>
+            <span style={{ fontSize: 'calc(12px * var(--font-scale))' }}>{t('import.categories')}</span>
             <div style={row}>
               {ALL_CATEGORIES.map((category) => (
                 <label key={category} style={choice}>
@@ -245,6 +245,7 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
           </div>
           <div style={row}>
             <button
+              className="ghost"
               type="button"
               onClick={() => void preview()}
               disabled={busy !== 'idle' || selectedProfiles.size === 0}
@@ -252,6 +253,7 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
               {t('import.previewButton')}
             </button>
             <button
+              className="primary"
               type="button"
               onClick={() => void run()}
               disabled={busy !== 'idle' || selectedProfiles.size === 0 || categories.size === 0}
@@ -289,7 +291,7 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
 
       {finish !== undefined ? (
         <div style={row}>
-          <button type="button" onClick={finish.onClick} disabled={busy === 'run'}>
+          <button className="primary" type="button" onClick={finish.onClick} disabled={busy === 'run'}>
             {finish.label}
           </button>
         </div>
@@ -298,15 +300,15 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
       {notice !== null ? <p style={{ ...small, color: 'var(--danger-text)' }}>{notice}</p> : null}
 
       {result !== null ? (
-        <div style={{ display: 'grid', gap: 8, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
-          <span style={{ fontSize: 13 }}>{t('import.resultTitle')}</span>
+        <div style={{ display: 'grid', gap: 8, paddingTop: 12, borderTop: '1px solid var(--separator)' }}>
+          <span style={{ fontSize: 'calc(13px * var(--font-scale))' }}>{t('import.resultTitle')}</span>
           {result.profiles.map((profile) => (
             <div key={`${profile.sourceDir}-${profile.targetProfileId}`} style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12 }}>
+              <span style={{ fontSize: 'calc(12px * var(--font-scale))' }}>
                 {profile.sourceDir} → {profile.targetProfileName}
               </span>
               {profile.results.map((entry) => (
-                <div key={entry.category} style={{ display: 'grid', gap: 2 }}>
+                <div key={entry.category} style={{ display: 'grid', gap: 4 }}>
                   <span style={small}>
                     {t(`import.category.${entry.category}`)} · {t(`import.status.${entry.status}`)} ·{' '}
                     {t('import.resultCounts', {

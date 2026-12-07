@@ -62,18 +62,18 @@ export const CpuBanner = (): ReactElement | null => {
         display: 'flex',
         alignItems: 'center',
         gap: 8,
-        padding: '6px 12px',
-        fontSize: 12,
+        padding: '8px 12px',
+        fontSize: 'calc(12px * var(--font-scale))',
         color: 'var(--ink)',
-        background: 'var(--surface-2)',
-        borderBottom: '1px solid var(--line)'
+        background: 'var(--surface)',
+        borderBottom: '1px solid var(--separator)'
       }}
     >
       <span>{t('cpu.banner', { label: text })}</span>
       <button
         type="button"
         onClick={() => setAlerts([])}
-        style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--ink-muted)', background: 'none', border: 'none', cursor: 'pointer' }}
+        style={{ marginLeft: 'auto', padding: '4px 8px', borderRadius: 'var(--radius-sm)', fontSize: 'calc(12px * var(--font-scale))', color: 'var(--ink-muted)', background: 'none', border: 'none', cursor: 'pointer' }}
       >
         {t('cpu.dismiss')}
       </button>

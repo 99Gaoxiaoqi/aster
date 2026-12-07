@@ -32,7 +32,7 @@ const MENU_WIDTH = 208
  * clipped, and the rows under the cursor are the ones the user aimed at.
  */
 const place = (point: Point, width: number, rows: number, viewport: { width: number; height: number }): Point => {
-  const height = rows * 26 + 12
+  const height = rows * 28 + 16
   const x = Math.max(4, Math.min(point.x, viewport.width - width - 4))
   const y = Math.max(4, Math.min(point.y, viewport.height - height - 4))
   return { x, y }
@@ -42,21 +42,21 @@ const rowStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  gap: 12,
-  height: 26,
-  padding: '0 10px',
+  gap: 8,
+  height: 28,
+  padding: '0 8px',
   border: 0,
   borderRadius: 'var(--radius-sm)',
   background: 'transparent',
   color: 'var(--ink)',
-  fontSize: 13,
+  fontSize: 'calc(13px * var(--font-scale))',
   textAlign: 'left',
   width: '100%'
 }
 
 const keyStyle: React.CSSProperties = {
   color: 'var(--ink-faint)',
-  fontSize: 12
+  fontSize: 'calc(12px * var(--font-scale))'
 }
 
 /**
@@ -171,7 +171,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
         left: x,
         top: y,
         width: MENU_WIDTH,
-        padding: 6,
+        padding: 8,
         border: '1px solid var(--separator)',
         borderRadius: 'var(--radius-md)',
         background: 'var(--surface)',
@@ -183,7 +183,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
         const isEnabled = enabled(index)
         return (
           <div key={item.kind + ':' + String(index)}>
-            {item.separated ? <div style={{ height: 1, margin: '4px 6px', background: 'var(--separator)' }} /> : null}
+            {item.separated ? <div style={{ height: 1, margin: '4px 0', background: 'var(--separator)' }} /> : null}
             <button
               type="button"
               role="menuitem"

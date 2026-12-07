@@ -43,11 +43,11 @@ const card = {
   color: 'var(--ink)',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-xl)',
-  padding: '22px 24px',
+  padding: '24px',
   boxShadow: 'var(--shadow-deep)'
 } as const
 
-const muted = { color: 'var(--ink-muted)', fontSize: '13px', lineHeight: '1.5' } as const
+const muted = { color: 'var(--ink-muted)', fontSize: 'calc(13px * var(--font-scale))', lineHeight: '1.5' } as const
 
 export const FirstRunWizard = (): ReactElement | null => {
   const t = useTranslate()
@@ -109,13 +109,13 @@ export const FirstRunWizard = (): ReactElement | null => {
       <div style={card}>
         {step === 'ask' ? (
           <>
-            <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>{t('import.askTitle')}</h2>
+            <h2 style={{ margin: '0 0 8px', fontSize: 'calc(15px * var(--font-scale))', letterSpacing: '-.02em' }}>{t('import.askTitle')}</h2>
             <p style={muted}>{t('import.askBody')}</p>
-            <div style={{ display: 'flex', gap: '10px', marginTop: '18px' }}>
-              <button type="button" onClick={() => setStep('choose')}>
+            <div style={{ display: 'flex', gap: '8px', marginTop: '16px' }}>
+              <button className="primary" type="button" onClick={() => setStep('choose')}>
                 {t('import.start')}
               </button>
-              <button type="button" onClick={() => void finish()}>
+              <button className="ghost" type="button" onClick={() => void finish()}>
                 {t('import.decline')}
               </button>
             </div>
@@ -124,9 +124,9 @@ export const FirstRunWizard = (): ReactElement | null => {
 
         {step === 'choose' ? (
           <>
-            <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>{t('import.chooseTitle')}</h2>
+            <h2 style={{ margin: '0 0 8px', fontSize: 'calc(15px * var(--font-scale))', letterSpacing: '-.02em' }}>{t('import.chooseTitle')}</h2>
             <p style={muted}>{t('import.chooseBody')}</p>
-            <div style={{ marginTop: '12px' }}>
+            <div style={{ marginTop: '16px' }}>
               <ImportPanel finish={{ label: t('import.finish'), onClick: () => void finish() }} />
             </div>
           </>
