@@ -173,6 +173,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
       role="menu"
       aria-label={t('menu.label')}
       className={`context-menu${leaving ? ' leaving' : ''}`}
+      inert={leaving || undefined}
       onAnimationEnd={onAnimationEnd}
       style={{
         position: 'fixed',
@@ -199,7 +200,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
               disabled={!isEnabled}
               onPointerEnter={() => setActive(index)}
               onClick={() => {
-                if (!isEnabled) return
+                if (!isEnabled || leaving) return
                 onPick(item)
                 requestExit()
               }}

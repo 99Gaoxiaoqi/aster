@@ -457,7 +457,8 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   if (!palette.mounted) return null
 
   const choose = (row: (typeof results)[number] | undefined) => {
-    if (!row) return
+    // Native Enter/Space on a focused row bypasses the input's keydown guard; leaving owns both.
+    if (row === undefined || palette.leaving) return
     palette.requestExit()
     if (row.kind === 'tab') {
       void window.aster.tabs.activate(row.tab.id)
@@ -514,7 +515,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
       <div
         aria-label={t('palette.label')}
         aria-modal="true"
-        className={`palette${palette.leaving ? ' leaving' : ''}`}
+        className={`palette${palette.leaving ? ' leaving' : ''}`} inert={palette.leaving || undefined}
         onMouseDown={(event) => event.stopPropagation()}
         role="dialog"
       >

@@ -320,12 +320,25 @@ function GroupPanels() {
   const editPanel = useExitWhenClosed<HTMLFormElement>(groupEdit !== null, () => setGroupEdit(null), 80)
   const colorPanel = useExitWhenClosed<HTMLDivElement>(recolorGroupId !== null, () => setRecolorGroupId(null), 80)
   const movePanel = useExitWhenClosed<HTMLDivElement>(moveTabTarget !== null, () => setMoveTabTarget(null), 80)
+  // The store clears the panel's data the moment its close runs, but the leaving DOM still has one
+  // fade to play; the last non-null value keeps that frame alive until `mounted` drops it.
+  const lastGroupEdit = useRef(groupEdit)
+  if (groupEdit !== null) lastGroupEdit.current = groupEdit
+  const lastRecolorId = useRef(recolorGroupId)
+  if (recolorGroupId !== null) lastRecolorId.current = recolorGroupId
+  const lastMoveTarget = useRef(moveTabTarget)
+  if (moveTabTarget !== null) lastMoveTarget.current = moveTabTarget
+  // Inside a leaving panel these refs are the closed snapshot; the guards below read them instead of
+  // the (already cleared) store value.
+  const editData = (editPanel.leaving ? lastGroupEdit.current : groupEdit) ?? lastGroupEdit.current
+  const recolorId = colorPanel.leaving ? lastRecolorId.current : recolorGroupId
+  const moveTarget = movePanel.leaving ? lastMoveTarget.current : moveTabTarget
 
   // Seed the form when it opens, and again if the group's current name arrives from a push underneath it.
   useEffect(() => {
     if (groupEdit === null) return
     setName(groupEdit.kind === 'rename' ? groups.find((group) => group.id === groupEdit.groupId)?.name ?? '' : '')
-    if (groupEdit.kind === 'create') setColor(DEFAULT_GROUP_COLOR)
+    if (editData !== null && editData.kind === 'create') setColor(DEFAULT_GROUP_COLOR)
   }, [groupEdit, groups])
 
   const submit = (event: React.FormEvent): void => {
@@ -357,13 +370,13 @@ function GroupPanels() {
 
   return (
     <div className="group-panels">
-      {editPanel.mounted && groupEdit !== null ? (
+      {editPanel.mounted && editData !== null ? (
         <form
           className={`group-editor${editPanel.leaving ? ' leaving' : ''}`} inert={editPanel.leaving || undefined}
           onAnimationEnd={editPanel.onAnimationEnd}
           onSubmit={submit}
         >
-          <div className="group-editor-title">{groupEdit.kind === 'create' ? t('chrome.groupCreateTitle') : t('chrome.groupRenameTitle')}</div>
+          <div className="group-editor-title">{editData.kind === 'create' ? t('chrome.groupCreateTitle') : t('chrome.groupRenameTitle')}</div>
           <input
             autoFocus
             className="group-editor-input"
@@ -372,7 +385,7 @@ function GroupPanels() {
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
-          {groupEdit.kind === 'create' ? (
+          {editData.kind === 'create' ? (
             <div className="group-swatches" role="group" aria-label={t('chrome.groupColor')}>
               {GROUP_COLORS.map((entry) => (
                 <button
@@ -403,9 +416,9 @@ function GroupPanels() {
         </form>
       ) : null}
 
-      {colorPanel.mounted && recolorGroupId !== null ? (
+      {colorPanel.mounted && recolorId !== null ? (
         <div
-          className={`group-editor${colorPanel.leaving ? ' leaving' : ''}`}
+          className={`group-editor${colorPanel.leaving ? ' leaving' : ''}`} inert={colorPanel.leaving || undefined}
           onAnimationEnd={colorPanel.onAnimationEnd}
         >
           <div className="group-editor-title">{t('chrome.groupColor')}</div>
@@ -414,12 +427,12 @@ function GroupPanels() {
               <button
                 key={entry.id}
                 type="button"
-                className={`group-swatch${groups.find((group) => group.id === recolorGroupId)?.color === entry.id ? ' active' : ''}`}
+                className={`group-swatch${groups.find((group) => group.id === recolorId)?.color === entry.id ? ' active' : ''}`}
                 style={{ backgroundColor: groupColorCss(entry.id) }}
                 aria-label={entry.label}
                 title={entry.label}
                 onClick={() => {
-                  void window.aster.groups.setColor(recolorGroupId, entry.id)
+                  void window.aster.groups.setColor(recolorId, entry.id)
                   colorPanel.requestExit()
                 }}
               />
@@ -433,10 +446,10 @@ function GroupPanels() {
         </div>
       ) : null}
 
-      {movePanel.mounted && moveTabTarget !== null ? (
+      {movePanel.mounted && moveTarget !== null ? (
         <div
           aria-label={t('chrome.moveToGroup')}
-          className={`group-editor${movePanel.leaving ? ' leaving' : ''}`}
+          className={`group-editor${movePanel.leaving ? ' leaving' : ''}`} inert={movePanel.leaving || undefined}
           onAnimationEnd={movePanel.onAnimationEnd}
           role="menu"
         >
@@ -454,7 +467,7 @@ function GroupPanels() {
             type="button"
             className="group-choice"
             onClick={() => {
-              const tabId = moveTabTarget
+              const tabId = moveTarget
               setMoveTabTarget(null)
               setGroupEdit({ kind: 'create', moveTabId: tabId })
             }}

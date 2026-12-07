@@ -112,9 +112,10 @@ export function useExitWhenClosed<T extends HTMLElement>(
 
   return {
     mounted: open || !exited,
-    // `open` may still be true during the exit (the owner clears it when the fade ends), so the flag
-    // alone cannot decide this; a surface that reopened mid-exit resets `leaving` via the key above.
-    leaving: leaving && !exited,
+    // `open` may still be true for a tick after the exit ended (an async owner clears it later):
+    // keeping `leaving` on through that tick holds the ghost invisible and inert instead of flashing
+    // it back. A reopen mid-exit resets `leaving` via the key above, so this cannot stick.
+    leaving: leaving || (exited && open),
     requestExit,
     onAnimationEnd,
   }

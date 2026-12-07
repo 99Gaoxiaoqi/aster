@@ -2541,6 +2541,11 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .palette.leaving, .palette-scrim.leaving { animation-duration: var(--motion-fast); }
 .overlay.leaving, .dialog.leaving { animation-duration: var(--motion-instant); }
 
+/* A full-window scrim keeps intercepting while it fades: a click during the exit has no target
+   any more, and letting it through would land on whatever the dialog was covering. */
+.overlay.leaving, .palette-scrim.leaving {
+  pointer-events: auto;
+}
 .toast.leaving {
   opacity: 0;
   transform: translateY(4px);
