@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { useEffect, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { Compass, Keyboard, Puzzle, ScrollText, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
@@ -448,6 +449,21 @@ export function SettingsPage(): ReactElement | null {
   const motionLive = useMotionLive()
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const [pane, setPane] = useState<string>('general')
+  // A pane switch cross-dissolves through the View Transitions API: the old pane's snapshot fades
+  // into the new one in place (Apple System Settings' move), instead of the old vanishing while the
+  // new one rises. Scoped to the panes box by its view-transition-name, so the nav list holds still.
+  // flushSync is what makes the DOM swap land inside the transition's callback, as the API requires.
+  const choosePane = (id: string): void => {
+    const doc = document as Document & { startViewTransition?: (update: () => void) => unknown }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (typeof doc.startViewTransition !== 'function' || reduced) {
+      setPane(id)
+      return
+    }
+    doc.startViewTransition(() => {
+      flushSync(() => setPane(id))
+    })
+  }
   const [query, setQuery] = useState('')
 
   // A search belongs to the visit that typed it: reopening the surface starts from the whole list,
@@ -510,7 +526,7 @@ export function SettingsPage(): ReactElement | null {
                   aria-current={id === current ? 'page' : undefined}
                   className="settings-nav-item"
                   key={id}
-                  onClick={() => setPane(id)}
+                  onClick={() => choosePane(id)}
                   type="button"
                 >
                   <Icon aria-hidden size={16} />
@@ -522,7 +538,7 @@ export function SettingsPage(): ReactElement | null {
             <select
               aria-label={t('settings.paneLabel')}
               className="settings-nav-select"
-              onChange={(event) => setPane(event.target.value)}
+              onChange={(event) => choosePane(event.target.value)}
               value={current ?? ''}
             >
               {shown.map(({ id, label }) => (

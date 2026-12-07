@@ -2486,10 +2486,17 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .tool-details[open] .tool-body { animation: motion-fade var(--motion-fast) var(--motion-ease); }
 .reply-offer, .queue-item, .attachment, .chat-row { animation: motion-rise var(--motion-base) var(--motion-ease); }
 
-/* A settings pane is keyed by its section id, so it mounts fresh on every switch: the entrance is
-   what makes the swap read as "this pane arrived", not "everything blinked". Fast, so browsing
-   eighteen sections never feels gated. */
-.settings-pane { animation: motion-rise var(--motion-fast) var(--motion-ease); }
+/* A settings pane is keyed by its section id. The switch itself cross-dissolves through the View
+   Transitions API scoped to this box (settings.tsx choosePane) - the old pane's snapshot fades into
+   the new one in place, Apple System Settings' move. No rise here: vertical movement belongs to
+   arrivals, not to a lateral nav. */
+.settings-panes { view-transition-name: settings-panes; }
+::view-transition-old(settings-panes), ::view-transition-new(settings-panes) {
+  animation-duration: var(--motion-base);
+  animation-timing-function: var(--motion-ease);
+}
+::view-transition-old(settings-panes) { height: 100%; object-fit: cover; }
+::view-transition-new(settings-panes) { height: auto; }
 
 /* The stop pill appears the moment a run starts, in the slot the user was about to click; the pop
    explains the swap without moving anything the user is aiming at. */

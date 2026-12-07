@@ -176,7 +176,10 @@ const INLINE_UNJUDGED_RULES = 1;
 // 75 since the settings checkbox fix: a checkbox is a 16px control of its own, not a 36px text field
 // or a member of a labelled row unit; `.field input[type='checkbox']` and its `.settings-pane`
 // refinement are two height declarations for that one control.
-const UNJUDGED_HEIGHT_RULES = 75;
+// 77 since the settings pane cross-dissolve: the two `::view-transition-(old|new)(settings-panes)`
+// snapshot pseudos carry `height: 100%` / `height: auto` so the outgoing snapshot covers the box
+// while the incoming one lays out - both are transition plumbing, not row units.
+const UNJUDGED_HEIGHT_RULES = 77;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();
