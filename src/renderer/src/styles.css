@@ -1276,11 +1276,12 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .composer textarea::placeholder { color: var(--ink-faint); }
 .composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.composer-submit { display: flex; align-items: center; gap: 8px; }
-.hint { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.composer-submit { display: flex; align-items: center; gap: 8px; flex: none; }
+.hint { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 /* One height for both: the round send and the stop pill sit on the same baseline as the model pill. */
 .send, .stop {
   height: 28px; padding: 0 12px;
+  flex: none; white-space: nowrap;
   border: 0; border-radius: var(--radius-md);
   font-size: calc(12px * var(--font-scale)); font-weight: 600;
 }
@@ -2352,7 +2353,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .recorder-note { color: var(--danger-text); font-size: calc(12px * var(--font-scale)); }
 /* The model picker pill on the send row: one line, 24px, the engine menu opens above it. */
 .composer-model { position: relative; display: inline-flex; align-items: center; }
-.model-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; max-width: 150px; padding: 0 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.model-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; max-width: 150px; padding: 0 8px; flex: none; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .model-pill:hover { color: var(--ink); background: var(--wash); }
 .model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-effort { flex: none; color: var(--ink-faint); }
