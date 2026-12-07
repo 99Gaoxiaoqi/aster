@@ -122,6 +122,26 @@ export const afterPaint: AfterPaint = (run) => {
   requestAnimationFrame(() => requestAnimationFrame(run))
 }
 
+
+/**
+ * Cross-dissolves a whole-surface change instead of snapping it.
+ *
+ * A theme or accent swap repaints every surface at once; the View Transitions API is the one
+ * mechanism that blends the old painting into the new one without a global transition class (which
+ * would slow every later hover) and without per-control rules. `system` startup and settings reads
+ * keep their immediate swap - only an explicit user change dissolves. Browsers without the API and
+ * users who ask for reduced motion get the immediate swap; the attribute guard above stays in both
+ * paths, so nothing here depends on the blend having happened.
+ */
+export const withViewTransition = (run: () => void): void => {
+  const doc = document as Document & { startViewTransition?: (update: () => void) => unknown }
+  if (typeof doc.startViewTransition !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    run()
+    return
+  }
+  doc.startViewTransition(run)
+}
+
 export const applyAppearance = (
   values: Pick<AppearanceSettings, 'theme' | 'themeColor' | 'fontScale'>,
   root: AppearanceRoot,

@@ -3,7 +3,7 @@ import type { ReactElement, ReactNode } from 'react'
 import { Compass, Keyboard, Puzzle, ScrollText, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
-import { applyAppearance, THEME_ENABLED } from './apply-appearance'
+import { applyAppearance, withViewTransition, THEME_ENABLED } from './apply-appearance'
 import { useMotionLive } from './motion-live'
 import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
@@ -177,7 +177,7 @@ function AppearancePane(): ReactElement {
         setError(t('settings.notReady'))
         return
       }
-      applyAppearance(stored, document.documentElement, prefersDark())
+      withViewTransition(() => applyAppearance(stored, document.documentElement, prefersDark()))
       setValues(stored)
       setDraft({ newTabUrl: stored.newTabUrl, homepageUrl: stored.homepageUrl })
       setError(null)

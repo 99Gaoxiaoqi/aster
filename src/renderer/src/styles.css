@@ -2469,7 +2469,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 
 /* The stop pill appears the moment a run starts, in the slot the user was about to click; the pop
    explains the swap without moving anything the user is aiming at. */
-.stop { animation: motion-pop var(--motion-instant) var(--motion-ease); }
+.stop { animation: motion-pop var(--motion-fast) var(--motion-ease); }
 
 /* Text that counts: durations, effort tiers, queue counts. Tabular figures keep a ticking value
    from wiggling the row it sits in. */
@@ -2623,6 +2623,14 @@ a:focus-visible,
    static wash, so the prompt still says what is happening and the key
    still quits.
    ------------------------------------------------------------------ */
+/* The theme cross-dissolve (apply-appearance.ts startViewTransition). The snapshot pair uses the
+   project's own duration and curve so the blend reads as part of the same motion language; without
+   these rules the browser's default 250ms ease would play. */
+::view-transition-old(root), ::view-transition-new(root) {
+  animation-duration: var(--motion-base);
+  animation-timing-function: var(--motion-ease);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -2631,6 +2639,13 @@ a:focus-visible,
     animation-iteration-count: 1 !important;
     transition-duration: var(--motion-off) !important;
     scroll-behavior: auto !important;
+  }
+  /* The `*` above cannot reach the top-layer snapshot pseudos: name them. */
+  ::view-transition-group(*),
+  ::view-transition-image-pair(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: var(--motion-off) !important;
   }
   .quit-warning-fill {
     animation: none !important;

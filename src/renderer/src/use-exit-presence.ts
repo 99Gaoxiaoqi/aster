@@ -26,6 +26,10 @@ export function useExitPresence<T extends HTMLElement>(
   const [leaving, setLeaving] = useState(false)
   const timer = useRef<number | null>(null)
 
+  // The stylesheet's reduced-motion override finishes the exit in ~1ms, so the fallback must not
+  // wait out the full duration before cleaning up - it would delay the unmount for nothing.
+  const fallbackMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 16 : exitMs
+
   // A surface that changes identity while leaving (a right-click re-aims the one shared menu) is a
   // new open, not the tail of the old one: cancel the exit and keep the element.
   useEffect(() => {
@@ -39,15 +43,22 @@ export function useExitPresence<T extends HTMLElement>(
   const requestExit = useCallback((): void => {
     setLeaving((current) => {
       if (current) return current
-      timer.current = window.setTimeout(close, exitMs + 50)
+      timer.current = window.setTimeout(close, fallbackMs + 50)
       return true
     })
-  }, [close, exitMs])
+  }, [close, fallbackMs])
 
   const onAnimationEnd = useCallback(
     (event: AnimationEvent<T>): void => {
       // Child animations bubble; only the layer's own fade is the signal to unmount.
-      if (leaving && event.target === event.currentTarget && event.animationName === 'motion-leave') close()
+      if (leaving && event.target === event.currentTarget && event.animationName === 'motion-leave') {
+        // The event arrived first: retire the fallback so close runs exactly once.
+        if (timer.current !== null) {
+          window.clearTimeout(timer.current)
+          timer.current = null
+        }
+        close()
+      }
     },
     [close, leaving],
   )
