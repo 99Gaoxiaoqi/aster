@@ -57,9 +57,6 @@ export function McpSettings(): ReactElement {
   return (
     <div>
       <h3>{t('mcp.title')}</h3>
-      <p className="hint">
-        {t('mcp.intro')}
-      </p>
 
       {state === null ? <p className="hint">{error ?? t('mcp.reading')}</p> : null}
 

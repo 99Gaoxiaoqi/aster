@@ -60,7 +60,6 @@ export function SearchSettings(): ReactElement {
   return (
     <section aria-label={t('settings.searchTitle')} className="provider-section">
       <h3>{t('settings.searchTitle')}</h3>
-      <p className="hint">{t('settings.searchIntro')}</p>
       <label className="field">
         <span>{t('settings.searchProvider')}</span>
         <select

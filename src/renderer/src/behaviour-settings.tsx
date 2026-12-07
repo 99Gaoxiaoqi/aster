@@ -120,47 +120,43 @@ export function BehaviourSettings(): ReactElement {
       <h3>{t('behaviour.title')}</h3>
 
       <label className="field">
-        <span>{t('behaviour.quickLookLinks')}</span>
+        <span title={t('behaviour.quickLookLinksHint')}>{t('behaviour.quickLookLinks')}</span>
         <Toggle
           checked={values.openLinksInQuickLook}
           label={t('behaviour.quickLookLinks')}
           onChange={(on) => void write({ openLinksInQuickLook: on })}
         />
-        <small>{t('behaviour.quickLookLinksHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('behaviour.tidyTitles')}</span>
+        <span title={t('behaviour.tidyTitlesHint')}>{t('behaviour.tidyTitles')}</span>
         <Toggle
           checked={values.tidyTabTitles}
           label={t('behaviour.tidyTitles')}
           onChange={(on) => void write({ tidyTabTitles: on })}
         />
-        <small>{t('behaviour.tidyTitlesHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('behaviour.tidyDownloads')}</span>
+        <span title={t('behaviour.tidyDownloadsHint')}>{t('behaviour.tidyDownloads')}</span>
         <Toggle
           checked={values.tidyDownloadNames}
           label={t('behaviour.tidyDownloads')}
           onChange={(on) => void write({ tidyDownloadNames: on })}
         />
-        <small>{t('behaviour.tidyDownloadsHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('behaviour.warnQuit')}</span>
+        <span title={t('behaviour.warnQuitHint')}>{t('behaviour.warnQuit')}</span>
         <Toggle
           checked={values.warnBeforeQuit}
           label={t('behaviour.warnQuit')}
           onChange={(on) => void write({ warnBeforeQuit: on })}
         />
-        <small>{t('behaviour.warnQuitHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('behaviour.idleCleanup')}</span>
+        <span title={t('behaviour.idleCleanupHint')}>{t('behaviour.idleCleanup')}</span>
         <select
           aria-label={t('behaviour.idleCleanup')}
           onChange={(event) => void write({ cleanAfterMinutes: Number(event.target.value) })}
@@ -171,11 +167,10 @@ export function BehaviourSettings(): ReactElement {
           <option value="60">{t('behaviour.hours', { count: 1 })}</option>
           <option value="180">{t('behaviour.hours', { count: 3 })}</option>
         </select>
-        <small>{t('behaviour.idleCleanupHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('behaviour.newWindowTarget')}</span>
+        <span title={t('behaviour.newWindowTargetHint')}>{t('behaviour.newWindowTarget')}</span>
         <select
           aria-label={t('behaviour.newWindowTarget')}
           onChange={(event) =>
@@ -186,11 +181,10 @@ export function BehaviourSettings(): ReactElement {
           <option value="little">{t('behaviour.newWindowLittle')}</option>
           <option value="tab">{t('behaviour.newWindowTab')}</option>
         </select>
-        <small>{t('behaviour.newWindowTargetHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('behaviour.routes')}</span>
+        <span title={t('behaviour.routesHint')}>{t('behaviour.routes')}</span>
         <textarea
           aria-label={t('behaviour.routes')}
           onChange={(event) => setDraft(event.target.value)}
@@ -199,11 +193,6 @@ export function BehaviourSettings(): ReactElement {
           spellCheck={false}
           value={draft}
         />
-        <small>
-          一行一条：<code>匹配规则 -&gt; external</code> 交给系统浏览器，
-          <code>匹配规则 -&gt; rewrite:目标</code> 改写到别的地址；<code>#</code> 开头是注释。
-          没有规则时行为完全不变。
-        </small>
       </label>
 
       {error !== null ? <p className="chat-error" role="alert">{error}</p> : null}

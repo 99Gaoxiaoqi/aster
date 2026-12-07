@@ -33,8 +33,7 @@ export function AgentModelsSettingsView(): ReactElement {
     return (
       <section aria-label={t('settings.agentModelsTitle')} className="provider-section">
         <h3>{t('settings.agentModelsTitle')}</h3>
-        <p className="hint">{t('settings.agentModelsIntro')}</p>
-        <p className="hint">{t('settings.notReady')}</p>
+          <p className="hint">{t('settings.notReady')}</p>
       </section>
     )
   }
@@ -89,7 +88,6 @@ export function AgentModelsSettingsView(): ReactElement {
   return (
     <section aria-label={t('settings.agentModelsTitle')} className="provider-section">
       <h3>{t('settings.agentModelsTitle')}</h3>
-      <p className="hint">{t('settings.agentModelsIntro')}</p>
       {rows.map(({ job, label }) => {
         const choice = value[job]
         return (
@@ -111,7 +109,7 @@ export function AgentModelsSettingsView(): ReactElement {
         )
       })}
       <label className="field">
-        <span>{t('settings.siteLearning')}</span>
+        <span title={t('settings.siteLearningHint')}>{t('settings.siteLearning')}</span>
         <input
           aria-label={t('settings.siteLearning')}
           checked={settings?.siteLearning !== false}
@@ -119,7 +117,6 @@ export function AgentModelsSettingsView(): ReactElement {
           type="checkbox"
         />
       </label>
-      <p className="hint">{t('settings.siteLearningHint')}</p>
       {error !== null ? <p className="chat-error" role="alert">{error}</p> : null}
       {error === null && saved ? <p className="hint">{t('settings.agentModelsSaved')}</p> : null}
     </section>

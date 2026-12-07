@@ -58,7 +58,6 @@ export function SignInsSettings(): ReactElement {
 
   return (
     <section aria-label={t('signins.section')} className="signins-view">
-      <p className="signins-hint">{t('signins.hint')}</p>
       <button
         className="signins-button"
         disabled={busy === '*'}

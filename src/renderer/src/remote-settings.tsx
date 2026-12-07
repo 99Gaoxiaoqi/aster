@@ -178,7 +178,7 @@ export function RemoteSettings(): ReactElement {
           {!state.canEncrypt ? <p className="profiles-status">{t('remote.encryptionUnavailable')}</p> : null}
 
           <label className="field">
-            <span>{t('remote.profile')}</span>
+            <span title={t('remote.profileHint')}>{t('remote.profile')}</span>
             <select
               disabled={state.enabled || busy}
               onChange={(event) => {
@@ -194,7 +194,6 @@ export function RemoteSettings(): ReactElement {
                 </option>
               ))}
             </select>
-            <small>{t('remote.profileHint')}</small>
           </label>
 
           {warning ? (
@@ -219,7 +218,7 @@ export function RemoteSettings(): ReactElement {
               </label>
 
               <div className="field">
-                <span>{t('remote.key')}</span>
+                <span title={t('remote.keyHint')}>{t('remote.key')}</span>
                 <div className="remote-actions">
                   <input
                     aria-label={t('remote.key')}
@@ -248,13 +247,11 @@ export function RemoteSettings(): ReactElement {
                     {t('remote.newKey')}
                   </button>
                 </div>
-                <small>{t('remote.keyHint')}</small>
               </div>
 
               {snippets !== null ? (
                 <div className="field">
-                  <span>{t('remote.snippet')}</span>
-                  <small>{t('remote.snippetHint', { url: snippetBase })}</small>
+                  <span title={t('remote.snippetHint', { url: snippetBase })}>{t('remote.snippet')}</span>
                   <div className="remote-actions">
                     <button className="profiles-button" onClick={() => void copySnippet('claude')} type="button">
                       {copied === 'claude' ? t('remote.copied') : t('remote.snippetClaude')}

@@ -110,7 +110,6 @@ export function ProfilesSettings(): ReactElement {
   return (
     <section className="profiles-settings" aria-label={t('profiles.section')}>
       <div className="profiles-title">{t('profiles.section')}</div>
-      <p className="profiles-hint">{t('profiles.hint')}</p>
 
       {!read ? <p className="profiles-status">{t('profiles.reading')}</p> : null}
 

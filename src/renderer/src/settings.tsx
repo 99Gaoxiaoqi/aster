@@ -95,11 +95,11 @@ const resolveLanguageOption = (stored: string): 'system' | 'zh-CN' | 'en' =>
   stored === 'zh-CN' || stored === 'en' ? stored : 'system'
 
 /**
- * One group of settings, drawn as a card whose rows are separated by a hairline.
+ * One group of settings, drawn as a card whose rows are grouped by whitespace.
  *
  * Settings panes are cards of rows with the control at the right end; the same shape here keeps
- * "which control belongs to which sentence" answerable without reading a sentence first. The card is
- * only presentation - each block still owns its own state and its own bridge.
+ * "which control belongs to which sentence" answerable from position alone. The card is a surface
+ * step on the pane, not a border. Each block still owns its own state and its own bridge.
  */
 function SettingsCard(props: { children: ReactNode }): ReactElement {
   return <div className="settings-card">{props.children}</div>
@@ -224,18 +224,17 @@ function AppearancePane(): ReactElement {
       */}
       {THEME_ENABLED ? (
       <label className="field">
-        <span>{t('settings.theme')}</span>
+        <span title={t('settings.themeHint')}>{t('settings.theme')}</span>
         <select value={values.theme} onChange={(event) => void write({ theme: event.target.value as AppearanceSettings['theme'] })}>
           {THEME_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>{t(option.label)}</option>
           ))}
         </select>
-        <small>{t('settings.themeHint')}</small>
       </label>
       ) : null}
 
       <label className="field">
-        <span>{t('settings.themeColor')}</span>
+        <span title={t('settings.themeColorHint')}>{t('settings.themeColor')}</span>
         <select
           aria-label={t('settings.themeColor')}
           onChange={(event) => void write({ themeColor: event.target.value as ThemeColor })}
@@ -245,11 +244,10 @@ function AppearancePane(): ReactElement {
             <option key={option.value} value={option.value}>{t(option.label)}</option>
           ))}
         </select>
-        <small>{t('settings.themeColorHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('settings.language')}</span>
+        <span title={t('settings.languageHint')}>{t('settings.language')}</span>
         <select
           aria-label={t('settings.language')}
           onChange={(event) => void chooseLanguage(resolveLanguageOption(event.target.value))}
@@ -261,11 +259,10 @@ function AppearancePane(): ReactElement {
             </option>
           ))}
         </select>
-        <small>{t('settings.languageHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('settings.fontScale')}</span>
+        <span title={t('settings.fontScaleHint')}>{t('settings.fontScale')}</span>
         <select
           aria-label={t('settings.fontScale')}
           onChange={(event) => void write({ fontScale: Number(event.target.value) / 100 })}
@@ -275,11 +272,10 @@ function AppearancePane(): ReactElement {
             <option key={percent} value={String(percent)}>{percent}%</option>
           ))}
         </select>
-        <small>{t('settings.fontScaleHint')}</small>
       </label>
 
       <label className="field">
-        <span>{t('settings.newTab')}</span>
+        <span title={t('settings.newTabHint')}>{t('settings.newTab')}</span>
         <input
           aria-label={t('settings.newTab')}
           onBlur={() => draft && draft.newTabUrl !== values.newTabUrl && void write({ newTabUrl: draft.newTabUrl })}
@@ -292,7 +288,6 @@ function AppearancePane(): ReactElement {
           type="text"
           value={draft?.newTabUrl ?? values.newTabUrl}
         />
-        <small>{t('settings.newTabHint')}</small>
       </label>
 
       <label className="field">
@@ -312,13 +307,12 @@ function AppearancePane(): ReactElement {
       </label>
 
       <div className="field">
-        <span>{t('settings.agentPanel')}</span>
+        <span title={t('settings.agentPanelHint')}>{t('settings.agentPanel')}</span>
         <Toggle
           checked={values.agentPanelOpen}
           label={t('settings.agentPanelLabel')}
           onChange={(open) => void write({ agentPanelOpen: open })}
         />
-        <small>{t('settings.agentPanelHint')}</small>
       </div>
 
       {error ? <p className="chat-error" role="alert">{error}</p> : null}

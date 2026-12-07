@@ -2300,9 +2300,9 @@ function unknownInternalPage(url: URL): string {
     --backboard: #bdd9fa;
     --surface: #ffffff;
     --border: #d6d9dd;
-    --ink: #2e445e;
-    --ink-muted: #3a4c62;
-    --ink-faint: #47596d;
+    --ink: #1a1a1a;
+    --ink-muted: #4a4a4a;
+    --ink-faint: #565656;
     --accent: #0d6ac4;
     --accent-ink: #ffffff;
   }
@@ -2317,9 +2317,9 @@ function unknownInternalPage(url: URL): string {
       --surface-secondary: #1b2431;
       --border: #33404f;
       --separator: #2b3646;
-      --ink: #e7edf5;
-      --ink-muted: #b3c1d1;
-      --ink-faint: #8fa3bf;
+      --ink: #ededed;
+      --ink-muted: #b4b4b4;
+      --ink-faint: #9a9a9a;
       --accent: #4ba3ff;
       --accent-ink: #08131f;
       --danger: #ff6b7a;
@@ -2389,9 +2389,9 @@ const PAGE_TOKENS = `
     --border: #d6d9dd;
     --border-strong: #c3c7cd;
     --separator: #dfe1e5;
-    --ink: #2e445e;
-    --ink-muted: #3a4c62;
-    --ink-faint: #47596d;
+    --ink: #1a1a1a;
+    --ink-muted: #4a4a4a;
+    --ink-faint: #565656;
     --accent: #0d6ac4;
     --accent-ink: #ffffff;
     --accent-wash: #0d6ac41a;
@@ -2434,9 +2434,9 @@ const PAGE_TOKENS = `
       --border: #33404f;
       --border-strong: #41505f;
       --separator: #2b3646;
-      --ink: #e7edf5;
-      --ink-muted: #b3c1d1;
-      --ink-faint: #8fa3bf;
+      --ink: #ededed;
+      --ink-muted: #b4b4b4;
+      --ink-faint: #9a9a9a;
       --accent: #4ba3ff;
       --accent-ink: #08131f;
       --accent-wash: #4ba3ff1f;
@@ -2810,9 +2810,9 @@ function historyPage(url: URL): string {
     --surface-secondary: #f2f3f5;
     --border: #d6d9dd;
     --separator: #dfe1e5;
-    --ink: #2e445e;
-    --ink-muted: #3a4c62;
-    --ink-faint: #47596d;
+    --ink: #1a1a1a;
+    --ink-muted: #4a4a4a;
+    --ink-faint: #565656;
     --accent: #0d6ac4;
     --accent-ink: #ffffff;
     --danger: #d32f3f;
@@ -2830,9 +2830,9 @@ function historyPage(url: URL): string {
       --surface-secondary: #1b2431;
       --border: #33404f;
       --separator: #2b3646;
-      --ink: #e7edf5;
-      --ink-muted: #b3c1d1;
-      --ink-faint: #8fa3bf;
+      --ink: #ededed;
+      --ink-muted: #b4b4b4;
+      --ink-faint: #9a9a9a;
       --accent: #4ba3ff;
       --accent-ink: #08131f;
       --danger: #ff6b7a;
@@ -2850,9 +2850,8 @@ function historyPage(url: URL): string {
     font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
   }
   header, main { width: min(900px, calc(100% - 52px)); margin: auto; }
-  header { padding: 30px 0 14px; }
-  mark { color: var(--ink-faint); font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
-  h1 { margin: 8px 0 18px; font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 700; }
+  header { padding: 32px 0 16px; }
+  h1 { margin: 0 0 18px; font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 600; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   form.search { flex: 1; min-width: 220px; display: flex; height: 36px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
   form.search input { flex: 1; min-width: 0; border: 0; padding: 0 12px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 13px; }
@@ -2872,10 +2871,10 @@ function historyPage(url: URL): string {
   main { padding-bottom: 34px; }
   section { margin-top: 18px; }
   h2 { margin: 0 0 8px; font-size: 13px; color: var(--ink-muted); font-weight: 600; }
-  .items { display: flex; flex-direction: column; gap: 6px; }
+  .items { display: flex; flex-direction: column; gap: 8px; }
   article {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
-    padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface);
+    padding: 12px 16px; border-radius: 8px; background: var(--surface);
   }
   .visit { min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
   .visit .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: var(--radius-sm); }
@@ -2889,7 +2888,7 @@ function historyPage(url: URL): string {
   .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: var(--radius-md);
             transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
-  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
+  .empty { margin-top: 32px; padding: 32px; text-align: center; border-radius: 12px; color: var(--ink-faint); }
   .count { color: var(--ink-faint); font-size: 12px; }
   @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
   /* Motion, the same vocabulary as PAGE_TOKENS: this page's token block predates the shared constant,
@@ -2917,7 +2916,6 @@ function historyPage(url: URL): string {
 </head>
 <body>
 <header>
-  <mark>${escapeHtml(copy.library)}</mark>
   <h1>${escapeHtml(copy.title)}</h1>
   <div class="row">
     <form action="aster://history" class="search" method="GET">
