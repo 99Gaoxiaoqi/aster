@@ -1005,7 +1005,7 @@ function createWindow(options: {
     minHeight: kind === 'little' ? 240 : 640,
     show: false,
     frame: false,
-    backgroundColor: '#bdd9fa', // colour-literal:ok #bdd9fa --backboard: the window paints before any stylesheet, and the first page is our pale new tab
+    backgroundColor: '#f5f5f5', // colour-literal:ok #f5f5f5 --backboard: the window paints before any stylesheet; the light board is neutral near-white
     title: 'Aster',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -1884,7 +1884,7 @@ function syncThemeSurface(): void {
   // One board per theme, each registered on its own line: the exception mechanism is
   // per-line and per-value on purpose, so an edit that changes the colour cannot inherit it.
   const darkBoard = '#0d1420' // colour-literal:ok #0d1420 the dark board, the value [data-theme='dark'] paints
-  const lightBoard = '#bdd9fa' // colour-literal:ok #bdd9fa the light board, the value :root paints
+  const lightBoard = '#f5f5f5' // colour-literal:ok #f5f5f5 the light board, the value :root paints
   for (const entry of windows.all()) {
     if (!entry.value.win.isDestroyed()) {
       entry.value.win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? darkBoard : lightBoard)
@@ -2297,9 +2297,9 @@ function unknownInternalPage(url: URL): string {
 <style>
   :root {
     color-scheme: light;
-    --backboard: #bdd9fa;
+    --backboard: #f5f5f5;
     --surface: #ffffff;
-    --border: #d6d9dd;
+    --border: #d6d6d6;
     --ink: #1a1a1a;
     --ink-muted: #4a4a4a;
     --ink-faint: #565656;
@@ -2382,13 +2382,13 @@ function escapeHtml(value: string): string {
 const PAGE_TOKENS = `
   :root {
     color-scheme: light;
-    --backboard: #bdd9fa;
+    --backboard: #f5f5f5;
     --surface: #ffffff;
     --surface-secondary: #f2f3f5;
     --surface-raised: #ffffff;
-    --border: #d6d9dd;
-    --border-strong: #c3c7cd;
-    --separator: #dfe1e5;
+    --border: #d6d6d6;
+    --border-strong: #c5c5c5;
+    --separator: #e0e0e0;
     --ink: #1a1a1a;
     --ink-muted: #4a4a4a;
     --ink-faint: #565656;
@@ -2399,8 +2399,8 @@ const PAGE_TOKENS = `
     --danger-text: #a82537;
     --danger-line: #d32f3f45;
     --danger-surface: #fdecee;
-    --wash: #0b1b330a;
-    --hover: #0b1b3314;
+    --wash: #00000008;
+    --hover: #00000012;
     --control-rest: #0b1b3314;
     --control-hover: #0b1b331f;
     /* Generated pages are separate documents: the renderer's --font-scale cannot reach them, so the
@@ -2805,11 +2805,11 @@ function historyPage(url: URL): string {
 <style>
   :root {
     color-scheme: light;
-    --backboard: #bdd9fa;
+    --backboard: #f5f5f5;
     --surface: #ffffff;
     --surface-secondary: #f2f3f5;
-    --border: #d6d9dd;
-    --separator: #dfe1e5;
+    --border: #d6d6d6;
+    --separator: #e0e0e0;
     --ink: #1a1a1a;
     --ink-muted: #4a4a4a;
     --ink-faint: #565656;

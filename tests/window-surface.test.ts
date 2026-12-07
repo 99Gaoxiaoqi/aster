@@ -152,7 +152,7 @@ test('the window background is the light board, not the old dark one', () => {
 });
 
 test('the palette matcher fails on the guilty samples and passes the innocent one', () => {
-  const palette = new Set(['#bdd9fa', '#ffffff', '#2e445e']);
+  const palette = new Set(['#f5f5f5', '#ffffff', '#1a1a1a']);
 
   assert.deepEqual(paletteProblems(palette, [{ rel: 'src/main/x.ts', value: '#080b12', literal: true }]), [
     'src/main/x.ts: backgroundColor #080b12 is not a value declared in src/renderer/src/styles.css',
@@ -163,5 +163,5 @@ test('the palette matcher fails on the guilty samples and passes the innocent on
     'src/main/x.ts: backgroundColor is theme.background, not a literal - the value cannot be checked against the palette',
   ]);
 
-  assert.deepEqual(paletteProblems(palette, [{ rel: 'src/main/x.ts', value: '#bdd9fa', literal: true }]), []);
+  assert.deepEqual(paletteProblems(palette, [{ rel: 'src/main/x.ts', value: '#f5f5f5', literal: true }]), []);
 });

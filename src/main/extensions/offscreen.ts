@@ -36,7 +36,7 @@ export class OffscreenDocuments {
       show: false,
       // Never painted, but a window without a background is whatever the platform picks for a frame
       // that could flash before the extension's document loads.
-      backgroundColor: '#bdd9fa', // colour-literal:ok #bdd9fa --backboard: same board as every other window
+      backgroundColor: '#f5f5f5', // colour-literal:ok #f5f5f5 --backboard: same board as every other window
       webPreferences: {
         session: this.session,
         sandbox: true,

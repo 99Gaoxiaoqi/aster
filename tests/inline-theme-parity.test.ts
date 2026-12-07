@@ -148,13 +148,13 @@ test('the inline pages declare the scheme they actually paint', () => {
 
 test('the parity matcher fails on the guilty sample and passes the innocent one', () => {
   const palette = new Map([
-    ['--backboard', '#bdd9fa'],
+    ['--backboard', '#f5f5f5'],
     ['--ink', '#2e445e'],
   ]);
 
   // Guilty: right name, old value. This is what a palette change looks like from here.
   assert.deepEqual(parityProblems(palette, [{ name: '--backboard', value: '#080b12' }]), [
-    '--backboard is #080b12 inline but #bdd9fa in src/renderer/src/styles.css',
+    '--backboard is #080b12 inline but #f5f5f5 in src/renderer/src/styles.css',
   ]);
 
   // Guilty: a name that no longer exists upstream.
@@ -165,7 +165,7 @@ test('the parity matcher fails on the guilty sample and passes the innocent one'
   // Innocent: an exact copy, and case is not a way to differ.
   assert.deepEqual(
     parityProblems(palette, [
-      { name: '--backboard', value: '#bdd9fa' },
+      { name: '--backboard', value: '#f5f5f5' },
       { name: '--ink', value: '#2e445e' },
     ]),
     [],

@@ -2,16 +2,15 @@
   color-scheme: light;
 
   /* ------------------------------------------------------------------
-     Backboard: one hue family. Depth comes from a few points of
-     lightness and a small hue turn inside that family - never from a
-     gradient bar and never from a drawn frame. Four roles, because the
-     window genuinely has four: the page, the column beside it, the bar
-     above it, the strip below it.
+     Backboard: neutral whites and near-whites. Depth comes from a few
+     points of lightness only - never from a gradient bar and never from
+     a drawn frame. Four roles, because the window genuinely has four:
+     the page, the column beside it, the bar above it, the strip below it.
      ------------------------------------------------------------------ */
-  --backboard:      #bdd9fa;
-  --backboard-side: #c4d4f8;
-  --backboard-top:  #c8cef6;
-  --backboard-foot: #c8cef6;
+  --backboard:      #f5f5f5;
+  --backboard-side: #ffffff;
+  --backboard-top:  #ffffff;
+  --backboard-foot: #f5f5f5;
 
   /* Surfaces are made of face, not of frame: raised is lighter, recessed
      is deeper, and the border around each one sits only two or three
@@ -19,23 +18,23 @@
   --surface:           #ffffff;
   --surface-secondary: #f2f3f5;
   --surface-raised:    #ffffff;
-  --plate:             #eef1f5;
+  --plate:             #efefef;
   /* The agent panel's header sits above the page it opens on but below a floating card:
      one step lighter than --surface-secondary, so the card's top edge is a surface change
      and not only a shadow. */
-  --header-surface:    #f7f9fc;
+  --header-surface:    #f7f7f7;
   /* A switch's track at rest. Named because a dark mode needs a value that reads as "off"
      against the card, not as another shade of the card. */
-  --control-track:     #e2e8f0;
+  --control-track:     #e2e2e2;
   /* The status dot while an agent is working. A blue that reads on both backboards; the
      accent is the action colour, this is the presence colour. */
   --status-online:     #3b82f6;
 
   /* Borders, separators. Kept dim on purpose - if a panel needs a frame
      to be legible, the panel's own face is wrong. */
-  --border:        #d6d9dd;
-  --border-strong: #c3c7cd;
-  --separator:     #dfe1e5;
+  --border:        #d6d6d6;
+  --border-strong: #c5c5c5;
+  --separator:     #e0e0e0;
 
   /* Ink, three levels, neutral grey with no hue. Hierarchy is expressed here and in
      weight, so no heading has to jump a size to announce itself. */
@@ -76,8 +75,8 @@
 
   /* Neutral overlays: a white wash for hover and selection, black for
      depth. They carry no hue, so they layer over anything. */
-  --wash:         #0b1b330a;
-  --hover:        #0b1b3314;
+  --wash:         #00000008;
+  --hover:        #00000012;
   --hover-strong: #0b1b331f;
 
   /* Four control states, one scale: rest 8%, hover 12%, press 16% + a 0.97 scale, disabled 40%.
@@ -94,7 +93,7 @@
     0 1px 2px color-mix(in oklab, var(--shadow-ink) 6%, transparent);
   --shadow-deep:
     0 2px 8px color-mix(in oklab, var(--shadow-ink) 12%, transparent);
-  --scrim:        #0c2540a6;
+  --scrim:        #000000a6;
   --scrim-top:    #ffffffd9;
 
   /* Spacing: one ladder, 4 / 8 / 12 / 16 / 24 / 32. Two named rhythms are the exceptions a

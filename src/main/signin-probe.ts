@@ -42,7 +42,7 @@ export const readPageIdentity = async (
       show: false,
       width: 1024,
       height: 768,
-      backgroundColor: '#bdd9fa', // colour-literal:ok #bdd9fa --backboard: the hidden probe paints the same board as every other window before its page loads
+      backgroundColor: '#f5f5f5', // colour-literal:ok #f5f5f5 --backboard: the hidden probe paints the same board as every other window before its page loads
       webPreferences: {
         session: target,
         sandbox: true,

@@ -38,7 +38,7 @@ export function launchWebAuthFlow(
     title: 'Sign in',
     autoHideMenuBar: true,
     fullscreenable: false,
-    backgroundColor: '#bdd9fa', // colour-literal:ok #bdd9fa --backboard: the sign-in window paints before the provider's page
+    backgroundColor: '#f5f5f5', // colour-literal:ok #f5f5f5 --backboard: the sign-in window paints before the provider's page
 
     webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false }
   })
