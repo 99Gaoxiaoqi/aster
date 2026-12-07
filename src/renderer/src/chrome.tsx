@@ -31,6 +31,7 @@ import { pickTab } from './tab-selection'
 const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
 import { useMotionLive } from './motion-live'
+import { useExitWhenClosed } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
 
 const PlusIcon = () => (
@@ -314,6 +315,12 @@ function GroupPanels() {
   const [name, setName] = useState('')
   const [color, setColor] = useState<GroupColorId>(DEFAULT_GROUP_COLOR)
 
+  // Three inline panels, three flags. Each one closes by clearing its flag (submit, cancel, a pick),
+  // and the hooks keep the panel mounted for the 80ms fade instead of folding it away mid-click.
+  const editPanel = useExitWhenClosed<HTMLFormElement>(groupEdit !== null, () => setGroupEdit(null), 80)
+  const colorPanel = useExitWhenClosed<HTMLDivElement>(recolorGroupId !== null, () => setRecolorGroupId(null), 80)
+  const movePanel = useExitWhenClosed<HTMLDivElement>(moveTabTarget !== null, () => setMoveTabTarget(null), 80)
+
   // Seed the form when it opens, and again if the group's current name arrives from a push underneath it.
   useEffect(() => {
     if (groupEdit === null) return
@@ -333,25 +340,29 @@ function GroupPanels() {
         if (group !== null && edit.moveTabId !== undefined) {
           void window.aster.tabs.move(edit.moveTabId, { pinned: false, groupId: group.id, beforeId: null })
         }
-        setGroupEdit(null)
+        editPanel.requestExit()
       })
       return
     }
-    void window.aster.groups.rename(edit.groupId, clean).then(() => setGroupEdit(null))
+    void window.aster.groups.rename(edit.groupId, clean).then(() => editPanel.requestExit())
   }
 
   const moveTo = (groupId: string | null): void => {
     if (moveTabTarget === null) return
     void window.aster.tabs.move(moveTabTarget, { pinned: false, groupId, beforeId: null })
-    setMoveTabTarget(null)
+    movePanel.requestExit()
   }
 
-  if (groupEdit === null && moveTabTarget === null && recolorGroupId === null) return null
+  if (!editPanel.mounted && !movePanel.mounted && !colorPanel.mounted) return null
 
   return (
     <div className="group-panels">
-      {groupEdit !== null ? (
-        <form className="group-editor" onSubmit={submit}>
+      {editPanel.mounted && groupEdit !== null ? (
+        <form
+          className={`group-editor${editPanel.leaving ? ' leaving' : ''}`}
+          onAnimationEnd={editPanel.onAnimationEnd}
+          onSubmit={submit}
+        >
           <div className="group-editor-title">{groupEdit.kind === 'create' ? t('chrome.groupCreateTitle') : t('chrome.groupRenameTitle')}</div>
           <input
             autoFocus
@@ -385,15 +396,18 @@ function GroupPanels() {
             >
               {t('chrome.save')}
             </button>
-            <button type="button" className="group-editor-cancel" onClick={() => setGroupEdit(null)}>
+            <button type="button" className="group-editor-cancel" onClick={() => editPanel.requestExit()}>
               {t('chrome.cancel')}
             </button>
           </div>
         </form>
       ) : null}
 
-      {recolorGroupId !== null ? (
-        <div className="group-editor">
+      {colorPanel.mounted && recolorGroupId !== null ? (
+        <div
+          className={`group-editor${colorPanel.leaving ? ' leaving' : ''}`}
+          onAnimationEnd={colorPanel.onAnimationEnd}
+        >
           <div className="group-editor-title">{t('chrome.groupColor')}</div>
           <div className="group-swatches" role="group" aria-label={t('chrome.groupColor')}>
             {GROUP_COLORS.map((entry) => (
@@ -406,21 +420,26 @@ function GroupPanels() {
                 title={entry.label}
                 onClick={() => {
                   void window.aster.groups.setColor(recolorGroupId, entry.id)
-                  setRecolorGroupId(null)
+                  colorPanel.requestExit()
                 }}
               />
             ))}
           </div>
           <div className="group-editor-actions">
-            <button type="button" className="group-editor-cancel" onClick={() => setRecolorGroupId(null)}>
+            <button type="button" className="group-editor-cancel" onClick={() => colorPanel.requestExit()}>
               {t('chrome.cancel')}
             </button>
           </div>
         </div>
       ) : null}
 
-      {moveTabTarget !== null ? (
-        <div className="group-editor" role="menu" aria-label={t('chrome.moveToGroup')}>
+      {movePanel.mounted && moveTabTarget !== null ? (
+        <div
+          aria-label={t('chrome.moveToGroup')}
+          className={`group-editor${movePanel.leaving ? ' leaving' : ''}`}
+          onAnimationEnd={movePanel.onAnimationEnd}
+          role="menu"
+        >
           <div className="group-editor-title">{t('chrome.moveToGroup')}</div>
           <button type="button" className="group-choice" onClick={() => moveTo(null)}>
             {t('chrome.ungrouped')}
@@ -442,7 +461,7 @@ function GroupPanels() {
           >
             {t('chrome.newGroupEllipsis')}
           </button>
-          <button type="button" className="group-editor-cancel" onClick={() => setMoveTabTarget(null)}>
+          <button type="button" className="group-editor-cancel" onClick={() => movePanel.requestExit()}>
             {t('chrome.cancel')}
           </button>
         </div>
@@ -833,17 +852,18 @@ export function Sidebar() {
       {/**
         * The hover preview. It was imported and never placed, so hovering a tab captured a picture and
         * threw it away - the same shape as a module with no caller, and invisible from the outside.
+        *
+        * Rendered unconditionally: the card owns its own 80ms exit after `peek` goes null, so gating
+        * the mount on the target would remove it before it could leave.
         */}
-      {peek !== null ? (
-        <Peek
-          capture={(id) =>
-            // The hover card wants the small cached capture (`aster:preview:get`): 640 wide, http(s) only, and an empty
-            // image comes back as null so no blank card is ever drawn.
-            window.aster.life.preview(id).then((result) => (result === null ? null : { tabId: id, dataUrl: result.dataUrl }))
-          }
-          target={peek}
-        />
-      ) : null}
+      <Peek
+        capture={(id) =>
+          // The hover card wants the small cached capture (`aster:preview:get`): 640 wide, http(s) only, and an empty
+          // image comes back as null so no blank card is ever drawn.
+          window.aster.life.preview(id).then((result) => (result === null ? null : { tabId: id, dataUrl: result.dataUrl }))
+        }
+        target={peek}
+      />
 
       {/* One menu instance for the whole sidebar, whichever surface opened it. Two mounts would let a
           tab menu and a group menu stand open together, and the gate that counts mounts would be right

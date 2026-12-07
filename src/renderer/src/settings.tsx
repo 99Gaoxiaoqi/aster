@@ -5,6 +5,7 @@ import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, THEME_ENABLED } from './apply-appearance'
 import { useMotionLive } from './motion-live'
+import { useExitWhenClosed } from './use-exit-presence'
 import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
@@ -455,19 +456,27 @@ export function SettingsPage(): ReactElement | null {
     if (open) setQuery('')
   }, [open])
 
-  if (!open) return null
+  // Done, Escape and the scrim all close through here: the overlay and its card share one 80ms fade,
+  // and the store flag only drops once the animation has reported its end.
+  const page = useExitWhenClosed<HTMLDivElement>(open, () => setSettingsOpen(false), 80)
 
-  const close = (): void => setSettingsOpen(false)
+  if (!page.mounted) return null
+
   const shown = matchSettingsSections(PANES, query, (candidate) => `${t(candidate.label)} ${t(candidate.words)}`)
   const current = resolveSettingsSection(shown, pane)
   const currentPane = shown.find((candidate) => candidate.id === current)
 
   return (
-    <div className="overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
+    <div
+      className={`overlay${page.leaving ? ' leaving' : ''}`}
+      onAnimationEnd={page.onAnimationEnd}
+      onMouseDown={(event) => event.target === event.currentTarget && page.requestExit()}
+      role="presentation"
+    >
       <div
         aria-label={t('settings.title')}
         aria-modal="true"
-        className={`dialog settings-dialog${motionLive ? ' motion-live' : ''}`}
+        className={`dialog settings-dialog${motionLive ? ' motion-live' : ''}${page.leaving ? ' leaving' : ''}`}
         onKeyDown={(event) => {
           // Every other dialog in the window closes on Esc; a modal that cannot be dismissed from the
           // keyboard is the one place that rule was missing. Inner editors stop the event, so Esc
@@ -475,13 +484,13 @@ export function SettingsPage(): ReactElement | null {
           if (event.key !== 'Escape') return
           event.preventDefault()
           event.stopPropagation()
-          close()
+          page.requestExit()
         }}
         role="dialog"
       >
         <header className="settings-head">
           <h2>{t('settings.title')}</h2>
-          <button className="primary" onClick={close} type="button">{t('settings.done')}</button>
+          <button className="primary" onClick={() => page.requestExit()} type="button">{t('settings.done')}</button>
         </header>
 
         <div className="settings-body">

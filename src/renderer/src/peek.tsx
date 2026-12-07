@@ -10,6 +10,7 @@
  * preview that appears far from its trigger reads as a different feature.
  */
 import { useEffect, useRef, useState } from 'react'
+import { useExitWhenClosed } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
 
 export interface PeekTarget {
@@ -32,48 +33,60 @@ export function Peek({ target, capture }: PeekProps): React.ReactElement | null 
   /** The capture answered "nothing to show". A placeholder left saying "loading" is a lie. */
   const [failed, setFailed] = useState(false)
   const askedFor = useRef<number | null>(null)
+  /**
+   * The card outlives `target` by its fade: the parent clears the target the instant the pointer
+   * leaves, and a preview that vanished on that frame would not be able to leave. `shown` is the last
+   * target the card drew, and the capture below reads it so the exit keeps its picture.
+   */
+  const [shown, setShown] = useState<PeekTarget | null>(target)
+  const peek = useExitWhenClosed<HTMLDivElement>(target !== null, () => setShown(null), 80)
 
   useEffect(() => {
-    if (target === null) {
+    if (target !== null) setShown(target)
+  }, [target])
+
+  useEffect(() => {
+    if (shown === null) {
       askedFor.current = null
       setImage(null)
       setFailed(false)
       return
     }
-    if (askedFor.current === target.id) return
-    askedFor.current = target.id
+    if (askedFor.current === shown.id) return
+    askedFor.current = shown.id
     setImage(null)
     setFailed(false)
 
     let cancelled = false
-    void capture(target.id)
+    void capture(shown.id)
       .then((result) => {
         // The answer is adopted only if this is still the tab being asked about: the mouse can move
         // to a different tab while a slow capture is in flight, and showing the wrong page's picture
         // next to the right page's title is the specific confusion this guards.
-        if (cancelled || askedFor.current !== target.id) return
+        if (cancelled || askedFor.current !== shown.id) return
         setImage(result?.dataUrl ?? null)
         setFailed(result === null)
       })
       .catch(() => {
-        if (!cancelled && askedFor.current === target.id) setFailed(true)
+        if (!cancelled && askedFor.current === shown.id) setFailed(true)
       })
 
     return () => {
       cancelled = true
     }
-  }, [target, capture])
+  }, [shown, capture])
 
-  if (target === null) return null
+  if (shown === null) return null
 
   return (
     <div
       aria-hidden="true"
-      className="peek"
-      style={{ top: `${Math.round(target.rect.top)}px`, right: `${Math.round(target.rect.right)}px` }}
+      className={`peek${peek.leaving ? ' leaving' : ''}`}
+      onAnimationEnd={peek.onAnimationEnd}
+      style={{ top: `${Math.round(shown.rect.top)}px`, right: `${Math.round(shown.rect.right)}px` }}
     >
-      <div className="peek-title">{target.title}</div>
-      <div className="peek-url">{target.url}</div>
+      <div className="peek-title">{shown.title}</div>
+      <div className="peek-url">{shown.url}</div>
       {image === null ? (
         <div className="peek-placeholder">{failed ? t('peek.unavailable') : t('peek.placeholder')}</div>
       ) : (

@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm'
 import { isUrlText, textOf } from './markdown-table'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
+import { useExitWhenClosed } from './use-exit-presence'
 import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
@@ -241,7 +242,37 @@ const readImage = (file: File): Promise<string | null> => {
 const MAX_ATTACHED_IMAGES = 4
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
-export function AgentPanel() {
+/**
+ * The stop pill, present exactly while a run is.
+ *
+ * It used to be `{running ? <button/> : null}`: a run that ended made the control the cursor was on
+ * vanish on that frame. The presence hook keeps it for one 80ms fade in the slot the send button is
+ * about to use, so the swap is seen rather than felt as a miss.
+ */
+function StopButton({ running, label, onStop }: {
+  running: boolean
+  label: string
+  onStop: () => void
+}): React.JSX.Element | null {
+  const stop = useExitWhenClosed<HTMLButtonElement>(running, () => undefined, 80)
+  if (!stop.mounted) return null
+  return (
+    <button
+      className={`stop${stop.leaving ? ' leaving' : ''}`}
+      onAnimationEnd={stop.onAnimationEnd}
+      onClick={onStop}
+      type="button"
+    >
+      {label}
+    </button>
+  )
+}
+
+export function AgentPanel({ leaving = false, onAnimationEnd }: {
+  /** Its dock in App is fading it out; the class carries the exit, the handler reports the end. */
+  leaving?: boolean
+  onAnimationEnd?: (event: React.AnimationEvent<HTMLElement>) => void
+} = {}): React.JSX.Element {
   const t = useTranslate()
   const agent = useShell((state) => state.agent)
   const runTabs = useShell((state) => state.runTabs)
@@ -263,6 +294,9 @@ export function AgentPanel() {
   const [draft, setDraft] = useState<ComposerDraft>(() => loadDraft(chatKey, storage))
   const draftRef = useRef(draft)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  // The picker closes on a switch and on the pill again; both ask for the exit, and the hook keeps
+  // the menu mounted for its 80ms fade.
+  const engineMenu = useExitWhenClosed<HTMLDivElement>(modelMenuOpen, () => setModelMenuOpen(false), 80)
   const [skills, setSkills] = useState<SkillListRow[]>([])
   const [skillsRead, setSkillsRead] = useState(false)
   const [run, setRun] = useState<SkillRunState | null>(null)
@@ -596,7 +630,7 @@ export function AgentPanel() {
     void window.aster.agent
       .switchEngine({ engineId, model, ...(effort === undefined ? {} : { effort }) })
       .then((state) => {
-        setModelMenuOpen(false)
+        engineMenu.requestExit()
         setActionError(null)
         if (state) setAgent(state)
       })
@@ -761,7 +795,11 @@ export function AgentPanel() {
         : t('agent.connectModel')
 
   return (
-    <aside aria-label={t('agent.panelLabel')} className="agent-panel">
+    <aside
+      aria-label={t('agent.panelLabel')}
+      className={`agent-panel${leaving ? ' leaving' : ''}`}
+      onAnimationEnd={onAnimationEnd}
+    >
       <header className="agent-head">
         <span className={`status-dot ${agent.status}`} />
         <div className="agent-title">
@@ -1126,16 +1164,18 @@ export function AgentPanel() {
               header's old link, moved to where the message is written. */}
           <div className="composer-actions">
             <div className="composer-submit">
-              {agent.status === 'running' ? (
-                <button className="stop" onClick={() => void window.aster.agent.stop()} type="button">{t('agent.stop')}</button>
-              ) : null}
+              <StopButton
+                label={t('agent.stop')}
+                onStop={() => void window.aster.agent.stop()}
+                running={agent.status === 'running'}
+              />
               {settings?.provider.hasKey ? (
                 <span className="composer-model">
                   <button
                     aria-expanded={modelMenuOpen}
                     aria-label={t('agent.modelMenu')}
                     className="model-pill"
-                    onClick={() => setModelMenuOpen((open) => !open)}
+                    onClick={() => (modelMenuOpen ? engineMenu.requestExit() : setModelMenuOpen(true))}
                     title={t('agent.modelMenu')}
                     type="button"
                   >
@@ -1146,8 +1186,12 @@ export function AgentPanel() {
                       <span className="model-effort">{unknownEffort ? agent.effort : labelForEffort(agent.effort)}</span>
                     )}
                   </button>
-                  {modelMenuOpen ? (
-                    <div className="engine-menu" role="menu">
+                  {engineMenu.mounted ? (
+                    <div
+                      className={`engine-menu${engineMenu.leaving ? ' leaving' : ''}`}
+                      onAnimationEnd={engineMenu.onAnimationEnd}
+                      role="menu"
+                    >
                       {(agent.engines ?? []).map((engine) => (
                         <div className="engine-group" key={engine.id}>
                           <div className="engine-group-head">
