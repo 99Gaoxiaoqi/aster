@@ -970,7 +970,10 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 32px;
+  /* A 380px side panel cannot afford the 32px frame the wide surfaces use: 32px each side left the
+     text column at 306px, ~23 CJK chars per line, and every price and model number in an agent's
+     answer broke across it. 16px sides keep the breathing room and hand ~28px of line back. */
+  padding: 24px 16px;
   display: flex;
   flex-direction: column;
   gap: 24px;
