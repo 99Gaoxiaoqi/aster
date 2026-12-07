@@ -449,7 +449,9 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // 91 since Settings › Sign-ins: the state pill paints `--accent-wash` (and `--warn-wash` when
 // expiring) behind its label, which is text over a parent it does not paint - the same
 // counted-not-judged case as the pane row above.
-const TRANSLUCENT_PAIRS = 91;
+// 92 since the bounded tool body: its "show all lines" button paints `--accent-wash` behind its
+// label - text over a parent it does not paint, counted like the rest.
+const TRANSLUCENT_PAIRS = 92;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

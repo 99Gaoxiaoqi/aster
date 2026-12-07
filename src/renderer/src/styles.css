@@ -1110,6 +1110,21 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* The bounded tool body: after the first lines, one quiet affordance reveals the rest in place. */
+.tool-body-capped { position: relative; }
+.tool-body-more {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent-wash);
+  color: var(--accent);
+  cursor: pointer;
+  font-size: calc(12px * var(--font-scale));
+}
+.tool-body-more:hover { background: var(--hover); }
+
 .tool-screenshot { display: block; width: 100%; margin-top: 8px; border-radius: var(--radius-md); border: 1px solid var(--separator); }
 
 .agent-error {

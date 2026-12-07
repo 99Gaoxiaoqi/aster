@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import type { AgentMessage } from '../../shared/types';
+import { ToolBody } from './tool-body';
 import { rowOf } from './tool-row-model';
 import { browserStorage, expandedFor, setExpandedFor, type StorageLike } from './tool-row-state';
 import { subagentsOf } from '../../shared/agent-subagents';
@@ -73,9 +74,9 @@ export const ToolRow = ({
             ))}
           </div>
         )}
-        {row.detail.args === null ? null : <div className="tool-body">{row.detail.args}</div>}
-        {row.detail.text === null ? null : <div className="tool-body">{row.detail.text}</div>}
-        {row.detail.result === null ? null : <div className="tool-body">{row.detail.result}</div>}
+        {row.detail.args === null ? null : <ToolBody className="tool-body" text={row.detail.args} />}
+        {row.detail.text === null ? null : <ToolBody className="tool-body" text={row.detail.text} />}
+        {row.detail.result === null ? null : <ToolBody className="tool-body" text={row.detail.result} />}
         {row.detail.screenshot === null ? null : (
           <img alt={t('tool.screenshotAlt')} className="tool-screenshot" src={row.detail.screenshot} />
         )}
