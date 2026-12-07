@@ -1065,6 +1065,7 @@ export function AgentPanel() {
               }
             }}
             placeholder={agent.configured ? t('agent.composer') : t('agent.composerFirst')}
+            title={t('agent.hint')}
             value={draft.text}
           />
           {/* One chip row at 24px: attach, quote, skill, record. The record control used to be a
@@ -1121,10 +1122,9 @@ export function AgentPanel() {
               type="file"
             />
           </div>
-          {/* One baseline: the keyboard hint on the left, the model picker and the round send on the
-              right. The picker is the header's old link, moved to where the message is written. */}
+          {/* One baseline: the model picker and the round send on the right. The picker is the
+              header's old link, moved to where the message is written. */}
           <div className="composer-actions">
-            <span className="hint">{t('agent.hint')}</span>
             <div className="composer-submit">
               {agent.status === 'running' ? (
                 <button className="stop" onClick={() => void window.aster.agent.stop()} type="button">{t('agent.stop')}</button>

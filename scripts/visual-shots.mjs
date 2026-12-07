@@ -183,6 +183,27 @@ const surfaceBody = (surface) => {
       </footer>
     </aside></div>`
   }
+  if (surface === 'newtab') {
+    return `<div class="shot shot-newtab"><div class="newtab">
+      <div class="newtab-inner">
+        <section class="newtab-block">
+          <h2 class="newtab-heading">最近</h2>
+          <ul class="newtab-list">
+            <li><a class="newtab-row" href="#"><span class="newtab-title">设计规范 · Aster</span></a></li>
+            <li><a class="newtab-row" href="#"><span class="newtab-title">Electron 文档 · WebContentsView</span></a></li>
+            <li><a class="newtab-row" href="#"><span class="newtab-title">Apple Human Interface Guidelines</span></a></li>
+          </ul>
+        </section>
+        <section class="newtab-block">
+          <h2 class="newtab-heading">书签</h2>
+          <ul class="newtab-list">
+            <li><a class="newtab-row" href="#"><span class="newtab-title">Linear · 本周</span></a></li>
+            <li><a class="newtab-row" href="#"><span class="newtab-title">GitHub · aster</span></a></li>
+          </ul>
+        </section>
+      </div>
+    </div></div>`
+  }
   return `<div class="shot shot-settings"><div class="overlay">
     <div class="dialog settings-dialog">
       <header class="settings-head"><h2>设置</h2><button class="ghost" type="button">关闭</button></header>
@@ -204,7 +225,7 @@ const surfaceBody = (surface) => {
         <div class="settings-panes"><section class="settings-pane">
           <div class="settings-card">
             <h3>外观</h3>
-            <label class="field"><span>主题</span><select><option>跟随系统</option><option>浅色</option><option>深色</option></select><small>窗口颜色随系统切换，页面按同一套 token 重绘。</small></label>
+            <label class="field"><span>主题</span><select><option>跟随系统</option><option>浅色</option><option>深色</option></select></label>
             <label class="field"><span>主题色</span><select><option>天空蓝</option><option>薰衣草</option><option>薄荷</option></select></label>
             <label class="field"><span>字体大小</span><select><option>100%</option><option>110%</option><option>120%</option></select></label>
           </div>
@@ -317,7 +338,7 @@ const main = async () => {
     await cdp.send('Runtime.enable')
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false })
 
-    const surfaces = ['agent', 'sidebar', 'settings']
+    const surfaces = ['agent', 'sidebar', 'settings', 'newtab']
     for (const surface of surfaces) {
       for (const theme of THEMES) {
         const file = path.join(dir, `${surface}-${theme}.html`)

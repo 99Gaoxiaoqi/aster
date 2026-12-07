@@ -95,12 +95,11 @@ export function ClearDataSettings(): ReactElement {
   return (
     <div>
       <h3>{t('clear.title')}</h3>
-      <p className="hint">{t('clear.intro')}</p>
 
       <ul className="clear-list">
         {CLEAR_KINDS.map((kind) => (
           <li key={kind}>
-            <label className="field">
+            <label className="field" title={t(COST_KEY[kind])}>
               <span>
                 <input
                   checked={selected.includes(kind)}
@@ -115,7 +114,6 @@ export function ClearDataSettings(): ReactElement {
                       unit: kind === 'cache' ? t('clear.unit.megabytes') : t('clear.unit.items')
                     })}
               </span>
-              <small>{t(COST_KEY[kind])}</small>
             </label>
           </li>
         ))}

@@ -69,7 +69,6 @@ export function ProviderSettings(): ReactElement {
   return (
     <section aria-label={t('settings.agentSection')} className="provider-section">
       <h3>{t('settings.agentSection')}</h3>
-      <p className="hint">{t('provider.intro')}</p>
 
       <label className="field">
         <span>{t('provider.baseUrl')}</span>
@@ -91,7 +90,7 @@ export function ProviderSettings(): ReactElement {
         <input onChange={(event) => setModel(event.target.value)} placeholder="gpt-4.1-mini" value={model} />
       </label>
       <label className="field">
-        <span>{t('provider.supportsImages')}</span>
+        <span title={t('provider.supportsImagesHint')}>{t('provider.supportsImages')}</span>
         <input
           aria-label={t('provider.supportsImages')}
           checked={supportsImages}
@@ -99,16 +98,14 @@ export function ProviderSettings(): ReactElement {
           type="checkbox"
         />
       </label>
-      <p className="hint">{t('provider.supportsImagesHint')}</p>
       <label className="field">
-        <span>{t('provider.apiKey')}</span>
+        <span title={t('provider.keyHint')}>{t('provider.apiKey')}</span>
         <input
           onChange={(event) => setApiKey(event.target.value)}
           placeholder={settings?.provider.hasKey ? t('provider.keySaved') : t('provider.keyRequired')}
           type="password"
           value={apiKey}
         />
-        <small>{t('provider.keyHint')}</small>
       </label>
 
       {error !== null ? <p className="chat-error" role="alert">{error}</p> : null}

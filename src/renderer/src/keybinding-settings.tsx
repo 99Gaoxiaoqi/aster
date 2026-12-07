@@ -118,10 +118,7 @@ export function KeybindingSettings(): ReactElement {
 
   return (
     <div>
-      <h3>{t('keys.title')}</h3>
-      <p className="hint">
-        {t('keys.hint')}
-      </p>
+      <h3 title={t('keys.hint')}>{t('keys.title')}</h3>
 
       <ul className="key-list">
         {state.table.map((row) => (

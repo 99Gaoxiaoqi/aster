@@ -22,7 +22,8 @@
  *      until somebody adds it here, so "this one is also a pill" is a decision, not a typo.
  *
  *   4. box-shadow names --shadow-soft or --shadow-deep. Depth is two decisions per mode, not a
- *      blur radius per rule; an `inset` bar (a selected row) is a state, not a shadow.
+ *      blur radius per rule; each token is one low-strength layer, never a stack of falloffs.
+ *      An `inset` bar (a selected row) is a state, not a shadow.
  *
  * Exit codes: 0 clean, 1 violations, 2 the check could not be performed.
  */
@@ -145,7 +146,7 @@ export const PILL_SELECTORS = [
 
 /**
  * The only shadows a rule may name. Depth is two decisions per mode (a card on the page, a layer
- * over it), written as layered falloffs on the tokens; a rule that types its own blur radius is
+ * over it), each a single low-strength falloff on the token; a rule that types its own blur radius is
  * a fifth shadow nobody chose. An `inset` bar is a selection mark, not depth, and is allowed.
  */
 export const SHADOW_TOKENS = ['--shadow-soft', '--shadow-deep']
@@ -620,7 +621,7 @@ export const checkCss = (css, lineOffset = 0, options = {}) => {
       }
     }
 
-    // Depth. A shadow names one of the two layered tokens; a rule that types its own offsets is
+    // Depth. A shadow names one of the two depth tokens; a rule that types its own offsets is
     // a third depth nobody chose, and it is the one that survives a mode change unread. An
     // `inset` bar (a selected row's mark) is a selection state, not a drop shadow, and passes.
     if (decl.property === 'box-shadow' && !isTokenDefinition) {

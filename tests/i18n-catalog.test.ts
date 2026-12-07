@@ -25,21 +25,14 @@ import { keysInSource } from '../scripts/lib/i18n-keys.mjs'
 /**
  * Lines a converted file may still keep in Chinese, each with the reason.
  *
- * One case so far: a hint whose sentence wraps `<code>` spans. Splitting it into fragments would let this
- * code decide the word order, which is exactly what a translation must not do - English puts those spans in
- * a different order. It needs a translator that can carry markup, so it is listed here rather than hidden.
+ * Empty: the three-line `<code>` hint that needed a rich-text translator was deleted with the
+ * explanatory-copy pass, so every converted file now reads its words from the catalog.
  *
  * Files whose strings have been moved into the catalogs, with the lane that owns each one, follow below.
  * The owner column exists because the next person to see a red needs to know who can move a file into the
  * list - a bare path leaves them guessing, and guessing is what turns a gate into a conversation.
  */
-const ALLOWED: ReadonlyArray<{ file: string; contains: string; reason: string }> = [
-  {
-    file: 'src/renderer/src/behaviour-settings.tsx',
-    contains: '规则',
-    reason: 'the three-line <code> hint: a rich-text translator is needed before these sentences can move'
-  }
-]
+const ALLOWED: ReadonlyArray<{ file: string; contains: string; reason: string }> = []
 
 const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/sidebar-toolbar.tsx', owner: '@Walter' },

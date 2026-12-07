@@ -55,9 +55,8 @@ export function UpdateSettings(): ReactElement {
       </p>
 
       <label className="field">
-        <span>{t('update.feed')}</span>
+        <span title={t('update.feedHint')}>{t('update.feed')}</span>
         <input onChange={(event) => setFeed(event.target.value)} spellCheck={false} type="url" value={feed} />
-        <small>{t('update.feedHint')}</small>
       </label>
 
       <button disabled={busy} onClick={() => void check()} type="button">
