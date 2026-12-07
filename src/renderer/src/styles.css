@@ -2575,6 +2575,30 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .newtab-row { transition: background-color var(--motion-hover) var(--motion-ease); }
 
 /* ------------------------------------------------------------------
+   Keyboard focus.
+
+   One ring, drawn in the action colour, on every surface a keyboard can reach. Before this only
+   two controls under an agent reply had `:focus-visible`, and a field written `outline: 0` (the
+   address bar, the composer, the skills filter) had no indication at all beyond a 1px border tint.
+   The rule sits after the component rules because the fields that removed the UA ring did so with
+   a selector of equal specificity; later wins, and the ring is the one state that cannot be lost
+   to that ordering. A list row keeps its own fill; the ring is an outline so it never reflows.
+   ------------------------------------------------------------------ */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* The tab's close control is transparent until hover; a keyboard focus has to reveal the same mark
+   the pointer does, or the ring circles an invisible ×. */
+.tab-close:focus-visible { color: var(--ink); }
+
+/* ------------------------------------------------------------------
    Reduced motion. Last on purpose.
 
    The system setting is not a suggestion: every transition and
