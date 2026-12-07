@@ -427,7 +427,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border-radius: var(--radius-md);
 }
 .brand-mark svg { width: 17px; height: 17px; }
-.brand-name { font-weight: 750; letter-spacing: -.035em; }
+.brand-name { font-weight: 700; letter-spacing: -.035em; }
 /* The space switcher sits at the right of the sidebar-width head, on the same band as the window
    controls. Its own bar styling (padding, rule) belongs to a sidebar row, not to this one. */
 .brand .spaces-bar { margin-left: auto; padding: 0; border: 0; }
@@ -526,7 +526,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   margin: 12px 12px 8px;
   color: var(--ink-faint);
   font-size: calc(12px * var(--font-scale));
-  font-weight: 720;
+  font-weight: 700;
   letter-spacing: .18em;
   text-transform: uppercase;
 }
@@ -600,8 +600,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .tab-close:hover { color: var(--ink) !important; background: var(--hover); }
 .tab-close svg { width: 11px; height: 11px; }
 .new-tab {
-  margin: 0 8px;
-  width: calc(100% - 16px);
+  margin: 0;
+  width: 100%;
   height: 36px;
   padding: 0 12px;
   display: flex; align-items: center; gap: 8px;
@@ -647,7 +647,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   background: var(--surface);
   color: var(--ink-muted);
   font-size: calc(13px * var(--font-scale));
-  font-weight: 650;
+  font-weight: 600;
 }
 .pinned-tile:hover { color: var(--ink); background: var(--hover); }
 .pinned-tile.active { color: var(--ink); background: var(--accent-wash); border-color: var(--separator); }
@@ -1108,7 +1108,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .tool-details[open] .tool-caret { transform: rotate(90deg); }
 .tool-time { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
-.tool-name { font-weight: 620; color: var(--ink); }
+.tool-name { font-weight: 600; color: var(--ink); }
 .tool-status { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); margin-left: auto; }
 .tool.running .tool-status { color: var(--accent); }
 .tool.error .tool-status, .message.error .message-body { color: var(--danger); }
@@ -1200,7 +1200,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   color: var(--accent-ink);
   background: var(--accent);
   font-size: calc(12px * var(--font-scale));
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: .08em;
   text-transform: uppercase;
 }
@@ -1210,7 +1210,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   margin: 0 0 8px;
   color: var(--ink);
   font-size: calc(13px * var(--font-scale));
-  font-weight: 720;
+  font-weight: 700;
   line-height: 1.35;
   letter-spacing: -.015em;
 }
@@ -1282,7 +1282,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .send, .stop {
   height: 28px; padding: 0 12px;
   border: 0; border-radius: var(--radius-md);
-  font-size: calc(12px * var(--font-scale)); font-weight: 650;
+  font-size: calc(12px * var(--font-scale)); font-weight: 600;
 }
 .send {
   width: 28px; padding: 0;
@@ -1352,11 +1352,16 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .ghost, .primary {
   height: 34px; padding: 0 12px;
-  border-radius: var(--radius-md); font-size: calc(13px * var(--font-scale)); font-weight: 720;
+  border-radius: var(--radius-md); font-size: calc(13px * var(--font-scale)); font-weight: 700;
 }
 .ghost { border: 1px solid var(--separator); color: var(--ink-muted); background: transparent; }
 .ghost:hover { color: var(--ink); background: var(--hover); }
 .primary { border: 0; color: var(--accent-ink); background: var(--accent); }
+/* The filled action had no pointer feedback of its own: every other control changes on hover. */
+.primary:hover:not(:disabled) { filter: brightness(1.06); }
+/* Native checkboxes and radios take the app's accent rather than the platform blue, so the import and
+   permission forms read as one surface. */
+input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 
 .empty-chat {
   margin: auto;
@@ -2159,7 +2164,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   width: 16px;
   height: 16px;
   font-size: calc(12px * var(--font-scale));
-  font-weight: 650;
+  font-weight: 600;
 }
 
 /* The bookmark confirmation under the address field. Absolute, so the row does not move while it is
@@ -2462,7 +2467,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 
 /* Things that hang from an anchor: menus, suggestions, the bookmark confirmation. They come from the
    edge they are attached to, fast, because a menu is used at the speed of the click that opened it. */
-.context-menu, .engine-menu, .toolbar-menu, .space-profile-menu,
+.context-menu, .engine-menu, .toolbar-menu, .space-profile-menu, .media-panel,
 .address-suggest, .address-offer-card, .bookmark-bar, .reason-tip {
   animation: motion-drop var(--motion-fast) var(--motion-ease);
 }
@@ -2827,12 +2832,12 @@ a:focus-visible,
 .media-panel {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; width: min(380px, 78vw);
   max-height: min(420px, 60vh); overflow-y: auto;
-  padding: 12px; border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: var(--surface); box-shadow: var(--shadow-deep);
 }
 .media-heading { margin: 0 0 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .media-items { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.media-item { padding: 8px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface-secondary); }
+.media-item { padding: 8px; border: 1px solid var(--separator); border-radius: var(--radius-md); background: var(--surface-secondary); }
 .media-line { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .media-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); font-weight: 600; color: var(--ink); }
 .media-meta { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
@@ -2840,7 +2845,7 @@ a:focus-visible,
 .media-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .media-choice {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px;
+  padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-md);
   color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer;
   transition: border-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
 }
