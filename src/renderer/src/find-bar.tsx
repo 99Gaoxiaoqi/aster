@@ -105,7 +105,7 @@ export function FindBar(): ReactElement | null {
   if (!bar.mounted) return null
 
   return (
-    <div className={`find-bar${bar.leaving ? ' leaving' : ''}`} onAnimationEnd={bar.onAnimationEnd} role="search">
+    <div className={`find-bar${bar.leaving ? ' leaving' : ''}`} inert={ bar.leaving || undefined } onAnimationEnd={bar.onAnimationEnd} role="search">
       <input
         ref={input}
         className="find-bar-input"

@@ -59,7 +59,7 @@ export function PageHangPrompt(): ReactElement | null {
   if (shown === null) return null
 
   return (
-    <div className={`hang-bar${hang.leaving ? ' leaving' : ''}`} onAnimationEnd={hang.onAnimationEnd} role="alert">
+    <div className={`hang-bar${hang.leaving ? ' leaving' : ''}`} inert={ hang.leaving || undefined } onAnimationEnd={hang.onAnimationEnd} role="alert">
       <strong>{t('hang.title')}</strong>
       <span>{t('hang.body')}</span>
       <button type="button" className="hang-action" onClick={() => void answer('wait')}>

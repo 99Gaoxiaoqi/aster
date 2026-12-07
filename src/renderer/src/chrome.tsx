@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { resolveOwnership, useShell, type TabAccess, type TabPresence } from './store'
 import { useAction } from './command-palette'
 import { actionById } from '../../shared/actions'
@@ -359,7 +359,7 @@ function GroupPanels() {
     <div className="group-panels">
       {editPanel.mounted && groupEdit !== null ? (
         <form
-          className={`group-editor${editPanel.leaving ? ' leaving' : ''}`}
+          className={`group-editor${editPanel.leaving ? ' leaving' : ''}`} inert={editPanel.leaving || undefined}
           onAnimationEnd={editPanel.onAnimationEnd}
           onSubmit={submit}
         >
@@ -618,6 +618,13 @@ export function Sidebar() {
 
   // The preview is state, not a portal: it lives beside the list it describes and disappears with it.
   const [peek, setPeek] = useState<PeekTarget | null>(null)
+  // Stable identity: Peek's capture effect keys on this prop, and an inline arrow would re-run the
+  // effect on every Sidebar render, cancelling an in-flight capture and never asking again.
+  const peekCapture = useCallback((id: number) => {
+    // The hover card wants the small cached capture (`aster:preview:get`): 640 wide, http(s) only, and an empty
+    // image comes back as null so no blank card is ever drawn.
+    return window.aster.life.preview(id).then((result) => (result === null ? null : { tabId: id, dataUrl: result.dataUrl }))
+  }, [])
   /**
    * Rows animate in only after the sidebar's first paint (see motion-live.ts): opening the window
    * must not play the entrance on all fifty rows, while a tab, a pin or a group's rows that joins
@@ -856,13 +863,7 @@ export function Sidebar() {
         * Rendered unconditionally: the card owns its own 80ms exit after `peek` goes null, so gating
         * the mount on the target would remove it before it could leave.
         */}
-      <Peek
-        capture={(id) =>
-          // The hover card wants the small cached capture (`aster:preview:get`): 640 wide, http(s) only, and an empty
-          // image comes back as null so no blank card is ever drawn.
-          window.aster.life.preview(id).then((result) => (result === null ? null : { tabId: id, dataUrl: result.dataUrl }))
-        }
-        target={peek}
+      <Peek capture={peekCapture} target={peek}
       />
 
       {/* One menu instance for the whole sidebar, whichever surface opened it. Two mounts would let a

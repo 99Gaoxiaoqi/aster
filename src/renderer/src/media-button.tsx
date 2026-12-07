@@ -96,7 +96,7 @@ export function MediaButton({ tabId }: { tabId: number | undefined }): ReactElem
       {panel.mounted ? (
         <div
           aria-label={t('chrome.mediaTitle')}
-          className={`media-panel${panel.leaving ? ' leaving' : ''}`}
+          className={`media-panel${panel.leaving ? ' leaving' : ''}`} inert={ panel.leaving || undefined }
           onAnimationEnd={panel.onAnimationEnd}
           role="dialog"
         >

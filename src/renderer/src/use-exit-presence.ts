@@ -25,6 +25,7 @@ export function useExitPresence<T extends HTMLElement>(
 ): { leaving: boolean; requestExit: () => void; onAnimationEnd: (event: AnimationEvent<T>) => void } {
   const [leaving, setLeaving] = useState(false)
   const timer = useRef<number | null>(null)
+  const leavingRef = useRef(false)
 
   // The stylesheet's reduced-motion override finishes the exit in ~1ms, so the fallback must not
   // wait out the full duration before cleaning up - it would delay the unmount for nothing.
@@ -33,6 +34,7 @@ export function useExitPresence<T extends HTMLElement>(
   // A surface that changes identity while leaving (a right-click re-aims the one shared menu) is a
   // new open, not the tail of the old one: cancel the exit and keep the element.
   useEffect(() => {
+    leavingRef.current = false
     setLeaving(false)
     if (timer.current !== null) {
       window.clearTimeout(timer.current)
@@ -41,11 +43,12 @@ export function useExitPresence<T extends HTMLElement>(
   }, [resetKey])
 
   const requestExit = useCallback((): void => {
-    setLeaving((current) => {
-      if (current) return current
-      timer.current = window.setTimeout(close, fallbackMs + 50)
-      return true
-    })
+    // The guard is read outside the updater: React may replay an updater (StrictMode, concurrent
+    // renders), and a timer created inside one would multiply. A ref read is idempotent instead.
+    if (leavingRef.current) return
+    leavingRef.current = true
+    setLeaving(true)
+    timer.current = window.setTimeout(close, fallbackMs + 50)
   }, [close, fallbackMs])
 
   const onAnimationEnd = useCallback(

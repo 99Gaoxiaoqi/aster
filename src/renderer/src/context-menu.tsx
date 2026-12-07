@@ -108,6 +108,9 @@ export function ContextMenu({ items, point, onPick, onClose }: {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      // The menu is already leaving: it owes no more answers, and Enter during the fade would run
+      // the row a second time.
+      if (leaving) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -136,7 +139,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
 
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [active, enabled, items, onPick, requestExit, step])
+  }, [active, enabled, items, leaving, onPick, requestExit, step])
 
   useEffect(() => {
     const onPointer = (event: PointerEvent): void => {

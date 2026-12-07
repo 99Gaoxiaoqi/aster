@@ -479,6 +479,8 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   }
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // Already leaving: the fade owes no more answers, and a repeated Enter would re-run a command.
+    if (palette.leaving) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setCursor((index) => (results.length ? (index + 1) % results.length : 0))
