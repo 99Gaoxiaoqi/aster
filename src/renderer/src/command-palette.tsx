@@ -6,6 +6,7 @@ import { matchTabs, tabRowLabel } from './palette-tabs'
 import { tabsToClose } from './tab-selection'
 import { tabMenuContext } from './context-menu'
 import { useShell } from './store'
+import { useExitWhenClosed } from './use-exit-presence'
 import { readableError } from './surface-error'
 import { undoOrReport } from './undo'
 import { useTranslate } from './use-i18n'
@@ -449,11 +450,15 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
     active?.scrollIntoView({ block: 'nearest' })
   }, [cursor, results.length])
 
-  if (!open) return null
+  // Escape, the scrim and a chosen row are the three ways out; each asks for the exit so the scrim
+  // and the panel fade together instead of disappearing on the key that dismissed them.
+  const palette = useExitWhenClosed<HTMLDivElement>(open, () => setPaletteOpen(false), 120)
+
+  if (!palette.mounted) return null
 
   const choose = (row: (typeof results)[number] | undefined) => {
     if (!row) return
-    setPaletteOpen(false)
+    palette.requestExit()
     if (row.kind === 'tab') {
       void window.aster.tabs.activate(row.tab.id)
       return
@@ -494,16 +499,20 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
       // that closes the palette must not also stop the page from loading.
       event.preventDefault()
       event.stopPropagation()
-      setPaletteOpen(false)
+      palette.requestExit()
     }
   }
 
   return (
-    <div className="palette-scrim" onMouseDown={() => setPaletteOpen(false)}>
+    <div
+      className={`palette-scrim${palette.leaving ? ' leaving' : ''}`}
+      onAnimationEnd={palette.onAnimationEnd}
+      onMouseDown={() => palette.requestExit()}
+    >
       <div
         aria-label={t('palette.label')}
         aria-modal="true"
-        className="palette"
+        className={`palette${palette.leaving ? ' leaving' : ''}`}
         onMouseDown={(event) => event.stopPropagation()}
         role="dialog"
       >

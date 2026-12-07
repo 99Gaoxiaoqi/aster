@@ -5,6 +5,7 @@ import { ACTIONS, actionById } from '../../shared/actions'
 import type { ActionId } from '../../shared/actions'
 import { ACTION_ICONS } from './action-icons'
 import { useAction } from './command-palette'
+import { useExitWhenClosed } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
 import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
 
@@ -112,6 +113,10 @@ export function SidebarToolbar(): ReactElement {
   const t = useTranslate()
   const available = ACTIONS.filter((action) => !pinned.includes(action.id))
   const full = pinned.length >= TOOLBAR_LIMIT
+  // The add menu's every close path (a pin, the button again, the bar filling up) goes through
+  // `choosing`; the presence hook keeps the panel mounted for its 80ms fade after that flag drops.
+  const menuOpen = choosing && !full
+  const menu = useExitWhenClosed<HTMLDivElement>(menuOpen, () => setChoosing(false), 80)
 
   return (
     <div className="sidebar-toolbar" role="toolbar" aria-label={t('toolbar.label')}>
@@ -177,8 +182,12 @@ export function SidebarToolbar(): ReactElement {
         +
       </button>
 
-      {choosing && !full ? (
-        <div className="toolbar-menu" role="menu">
+      {menu.mounted && !full ? (
+        <div
+          className={`toolbar-menu${menu.leaving ? ' leaving' : ''}`}
+          onAnimationEnd={menu.onAnimationEnd}
+          role="menu"
+        >
           {available.map((action) => (
             <button
               key={action.id}

@@ -2435,6 +2435,9 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 @keyframes motion-pop { from { opacity: 0; transform: scale(.97); } }
 @keyframes motion-palette { from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(.985); } }
 @keyframes motion-panel { from { opacity: 0; transform: translateX(8px); } }
+/* The panel leaves the way it came: a short push back toward the edge it is docked to, faster than
+   the 260ms entrance so the gesture reads as "put away", not as another arrival. */
+@keyframes motion-panel-out { to { opacity: 0; transform: translateX(8px); } }
 @keyframes motion-pulse { 50% { opacity: .35; } }
 @keyframes motion-leave { to { opacity: 0; } }
 
@@ -2456,6 +2459,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 
 /* Panels and cards that arrive as a block. */
 .agent-panel { animation: motion-panel var(--motion-slow) var(--motion-ease); }
+.agent-panel.leaving { animation: motion-panel-out var(--motion-base) var(--motion-ease-in) forwards; }
 .permission-card { animation: motion-rise var(--motion-base) var(--motion-ease); }
 .message.message-enter { animation: motion-rise var(--motion-base) var(--motion-ease); }
 .message.tool.message-enter { animation: motion-fade var(--motion-fast) var(--motion-ease); }
@@ -2530,6 +2534,12 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
   animation: motion-leave var(--motion-instant) var(--motion-ease-in) forwards;
   pointer-events: none;
 }
+
+/* The base tier is per surface, not one number: the palette arrived over 260ms and leaving it in 80ms
+   would read as a cut, so it gets the fast tier; the settings overlay and its card share one 80ms
+   fade so the scrim and the card do not part at different speeds. */
+.palette.leaving, .palette-scrim.leaving { animation-duration: var(--motion-fast); }
+.overlay.leaving, .dialog.leaving { animation-duration: var(--motion-instant); }
 
 .toast.leaving {
   opacity: 0;

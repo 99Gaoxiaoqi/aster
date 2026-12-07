@@ -67,3 +67,52 @@ export function useExitPresence<T extends HTMLElement>(
 
   return { leaving, requestExit, onAnimationEnd }
 }
+
+/**
+ * The same exit for a surface whose visibility is owned elsewhere: a store flag, a parent's props, an
+ * async answer from main. The owner says "closed"; this keeps the element mounted until its fade has
+ * finished, then reports it gone.
+ *
+ * It exists because those surfaces cannot call `requestExit` themselves on every path - the flag can be
+ * cleared by a keybinding, a tab switch or an event - and a component that unmounts the moment the flag
+ * flips has no chance to animate. Every change to `open` is the exit request; `close` runs after the
+ * fade so the owner's state and this component's `mounted` agree again.
+ */
+export function useExitWhenClosed<T extends HTMLElement>(
+  open: boolean,
+  close: () => void,
+  exitMs: number,
+): {
+  mounted: boolean
+  leaving: boolean
+  requestExit: () => void
+  onAnimationEnd: (event: AnimationEvent<T>) => void
+} {
+  const [exited, setExited] = useState(!open)
+  const { leaving, requestExit, onAnimationEnd } = useExitPresence<T>(
+    () => {
+      setExited(true)
+      close()
+    },
+    exitMs,
+    open ? 'open' : 'closed',
+  )
+
+  // A surface that opens again before its exit finished is a new visit: drop the leave and keep it.
+  useEffect(() => {
+    if (open) setExited(false)
+  }, [open])
+
+  useEffect(() => {
+    if (!open && !exited) requestExit()
+  }, [open, exited, requestExit])
+
+  return {
+    mounted: open || !exited,
+    // `open` may still be true during the exit (the owner clears it when the fade ends), so the flag
+    // alone cannot decide this; a surface that reopened mid-exit resets `leaving` via the key above.
+    leaving: leaving && !exited,
+    requestExit,
+    onAnimationEnd,
+  }
+}

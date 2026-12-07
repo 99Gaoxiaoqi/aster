@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useTranslate } from './use-i18n'
+import { useExitWhenClosed } from './use-exit-presence'
 
 interface HangDialog {
   title: string
@@ -23,6 +24,15 @@ export function PageHangPrompt(): ReactElement | null {
   const t = useTranslate()
   const [dialog, setDialog] = useState<HangDialog | null>(null)
   const [notice, setNotice] = useState('')
+  /**
+   * Main closes this by sending a null dialog - after "wait", after "stop", or when the page recovers
+   * on its own. The bar keeps the last dialog while it fades so that answer does not look like a cut.
+   */
+  const [shown, setShown] = useState<HangDialog | null>(null)
+  const hang = useExitWhenClosed<HTMLDivElement>(dialog !== null, () => setShown(null), 80)
+  useEffect(() => {
+    if (dialog !== null) setShown(dialog)
+  }, [dialog])
 
   useEffect(
     () =>
@@ -46,10 +56,10 @@ export function PageHangPrompt(): ReactElement | null {
     }
   }
 
-  if (dialog === null) return null
+  if (shown === null) return null
 
   return (
-    <div className="hang-bar" role="alert">
+    <div className={`hang-bar${hang.leaving ? ' leaving' : ''}`} onAnimationEnd={hang.onAnimationEnd} role="alert">
       <strong>{t('hang.title')}</strong>
       <span>{t('hang.body')}</span>
       <button type="button" className="hang-action" onClick={() => void answer('wait')}>

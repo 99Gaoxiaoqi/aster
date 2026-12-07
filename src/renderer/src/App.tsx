@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { AgentPanel } from './agent-panel'
 import { Sidebar, Topbar } from './chrome'
 import { CommandPalette, useActionRunner } from './command-palette'
+import { useExitWhenClosed } from './use-exit-presence'
 import { FindBar } from './find-bar'
 import { SettingsPage } from './settings'
 import { FirstRunWizard } from './first-run'
@@ -71,9 +72,17 @@ export default function App() {
   const setPresence = useShell((state) => state.setPresence)
   const setMaximized = useShell((state) => state.setMaximized)
   const agentOpen = useShell((state) => state.agentOpen)
+  const setAgentOpen = useShell((state) => state.setAgentOpen)
   const windowKind = useShell((state) => state.windowKind)
   const setWindowKind = useShell((state) => state.setWindowKind)
   const activeId = useShell((state) => state.activeId)
+  // The panel is a dock, not a modal, and the toggle, the palette and `agentShow` all drop
+  // `agentOpen`; the hook keeps the dock for its 180ms push-out whichever of them closed it.
+  const agentPanel = useExitWhenClosed<HTMLElement>(
+    agentOpen && windowKind !== 'private',
+    () => setAgentOpen(false),
+    180
+  )
   // Derived from the list rather than written out: declaring a flag in the store is one added line,
   // while adding it to a hand-written expression is a line someone has to remember to edit, and
   // providerOpen was forgotten exactly that way - the dialog opened behind the page for a release.
@@ -222,7 +231,9 @@ export default function App() {
         <FindBar />
         <div className="page" ref={pageRef} />
         </section>
-        {agentOpen && windowKind !== 'private' ? <AgentPanel /> : null}
+        {agentPanel.mounted && windowKind !== 'private' ? (
+          <AgentPanel leaving={agentPanel.leaving} onAnimationEnd={agentPanel.onAnimationEnd} />
+        ) : null}
       </main>
       {/* Above the settings dialog: on a first run nothing else is open anyway, and the wizard is the one
         thing that should be. */}

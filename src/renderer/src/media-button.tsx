@@ -12,6 +12,7 @@ import type { ReactElement } from 'react'
 import { Download, Film } from 'lucide-react'
 import { qualityChoices, type MediaItem, type MediaQuality } from '../../shared/media'
 import { useTranslate } from './use-i18n'
+import { useExitWhenClosed } from './use-exit-presence'
 import { readableError } from './surface-error'
 
 const formatSize = (bytes: number | undefined): string => {
@@ -34,6 +35,9 @@ export function MediaButton({ tabId }: { tabId: number | undefined }): ReactElem
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Three things close the list: the button, a finished download, and a tab switch (the effect below).
+  // All of them drop `open`, so the hook is what holds the panel for its fade.
+  const panel = useExitWhenClosed<HTMLDivElement>(open, () => setOpen(false), 80)
 
   useEffect(() => {
     setOpen(false)
@@ -89,8 +93,13 @@ export function MediaButton({ tabId }: { tabId: number | undefined }): ReactElem
         <Film aria-hidden="true" size={16} strokeWidth={1.9} />
         <span className="media-count">{items.length}</span>
       </button>
-      {open ? (
-        <div className="media-panel" role="dialog" aria-label={t('chrome.mediaTitle')}>
+      {panel.mounted ? (
+        <div
+          aria-label={t('chrome.mediaTitle')}
+          className={`media-panel${panel.leaving ? ' leaving' : ''}`}
+          onAnimationEnd={panel.onAnimationEnd}
+          role="dialog"
+        >
           <p className="media-heading">{t('chrome.mediaTitle')}</p>
           <ul className="media-items">
             {items.map((item) => (

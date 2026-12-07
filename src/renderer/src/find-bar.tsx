@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useShell } from './store'
+import { useExitWhenClosed } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
 
 interface FindResult {
@@ -97,10 +98,14 @@ export function FindBar(): ReactElement | null {
     [query]
   )
 
-  if (!findOpen) return null
+  // Escape and the close button both clear `findOpen`; the hook keeps the row for its fade so the
+  // page does not reclaim the row on the same frame the bar disappears.
+  const bar = useExitWhenClosed<HTMLDivElement>(findOpen, () => setFindOpen(false), 80)
+
+  if (!bar.mounted) return null
 
   return (
-    <div className="find-bar" role="search">
+    <div className={`find-bar${bar.leaving ? ' leaving' : ''}`} onAnimationEnd={bar.onAnimationEnd} role="search">
       <input
         ref={input}
         className="find-bar-input"
@@ -121,7 +126,7 @@ export function FindBar(): ReactElement | null {
           }
           if (event.key === 'Escape') {
             event.preventDefault()
-            setFindOpen(false)
+            bar.requestExit()
           }
         }}
       />
@@ -140,7 +145,7 @@ export function FindBar(): ReactElement | null {
       <button className="find-bar-button" type="button" aria-label={t('find.next')} onClick={() => search(true, true)}>
         {t('find.next')}
       </button>
-      <button className="find-bar-button" type="button" aria-label={t('find.close')} onClick={() => setFindOpen(false)}>
+      <button className="find-bar-button" type="button" aria-label={t('find.close')} onClick={() => bar.requestExit()}>
         {t('find.close')}
       </button>
     </div>

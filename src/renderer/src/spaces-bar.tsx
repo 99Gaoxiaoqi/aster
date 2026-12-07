@@ -23,6 +23,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useShell } from './store'
+import { useExitWhenClosed } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
 
 interface Space {
@@ -118,6 +119,12 @@ export function SpacesBar(): ReactElement | null {
     })
     return unsubscribe
   }, [refresh])
+
+  // The chip list and the per-space profile picker each close by dropping a flag: a switch, a profile
+  // move, or the chip again. Both hooks hold their surface for the fade after the flag drops.
+  const list = useExitWhenClosed<HTMLDivElement>(open, () => setOpen(false), 80)
+  const [profileShown, setProfileShown] = useState<string | null>(null)
+  const profileMenu = useExitWhenClosed<HTMLDivElement>(profileMenuId !== null, () => setProfileMenuId(null), 80)
 
   if (!wired) return null
 
@@ -281,8 +288,8 @@ export function SpacesBar(): ReactElement | null {
         {active === undefined ? t('spaces.fallbackName') : nameOf(active)}
       </button>
 
-      {open ? (
-        <div className="space-list" role="listbox">
+      {list.mounted ? (
+        <div className={`space-list${list.leaving ? ' leaving' : ''}`} onAnimationEnd={list.onAnimationEnd} role="listbox">
           {spaces.map((space) => (
             <div key={space.id} className="space-entry">
               <div className="space-item">
@@ -377,7 +384,9 @@ export function SpacesBar(): ReactElement | null {
                   aria-expanded={profileMenuId === space.id}
                   disabled={busy}
                   onClick={() => {
-                    setProfileMenuId(profileMenuId === space.id ? null : space.id)
+                    const opening = profileMenuId !== space.id
+                    setProfileMenuId(opening ? space.id : null)
+                    if (opening) setProfileShown(space.id)
                     setNewProfileName('')
                   }}
                 >
@@ -385,8 +394,13 @@ export function SpacesBar(): ReactElement | null {
                 </button>
               ) : null}
 
-              {profileMenuId === space.id ? (
-                <div className="space-profile-menu" role="group" aria-label={t('spaces.profile')}>
+              {profileMenuId === space.id || (profileMenu.mounted && profileShown === space.id) ? (
+                <div
+                  aria-label={t('spaces.profile')}
+                  className={`space-profile-menu${profileMenuId === space.id ? '' : profileMenu.leaving ? ' leaving' : ''}`}
+                  onAnimationEnd={profileMenu.onAnimationEnd}
+                  role="group"
+                >
                   {profiles.map((profile) => (
                     <button
                       key={profile.id}
