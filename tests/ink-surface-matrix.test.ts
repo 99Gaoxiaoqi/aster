@@ -215,22 +215,14 @@ const REACHABLE: Record<string, { selectors: string[]; why: string }> = {
   },
 };
 
-const RECORDED_DEVIATIONS: Record<string, { ratio: number; needs: number; reason: string; scope: DeviationScope }> = {
-  '#ffffff on #0485f7': {
-    scope: 'rules',
-    ratio: 3.68,
-    needs: 4.5,
-    reason:
-      'theme-independent: it is the accent itself, not a step in the ink ladder, so a dark version keeps the same ratio and only a different accent or a dark ink on --accent would change it',
-  },
-  '#5c6e83 on #c4d4f8': {
-    scope: 'matrix',
-    ratio: 3.52,
-    needs: 4.5,
-    reason:
-      'the sidebar is the blue the owner kept, and a third ink tier does not fit on it at AA; the alternative changes either the palette or the number of tiers',
-  },
-};
+/**
+ * Both former entries were fixed by token values, not by moving the records:
+ *   - white on the accent measured 3.68:1, and the light accent is now deep enough for 4.5:1 both ways;
+ *   - --ink-faint on --backboard-side measured 3.52:1, and the light third tier is now dark enough to
+ *     clear AA on every backboard it is painted on.
+ * An empty table is the state to keep: every ink/surface pair the app paints now passes on its own.
+ */
+const RECORDED_DEVIATIONS: Record<string, { ratio: number; needs: number; reason: string; scope: DeviationScope }> = {};
 
 /** Every recorded reason has to read like a sentence, or it is a placeholder with a ratio attached. */
 const MIN_REASON_WORDS = 12;
@@ -404,10 +396,11 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
  * hover tokens (8-digit alpha over an unknown parent), `inherit`, and one value carrying `!important`.
  * None of them is a defect; all of them are outside what a colour-pair check can honestly judge.
  */
-// 40 since the spaces and pins rules arrived: four ackground: transparent buttons (the pill and the
+// 40 since the spaces and pins rules arrived: four background: transparent buttons (the pill and the
 // three pin controls) plus .space-chip-active's accent wash. Each is text over an unknown parent,
 // which is exactly what this count means - counted, not judged. Judging the pill's wash by hand gave
-// --accent on --accent-wash = 3.26:1, so the label was moved to --ink (8.83:1) instead of accepted.
+// --accent on --accent-wash = 3.26:1 at the time, so the label was moved to --ink (8.83:1) instead of
+// accepted; the accent is deeper now, but the wash's parent is still unknown, so the ink label stays.
 // 41 since the toolbar menu arrived: `.toolbar-menu-item` sets `background: transparent` so its hover
 // wash is the only background it ever paints - text over an unknown parent, which is what this count
 // is for. The bar itself adds no pair: `.sidebar-toolbar` sets neither colour nor background.

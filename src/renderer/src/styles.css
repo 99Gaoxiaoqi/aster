@@ -44,21 +44,22 @@
   /* The one multiplier the type scale allows: apply-appearance.ts writes this, and every
      font-size below is a step multiplied by it. 1 means "unchanged". */
   --font-scale: 1;
-  --ink-faint: #5c6e83;   /* 5.04:1 on --surface-secondary, 4.81:1 on --surface-plate; #64768d measured 4.19 and 4.10, under AA for the smallest text. */
+  --ink-faint: #47596d;   /* 6.48:1 on --surface-secondary, 5.89:1 on --plate, 4.84:1 on --backboard-side and 4.67:1 on --backboard-foot - the four grounds its 12px labels sit on. The previous tier read 3.52 and 3.39 on the two backboards. */
 
-  /* One accent, for the one thing that is actionable or active. */
-  --accent:      #0485f7;
+  /* One accent, for the one thing that is actionable or active. Deep enough that white text on the
+     fill and accent text on a white surface both clear 4.5:1; the previous sky measured 3.68 both ways. */
+  --accent:      #0d6ac4;
   --accent-ink:  #ffffff;
-  --accent-wash: #0485f71a;
-  --accent-line: #0485f755;
+  --accent-wash: #0d6ac41a;
+  --accent-line: #0d6ac455;
 
   /* Semantic, and nothing beyond these three roles. */
   --success:      #12a150;
   --success-wash: #12a1501a;
   --success-line: #12a15055;
 
-  --warning:      #b26a00;
-  --warning-wash: #b26a001a;
+  --warning:      #8a5200;   /* 6.39:1 on white, so the sign-in "expiring" label can use the role as text; the previous amber measured 4.24. */
+  --warning-wash: #8a52001a;
 
   --danger:             #d32f3f;
   --danger-text:        #a82537;
@@ -586,7 +587,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   color: var(--ink-faint);
   white-space: nowrap;
 }
-.tab-presence.running { color: var(--accent); }
+.tab-presence.running { color: var(--ink-muted); font-weight: 600; }
 .tab-presence.awaiting-input { color: var(--ink-muted); }
 .tab-presence.error { color: var(--danger-text); }
 .tab-close {
@@ -1396,7 +1397,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border: 1px solid var(--hover-strong);
   white-space: nowrap;
 }
-.tab-owner.agent { color: var(--accent); background: var(--accent-wash); border-color: var(--accent-line); }
+.tab-owner.agent { color: var(--ink); background: var(--accent-wash); border-color: var(--accent-line); }
 .tab-owner.user { color: var(--ink-muted); background: var(--wash); border-color: var(--separator); }
 
 .tab-access {
@@ -2834,7 +2835,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .signins-site { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .signins-site > span:not(.signins-state):not(.signins-who) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .signins-state { flex: none; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--accent-wash); color: var(--accent); font-weight: 600; }
-.signins-expiring .signins-state { background: var(--warn-wash, var(--accent-wash)); color: var(--warn-text, var(--accent)); }
+.signins-expiring .signins-state { background: var(--warning-wash); color: var(--warning); }
 .signins-signedOut .signins-state { color: var(--ink-muted); }
 .signins-unknown .signins-state { color: var(--ink-muted); }
 .signins-who { color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

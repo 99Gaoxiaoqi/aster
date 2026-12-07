@@ -2302,8 +2302,8 @@ function unknownInternalPage(url: URL): string {
     --border: #d6d9dd;
     --ink: #2e445e;
     --ink-muted: #3a4c62;
-    --ink-faint: #5c6e83;
-    --accent: #0485f7;
+    --ink-faint: #47596d;
+    --accent: #0d6ac4;
     --accent-ink: #ffffff;
   }
   /* Dark follows the app: main sets nativeTheme.themeSource from the appearance setting, so a page
@@ -2793,8 +2793,8 @@ function historyPage(url: URL): string {
     --separator: #dfe1e5;
     --ink: #2e445e;
     --ink-muted: #3a4c62;
-    --ink-faint: #5c6e83;
-    --accent: #0485f7;
+    --ink-faint: #47596d;
+    --accent: #0d6ac4;
     --accent-ink: #ffffff;
     --danger: #d32f3f;
     --danger-text: #a82537;
