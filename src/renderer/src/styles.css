@@ -16,7 +16,7 @@
      is deeper, and the border around each one sits only two or three
      points away from it. */
   --surface:           #ffffff;
-  --surface-secondary: #f2f3f5;
+  --surface-secondary: #f4f4f4;
   --surface-raised:    #ffffff;
   --plate:             #efefef;
   /* The agent panel's header sits above the page it opens on but below a floating card:
@@ -77,18 +77,18 @@
      depth. They carry no hue, so they layer over anything. */
   --wash:         #00000008;
   --hover:        #00000012;
-  --hover-strong: #0b1b331f;
+  --hover-strong: #0000001f;
 
   /* Four control states, one scale: rest 8%, hover 12%, press 16% + a 0.97 scale, disabled 40%.
      Defined as tokens so a new control borrows the states instead of inventing a fifth opacity. */
-  --control-rest:     #0b1b3314;
-  --control-hover:    #0b1b331f;
-  --control-press:    #0b1b3329;
+  --control-rest:     #00000014;
+  --control-hover:    #0000001f;
+  --control-press:    #00000029;
   --control-disabled: 0.4;
   /* Two shadows, one layer each: --shadow-soft is the edge of a card that sits on the page,
      --shadow-deep the edge of a layer that floats over it (menus, popovers, dialogs). A rule
      names one of these tokens rather than typing a blur radius of its own. */
-  --shadow-ink: #0c2540;
+  --shadow-ink: #000000;
   --shadow-soft:
     0 1px 2px color-mix(in oklab, var(--shadow-ink) 6%, transparent);
   --shadow-deep:

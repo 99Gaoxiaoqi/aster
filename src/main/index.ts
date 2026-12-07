@@ -2384,7 +2384,7 @@ const PAGE_TOKENS = `
     color-scheme: light;
     --backboard: #f5f5f5;
     --surface: #ffffff;
-    --surface-secondary: #f2f3f5;
+    --surface-secondary: #f4f4f4;
     --surface-raised: #ffffff;
     --border: #d6d6d6;
     --border-strong: #c5c5c5;
@@ -2401,8 +2401,8 @@ const PAGE_TOKENS = `
     --danger-surface: #fdecee;
     --wash: #00000008;
     --hover: #00000012;
-    --control-rest: #0b1b3314;
-    --control-hover: #0b1b331f;
+    --control-rest: #00000014;
+    --control-hover: #0000001f;
     /* Generated pages are separate documents: the renderer's --font-scale cannot reach them, so the
        page's type scale is multiplied by this local 1. Its absence made every reader font-size invalid. */
     --font-scale: 1;
@@ -2807,7 +2807,7 @@ function historyPage(url: URL): string {
     color-scheme: light;
     --backboard: #f5f5f5;
     --surface: #ffffff;
-    --surface-secondary: #f2f3f5;
+    --surface-secondary: #f4f4f4;
     --border: #d6d6d6;
     --separator: #e0e0e0;
     --ink: #1a1a1a;
