@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ActionId } from '../../shared/actions'
+import { useExitPresence } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
 import {
   EMPTY_MENU_CONTEXT,
@@ -71,6 +72,9 @@ export function ContextMenu({ items, point, onPick, onClose }: {
 }): React.JSX.Element | null {
   const t = useTranslate()
   const menuRef = useRef<HTMLDivElement | null>(null)
+  // Leaving keeps the menu on screen for the 80ms fade; every close path below asks for the exit
+  // instead of unmounting directly, and `animationend` (or the hook's fallback) calls onClose.
+  const { leaving, requestExit, onAnimationEnd } = useExitPresence<HTMLDivElement>(onClose, 80, `${point.x}:${point.y}`)
   const firstEnabled = useMemo(() => items.findIndex((item) => (item.kind === 'role' ? item.enabled : true)), [items])
   const [active, setActive] = useState(firstEnabled)
 
@@ -107,7 +111,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        onClose()
+        requestExit()
         return
       }
       if (event.key === 'ArrowDown') {
@@ -125,24 +129,24 @@ export function ContextMenu({ items, point, onPick, onClose }: {
         if (item !== undefined && enabled(active)) {
           event.preventDefault()
           onPick(item)
-          onClose()
+          requestExit()
         }
       }
     }
 
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [active, enabled, items, onClose, onPick, step])
+  }, [active, enabled, items, onPick, requestExit, step])
 
   useEffect(() => {
     const onPointer = (event: PointerEvent): void => {
       if (menuRef.current !== null && event.target instanceof Node && menuRef.current.contains(event.target)) return
-      onClose()
+      requestExit()
     }
     // The menu is positioned in viewport coordinates, so any scroll or resize leaves it pointing at
     // the wrong row. Closing is the honest response: a menu that moved with the page would need to
     // know which container scrolled.
-    const onMove = (): void => onClose()
+    const onMove = (): void => requestExit()
     window.addEventListener('pointerdown', onPointer, true)
     window.addEventListener('resize', onMove)
     window.addEventListener('scroll', onMove, true)
@@ -151,7 +155,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
       window.removeEventListener('resize', onMove)
       window.removeEventListener('scroll', onMove, true)
     }
-  }, [onClose])
+  }, [requestExit])
 
   if (items.length === 0) return null
 
@@ -165,7 +169,8 @@ export function ContextMenu({ items, point, onPick, onClose }: {
       ref={menuRef}
       role="menu"
       aria-label={t('menu.label')}
-      className="context-menu"
+      className={`context-menu${leaving ? ' leaving' : ''}`}
+      onAnimationEnd={onAnimationEnd}
       style={{
         position: 'fixed',
         left: x,
@@ -193,7 +198,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
               onClick={() => {
                 if (!isEnabled) return
                 onPick(item)
-                onClose()
+                requestExit()
               }}
               title={!isEnabled && item.kind === 'action' && item.reason !== null ? t(item.reason) : undefined}
               style={{

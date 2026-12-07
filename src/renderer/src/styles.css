@@ -2436,6 +2436,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 @keyframes motion-palette { from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(.985); } }
 @keyframes motion-panel { from { opacity: 0; transform: translateX(8px); } }
 @keyframes motion-pulse { 50% { opacity: .35; } }
+@keyframes motion-leave { to { opacity: 0; } }
+
 
 /* Layers over the window: the scrim fades, the card it holds settles. */
 .overlay, .palette-scrim { animation: motion-fade var(--motion-base) var(--motion-ease); }
@@ -2459,6 +2461,19 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .message.tool.message-enter { animation: motion-fade var(--motion-fast) var(--motion-ease); }
 .tool-details[open] .tool-body { animation: motion-fade var(--motion-fast) var(--motion-ease); }
 .reply-offer, .queue-item, .attachment, .chat-row { animation: motion-rise var(--motion-base) var(--motion-ease); }
+
+/* A settings pane is keyed by its section id, so it mounts fresh on every switch: the entrance is
+   what makes the swap read as "this pane arrived", not "everything blinked". Fast, so browsing
+   eighteen sections never feels gated. */
+.settings-pane { animation: motion-rise var(--motion-fast) var(--motion-ease); }
+
+/* The stop pill appears the moment a run starts, in the slot the user was about to click; the pop
+   explains the swap without moving anything the user is aiming at. */
+.stop { animation: motion-pop var(--motion-instant) var(--motion-ease); }
+
+/* Text that counts: durations, effort tiers, queue counts. Tabular figures keep a ticking value
+   from wiggling the row it sits in. */
+.tool-status, .model-effort, .queue-count { font-variant-numeric: tabular-nums; }
 /* Lists that are not the sidebar get the same first-paint gate: settings opens with its rows already
    there, so those rows must not "arrive". `@starting-style` only applies to rows inserted after the
    dialog's first frame (a new permission, a market entry, a profile). */
@@ -2505,6 +2520,17 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 @starting-style {
   .toast { opacity: 0; transform: translateY(6px); }
 }
+/* The exit that pairs with every entrance above. Same one direction: a layer leaves faster than it
+   arrived (instant tier, accelerating), in place - a departing menu that also slides reads as two
+   explanations for one event. `forwards` holds opacity 0 for the frames between the animation's end
+   and the component's unmount, so a slow frame never flashes the layer back. `pointer-events: none`
+   keeps the ghost unclickable for the same window of time. Components keep rendering while leaving
+   (the toast's pattern): they mark themselves `.leaving`, listen for `animationend`, then unmount. */
+.leaving {
+  animation: motion-leave var(--motion-instant) var(--motion-ease-in) forwards;
+  pointer-events: none;
+}
+
 .toast.leaving {
   opacity: 0;
   transform: translateY(4px);
