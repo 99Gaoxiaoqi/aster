@@ -14,11 +14,8 @@ import { useTranslate } from './use-i18n'
 export function ImportSettings(): ReactElement {
   const t = useTranslate()
   return (
-    <section style={{ display: 'grid', gap: 8 }}>
-      <h3 style={{ margin: 0, fontSize: 'calc(13px * var(--font-scale))' }}>{t('import.section')}</h3>
-      <p style={{ margin: 0, fontSize: 'calc(12px * var(--font-scale))', color: 'var(--ink-muted)', lineHeight: 1.6 }}>
-        {t('import.sectionBody')}
-      </p>
+    <section className="settings-section">
+      <h3 title={t('import.sectionBody')}>{t('import.section')}</h3>
       <ImportPanel />
     </section>
   )

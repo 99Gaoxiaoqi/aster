@@ -451,7 +451,9 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // counted-not-judged case as the pane row above.
 // 92 since the bounded tool body: its "show all lines" button paints `--accent-wash` behind its
 // label - text over a parent it does not paint, counted like the rest.
-const TRANSLUCENT_PAIRS = 92;
+// 93 since the settings error line: `.settings-error` paints `--danger-wash` behind danger text. It is
+// text over a wash its own rule defines, the same counted-not-judged shape as the sign-ins pill.
+const TRANSLUCENT_PAIRS = 93;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

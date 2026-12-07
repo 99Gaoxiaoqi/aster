@@ -62,7 +62,7 @@ export function DefaultBrowserSettings(): ReactElement {
   return (
     <div>
       <h3>{t('defaultBrowser.title')}</h3>
-      <p className="hint">
+      <p className={answer === 'unknown' ? 'settings-error' : 'settings-status'}>
         {answer === null
           ? t('defaultBrowser.reading')
           : answer === 'yes'
@@ -71,10 +71,10 @@ export function DefaultBrowserSettings(): ReactElement {
               ? t('defaultBrowser.notDefault')
               : t('defaultBrowser.unknown', { detail: detail === '' ? '' : '：' + detail })}
       </p>
-      <button disabled={busy} onClick={() => void open()} type="button">
+      <button className="ghost" disabled={busy} onClick={() => void open()} type="button">
         {busy ? t('defaultBrowser.opening') : t('defaultBrowser.openSettings')}
       </button>
-      {detail !== '' && answer !== 'unknown' ? <p className="hint">{detail}</p> : null}
+      {detail !== '' && answer !== 'unknown' ? <p className="settings-status">{detail}</p> : null}
     </div>
   )
 }

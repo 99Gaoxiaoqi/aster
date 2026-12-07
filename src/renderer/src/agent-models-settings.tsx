@@ -15,6 +15,7 @@ import type { AgentModelChoice, AgentModelsSettings } from '../../shared/types'
 import { readableError } from './surface-error'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
+import { SavedNotice, Toggle } from './setting-controls'
 
 type Job = keyof AgentModelsSettings
 
@@ -25,7 +26,7 @@ export function AgentModelsSettingsView(): ReactElement {
   const settings = useShell((state) => state.settings)
   const agent = useShell((state) => state.agent)
   const setSettings = useShell((state) => state.setSettings)
-  const [saved, setSaved] = useState(false)
+  const [savedAt, setSavedAt] = useState(0)
   const [error, setError] = useState<string | null>(null)
 
   const value = settings?.agentModels
@@ -33,7 +34,7 @@ export function AgentModelsSettingsView(): ReactElement {
     return (
       <section aria-label={t('settings.agentModelsTitle')} className="provider-section">
         <h3>{t('settings.agentModelsTitle')}</h3>
-          <p className="hint">{t('settings.notReady')}</p>
+          <p className="settings-status">{t('settings.notReady')}</p>
       </section>
     )
   }
@@ -53,7 +54,7 @@ export function AgentModelsSettingsView(): ReactElement {
     const next: AgentModelChoice = chosen === undefined ? FOLLOW : { engineId: chosen.engineId, model: chosen.model }
     try {
       const stored = await window.aster.settings.writeAgentModels({ [job]: next })
-      setSaved(stored !== null)
+      setSavedAt(stored !== null ? Date.now() : 0)
       setError(null)
       if (stored !== null) {
         // The public settings are the shape every other section reads; re-read instead of patching
@@ -61,7 +62,7 @@ export function AgentModelsSettingsView(): ReactElement {
         setSettings(await window.aster.settings.get())
       }
     } catch (caught) {
-      setSaved(false)
+      setSavedAt(0)
       setError(readableError(caught))
     }
   }
@@ -75,12 +76,12 @@ export function AgentModelsSettingsView(): ReactElement {
   const toggleSiteLearning = async (): Promise<void> => {
     try {
       await window.aster.settings.writeSiteLearning(!(settings?.siteLearning !== false))
-      setSaved(true)
+      setSavedAt(Date.now())
       setError(null)
       // Re-read: the store is the one place that decides what was kept.
       setSettings(await window.aster.settings.get())
     } catch (caught) {
-      setSaved(false)
+      setSavedAt(0)
       setError(readableError(caught))
     }
   }
@@ -108,17 +109,16 @@ export function AgentModelsSettingsView(): ReactElement {
           </label>
         )
       })}
-      <label className="field">
+      <div className="field">
         <span title={t('settings.siteLearningHint')}>{t('settings.siteLearning')}</span>
-        <input
-          aria-label={t('settings.siteLearning')}
+        <Toggle
           checked={settings?.siteLearning !== false}
+          label={t('settings.siteLearning')}
           onChange={() => void toggleSiteLearning()}
-          type="checkbox"
         />
-      </label>
-      {error !== null ? <p className="chat-error" role="alert">{error}</p> : null}
-      {error === null && saved ? <p className="hint">{t('settings.agentModelsSaved')}</p> : null}
+      </div>
+      {error !== null ? <p className="settings-error" role="alert">{error}</p> : null}
+      {error === null ? <SavedNotice at={savedAt} text={t('settings.agentModelsSaved')} /> : null}
     </section>
   )
 }

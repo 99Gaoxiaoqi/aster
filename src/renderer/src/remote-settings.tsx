@@ -156,8 +156,7 @@ export function RemoteSettings(): ReactElement {
 
   return (
     <section className="profiles-settings" aria-label={t('remote.section')}>
-      <div className="profiles-title">{t('remote.section')}</div>
-      <p className="profiles-hint">{t('remote.hint')}</p>
+      <div className="profiles-title" title={t('remote.hint')}>{t('remote.section')}</div>
 
       {!read ? <p className="profiles-status">{t('remote.reading')}</p> : null}
       {read && state === null ? <p className="profiles-status">{t('remote.notReady')}</p> : null}

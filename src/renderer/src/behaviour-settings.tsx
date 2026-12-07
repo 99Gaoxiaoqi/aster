@@ -18,7 +18,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useTranslate } from './use-i18n'
-import { Toggle } from './setting-controls'
+import { Toggle, SavedNotice } from './setting-controls'
 
 import { formatRouteLine, parseRouteLine, type RouteLineError, type RouteRule } from './route-lines'
 
@@ -80,7 +80,7 @@ export function BehaviourSettings(): ReactElement {
     }
   }
 
-  if (values === null) return <p className="hint">{error ?? t('behaviour.reading')}</p>
+  if (values === null) return <p className="settings-status">{error ?? t('behaviour.reading')}</p>
 
   /**
    * A switch, not `t('route.error.' + code)`: a computed key is invisible to the catalog gate, so a
@@ -195,8 +195,8 @@ export function BehaviourSettings(): ReactElement {
         />
       </label>
 
-      {error !== null ? <p className="chat-error" role="alert">{error}</p> : null}
-      {error === null && savedAt > 0 ? <p className="hint">{t('behaviour.saved')}</p> : null}
+      {error !== null ? <p className="settings-error" role="alert">{error}</p> : null}
+      {error === null ? <SavedNotice at={savedAt} text={t('behaviour.saved')} /> : null}
     </div>
   )
 }

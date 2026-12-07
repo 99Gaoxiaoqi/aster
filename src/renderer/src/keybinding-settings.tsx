@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useTranslate } from './use-i18n'
+import { SavedNotice } from './setting-controls'
 
 /**
  * Rebinding, on the settings page.
@@ -68,7 +69,7 @@ export function KeybindingSettings(): ReactElement {
   const [state, setState] = useState<KeybindingState | null>(null)
   const [armed, setArmed] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [savedAt, setSavedAt] = useState(0)
 
   const adopt = useCallback((next: unknown) => {
     if (next === null || typeof next !== 'object') return
@@ -106,15 +107,14 @@ export function KeybindingSettings(): ReactElement {
         return
       }
       setError(null)
-      setSaved(true)
-      window.setTimeout(() => setSaved(false), 2500)
+      setSavedAt(Date.now())
       adopt(await window.aster.keybindings.get())
     } catch {
       setError(t('keys.saveFailed'))
     }
   }
 
-  if (state === null) return <p className="hint">{error ?? t('keys.reading')}</p>
+  if (state === null) return <p className="settings-status">{error ?? t('keys.reading')}</p>
 
   return (
     <div>
@@ -164,11 +164,11 @@ export function KeybindingSettings(): ReactElement {
       </ul>
 
       {error !== null ? (
-        <p className="chat-error" role="alert">
+        <p className="settings-error" role="alert">
           {error}
         </p>
       ) : null}
-      {saved ? <p className="hint">{t('keys.saved')}</p> : null}
+      <SavedNotice at={savedAt} text={t('keys.saved')} />
     </div>
   )
 }

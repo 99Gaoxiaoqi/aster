@@ -120,7 +120,7 @@ export function ClearDataSettings(): ReactElement {
       </ul>
 
       <button
-        className={confirming ? 'danger' : undefined}
+        className={confirming ? 'danger' : 'primary'}
         data-disabled-reason={selected.length === 0 ? t('clear.nothingSelected') : undefined}
         disabled={selected.length === 0}
         onClick={() => void run()}
@@ -136,8 +136,8 @@ export function ClearDataSettings(): ReactElement {
           {error}
         </p>
       ) : null}
-      {message !== null ? <p className="hint">{message}</p> : null}
-      {counts === null && error === null ? <p className="hint">{t('clear.reading')}</p> : null}
+      {message !== null ? <p className="settings-status">{message}</p> : null}
+      {counts === null && error === null ? <p className="settings-status">{t('clear.reading')}</p> : null}
     </div>
   )
 }

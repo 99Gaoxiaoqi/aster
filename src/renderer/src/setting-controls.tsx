@@ -1,4 +1,7 @@
+import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
+
+import { useExitPresence } from './use-exit-presence'
 
 /**
  * A switch, for a setting with two states.
@@ -29,5 +32,48 @@ export function Toggle(props: {
     >
       <span className="switch-knob" />
     </button>
+  )
+}
+
+/**
+ * "Saved" belongs to the moment that saved, not to the pane.
+ *
+ * A boolean that stays true says "saved" forever, including after the next edit was typed and not
+ * written - the one sentence in a settings pane that must be true. The owner passes the time of the
+ * write instead; this component shows the line, retires it after two seconds, and plays the same
+ * fast-fade entrance every other notice in the app uses. The exit goes through the one presence
+ * hook, so reduced motion and a surface closed mid-fade take the same path.
+ */
+export function SavedNotice(props: {
+  at: number
+  text: string
+  /** Inline when the notice sits in an actions row next to the button that saved. */
+  inline?: boolean
+}): ReactElement | null {
+  const [shown, setShown] = useState(false)
+  // Stable, or `requestExit` changes identity on every render and the timer below re-arms forever.
+  const hide = useCallback(() => setShown(false), [])
+  const { leaving, requestExit, onAnimationEnd } = useExitPresence<HTMLElement>(hide, 80, props.at)
+
+  useEffect(() => {
+    if (props.at <= 0) return
+    setShown(true)
+    const timer = window.setTimeout(requestExit, 2200)
+    return () => window.clearTimeout(timer)
+  }, [props.at, requestExit])
+
+  if (!shown) return null
+  const className = `settings-saved${props.inline === true ? ' inline' : ''}${leaving ? ' leaving' : ''}`
+  if (props.inline === true) {
+    return (
+      <span className={className} onAnimationEnd={onAnimationEnd} role="status">
+        {props.text}
+      </span>
+    )
+  }
+  return (
+    <p className={className} onAnimationEnd={onAnimationEnd} role="status">
+      {props.text}
+    </p>
   )
 }

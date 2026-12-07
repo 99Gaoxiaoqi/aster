@@ -31,7 +31,7 @@ export function SelectionSettings(): ReactElement | null {
     return (
       <div className="field-block">
         <h3>{t('settings.hiddenSites')}</h3>
-        <p className="hint">{t('settings.hiddenSitesEmpty')}</p>
+        <p className="settings-status">{t('settings.hiddenSitesEmpty')}</p>
       </div>
     )
   }

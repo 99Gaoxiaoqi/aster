@@ -934,7 +934,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
    page's existing rows, so a change there moves this too. No colour literals - the palette is the
    only source of colour here. */
 .adblock-settings { display: flex; flex-direction: column; gap: var(--row-gap); padding: 16px 0; }
-.adblock-row { display: flex; align-items: center; gap: var(--row-gap); }
+.adblock-row { display: flex; align-items: center; gap: var(--row-gap); font-size: calc(13px * var(--font-scale)); }
 .adblock-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .adblock-input { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); outline: none; }
 .adblock-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
@@ -1186,7 +1186,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 }
 .rename-form input:focus { border-color: var(--accent-line); }
 .rename-form .primary, .rename-form .ghost { height: 30px; padding: 0 var(--pad-row); font-size: calc(12px * var(--font-scale)); }
-.chat-error { margin: 12px 0 0; color: var(--danger); font-size: calc(12px * var(--font-scale)); overflow-wrap: anywhere; }
+.chat-error { margin: 12px 0 0; color: var(--danger); font-size: calc(12px * var(--font-scale)); overflow-wrap: anywhere; animation: motion-fade var(--motion-fast) var(--motion-ease); }
 
 .permission-card {
   margin: 0 12px 12px;
@@ -1361,7 +1361,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .primary:hover:not(:disabled) { filter: brightness(1.06); }
 /* Native checkboxes and radios take the app's accent rather than the platform blue, so the import and
    permission forms read as one surface. */
-input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
+input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margin: 0 4px 0 0; vertical-align: middle; }
 
 .empty-chat {
   margin: auto;
@@ -2375,8 +2375,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 
 /* Skills: two tabs, and the market's rows. */
 .skills-tabs { display: flex; gap: 4px; padding-bottom: 8px; }
-.skills-tab { background: var(--surface); border: 0; color: var(--ink-faint); padding: 4px 12px; border-radius: var(--radius-md); cursor: pointer; font: inherit; }
-.skills-tab.active { color: var(--ink); background: var(--surface-secondary); }
+.skills-tab { background: var(--surface); border: 0; color: var(--ink-faint); padding: 4px 12px; border-radius: var(--radius-md); cursor: pointer; font: inherit; font-size: calc(13px * var(--font-scale)); }
+.skills-tab.active { color: var(--ink); background: var(--surface-secondary); font-weight: 600; }
 .skills-market-url { align-items: flex-end; }
 .skills-market-field { display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .skills-market-row { display: flex; gap: 12px; padding: 16px; border-radius: var(--radius-md); background: var(--surface-secondary); }
@@ -2856,10 +2856,84 @@ a:focus-visible,
   grid-column: 2; grid-row: 1 / span 2;
   width: 100%; height: 36px;
 }
-.settings-pane .field > textarea { grid-column: 2; grid-row: 1 / span 2; width: 100%; }
+.settings-pane .field > textarea {
+  grid-column: 2; grid-row: 1 / span 2;
+  width: 100%; min-height: 88px;
+  padding: 8px 12px;
+  border: 1px solid var(--separator); border-radius: var(--radius-md);
+  background: var(--wash); outline: 0;
+  font-size: calc(13px * var(--font-scale)); line-height: 1.5;
+  resize: vertical;
+}
+.settings-pane .field > textarea:focus { border-color: var(--accent-line); }
 .settings-pane .field > .switch { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
 /* The last row before the card's edge needs no extra padding from the card's own bottom. */
 .settings-card > :last-child { margin-bottom: 0; }
+
+/* A status line is data ("not the default browser"), not a sentence explaining the page. It sits at
+   the same 12px tier as a hint but is allowed to wrap: the one-line ellipsis on `.hint` exists for
+   toolbar chrome and would cut a refusal in half. */
+.settings-dialog .settings-status {
+  margin: 8px 0 0;
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1.5;
+}
+/* A failure that arrives while the pane is open: one wash, no border, the same fast fade every
+   notice uses. The wash is the semantic danger pair, not a second accent. */
+.settings-dialog .settings-error {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--danger-wash);
+  color: var(--danger-text);
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  animation: motion-fade var(--motion-fast) var(--motion-ease);
+}
+/* Save feedback is a moment, not a state: it enters with the notice fade and leaves through the one
+   presence exit when SavedNotice's timer expires. */
+.settings-dialog .settings-saved {
+  margin: 8px 0 0;
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+  animation: motion-fade var(--motion-fast) var(--motion-ease);
+}
+.settings-dialog .settings-saved.inline { margin: 0; }
+.settings-dialog .settings-saved.leaving {
+  animation: motion-leave var(--motion-instant) var(--motion-ease-in) forwards;
+  pointer-events: none;
+}
+/* A read-only value in a row: the control column's weight and colour, not the label's 600. */
+.settings-pane .field > .settings-value {
+  grid-column: 2;
+  justify-self: end;
+  color: var(--ink-muted);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 400;
+}
+/* A section that is a heading and a panel, with no description line between them. */
+.settings-section { display: grid; gap: 8px; }
+.settings-section h3 { margin: 0 0 8px; }
+
+/* A checkbox is a 16px control, not a filled field. The `.field input` rule above exists for text
+   inputs and selects; without this the boolean rows in the clear-data list were 345px pale slabs.
+   Checkbox rows keep their label text in the same block so the box and its sentence share a line. */
+.field input[type='checkbox'],
+.field input[type='radio'] {
+  width: 16px; height: 16px;
+  margin: 0 4px 0 0;
+  padding: 0;
+  border: 0; border-radius: 0;
+  background: none;
+  vertical-align: middle;
+}
+.settings-pane .field > input[type='checkbox'],
+.settings-pane .field > input[type='radio'] {
+  width: 16px; height: 16px;
+  justify-self: end;
+}
 
 @media (max-width: 860px) {
   .settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }

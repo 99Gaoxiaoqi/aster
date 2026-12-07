@@ -34,8 +34,13 @@ const HOSTS = ['App.tsx', 'settings.tsx', 'chrome.tsx'];
 const MOUNTED_TWICE: Array<{ component: string; places: number; why: string }> = [
   {
     component: 'Toggle',
+    places: 7,
+    why: 'one switch control, rendered once beside each of seven boolean settings; seven rows need the same switch, which is not seven copies of one surface'
+  },
+  {
+    component: 'SavedNotice',
     places: 5,
-    why: 'one switch control, rendered once beside each of five boolean settings; five rows need the same switch, which is not five copies of one surface'
+    why: 'one save confirmation line, rendered once in each pane that writes a setting; five panes share the same notice, which is not five copies of one surface'
   }
 ];
 

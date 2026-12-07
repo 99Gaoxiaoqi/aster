@@ -25,7 +25,7 @@ import { ProviderSettings } from './provider-settings'
 import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
 import { SignInsSettings } from './signins-settings'
-import { Toggle } from './setting-controls'
+import { Toggle, SavedNotice } from './setting-controls'
 import { matchSettingsSections, resolveSettingsSection } from './settings-sections'
 import { readableError } from './surface-error'
 import type { AppearanceSettings, ThemeColor } from '../../shared/types'
@@ -164,7 +164,7 @@ function AppearancePane(): ReactElement {
 
   // Nothing is guessed before the store answers: an empty form with real-looking defaults is a form
   // that shows five values the app does not have.
-  if (values === null) return <p className="hint">{error ?? t('settings.reading')}</p>
+  if (values === null) return <p className="settings-status">{error ?? t('settings.reading')}</p>
 
   /**
    * Writes one key and adopts whatever comes back. Only the changed key is sent: sending the whole
@@ -316,8 +316,8 @@ function AppearancePane(): ReactElement {
         />
       </div>
 
-      {error ? <p className="chat-error" role="alert">{error}</p> : null}
-      {!error && savedAt > 0 ? <p className="hint">{t('settings.saved')}</p> : null}
+      {error ? <p className="settings-error" role="alert">{error}</p> : null}
+      {!error ? <SavedNotice at={savedAt} text={t('settings.saved')} /> : null}
     </SettingsCard>
   )
 }
@@ -344,7 +344,7 @@ const PANES: ReadonlyArray<{
     words: 'settings.words.general',
     Pane: () => (
       <>
-        <SettingsCard><AppearancePane /></SettingsCard>
+        <AppearancePane />
         <SettingsCard><DefaultBrowserSettings /></SettingsCard>
         <SettingsCard><UpdateSettings /></SettingsCard>
         <SettingsCard><ImportSettings /></SettingsCard>

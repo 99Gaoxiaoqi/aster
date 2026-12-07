@@ -173,7 +173,10 @@ const INLINE_UNJUDGED_RULES = 1;
 // second time. `.sidebar-toolbar .icon-button` is the narrower 28px declaration for the toolbar row,
 // and the four pin-chip rules (`.sidebar-pin`, its two children at height:100%, `.sidebar-pin-add`)
 // are one 24px row declared on the chip classes themselves.
-const UNJUDGED_HEIGHT_RULES = 73;
+// 75 since the settings checkbox fix: a checkbox is a 16px control of its own, not a 36px text field
+// or a member of a labelled row unit; `.field input[type='checkbox']` and its `.settings-pane`
+// refinement are two height declarations for that one control.
+const UNJUDGED_HEIGHT_RULES = 75;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

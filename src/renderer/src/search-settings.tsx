@@ -77,7 +77,7 @@ export function SearchSettings(): ReactElement {
           ))}
         </select>
       </label>
-      <p className="hint">
+      <p className="settings-status">
         {connected ? t('settings.searchConnected', { provider: PROVIDER_NAME[provider] }) : t('settings.searchMissing')}
       </p>
       <label className="field">

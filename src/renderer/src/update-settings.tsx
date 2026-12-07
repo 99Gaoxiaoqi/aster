@@ -6,9 +6,10 @@ import { useTranslate } from './use-i18n'
 /**
  * The update check on the settings page.
  *
- * One button, one sentence, and a field for the feed. It says "手动" in as many words: this app does not
- * install anything by itself, and a settings page that leaves that ambiguous is a page that will be
- * asked "did it update?" forever.
+ * One version row, one button, and a field for the feed. The sentence about not installing by itself
+ * lives in the row's tooltip: it is a caveat, not a subtitle. The copy says "手动" in as many words:
+ * this app does not install anything by itself, and a settings page that leaves that ambiguous is a
+ * page that will be asked "did it update?" forever.
  */
 const DEFAULT_FEED = 'https://api.github.com/repos/99Gaoxiaoqi/aster/releases/latest'
 const FEED_STORAGE = 'aster.update.feed'
@@ -50,22 +51,23 @@ export function UpdateSettings(): ReactElement {
   return (
     <div>
       <h3>{t('update.title')}</h3>
-      <p className="hint">
-        {t('update.current', { version: version === '' ? t('update.reading') : version })}
-      </p>
+      <div className="field">
+        <span title={t('update.currentHint')}>{t('update.version')}</span>
+        <span className="settings-value">{version === '' ? t('update.reading') : version}</span>
+      </div>
 
       <label className="field">
         <span title={t('update.feedHint')}>{t('update.feed')}</span>
         <input onChange={(event) => setFeed(event.target.value)} spellCheck={false} type="url" value={feed} />
       </label>
 
-      <button disabled={busy} onClick={() => void check()} type="button">
+      <button className="ghost" disabled={busy} onClick={() => void check()} type="button">
         {busy ? t('update.checking') : t('update.check')}
       </button>
 
-      {text !== null ? <p className="hint">{text}</p> : null}
+      {text !== null ? <p className="settings-status">{text}</p> : null}
       {link !== null ? (
-        <p className="hint">
+        <p className="settings-status">
           <a href={link} rel="noreferrer" target="_blank">
             {link}
           </a>

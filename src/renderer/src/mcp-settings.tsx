@@ -58,7 +58,7 @@ export function McpSettings(): ReactElement {
     <div>
       <h3>{t('mcp.title')}</h3>
 
-      {state === null ? <p className="hint">{error ?? t('mcp.reading')}</p> : null}
+      {state === null ? <p className="settings-status">{error ?? t('mcp.reading')}</p> : null}
 
       {state !== null && state.problem !== null ? (
         <p className="chat-error" role="alert">
@@ -67,7 +67,7 @@ export function McpSettings(): ReactElement {
       ) : null}
 
       {state !== null && state.states.length === 0 && state.problem === null ? (
-        <p className="hint">{t('mcp.empty')}</p>
+        <p className="settings-status">{t('mcp.empty')}</p>
       ) : null}
 
       {state !== null && state.states.length > 0 ? (
@@ -95,7 +95,7 @@ export function McpSettings(): ReactElement {
         </ul>
       ) : null}
 
-      <button onClick={() => void reload()} disabled={busy} type="button">
+      <button className="ghost" onClick={() => void reload()} disabled={busy} type="button">
         {busy ? t('mcp.reloading') : t('mcp.reload')}
       </button>
     </div>

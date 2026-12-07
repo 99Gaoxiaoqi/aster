@@ -5,6 +5,7 @@ import type { PublicSettings } from './bridge'
 import { readableError } from './surface-error'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
+import { SavedNotice, Toggle } from './setting-controls'
 
 /**
  * The model connection, as a settings section rather than a modal.
@@ -27,7 +28,7 @@ export function ProviderSettings(): ReactElement {
   const [apiKey, setApiKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [savedAt, setSavedAt] = useState(0)
 
   // Seeded from the store, and re-seeded only when the provider actually changes: re-seeding on every
   // store write would overwrite a half-typed address when another section saves a preference.
@@ -47,7 +48,7 @@ export function ProviderSettings(): ReactElement {
   const save = async (): Promise<void> => {
     setSaving(true)
     setError(null)
-    setSaved(false)
+    setSavedAt(0)
     try {
       const stored: PublicSettings = await window.aster.settings.saveProvider({
         baseUrl: baseUrl.trim(),
@@ -58,7 +59,7 @@ export function ProviderSettings(): ReactElement {
       })
       setSettings(stored)
       setApiKey('')
-      setSaved(true)
+      setSavedAt(Date.now())
     } catch (caught) {
       setError(readableError(caught))
     } finally {
@@ -89,15 +90,14 @@ export function ProviderSettings(): ReactElement {
         <span>{t('provider.model')}</span>
         <input onChange={(event) => setModel(event.target.value)} placeholder="gpt-4.1-mini" value={model} />
       </label>
-      <label className="field">
+      <div className="field">
         <span title={t('provider.supportsImagesHint')}>{t('provider.supportsImages')}</span>
-        <input
-          aria-label={t('provider.supportsImages')}
+        <Toggle
           checked={supportsImages}
-          onChange={(event) => setSupportsImages(event.target.checked)}
-          type="checkbox"
+          label={t('provider.supportsImages')}
+          onChange={(next) => setSupportsImages(next)}
         />
-      </label>
+      </div>
       <label className="field">
         <span title={t('provider.keyHint')}>{t('provider.apiKey')}</span>
         <input
@@ -108,9 +108,9 @@ export function ProviderSettings(): ReactElement {
         />
       </label>
 
-      {error !== null ? <p className="chat-error" role="alert">{error}</p> : null}
+      {error !== null ? <p className="settings-error" role="alert">{error}</p> : null}
       <div className="provider-actions">
-        {saved ? <span className="hint">{t('settings.saved')}</span> : null}
+        <SavedNotice at={savedAt} inline text={t('settings.saved')} />
         <button className="primary" disabled={saving} onClick={() => void save()} type="button">
           {saving ? t('provider.saving') : t('provider.save')}
         </button>
