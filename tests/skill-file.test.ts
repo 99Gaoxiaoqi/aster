@@ -96,3 +96,17 @@ test('two inputs with one name keep the first: a form cannot post one key twice'
   const text = '---\ninputs: [{"name":"q","label":"First"},{"name":"q","label":"Second"}]\n---\nbody'
   assert.deepEqual(parseSkillFile(text).meta.inputs.map((input) => input.label), ['First'])
 })
+
+test('a schedule travels with the skill it belongs to, and a copy of the folder keeps the habit', () => {
+  const meta = { sites: ['example.com'], inputs: [], schedule: { freq: 'weekdays' as const, hour: 8, minute: 45 } }
+  const parsed = parseSkillFile(renderSkillFile(meta, 'body'))
+  assert.deepEqual(parsed.meta.schedule, meta.schedule)
+})
+
+test('half a schedule, or one at an impossible time, is no schedule at all', () => {
+  // Firing at a time nobody chose is worse than not firing: the bad habit is dropped whole.
+  assert.equal(parseSkillFile('---\nschedule: {"freq":"daily","hour":25,"minute":0}\n---\nbody').meta.schedule, undefined)
+  assert.equal(parseSkillFile('---\nschedule: {"freq":"daily","minute":0}\n---\nbody').meta.schedule, undefined)
+  assert.equal(parseSkillFile('---\nschedule: daily 9:00\n---\nbody').meta.schedule, undefined)
+  assert.equal(parseSkillFile('---\nschedule: {"freq":"hourly","hour":9,"minute":0}\n---\nbody').meta.schedule, undefined)
+})

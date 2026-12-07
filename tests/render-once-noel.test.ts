@@ -41,6 +41,11 @@ const MOUNTED_TWICE: Array<{ component: string; places: number; why: string }> =
     component: 'SavedNotice',
     places: 5,
     why: 'one save confirmation line, rendered once in each pane that writes a setting; five panes share the same notice, which is not five copies of one surface'
+  },
+  {
+    component: 'SkillSchedulePicker',
+    places: 3,
+    why: 'the same three-choice habit control beside each of the three places an offer appears (a reply, the skills page, the address bar); each offer carries its own choice, so these are three forms rather than three copies of one panel'
   }
 ];
 

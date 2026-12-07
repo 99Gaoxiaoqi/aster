@@ -326,7 +326,7 @@ const skillFor = (skills: readonly SiteSkill[], host: string): SiteSkill | undef
   skills.find((skill) => skill.meta.sites.some((site) => coversHost(site, host)))
 
 /** `id`, else `id-2`, `id-3`… (a folder of that name already taken by something that is not this skill). */
-const unusedSkillId = (dir: string, id: string): string => {
+export const unusedSkillId = (dir: string, id: string): string => {
   if (!existsSync(join(dir, id))) return id
   for (let number = 2; ; number += 1) {
     const candidate = `${id}-${number}`
@@ -337,7 +337,7 @@ const unusedSkillId = (dir: string, id: string): string => {
 let tempCounter = 0
 
 /** A skill's SKILL.md, written whole or not at all (a temp file, renamed). */
-async function writeSkillFile(dir: string, id: string, content: string): Promise<void> {
+export async function writeSkillFile(dir: string, id: string, content: string): Promise<void> {
   const file = join(dir, id, SKILL_FILE_NAME)
   await mkdir(dirname(file), { recursive: true })
   tempCounter += 1

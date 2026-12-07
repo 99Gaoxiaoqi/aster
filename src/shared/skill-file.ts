@@ -39,6 +39,19 @@ export interface SkillInputSpec {
   required?: boolean
 }
 
+/**
+ * When a skill runs itself, on the person's own clock.
+ *
+ * Two shapes only, because they are the two a person says out loud ("every day", "every workday"); a
+ * skill that needs anything finer is a scheduled task, not a skill's own habit. The time travels in the
+ * file with the skill so copying the folder keeps the habit.
+ */
+export interface SkillSchedule {
+  freq: 'daily' | 'weekdays'
+  hour: number
+  minute: number
+}
+
 export interface SkillMeta {
   name?: string
   description?: string
@@ -50,6 +63,8 @@ export interface SkillMeta {
   /** A small data URL; kept in the file so copying the .md keeps the skill's picture. */
   icon?: string
   inputs: SkillInputSpec[]
+  /** A habit, when the skill has one. Absent for a skill run by hand only. */
+  schedule?: SkillSchedule
 }
 
 export interface ParsedSkillFile {
@@ -159,6 +174,31 @@ const readSites = (value: string): string[] => {
 }
 
 /**
+ * A schedule as the serializer writes it: `{"freq":"daily","hour":9,"minute":0}`.
+ *
+ * Anything that is not one of the two shapes is dropped whole rather than guessed at: half a habit is
+ * worse than none, because it would fire at a time nobody chose.
+ */
+const readSchedule = (value: string): SkillSchedule | undefined => {
+  if (!value.startsWith('{')) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    return undefined
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  const record = parsed as Record<string, unknown>
+  const freq = record.freq === 'weekdays' ? 'weekdays' : record.freq === 'daily' ? 'daily' : null
+  const hour = record.hour
+  const minute = record.minute
+  if (freq === null) return undefined
+  if (typeof hour !== 'number' || !Number.isInteger(hour) || hour < 0 || hour > 23) return undefined
+  if (typeof minute !== 'number' || !Number.isInteger(minute) || minute < 0 || minute > 59) return undefined
+  return { freq, hour, minute }
+}
+
+/**
  * Splits a skill file into frontmatter and body.
  *
  * The body starts after the closing `---` and the one blank line a Markdown writer puts there. A file
@@ -184,6 +224,10 @@ export const parseSkillFile = (markdown: string): ParsedSkillFile => {
     else if (key === 'sites') meta.sites = readSites(value)
     else if (key === 'icon' && isSkillIcon(value)) meta.icon = value
     else if (key === 'inputs') meta.inputs = readInputs(value)
+    else if (key === 'schedule') {
+      const schedule = readSchedule(value)
+      if (schedule !== undefined) meta.schedule = schedule
+    }
   }
   return { meta, body: text.slice(match[0].length).replace(/^\r?\n/, '') }
 }
@@ -201,6 +245,7 @@ export const renderSkillFile = (meta: SkillMeta, body: string): string => {
   if (sites.length > 0) lines.push(listLine('sites', [...new Set(sites)]))
   if (meta.icon !== undefined && isSkillIcon(meta.icon)) lines.push(`icon: ${meta.icon}`)
   if (meta.inputs.length > 0) lines.push(listLine('inputs', meta.inputs))
+  if (meta.schedule !== undefined) lines.push(`schedule: ${JSON.stringify(meta.schedule)}`)
   lines.push('---', '')
   const trimmedBody = body.replace(/^\s*\r?\n/, '')
   return `${lines.join('\n')}${trimmedBody.endsWith('\n') ? trimmedBody : `${trimmedBody}\n`}`

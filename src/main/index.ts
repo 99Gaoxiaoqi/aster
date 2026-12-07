@@ -140,6 +140,11 @@ import {
   profileDataPath
 } from '../shared/profiles'
 import { ScheduledStore } from './scheduled-store'
+import { SkillScheduleRunner } from './skill-schedule-runner'
+import { siteLessons } from './site-lessons'
+import { readJsonFile } from './store-file'
+import { SCHEDULE_TICK_MS, sanitizeSkillSchedule } from '../shared/skill-schedule'
+import type { SkillOfferRequest } from '../shared/skill-offer'
 import { SignIns } from './sign-ins'
 import { SignInsStore } from './signins-store'
 import { blankSession, readPageIdentity } from './signin-probe'
@@ -913,6 +918,8 @@ function sweepRemovedProfileFiles(): void {
 
 
 let scheduled: ScheduledStore | null = null
+/** The skill habits' clock: created with the agent, null until bootstrap. */
+let skillScheduleRunner: SkillScheduleRunner | null = null
 /** Sign-in tracking: rows, scans, renewals and the settings list. Null until bootstrap. */
 let signIns: SignIns | null = null
 let activity: ActivityStore | null = null
@@ -3813,6 +3820,38 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     for (const entry of windows.all()) entry.value.browser.agentRunChanged()
   }
 
+  // ── Skills that run on their own schedule ────────────────────────────────────────────────────
+  // Each skill's habit is in its own file (`schedule:` frontmatter); the last run per skill is here.
+  // The app's start is the first check: an occurrence that came due while it was closed runs once,
+  // never once per missed day. A prompt is how any skill runs, so the agent panel shows it like a run
+  // the person asked for.
+  skillScheduleRunner = new SkillScheduleRunner({
+    file: join(app.getPath('userData'), 'skill-schedules.json'),
+    readSkills: () => {
+      const store = skills
+      if (store === null) return []
+      return store.list().map((row) => ({
+        name: row.name,
+        updatedAt: row.updatedAt,
+        content: (() => {
+          try {
+            return store.read(row.name)
+          } catch {
+            return ''
+          }
+        })()
+      }))
+    },
+    run: async (skill) => {
+      if (agent === null) throw new Error('The agent is not running.')
+      const text = pageLanguage() === 'zh-CN' ? `定时运行技能「${skill.name}」。` : `Run the skill “${skill.name}” as scheduled.`
+      const result = await agent.prompt({ text, skill: skill.name })
+      if (result?.accepted === false) throw new Error('The agent did not accept the run.')
+    }
+  })
+  setTimeout(() => void skillScheduleRunner?.tick(), 20_000).unref()
+  setInterval(() => void skillScheduleRunner?.tick(), SCHEDULE_TICK_MS).unref()
+
   writeRuntimeRecord()
   agent.start()
 
@@ -4930,6 +4969,59 @@ function registerIpc(): void {
     skills?.save(input.name, input.content)
   )
   ipcMain.handle('aster:skills:delete', (_event, name: string) => skills?.remove(name) ?? false)
+  // What the agent learned about sites: the learned rows are site skills, and the number of runs that
+  // taught each is the counter beside the folder (`.site-learning.json`, written by the learning pass).
+  ipcMain.handle('aster:skills:lessons', () => {
+    const store = skills
+    if (store === null) return []
+    const spendFile = join(app.getPath('userData'), 'skills', '.site-learning.json')
+    const spend = readJsonFile<{ runs: Record<string, number> }>(
+      spendFile,
+      (raw) => {
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { runs: {} }
+        const source = 'runs' in raw ? raw.runs : undefined
+        const runs: Record<string, number> = {}
+        if (source !== null && typeof source === 'object' && !Array.isArray(source)) {
+          for (const [host, count] of Object.entries(source as Record<string, unknown>)) {
+            if (typeof count === 'number' && Number.isFinite(count) && count > 0) runs[host] = count
+          }
+        }
+        return { runs }
+      },
+      { runs: {} }
+    ).value
+    return siteLessons(
+      skillRows().map((row) => ({
+        name: row.name,
+        file: row.file,
+        updatedAt: row.updatedAt,
+        description: row.description,
+        sites: row.sites
+      })),
+      spend.runs
+    )
+  })
+  // The folder is the skills page's own: newest written first is its list, and a person may want to
+  // put a file there by hand. Electron returns the failure as a string, empty when it opened.
+  ipcMain.handle('aster:skills:reveal', () => shell.openPath(join(app.getPath('userData'), 'skills')))
+  // An offer with no conversation to hang a card on: the background writer reads the evidence, and a
+  // saved skill spends the offer in the same step.
+  ipcMain.handle('aster:skills:offer', async (_event, input: SkillOfferRequest) => {
+    if (agent === null) throw new Error('The agent is not running.')
+    const schedule = sanitizeSkillSchedule(input?.schedule)
+    const offered = await agent.offerSkill({
+      text: String(input?.text ?? ''),
+      ...(typeof input?.site === 'string' && input.site !== '' ? { site: input.site } : {}),
+      count: typeof input?.count === 'number' && Number.isFinite(input.count) ? input.count : 1,
+      chats: Array.isArray(input?.chats) ? input.chats.filter((id): id is string => typeof id === 'string').slice(0, 3) : [],
+      ...(schedule === undefined ? {} : { schedule })
+    })
+    const view =
+      offered.outcome === 'saved' && suggestions !== null
+        ? suggestions.accept(input.offerId, offered.name)
+        : suggestions?.view() ?? { offers: [], pending: 0, learnedAt: 0, declined: 0 }
+    return { ...offered, view }
+  })
 
   // ── The market ──────────────────────────────────────────────────────────────────────────────
   const marketUrl = (): string => settings?.getSkillsSettings().skillsMarketUrl ?? ''
@@ -4965,8 +5057,8 @@ function registerIpc(): void {
   )
   ipcMain.handle('aster:skills:suggestionDismiss', (_event, id: string) => suggestions?.dismiss(id) ?? null)
   ipcMain.handle('aster:skills:suggestionOffered', (_event, id: string) => suggestions?.markOffered(id) ?? null)
-  ipcMain.handle('aster:skills:saveFromChat', async (_event, input: { offerId?: string; chatId: string }) => {
-    const state = await agent?.writeSkill(input.chatId)
+  ipcMain.handle('aster:skills:saveFromChat', async (_event, input: { offerId?: string; chatId: string; schedule?: unknown }) => {
+    const state = await agent?.writeSkill(input.chatId, sanitizeSkillSchedule(input.schedule))
     // Only a save that is the last thing in the transcript spends the offer: a writer that asked its
     // one question must leave the offer in place, and an older card must not be mistaken for it.
     const last = state?.messages.at(-1)

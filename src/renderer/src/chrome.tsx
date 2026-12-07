@@ -10,6 +10,9 @@ import { Peek, type PeekTarget } from './peek'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
 import { worthSuggesting } from '../../shared/search-suggest'
 import { offerForSite } from '../../shared/skill-suggestions'
+import { NO_SCHEDULE, pickToSchedule, type SchedulePick } from '../../shared/skill-schedule'
+import { runSavedSkill } from './skill-offer-flow'
+import { SkillSchedulePicker } from './skill-schedule-picker'
 import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
@@ -907,7 +910,6 @@ export function Topbar() {
   const agentOpen = useShell((state) => state.agentOpen)
   const windowKind = useShell((state) => state.windowKind)
   const setAgentOpen = useShell((state) => state.setAgentOpen)
-  const requestSkillRun = useShell((state) => state.requestSkillRun)
   const activeTab = tabs.find((tab) => tab.id === activeId)
   const run = useAction()
   const [address, setAddress] = useState('')
@@ -924,6 +926,7 @@ export function Topbar() {
   const setSuggestions = useShell((state) => state.setSuggestions)
   const [offerOpen, setOfferOpen] = useState(false)
   const [offerBusy, setOfferBusy] = useState(false)
+  const [offerPick, setOfferPick] = useState<SchedulePick>(NO_SCHEDULE)
   const siteHost = (() => {
     try {
       return new URL(activeTab?.url ?? '').hostname.replace(/^www\./, '')
@@ -1227,38 +1230,45 @@ export function Topbar() {
       .catch(() => undefined)
   }
 
-  const runSiteOffer = (): void => {
+  /**
+   * Save the offer as a skill here, and (for Try) run it once.
+   *
+   * This bar has no chat to write a card into, so the background writer does it (`skills.offer`); the
+   * undo toast removes what it made. A skill with required fields cannot run from here: the composer's
+   * card opens with its fields to fill instead of sending a prompt that would lack them.
+   */
+  const takeSiteOffer = (tried: boolean): void => {
     if (siteOffer === undefined || offerBusy) return
     const offer = siteOffer
-    setOfferOpen(false)
     setOfferBusy(true)
-    // Run first, mark spent second. Marking an offer that then failed to run spends the one showing
-    // it had, and the person has to type the same request again with nothing on screen saying why.
-    // The run re-asks the request the person actually made, on the page they are on.
-    //
-    // A saved skill with inputs cannot run from here: the fields need somewhere to be collected, so
-    // the composer's run card opens with the offer's request as context instead of sending directly.
+    const schedule = pickToSchedule(offerPick)
     void window.aster.skills
-      .list()
-      .then((rows) => {
-        const skill = rows.find((row) => row.name.toLowerCase() === offer.skillName.toLowerCase())
-        const markOffered = (): Promise<unknown> =>
-          window.aster.skills.markOffered(offer.id).then((view) => {
-            if (view) setSuggestions(view)
-          })
-        if (skill !== undefined && (skill.inputs?.length ?? 0) > 0) {
-          requestSkillRun({ skill: skill.name, text: offer.text })
-          setAgentOpen(true)
-          return markOffered()
-        }
-        return window.aster.agent
-          .prompt({
-            text: offer.text,
-            ...(activeId == null ? {} : { activeTabId: activeId })
-          })
-          .then((result) => (result?.accepted === false ? undefined : markOffered()))
+      .offer({
+        offerId: offer.id,
+        text: offer.text,
+        ...(offer.site === undefined ? {} : { site: offer.site }),
+        count: offer.count,
+        chats: offer.chats,
+        ...(schedule === undefined ? {} : { schedule })
       })
-      .catch(() => showToast(t('suggestions.runFailed')))
+      .then((result) => {
+        setSuggestions(result.view)
+        if (result.outcome === 'notOne') {
+          showToast(t('skills.noticed.notOne'))
+          return
+        }
+        setOfferOpen(false)
+        showToast(t(tried ? 'skills.offer.triedToast' : 'skills.offer.savedToast', { name: result.name }), {
+          label: t('toast.undo'),
+          run: () => void window.aster.skills.remove(result.name).catch(() => undefined)
+        })
+        if (tried) {
+          void runSavedSkill(result.name, t('runCard.prompt', { name: result.name })).catch(() => {
+            showToast(t('skills.offer.runFailed'))
+          })
+        }
+      })
+      .catch(() => showToast(t('skills.offer.writeFailed')))
       .finally(() => setOfferBusy(false))
   }
 
@@ -1417,11 +1427,19 @@ export function Topbar() {
                     <p>{t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}</p>
                     <p className="address-offer-text">{siteOffer.text}</p>
                     <div className="address-offer-actions">
-                      <button className="skills-button" disabled={offerBusy} onClick={runSiteOffer} type="button">
-                        {t('suggestions.run')}
+                      <SkillSchedulePicker
+                        disabled={offerBusy}
+                        onChange={setOfferPick}
+                        pick={offerPick}
+                      />
+                      <button className="skills-button" disabled={offerBusy} onClick={() => takeSiteOffer(true)} type="button">
+                        {t('skills.offer.tryIt')}
                       </button>
-                      <button className="skills-button" onClick={dismissSiteOffer} type="button">
-                        {t('suggestions.dismiss')}
+                      <button className="skills-action" disabled={offerBusy} onClick={() => takeSiteOffer(false)} type="button">
+                        {t('skills.offer.save')}
+                      </button>
+                      <button className="skills-action" onClick={dismissSiteOffer} type="button">
+                        {t('skills.offer.dismiss')}
                       </button>
                     </div>
                   </div>

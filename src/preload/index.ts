@@ -11,6 +11,9 @@ import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } fr
 import type { ExtensionState } from '../shared/extensions'
 import type { MarketView } from '../shared/skill-market'
 import type { SkillSuggestionsView } from '../shared/skill-suggestions'
+import type { SkillOfferRequest, SkillOfferResult } from '../shared/skill-offer'
+import type { SkillSchedule } from '../shared/skill-file'
+import type { SiteLessonRow } from '../shared/ipc'
 import type { RemoteState } from '../shared/remote'
 import type { DropTarget } from '../shared/tab-drag'
 import type {
@@ -512,8 +515,14 @@ const api = {
       ipcRenderer.invoke('aster:skills:suggestionDismiss', id) as Promise<SkillSuggestionsView | null>,
     markOffered: (id: string) =>
       ipcRenderer.invoke('aster:skills:suggestionOffered', id) as Promise<SkillSuggestionsView | null>,
-    saveFromChat: (input: { offerId?: string; chatId: string }) =>
+    saveFromChat: (input: { offerId?: string; chatId: string; schedule?: SkillSchedule }) =>
       ipcRenderer.invoke('aster:skills:saveFromChat', input) as Promise<AgentState | null>,
+    /** Write a skill for an offer without a chat: the background writer reads its evidence itself. */
+    offer: (input: SkillOfferRequest) => ipcRenderer.invoke('aster:skills:offer', input) as Promise<SkillOfferResult>,
+    /** What the agent has learned about sites, from the skills folder and the learning counter beside it. */
+    lessons: () => ipcRenderer.invoke('aster:skills:lessons') as Promise<SiteLessonRow[]>,
+    /** Open the skills folder in the system file manager. Empty string means it opened. */
+    reveal: () => ipcRenderer.invoke('aster:skills:reveal') as Promise<string>,
     answerSkill: (input: { messageId: string; answer: string }) =>
       ipcRenderer.invoke('aster:skills:answer', input) as Promise<AgentState | null>,
     editSkill: (input: { messageId: string; content: string }) =>

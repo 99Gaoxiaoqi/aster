@@ -200,6 +200,21 @@ export interface SkillListRow {
   icon?: string
 }
 
+/**
+ * One site the agent keeps notes about, as the Skills page lists it.
+ *
+ * `runs` is how many finished runs taught the notes; it lives beside the skills folder rather than in
+ * the file, because a note that counted itself would have to be rewritten each time it was read.
+ */
+export interface SiteLessonRow {
+  name: string
+  file: string
+  host: string
+  runs: number
+  updatedAt: number
+  description: string
+}
+
 /** The two settings this batch adds, as one read/write pair. */
 export interface SkillSettings {
   skillsMarketUrl: string

@@ -50,9 +50,11 @@ import {
 import { turnScope, type TurnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
-import { learnFromRun, pagesFromRun } from './site-learning'
-import { normaliseSite, parseSkillFile, renderSkillFile } from '../shared/skill-file'
-import { suggestionSkillName } from '../shared/skill-suggestions'
+import { learnFromRun, pagesFromRun, changeSkills, unusedSkillId, writeSkillFile } from './site-learning'
+import { normaliseSite, parseSkillFile, renderSkillFile, type SkillSchedule } from '../shared/skill-file'
+import { sanitizeSkillSchedule } from '../shared/skill-schedule'
+import { normaliseRequest, suggestionSkillName } from '../shared/skill-suggestions'
+import type { OfferedSkill } from '../shared/skill-offer'
 import {
   normalizeTasks,
   type SubagentDetails,
@@ -81,7 +83,13 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
   | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatBranch'; params: { messageId: string; chatId?: string } }
-  | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string } }
+  | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string; schedule?: SkillSchedule } }
+  | {
+      type: 'call'
+      id: number
+      method: 'offerSkill'
+      params: { text: string; site?: string; count: number; chats: string[]; schedule?: SkillSchedule }
+    }
   | {
       type: 'call'
       id: number
@@ -518,7 +526,9 @@ async function receive(message: MainToAgent): Promise<void> {
       await syncMcp(mcpConfigPath)
       result = { states: mcp.states(), problem: mcpProblem }
     } else if (message.method === 'writeSkill') {
-      result = await writeSkillFromChat(message.params.chatId)
+      result = await writeSkillFromChat(message.params.chatId, undefined, message.params.schedule)
+    } else if (message.method === 'offerSkill') {
+      result = await offerSkillFromRequest(message.params)
     } else if (message.method === 'activityInterpret') {
       result = await activityInterpret(message.params)
     } else if (message.method === 'selectionTurn') {
@@ -1758,7 +1768,12 @@ function showChatForSkill(id: string): void {
   // was being written must still be answered after this run.
 }
 
-async function runSkillWrite(chatId: string, answer: string | undefined, token: string): Promise<AgentState> {
+async function runSkillWrite(
+  chatId: string,
+  answer: string | undefined,
+  token: string,
+  schedule?: SkillSchedule
+): Promise<AgentState> {
   if (!chats) throw new Error('Chat storage is not configured.')
   const record = chats.load(chatId)
   if (record === null) throw new Error('找不到这段对话。')
@@ -1830,7 +1845,13 @@ async function runSkillWrite(chatId: string, answer: string | undefined, token: 
         ...(previousMeta?.source === undefined ? {} : { source: previousMeta.source }),
         sites,
         ...(previousMeta?.icon === undefined ? {} : { icon: previousMeta.icon }),
-        inputs: previousMeta?.inputs ?? parseSkillFile(instructions).meta.inputs
+        inputs: previousMeta?.inputs ?? parseSkillFile(instructions).meta.inputs,
+        // A run that asked for a habit replaces it; a plain save keeps whatever the file had.
+        ...(schedule !== undefined
+          ? { schedule }
+          : previousMeta?.schedule === undefined
+            ? {}
+            : { schedule: previousMeta.schedule })
       },
       parseSkillFile(instructions).body
     )
@@ -1871,16 +1892,165 @@ async function runSkillWrite(chatId: string, answer: string | undefined, token: 
  * Writes the skill for a conversation. Reads the record from disk, so a conversation that was
  * answered by the other engine is written from the same transcript the person sees.
  */
-async function writeSkillFromChat(chatId: string, answer?: string): Promise<AgentState> {
+async function writeSkillFromChat(
+  chatId: string,
+  answer?: string,
+  schedule?: SkillSchedule
+): Promise<AgentState> {
   if (!chats) throw new Error('Chat storage is not configured.')
   if (chats.load(chatId) === null) throw new Error('找不到这段对话。')
   const token = beginSkillWrite()
   try {
-    return await runSkillWrite(chatId, answer, token)
+    return await runSkillWrite(chatId, answer, token, schedule)
   } finally {
     if (exclusiveAction === 'skill-write') exclusiveAction = null
   }
 }
+
+/**
+ * A skill written for an offer, without a conversation to hang a card on.
+ *
+ * The reply-level offer saves through `writeSkillFromChat`: the conversation is open, so the card, its
+ * Edit and its Undo belong in the transcript. An offer in the Skills page or the address bar has no
+ * such card, and switching the person's chat just to write a skill would be a bigger interruption than
+ * the offer. This path reads the chats where the request was seen (the offer's own evidence), asks the
+ * background model for one skill, and writes the file. `notOne` is a real outcome: when those moments
+ * are not the same task, nothing is written and the interface says so.
+ */
+const OFFER_SYSTEM =
+  'You write one short, concrete skill for a browser agent, from a request someone has made more than once. Answer with JSON only.'
+
+/** What the offer writer reads of one occurrence: the ask, and the answer it got. */
+function occurrenceEvidence(chatIds: readonly string[], text: string): string {
+  if (chats === null) return ''
+  const wanted = normaliseRequest(text)
+  const parts: string[] = []
+  for (const chatId of chatIds.slice(0, 3)) {
+    const record = chats.load(chatId)
+    if (record === null) continue
+    const lines: string[] = []
+    for (let index = 0; index < record.messages.length; index += 1) {
+      const message = record.messages[index]
+      if (message === undefined || message.kind !== undefined || message.role !== 'user') continue
+      if (normaliseRequest(message.text) !== wanted) continue
+      lines.push(`USER: ${message.text.trim().slice(0, 600)}`)
+      for (let next = index + 1; next < record.messages.length; next += 1) {
+        const reply = record.messages[next]
+        if (reply === undefined) break
+        if (reply.role === 'user') break
+        if (reply.kind === undefined && reply.role === 'assistant' && reply.text.trim() !== '') {
+          lines.push(`ASSISTANT: ${reply.text.trim().slice(0, 600)}`)
+          break
+        }
+      }
+    }
+    if (lines.length > 0) parts.push(`### ${chatId}\n${lines.join('\n')}`)
+  }
+  return parts.join('\n\n')
+}
+
+/** One background turn on the background model, the runner Settings › Agent › Models points at. */
+async function offerWriterTurn(prompt: string): Promise<unknown> {
+  if (!provider || !selection) throw new Error('Configure a model provider first.')
+  const job = resolveJobSelection(engineCatalog, selection, agentModels?.background ?? { engineId: '', model: '' })
+  if (!job) throw new Error('The selected engine is not available.')
+  const engine = engines.get(job.engineId)
+  if (!engine) throw new Error('The selected engine is not available.')
+  const modelInfo = modelInfoOf(engineCatalog, job)
+  const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
+  const conversationId = `offer-${crypto.randomUUID()}`
+  forgetCliSession(job.engineId, conversationId)
+  try {
+    const result = await engine.completeTurn({
+      history: [{ role: 'user', content: prompt }],
+      systemPrompt: OFFER_SYSTEM,
+      tools: [],
+      model: job.model,
+      conversationId,
+      effort: decision.effort,
+      budgetTokens: contextBudgetTokens,
+      signal: new AbortController().signal,
+      onText: () => undefined
+    })
+    return firstJsonObject(result.content)
+  } finally {
+    forgetCliSession(job.engineId, conversationId)
+  }
+}
+
+/**
+ * Offer a skill from repeated asks. `params.schedule` gives it a habit as it is written.
+ *
+ * The prompt is written in the imperative and names the two allowed answers, because a background
+ * runner that cannot ask a question must still be able to say "these are not one thing".
+ */
+async function offerSkillFromRequest(params: {
+  text: string
+  site?: string
+  count: number
+  chats: string[]
+  schedule?: SkillSchedule
+}): Promise<OfferedSkill> {
+  if (!skillsDirectory) throw new Error('Local skills are not configured.')
+  const text = params.text.trim()
+  if (text === '') throw new Error('这个建议没有内容。')
+  const existing = await describeExistingSkills().catch(() => ({ text: '', names: [] as string[] }))
+  const evidence = occurrenceEvidence(params.chats, text)
+  const prompt = [
+    `Someone asked their browser agent for the same thing ${Math.max(1, params.count)} times${params.site === undefined || params.site === '' ? '' : ` on ${params.site}`}, in their own words: "${text}"`,
+    '',
+    'The conversations below are the evidence. Turn them into ONE skill for next time: what the goal is, the steps that actually worked, and what a good result looks like. Keep only what the conversations prove; leave out personal data and anything that was true only once.',
+    '',
+    'If the occurrences are not really one task - the goal, the steps or the wanted result differ - answer {"notOne":true} and write nothing.',
+    '',
+    'Otherwise answer JSON only:',
+    '{"skill":{"name":"…","description":"…","sites":["host"],"instructions":"# …"}}',
+    '',
+    `Existing skills:\n${existing.text === '' ? '(none)' : existing.text}`,
+    '',
+    evidence === '' ? '' : `Evidence:\n${evidence}`
+  ].filter((line) => line !== '').join('\n')
+  const answer = await offerWriterTurn(prompt)
+  const card = answer !== null && typeof answer === 'object' && !Array.isArray(answer)
+    ? (answer as Record<string, unknown>)
+    : null
+  if (card !== null && card.notOne === true) return { outcome: 'notOne' }
+  const skill = card?.skill
+  if (skill === null || typeof skill !== 'object' || Array.isArray(skill)) {
+    throw new Error('模型没有返回可保存的技能，请重试。')
+  }
+  const fields = skill as Record<string, unknown>
+  const instructions = typeof fields.instructions === 'string' ? fields.instructions.trim() : ''
+  const name = typeof fields.name === 'string' && fields.name.trim() !== '' ? fields.name.trim() : suggestionSkillName(text)
+  if (instructions === '') throw new Error('模型返回的技能是空的，请重试。')
+  const sites = Array.isArray(fields.sites)
+    ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
+    : params.site === undefined || params.site === ''
+      ? []
+      : [normaliseSite(params.site)]
+  const description = typeof fields.description === 'string' ? fields.description.trim() : suggestDescription(text)
+  const schedule = sanitizeSkillSchedule(params.schedule)
+  const parsed = parseSkillFile(instructions)
+  const content = renderSkillFile(
+    {
+      name,
+      description,
+      sites,
+      inputs: parsed.meta.inputs,
+      ...(schedule === undefined ? {} : { schedule })
+    },
+    parsed.body
+  )
+  const id = await changeSkills(skillsDirectory, async () => {
+    const folder = unusedSkillId(skillsDirectory, suggestionSkillName(name))
+    await writeSkillFile(skillsDirectory, folder, content)
+    return folder
+  })
+  return { outcome: 'saved', name: id, description, sites }
+}
+
+/** The row's one line, from the request itself when the model's description is missing. */
+const suggestDescription = (text: string): string => text.replace(/\s+/g, ' ').slice(0, 120)
 
 /** Writes one skill's `SKILL.md`, creating its folder if this is the first one. */
 async function saveSkillFile(name: string, content: string): Promise<void> {

@@ -918,6 +918,19 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skills-confirm { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 8px; color: var(--ink); font-size: calc(12px * var(--font-scale)); }
 .skills-confirm-actions { display: flex; gap: 4px; }
 
+/* What the agent made for the person: offers above the list, and the notes it keeps about sites.
+   One block per section, outlined by its background rather than a frame round each row. */
+.skills-made, .skills-lessons { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius-md); background: var(--surface-secondary); }
+.skills-made-head { display: flex; flex-direction: column; gap: 4px; }
+.skills-made-title { margin: 0; font-size: calc(13px * var(--font-scale)); font-weight: 600; }
+.skills-offer-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.skills-offer { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: var(--radius-sm); background: var(--surface); }
+.skills-offer-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.skills-offer-why { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.skills-offer-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); }
+.skills-offer-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.skill-schedule-pick { display: flex; gap: 4px; align-items: center; }
+
 /* Remembered site permissions: a list of origins, each with the actions it was granted. Rows reuse the
    same spacing rhythm as the adblock list so the settings page reads as one surface. */
 .permissions-view { display: flex; flex-direction: column; gap: 16px; padding: 16px 0; }
@@ -2393,6 +2406,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 /* Suggestions in a reply and in the address bar. */
 .reply-offer { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 12px; border-radius: var(--radius-md); background: var(--wash); }
 .reply-offer-why { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.reply-offer-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; font-size: calc(12px * var(--font-scale)); }
 .address-offer { position: relative; }
 .address-offer-card { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 280px; padding: 12px; border-radius: var(--radius-lg); background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-deep); }
 .address-offer-text { color: var(--ink-faint); margin: 4px 0 8px; }

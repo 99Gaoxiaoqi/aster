@@ -8,6 +8,8 @@ import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, Provi
 import type { SearchConfig } from '../shared/search'
 import type { SelectionTaskRequest } from '../shared/selection-card'
 import type { MediaQuality } from '../shared/media'
+import type { SkillSchedule } from '../shared/skill-file'
+import type { OfferedSkill } from '../shared/skill-offer'
 
 export interface AgentConfig {
   provider: ProviderConfig
@@ -45,7 +47,13 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
   | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatBranch'; params: { messageId: string; chatId?: string } }
-  | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string } }
+  | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string; schedule?: SkillSchedule } }
+  | {
+      type: 'call'
+      id: number
+      method: 'offerSkill'
+      params: { text: string; site?: string; count: number; chats: string[]; schedule?: SkillSchedule }
+    }
   | {
       type: 'call'
       id: number
@@ -238,8 +246,19 @@ export class AgentHost {
   }
 
   /** Write a skill from the whole conversation, or ask the one question only the user can answer. */
-  writeSkill(chatId: string): Promise<AgentState> {
-    return this.call('writeSkill', { chatId }) as Promise<AgentState>
+  writeSkill(chatId: string, schedule?: SkillSchedule): Promise<AgentState> {
+    return this.call('writeSkill', schedule === undefined ? { chatId } : { chatId, schedule }) as Promise<AgentState>
+  }
+
+  /**
+   * Write a skill from repeated asks, on the background model, with no chat to switch to.
+   *
+   * The reply card writes through `writeSkill` because its conversation is open; an offer on the Skills
+   * page or in the address bar has no card, and hijacking the person's chat for it would be worse than
+   * writing quietly.
+   */
+  offerSkill(params: { text: string; site?: string; count: number; chats: string[]; schedule?: SkillSchedule }): Promise<OfferedSkill> {
+    return this.call('offerSkill', params) as Promise<OfferedSkill>
   }
 
   answerSkill(messageId: string, answer: string): Promise<AgentState> {
@@ -279,6 +298,7 @@ export class AgentHost {
       | 'chatDelete'
       | 'chatBranch'
       | 'writeSkill'
+      | 'offerSkill'
       | 'activityInterpret'
       | 'selectionTurn'
       | 'answerSkill'

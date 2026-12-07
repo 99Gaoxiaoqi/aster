@@ -41,6 +41,8 @@ export interface SuggestionRecord {
   lastAt: number
   /** Where the reply-level offer belongs: the newest reply to this request. */
   reply?: { chatId: string; messageId: string }
+  /** The chats this request was seen in, newest first: the evidence an offer writer reads. */
+  chats?: string[]
   state: SuggestionState
   /** When the address-bar offer was last shown, so it can be a one-off. */
   offeredAt?: number
@@ -139,11 +141,16 @@ export const buildSuggestions = (input: SuggestInput): SuggestionRecord[] => {
         firstAt: prompt.at,
         lastAt: prompt.at,
         ...(prompt.replyId === undefined ? {} : { reply: { chatId: prompt.chatId, messageId: prompt.replyId } }),
+        chats: [prompt.chatId],
         state: 'new'
       })
       continue
     }
     existing.count += 1
+    // Newest first, at most three: the writer reads each chat, and four is already more context than
+    // the judgement is worth.
+    const chats = existing.chats ?? []
+    if (!chats.includes(prompt.chatId)) existing.chats = [prompt.chatId, ...chats].slice(0, 3)
     if (prompt.at < existing.firstAt) existing.firstAt = prompt.at
     if (prompt.at >= existing.lastAt) {
       existing.lastAt = prompt.at
@@ -179,6 +186,8 @@ export interface SuggestionOffer {
   skillName: string
   /** The reply the offer sits under, for the chat's offer card. */
   reply?: { chatId: string; messageId: string }
+  /** The chats where the request was seen, newest first: read when the offer is written. */
+  chats: string[]
   /** True when the evidence is strong enough for the address bar. */
   siteOffer: boolean
   offeredAt?: number
@@ -199,6 +208,7 @@ export const toOffer = (record: SuggestionRecord, now: number, prompts: readonly
     recentCount: recent,
     skillName: suggestionSkillName(record.text),
     ...(record.reply === undefined ? {} : { reply: record.reply }),
+    chats: record.chats ?? [],
     // The address-bar offer is shown once. The reply-level offer is not affected by having been shown.
     siteOffer: record.site !== undefined && recent >= SITE_THRESHOLD && record.offeredAt === undefined,
     ...(record.offeredAt === undefined ? {} : { offeredAt: record.offeredAt })

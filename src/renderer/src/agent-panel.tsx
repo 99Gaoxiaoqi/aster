@@ -15,6 +15,10 @@ import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import { coversHost } from '../../shared/skill-file'
 import { missingRequiredInputs, openSkillRun, reduceSkillRun, runInFlight, skillInputPairs, type SkillRunEvent, type SkillRunState } from '../../shared/skill-run'
 import { offerForReply, welcomeModel, type SkillSuggestionsView, type SuggestionOffer } from '../../shared/skill-suggestions'
+import { NO_SCHEDULE, pickToSchedule, type SchedulePick } from '../../shared/skill-schedule'
+import { runSavedSkill } from './skill-offer-flow'
+import { saveOutcome } from '../../shared/skill-offer'
+import { SkillSchedulePicker } from './skill-schedule-picker'
 import type { SkillListRow } from '../../shared/ipc'
 import { effortLabelKey } from '../../shared/effort'
 import { PersistedToolRow } from './tool-row'
@@ -1499,34 +1503,51 @@ function ReplyOfferCard({
 }) {
   const t = useTranslate()
   const [busy, setBusy] = useState(false)
+  const [pick, setPick] = useState<SchedulePick>(NO_SCHEDULE)
+  /**
+   * Write the skill, and (for Try) run it once.
+   *
+   * The card is the one place where the saved skill's own card exists, so Undo stays there: a toast that
+   * deleted the file would be wrong when the writer updated an existing skill, and the saved card already
+   * knows which of the two it did.
+   */
+  const take = (tried: boolean): void => {
+    setBusy(true)
+    const schedule = pickToSchedule(pick)
+    void window.aster.skills
+      .saveFromChat({ offerId: offer.id, chatId, ...(schedule === undefined ? {} : { schedule }) })
+      .then((state) => {
+        if (state) onState(state)
+        if (!tried) return
+        const outcome = saveOutcome(state)
+        if (outcome.kind === 'saved') {
+          void runSavedSkill(outcome.name, t('runCard.prompt', { name: outcome.name })).catch(() => {
+            onError(t('skills.offer.runFailed'))
+          })
+        }
+      })
+      .catch(() => onError(t('suggestions.saveFailed')))
+      .finally(() => setBusy(false))
+  }
   return (
     <div className="reply-offer">
       <span className="reply-offer-why">{t('suggestions.whyReply', { count: offer.count })}</span>
-      <button
-        className="skills-button"
-        disabled={busy}
-        onClick={() => {
-          setBusy(true)
-          void window.aster.skills
-            .saveFromChat({ offerId: offer.id, chatId })
-            .then((state) => {
-              if (state) onState(state)
-            })
-            .catch(() => onError(t('suggestions.saveFailed')))
-            .finally(() => setBusy(false))
-        }}
-        type="button"
-      >
-        {t('suggestions.save')}
+      <span className="reply-offer-text" title={offer.text}>{t('skills.noticed.quote', { text: offer.text })}</span>
+      <SkillSchedulePicker disabled={busy} onChange={setPick} pick={pick} />
+      <button className="skills-button" disabled={busy} onClick={() => take(true)} type="button">
+        {t('skills.offer.tryIt')}
+      </button>
+      <button className="skills-action" disabled={busy} onClick={() => take(false)} type="button">
+        {t('skills.offer.save')}
       </button>
       <button
-        className="skills-button"
+        className="skills-action"
         onClick={() => {
           void window.aster.skills.dismissSuggestion(offer.id).then((view) => onDismiss(view)).catch(() => undefined)
         }}
         type="button"
       >
-        {t('suggestions.dismiss')}
+        {t('skills.offer.dismiss')}
       </button>
     </div>
   )

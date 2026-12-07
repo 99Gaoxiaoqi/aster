@@ -1,0 +1,54 @@
+/**
+ * The wire shape of "write this offer into a skill".
+ *
+ * Shared because three processes touch it: the renderer asks, main forwards to the agent and records the
+ * acceptance, and the agent answers. The outcome is a small union on purpose - `notOne` is a decision the
+ * writer really makes (the repeated asks are not one task), and it has to be distinguishable from a
+ * failure so the interface can say "nothing was written" instead of "it broke".
+ */
+import type { SkillSchedule } from './skill-file'
+import type { SkillSuggestionsView } from './skill-suggestions'
+import type { SkillListRow } from './ipc'
+import type { AgentState } from './types'
+
+export interface SkillOfferRequest {
+  /** The offer's id, so main can mark it accepted once a skill exists. */
+  offerId: string
+  /** The request in the person's own words. */
+  text: string
+  site?: string
+  /** How many times it was seen. */
+  count: number
+  /** Chats where it was asked, newest first; the writer reads them as evidence. */
+  chats: string[]
+  schedule?: SkillSchedule
+}
+
+export type OfferedSkill =
+  | { outcome: 'saved'; name: string; description: string; sites: string[] }
+  | { outcome: 'notOne' }
+
+/** What the renderer receives: the writer's answer, and the ledger as it stands afterwards. */
+export type SkillOfferResult = OfferedSkill & { view: SkillSuggestionsView }
+
+export type SaveOutcome =
+  | { kind: 'saved'; name: string }
+  /** The writer asked its one question; the card is in the chat and takes the answer. */
+  | { kind: 'question' }
+  /** Nothing usable came back: the write failed or the model returned nothing. */
+  | { kind: 'nothing' }
+
+/** The saved skill's folder, a pending question, or nothing, from the writer's last message. */
+export const saveOutcome = (state: AgentState | null): SaveOutcome => {
+  const last = state?.messages.at(-1)
+  if (last?.kind === 'skill-question') return { kind: 'question' }
+  if (last?.kind !== 'skill-saved') return { kind: 'nothing' }
+  const result = last.result
+  if (result === null || typeof result !== 'object' || Array.isArray(result)) return { kind: 'nothing' }
+  if (!('name' in result) || typeof result.name !== 'string' || result.name === '') return { kind: 'nothing' }
+  return { kind: 'saved', name: result.name }
+}
+
+/** A skill whose fields are all optional can run now; one that asks for a value needs the card. */
+export const needsRunCard = (row: Pick<SkillListRow, 'inputs'> | undefined): boolean =>
+  row === undefined || (row.inputs ?? []).some((input) => input.required === true)

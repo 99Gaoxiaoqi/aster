@@ -20,6 +20,9 @@ import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, Schedu
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../../shared/media'
 import type { MarketView } from '../../shared/skill-market'
 import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
+import type { SkillOfferRequest, SkillOfferResult } from '../../shared/skill-offer'
+import type { SkillSchedule } from '../../shared/skill-file'
+import type { SiteLessonRow } from '../../shared/ipc'
 import type { ExtensionState } from '../../shared/extensions'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { WindowKind } from '../../shared/window-model'
@@ -435,7 +438,11 @@ export interface AsterApi {
     suggestions: () => Promise<SkillSuggestionsView>
     dismissSuggestion: (id: string) => Promise<SkillSuggestionsView | null>
     markOffered: (id: string) => Promise<SkillSuggestionsView | null>
-    saveFromChat: (input: { offerId?: string; chatId: string }) => Promise<AgentState | null>
+    saveFromChat: (input: { offerId?: string; chatId: string; schedule?: SkillSchedule }) => Promise<AgentState | null>
+    offer: (input: SkillOfferRequest) => Promise<SkillOfferResult>
+    lessons: () => Promise<SiteLessonRow[]>
+    /** Opens the skills folder; the string is Electron's error, empty when it opened. */
+    reveal: () => Promise<string>
     answerSkill: (input: { messageId: string; answer: string }) => Promise<AgentState | null>
     editSkill: (input: { messageId: string; content: string }) => Promise<AgentState | null>
     undoSkill: (messageId: string) => Promise<AgentState | null>
