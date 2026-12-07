@@ -3,8 +3,8 @@
  *
  * Extensions bring tens of thousands of rules (an ad blocker brings more), and every request of every
  * tab is matched on the main process's thread. A matcher whose cost can grow faster than the URL is a
- * browser that hangs, not a slow rule: Kaze's 0.34.2 hung at launch with Adblock Plus for exactly this
- * reason.
+ * browser that hangs, not a slow rule: a browser that ignored this hung at launch with Adblock Plus for
+ * exactly this reason.
  *
  *   - `urlFilter` (`||ads.example^`, `|https://`, `*banner*`) is a pattern language of its own, not a
  *     regular expression. It is matched directly, part by part, each at the first place it fits - no

@@ -12,8 +12,8 @@ import test from 'node:test'
 import { appArguments, launchTargets } from '../src/main/launch-targets.js'
 
 const win = path.win32
-const isFile = (file: string): boolean => file === 'D:\\work\\aster\\page.html'
-const cwd = 'D:\\work\\aster'
+const isFile = (file: string): boolean => file === 'C:\\src\\aster\\page.html'
+const cwd = 'C:\\src\\aster'
 
 test('http, https and file addresses pass through in order', () => {
   const targets = launchTargets(
@@ -36,22 +36,22 @@ test('a switch is not a page, and -- makes the rest literal', () => {
 })
 
 test('an absolute Windows path that exists becomes a file URL', () => {
-  const targets = launchTargets(['D:\\work\\aster\\page.html'], cwd, isFile, win)
+  const targets = launchTargets(['C:\\src\\aster\\page.html'], cwd, isFile, win)
   assert.equal(targets.length, 1)
-  assert.match(targets[0] ?? '', /^file:\/\/\/D:\/work\/aster\/page\.html$/i)
+  assert.match(targets[0] ?? '', /^file:\/\/\/C:\/src\/aster\/page\.html$/i)
 })
 
 test('a relative path resolves from the launching shell, not the app folder', () => {
-  const targets = launchTargets(['page.html'], 'D:\\work\\aster', (file) => file === 'D:\\work\\aster\\page.html', win)
+  const targets = launchTargets(['page.html'], 'C:\\src\\aster', (file) => file === 'C:\\src\\aster\\page.html', win)
   assert.equal(targets.length, 1)
   assert.match(targets[0] ?? '', /page\.html$/i)
 })
 
 test('a path that does not exist is not opened', () => {
-  assert.deepEqual(launchTargets(['D:\\work\\aster\\missing.html'], cwd, () => false, win), [])
+  assert.deepEqual(launchTargets(['C:\\src\\aster\\missing.html'], cwd, () => false, win), [])
 })
 
 test('development skips the executable and the app path; packaged skips only the executable', () => {
-  assert.deepEqual(appArguments(['electron.exe', 'D:\\work\\aster', 'https://a.test/'], true), ['https://a.test/'])
+  assert.deepEqual(appArguments(['electron.exe', 'C:\\src\\aster', 'https://a.test/'], true), ['https://a.test/'])
   assert.deepEqual(appArguments(['aster.exe', 'https://a.test/'], false), ['https://a.test/'])
 })

@@ -1,8 +1,8 @@
 /**
  * Where a skill lives on disk, in one place.
  *
- * A skill is a folder named for it, holding `SKILL.md` - the Agent Skills layout, and the one Kaze
- * uses. The folder is what makes a skill more than one file: a skill that needs a template, a
+ * A skill is a folder named for it, holding `SKILL.md` - the Agent Skills layout. The folder is
+ * what makes a skill more than one file: a skill that needs a template, a
  * reference table or a script keeps it beside its instructions instead of in a second global folder
  * that has to stay in step with the first. A single `.md` in the skills root is read as the same
  * skill (its instructions), which is what older Aster wrote and what the store migrates on startup.

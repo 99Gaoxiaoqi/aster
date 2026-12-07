@@ -120,22 +120,22 @@ current host in `hiddenSelectionSites`; from then on main clears the bar for tha
 geometry is computed. Settings lists the hosts and restores one at a time. The page script accepts a
 `place` message carrying `actions`, and the Android-style message relay forwards `clear` as well.
 
-## Differences from Kaze 0.40–0.43
+## Differences from the reference browser
 
-- **Source.** Kaze reads its own site/repository and falls back to jsDelivr. Aster fetches one
+- **Source.** The reference browser reads its own site/repository and falls back to jsDelivr. Aster fetches one
   configurable index and has no built-in catalogue.
-- **Icons.** Kaze fetches icons per file through jsDelivr. Aster carries an optional small data URL
+- **Icons.** The reference browser fetches icons per file through jsDelivr. Aster carries an optional small data URL
   in the index and stores it in the skill's frontmatter; there is no second network request.
-- **Versions.** Kaze stores a source record beside the skills and a separate seed record. Aster keeps
+- **Versions.** The reference browser stores a source record beside the skills and a separate seed record. Aster keeps
   one `skill-market.json` with per-entry hashes; frontmatter `source` lets a restored skill folder
   still be recognised.
-- **Suggestions.** Kaze's agent writes suggestions ahead of time (AI-authored drafts, schedule
+- **Suggestions.** The reference browser's agent writes suggestions ahead of time (AI-authored drafts, schedule
   awareness, "both" chat+browsing evidence). Aster derives offers synchronously from stored prompts
   and history; the model is involved only when a skill is actually written, which avoids paying for
   suggestions nobody sees.
-- **Market offers in the address bar.** Kaze can offer market skills for the current site. Aster's
+- **Market offers in the address bar.** The reference browser can offer market skills for the current site. Aster's
   address-bar offer is evidence-based only; market entries live in the Skills page.
-- **Skill writer.** Kaze's "save as skill" flow is embedded in its agent tool loop. Aster runs a
+- **Skill writer.** The reference browser's "save as skill" flow is embedded in its agent tool loop. Aster runs a
   dedicated non-streaming writer turn and records the result as a transcript card.
 
 ## Limits verified

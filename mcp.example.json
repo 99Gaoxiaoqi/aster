@@ -14,7 +14,7 @@
       "args": [
         "-y",
         "@modelcontextprotocol/server-filesystem",
-        "D:\\work"
+        "/path/to/your/folder"
       ]
     },
     {

@@ -115,7 +115,7 @@ test('palette matching finds an action by label and by keyword, and an empty que
 })
 
 /**
- * The keys zoom claims are the ones Kaze's users already have in their fingers, and they are also
+ * The keys zoom claims are the ones a browser's users already have in their fingers, and they are also
  * the two pairs most likely to collide inside this very table (Ctrl+= is Ctrl+plus on layouts where
  * the plus needs Shift). Pinned by name rather than by "some accelerator exists": a re-keyed zoom
  * should be a decision someone reads, not a diff nobody notices.

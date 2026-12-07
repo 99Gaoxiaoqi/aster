@@ -15,7 +15,7 @@
  * exported so the eviction rule and any test that asserts it agree on the same constant.
  */
 
-/** Kaze captures at 640 wide; wide enough to read, cheap enough to keep two dozen of. */
+/** 640 wide: wide enough to read, cheap enough to keep two dozen of. */
 export const PREVIEW_WIDTH = 640
 
 /** Hard cap. Exported so the caller, the eviction code and the tests cannot disagree. */

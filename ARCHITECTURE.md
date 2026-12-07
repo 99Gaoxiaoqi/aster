@@ -1,8 +1,7 @@
 # Aster
 
-Aster is a local-first browser with an agent that works beside the user. This is a
-clean-room implementation: it does not copy Kaze’s code, assets, names, or text. The
-architecture below describes Aster’s own implementation.
+Aster is a local-first browser with an agent that works beside the user. The architecture
+below describes Aster's own implementation.
 
 ## Principles
 

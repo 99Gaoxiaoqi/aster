@@ -105,9 +105,9 @@
   /* Spacing: one ladder, 4 / 8 / 12 / 16 / 24 / 32. Two named rhythms are the exceptions a
      row needs, and both resolve to a rung (8 and 12) so the gate can still read them. A new
      value outside the ladder is a decision, not a detail: name it here and let the gate see it. */
-  /* Kaze's GAP: between the panels and in from the window's edges. */
+  /* Panel gap: between the panels and in from the window's edges. */
   --panel-gap: 8px;
-  /* Kaze's PANEL_RADIUS: the window's corner less the band, so the corner rounds as widely
+  /* Panel radius: the window's corner less the band, so the corner rounds as widely
      along the edge as across the band (concentricity). */
   --panel-radius: 12px;
   --row-gap: 8px;
@@ -502,7 +502,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
   gap: var(--panel-gap);
-  /* Nothing to the left of the sidebar: navigation sits on the window frame itself, as in Kaze. */
+  /* Nothing to the left of the sidebar: navigation sits on the window frame itself. */
   padding: var(--panel-gap) var(--panel-gap) var(--panel-gap) 0;
   background: var(--backboard-side);
 }
@@ -842,7 +842,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   background: var(--surface-secondary);
   box-shadow: var(--shadow-soft);
   /* The page is a native view and cannot be clipped by CSS; the card rounds itself, and main rounds the
-     view to the same radius, which is what Kaze does with its fork's setBorderRadius. */
+     view to the same radius through the native view's setBorderRadius. */
   overflow: hidden;
 }
 .page {

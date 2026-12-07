@@ -1,4 +1,4 @@
-# Remote access（对齐 Kaze 0.41）
+# Remote access
 
 **状态：实现完成；typecheck 绿，`npm test` 1436 条 / 1435 过 / 0 红 / 1 跳过。**
 真隧道未在测试里建立（不连外网）；本地 MCP 客户端经真实 127.0.0.1 端口验证了完整的权限裁剪与断开路径。
@@ -32,7 +32,7 @@
 **明确拒绝的**
 
 - `list_skills` / `read_skill`（本机文件）、`fetch_page`（本机代发请求）、`confirm_action`（需要本机用户）、`mcp__*`（外部 MCP server 是任意的本机代码）、`js` / `site_run` / `sites_search`（若将来出现），以及任何未知工具——`REMOTE_TOOL_SPECS` 是允许列表，默认拒绝。
-- 非 http(s) 地址：`file:` 读磁盘、`aster:` 进应用自身页面、`javascript:` / `data:` 是代码。已存在的非网页标签页（例如 `file:///etc/passwd`）既不出现在 `list_tabs`，也不能被 `read_tab` / `screenshot_tab` / `navigate_tab` / `close_tab` 使用——这一条比 Kaze 更窄。
+- 非 http(s) 地址：`file:` 读磁盘、`aster:` 进应用自身页面、`javascript:` / `data:` 是代码。已存在的非网页标签页（例如 `file:///etc/passwd`）既不出现在 `list_tabs`，也不能被 `read_tab` / `screenshot_tab` / `navigate_tab` / `close_tab` 使用——这一条比参考实现更窄。
 - 参数里出现 `files` / `path` / `file`：即使当前没有上传工具，也不接受本地文件路径作为“副作用的入口”。
 - 任何带 `Origin` 的请求（默认 `allowedOrigins` 为空）：网页不能经 DNS rebinding 访问本机端口；agent 不发送 Origin。
 - `resources/*`、`prompts/*` 及其他方法：只有 `initialize`、`ping`、`tools/list`、`tools/call`、`logging/setLevel` 被应答。
@@ -51,9 +51,9 @@
 - 所有远端事件写入 `userData/audit-log.jsonl`（0600，一行一条）：`enabled` / `disabled` / `key-rotated` / `profile-changed` / `tunnel-started` / `tunnel-stopped` / `session-opened` / `session-closed` / `tool-call` / `tool-refused` / `auth-failed` / `origin-refused` / `idle-timeout` / `error`。
 - 只记事件、工具名、客户端名和一句原因；不记参数（可能含页面里输入的密码），不记 key。
 
-## 3. 与 Kaze 0.41 的差异
+## 3. 与参考实现的差异
 
-| | Kaze 0.41 | Aster |
+| | 参考实现 0.41 | Aster |
 |---|---|---|
 | 工具层 | BrowserMCP（`tabs_list`、`tab_observe`、`tab_act`、`claim_tab`…） | Aster 自己的浏览器工具（`list_tabs`、`read_tab`、`screenshot_tab`、`open_tab`、`navigate_tab`、`close_tab`） |
 | Origin | 允许公网链接自身 origin（网页内客户端） | 默认拒绝一切 Origin；只允许 agent |

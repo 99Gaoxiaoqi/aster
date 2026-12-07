@@ -1,6 +1,6 @@
-# 底层换成 pi-coding-agent（owner 决定，2026-11-18）
+# 底层换成 pi-coding-agent
 
-owner 原话：「底层我们就用 pi-coding-agent」。已装 `@earendil-works/pi-coding-agent@1.5.2`（与 Kaze 同版本）。
+底层 agent 采用 `@earendil-works/pi-coding-agent@1.5.2`。
 
 ## 这次换的是什么，不是什么
 

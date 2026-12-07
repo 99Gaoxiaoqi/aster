@@ -1,7 +1,7 @@
 /**
  * What does the fork's binary report, with none of our patches applied?
  *
- * Our JS laundering gets the values right and Google still refuses. Kaze's Electron fork moves the same facts
+ * Our JS laundering gets the values right and Google still refuses. The pinned Electron fork moves the same facts
  * into C++, where the UA, `Sec-CH-UA` and `navigator.userAgentData` are generated together by Chromium rather
  * than by three pieces of script that agree by construction.
  *

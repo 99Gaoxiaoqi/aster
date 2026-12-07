@@ -150,7 +150,7 @@ const surfaceBody = (surface) => {
         <div class="group-label">未分组</div>
         <div class="tab-list">${tabs([
           ['GitHub · aster', { active: true, color: 'sky' }],
-          ['Kaze 设计系统', { color: 'iris', presence: 'running' }],
+          ['设计系统', { color: 'iris', presence: 'running' }],
           ['Figma · 间距规范', { selected: true, color: 'rose' }],
           ['设计稿 v12', { color: 'mint' }],
           ['本地文档', { color: 'slate', presence: 'awaiting-input' }],

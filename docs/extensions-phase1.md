@@ -1,4 +1,4 @@
-# Extensions (phase 1): what shipped, how it differs from Kaze, and what was verified
+# Extensions (phase 1): what shipped, how it differs from the reference browser, and what was verified
 
 ## Shipped
 
@@ -24,12 +24,12 @@
 - Private isolation: the private session never gets the library, the preloads or a tab entry; closed
   private tabs are kept out of the list extensions read (and out of the new-tab page's list).
 
-## Differences from Kaze
+## Differences from the reference browser
 
-| Area | Kaze | Aster (phase 1) |
+| Area | Reference | Aster (phase 1) |
 |---|---|---|
 | Profiles | per-profile extension manager, extensions folder and session | one browsing session + one private session; profile support does not exist yet |
-| Local installs | Library + Kaze's own `local-install.ts`, including reload and Edge Add-ons updates | Library for the store; own folder/file installs; no Edge store, no update channel for sideloaded packages |
+| Local installs | Library plus its own `local-install` path, including reload and Edge Add-ons updates | Library for the store; own folder/file installs; no Edge store, no update channel for sideloaded packages |
 | Bookmarks model | folders (bar/other/mobile) with UUID ids | flat, newest-first store: every link is under "Other bookmarks"; `chrome.bookmarks.move` is refused with a reason, and a folder-create is refused |
 | Sessions | restores a closed tab *or window batch* exactly | restores one closed tab by url (re-creates it) and drops the entry; no windows |
 | Toolbar | `browser-action-list` icons, popups rounded, pinned order | pinned order is recorded and shown in settings; no action-button strip is drawn yet |
@@ -51,13 +51,13 @@ The two packages are pinned to exactly `4.9.0` / `0.13.0` and patched with `patc
 - **electron-chrome-extensions:** `hasListener`/`hasListeners` answer instead of throwing (extensions
   that probe before adding a listener stopped at that line); `tabs.onMoved/onAttached/onDetached/
   onHighlighted/onZoomChange` exist to add listeners to; `chrome.topSites` keeps a base implementation
-  (ours) instead of replacing it with an empty stub. We did **not** port Kaze's ImageData icon path,
+  (ours) instead of replacing it with an empty stub. We did **not** adopt an ImageData icon path,
   rounded popups, downloads base, `storage.sync` or CRX own-URL resolution.
 - **electron-chrome-web-store:** prefers Chromium's `net.fetch` (system proxy) over Node's; does not
   double-start an MV3 worker at launch; a listing icon that fails to download no longer aborts the
   install; `onInstallFailed` is reported (patch adds the callback and its type); the update check
   tolerates a missing `updatecheck`.
-- **Licence:** the extension library is used under its `GPL-3.0` option, as Kaze does. This is a
+- **Licence:** the extension library is used under its `GPL-3.0` option. This is a
   distribution consequence to decide before Aster is shipped under a proprietary licence (the
   library also offers a Patron licence).
 

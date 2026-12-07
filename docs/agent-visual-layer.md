@@ -1,7 +1,6 @@
 # Agent visual layer
 
 What an agent run shows while it works, why it is built the way it is, and what is not verified yet.
-Clean-room: the behaviour is aligned with Kaze's, the code and copy are Aster's.
 
 ## The one extra native layer
 
@@ -69,15 +68,15 @@ engine and model choice (`agentModels.subagent`, following the conversation when
 message's `details` on every step and pushed as a normal agent state update; each helper has its own
 AbortController and its own Stop row in `tool-row.tsx`.
 
-## Differences from Kaze
+## Differences from the reference browser
 
-- Kaze draws the edge in a separate transparent window and the pointer in a tiny view of its own.
+- The reference browser draws the edge in a separate transparent window and the pointer in a tiny view of its own.
   Aster's one-view budget puts both on the page; the dock is the only native addition.
 - The dock's controls are links to `aster://agent-overlay/...` answered by main, like Quick Look's
   controls, rather than a preload-backed page.
 - No pulse and no separate reduced-motion branch for the edge: one 150 ms fade, omitted when the page
   asks for reduced motion.
-- The run-tabs offer and the sub-agent limits match Kaze's numbers; the wording and implementation
+- The run-tabs offer and the sub-agent limits match the reference browser's numbers; the wording and implementation
   are Aster's.
 
 ## Known limitations

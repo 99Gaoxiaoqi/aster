@@ -19,7 +19,7 @@ const tab = (id: number, title: string, address = '') => ({ id, title, displayUr
 
 const TABS = [
   tab(1, 'Aster — 文档', 'aster.app'),
-  tab(2, 'Kaze 的界面截图', 'imgur.com'),
+  tab(2, '界面截图', 'imgur.com'),
   tab(3, 'docs.example.com', ''),
   tab(4, '', 'index.html')
 ]

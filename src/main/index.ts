@@ -2256,7 +2256,7 @@ function writeSession(state: SessionFile): void {
  *
  * Added because "which runtime is this build running" was asked twice and answered both times by comparing
  * binary sizes - which is a guess dressed as a measurement. A build that generates Chrome's identity in C++
- * reports itself here (`kaze` in the vendor list); the stock one does not.
+ * reports a vendor string here; the stock one does not.
  */
 function writeRuntimeRecord(): void {
   try {

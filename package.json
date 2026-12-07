@@ -18,8 +18,7 @@
   },
   "keywords": [],
   "author": "Aster project",
-  "license": "UNLICENSED",
-  "private": "true",
+  "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "@earendil-works/pi-ai": "^1.5.2",

@@ -3,6 +3,7 @@ out/
 release/
 dist/
 *.log
+test-baseline.log
 *.tsbuildinfo
 # Historical: the test runner used to compile into .test-dist/ inside the repository.
 # It now writes to a per-run directory under the OS temp dir, so nothing creates this

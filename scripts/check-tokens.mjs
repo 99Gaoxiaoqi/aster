@@ -1,5 +1,5 @@
 /**
- * Check the stylesheet against the alignment rules agreed for the Kaze pass.
+ * Check the stylesheet against the alignment rules agreed for the layout pass.
  *
  *   node scripts/check-tokens.mjs            # human report, exit 1 on violation
  *   node scripts/check-tokens.mjs --json     # machine report on stdout

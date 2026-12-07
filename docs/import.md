@@ -53,14 +53,14 @@ package folder exists, because its path cannot be guessed. Opera/Chromium are de
   sentence. One import runs at a time: the second gets `busy` ("已经有一个导入在进行"). Worker tasks have a
   30 s deadline; a timeout fails only that category and the Import button is the retry.
 
-## Differences from Kaze 0.43
+## Differences from the reference browser
 
 - Windows only: no macOS Keychain/AES-128-CBC path.
 - Extensions are copied from the source profile instead of re-downloaded from a store; there is no store
   download, so the store's "30 s without an answer" path is replaced by the worker deadline. Manifest V2 is
   reported and skipped.
-- Arc import brings spaces and their tabs; Kaze also mirrors the whole sidebar into bookmark folders and
+- Arc import brings spaces and their tabs; the reference browser also mirrors the whole sidebar into bookmark folders and
   maps space colours. That is not implemented here.
 - Target profile selection is automatic (first → Default, rest → new profiles); there is no explicit
   target picker.
-- Tabs open one window per source window; Kaze opens windows inside a space of the chosen profile.
+- Tabs open one window per source window; the reference browser opens windows inside a space of the chosen profile.

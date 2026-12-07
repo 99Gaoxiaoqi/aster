@@ -11,7 +11,7 @@ const read = (relative: string) => readFileSync(join(root, relative), 'utf8')
  * page view that sits inside it. A radius that only one of them knows is a seam you can see - and it is the
  * kind of seam that survives review, because each half looks right on its own.
  *
- * Kaze's numbers, for the record: GAP 8, window 20, PANEL_RADIUS = 20 - 8 = 12, toolbar row 40, controls 32.
+ * The layout numbers, for the record: GAP 8, window 20, PANEL_RADIUS = 20 - 8 = 12, toolbar row 40, controls 32.
  */
 test('the panel radius in the stylesheet and in main are the same number', () => {
   const css = read('src/renderer/src/styles.css')

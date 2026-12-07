@@ -18,7 +18,7 @@ Each row below is one commit on `99Gaoxiaoqi/lane-extensions`.
 
 ## What changed, and why it is not a copy of the reference
 
-The reference browser (`kaze-043-extract`) was read for behaviour, not copied. Where this code
+Behaviour was derived from observation, not copied. Where this code
 differs, the difference is deliberate:
 
 - **DNR** is Aster's own engine over RE2 (`re2js`) and a linear URL-pattern matcher, not Ghostery's

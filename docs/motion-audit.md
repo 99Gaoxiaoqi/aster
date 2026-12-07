@@ -53,7 +53,7 @@ small surfaces) and is interruptible by construction.
 | agent 面板开 / 关 | 宽度变化 + 出现 | 面板 slide 8px + fade ↑260（slow，与 motion.ts 分层一致）；宽度瞬时；关闭瞬时 | 面板本体进；页面宽度交给布局 | 是 | 面板单块 |
 | 分屏 | 布局变化 | 原生 view bounds 瞬时，跟手 | 瞬时，跟手 | 是 | 无 |
 | 窗口 resize | 布局变化 | 瞬时，跟手 | 瞬时 | 是 | 无 |
-| Quick Look 打开时背景 | 背景缩放 | **未做 0.97 缩放**；以 scrim 0.28 淡化代替 | Kaze 的 0.97 需要第二个原生缩放的 view；当前架构代价高 | — | **已知未覆盖** |
+| Quick Look 打开时背景 | 背景缩放 | **未做 0.97 缩放**；以 scrim 0.28 淡化代替 | 采用 0.97 需要第二个原生缩放的 view；当前架构代价高 | — | **已知未覆盖** |
 
 ## 3. 换内容 / 数值
 
@@ -101,7 +101,7 @@ small surfaces) and is interruptible by construction.
 | --- | --- | --- | --- | --- | --- |
 | 设置 / palette / Quick Look | 开 / 合 | 见第 1 节 | 层进；关闭瞬时或原生收缩 | 是 | 单层 |
 | 空间 / profile 切换 | 整窗内容替换 | 行 slide；页面 native 瞬时；无 crossfade | 行有来源；页面不闪 | — | 无 |
-| 标签切换 | 页面 view 替换 | 原生瞬时 | Kaze 的 transition stage 未采用（需三层快照） | — | **已知未覆盖** |
+| 标签切换 | 页面 view 替换 | 原生瞬时 | 参考实现的三层 transition stage 未采用（需三层快照） | — | **已知未覆盖** |
 | 新标签页 | 打开 | 页面加载；行 hover 150 | 页面级不做入场 | — | 无 |
 | 错误页 | 打开 | 页面加载 | 页面级瞬时 | — | 无 |
 
@@ -188,8 +188,8 @@ small surfaces) and is interruptible by construction.
    the deadline but adds chrome; proposal: leave it out.
 4. **Star pop.** Saving a bookmark currently explains itself with the mini-bar. A 1.15 scale pop on
    the star would add a second signal; proposal: only if the mini-bar is ever removed.
-5. **Quick Look background scale.** Kaze scales the page to 0.97 behind the card. Aster dims it
-   instead. Matching Kaze needs a second native view or a snapshot; proposal: keep the scrim until
+5. **Quick Look background scale.** The reference browser scales the page to 0.97 behind the card. Aster dims it
+   instead. Matching it needs a second native view or a snapshot; proposal: keep the scrim until
    a native stage exists.
 
 ## Known gaps (not covered here)

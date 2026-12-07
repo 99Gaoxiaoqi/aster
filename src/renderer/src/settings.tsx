@@ -97,7 +97,7 @@ const resolveLanguageOption = (stored: string): 'system' | 'zh-CN' | 'en' =>
 /**
  * One group of settings, drawn as a card whose rows are separated by a hairline.
  *
- * Kaze's settings panes are cards of rows with the control at the right end; the same shape here keeps
+ * Settings panes are cards of rows with the control at the right end; the same shape here keeps
  * "which control belongs to which sentence" answerable without reading a sentence first. The card is
  * only presentation - each block still owns its own state and its own bridge.
  */

@@ -310,7 +310,7 @@ export class ExtensionManager {
     return Object.entries(this.saved().unpacked).find(([, record]) => record.path === path)?.[0] ?? null
   }
 
-  /** Kaze's record of it as turned off (where it is, what it was), if the user turned it off. */
+  /** The record of it as turned off (where it is, what it was), if the user turned it off. */
   turnedOff(id: string): UnpackedRecord | undefined {
     return this.saved().disabled[id]
   }

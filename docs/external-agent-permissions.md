@@ -3,7 +3,7 @@
 **状态：模型已写成会判定的代码并有测试；模型已在一真实 stdio 会话里逐条拒绝过；浏览器效果仍是 canned。不合并、不接线。**
 
 上一轮（线 F）回答的是"能不能接"。这一份回答的是"接进来之后，什么许什么不许，以及**不许的时候调用方看见什么**"。
-两份的关系是：`docs/external-agent-spike.md` 证明传输层通，这一份证明**门装上了并且会响**。
+两份的关系是：`scripts/external-agent-spike.mjs` 证明传输层通，这一份证明**门装上了并且会响**。
 
 代码：`src/agent/external-permissions.ts`（纯函数，无 IO，未接线）· 测试：`tests/external-permissions.test.ts`（22 条）
 真连接演示：`node scripts/external-agent-spike.mjs --permissions`（12 项）
@@ -88,7 +88,7 @@ owner: 'user' | 'agent' | 'external'      ← external 与 agent 并列，不是
 读用户的标签     要一条该 origin 的 read 授权      ← 这里收紧过
 ```
 
-因为用户自己的标签常常是登录态页面，读它等于用用户的身份取内容。这一条我已经按安全侧实现，**但它是个产品决定**：如果 owner/Cindy 认为"列出来就该能读"，改的是 `decide()` 里 `read` 分支的一处判断，测试里第 4 条会跟着变。
+因为用户自己的标签常常是登录态页面，读它等于用用户的身份取内容。这一条我已经按安全侧实现，**但它是个产品决定**：如果产品负责人认为"列出来就该能读"，改的是 `decide()` 里 `read` 分支的一处判断，测试里第 4 条会跟着变。
 
 ### ③ 按 origin 授予：一条授权只盖一个来源
 
@@ -170,13 +170,13 @@ not-your-tab: click was refused: tab "1" belongs to the user. An outside client 
 
 - **浏览器效果仍是 canned**。允许的那次 `navigate_tab` 走完了真 stdio、真判定，但**没有真的推动一个标签**（结果里每条都带 `spike-data: canned`）。判定是真的，副作用是假的。
 - **没在真的 Claude Code / Cursor 里装载过**。只证明我们的帧、工具表和拒绝形状对。
-- **"当前标签"的组别语义是模型约定，不是实现事实**：模型里 `tabId` 省略 = **外部 client 自己那组**的活动标签，不是窗口的活动标签；真的接上去时 `browser-manager` 要有"按 owner 分组取活动标签"的能力（这一条我给 Cindy 的一行里写了）。
+- **"当前标签"的组别语义是模型约定，不是实现事实**：模型里 `tabId` 省略 = **外部 client 自己那组**的活动标签，不是窗口的活动标签；真的接上去时 `browser-manager` 要有"按 owner 分组取活动标签"的能力（接口清单见第 5 节）。
 - **重定向没有管**：授权按目的地检查，但一次跳转后落到别处的那一跳不在这个纯函数能看到的范围内。接线时必须在每一跳后重新判一次（`fetch-page` 的每跳重校验是同一种写法）。
 - **没有并发/多会话共用一条授权的语义**：现在是一个会话一份，不共享。
 
 ---
 
-## 5. 接线需要什么（给 Cindy 的一行）
+## 5. 接线需要什么（接口清单）
 
 ```text
 我要 aster:mcp:start，参数 (mode: 'stdio' | 'off')，返回 { running: boolean, protocolVersion: string }
@@ -185,7 +185,7 @@ not-your-tab: click was refused: tab "1" belongs to the user. An outside client 
 
 **但先说清：这两条现在都不该存在。** 门已经装好并有测试，门外还没有人 —— 这是正确的中间状态（`tests/unwired-modules.test.ts` 里为它留了一条记录，理由写的是"接线点是 `src/main/index.ts` 里的 `aster:mcp:start`，在授权策略被批准之前不该存在"）。先接通道再补权限，等于先开门再想装锁。
 
-需要 owner / Cindy 拍板的两件事：
+需要产品负责人拍板的两件事：
 
 1. **读用户自己的标签是否也要授权**（我按"要"实现了，收窄的一侧）；
 2. **写权限默认关闭**（我按"关闭"实现了，且客户端无法自助授予）。
