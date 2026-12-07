@@ -182,8 +182,8 @@ export function SidebarToolbar(): ReactElement {
         +
       </button>
 
-      // Only `mounted` gates the render: `!full` in here would unmount the menu in the same pass
-      // that opens it, skipping the 80ms fade whenever the toolbar just filled up.
+      {/* Only `mounted` gates the render: `!full` in here would unmount the menu in the same pass
+          that opens it, skipping the 80ms fade whenever the toolbar just filled up. */}
       {menu.mounted ? (
         <div
           className={`toolbar-menu${menu.leaving ? ' leaving' : ''}`}
