@@ -101,7 +101,10 @@ test('the page rules use only variables the shared token block defines', () => {
     '--surface': true,
     '--danger': true,
     '--danger-text': true,
-    '--danger-surface': true
+    '--danger-surface': true,
+    '--accent': true,
+    '--radius-md': true,
+    '--font-scale': true
   };
   const unknown = [...used].filter((name) => known[name] !== true);
   assert.deepEqual(unknown, [], 'these variables are not in PAGE_TOKENS: ' + unknown.join(', '));

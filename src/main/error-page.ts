@@ -128,19 +128,23 @@ export const renderErrorPage = ({ url, code, description, escape, style, lang = 
  * reads. The test below keeps it that way.
  */
 export const ERROR_CSS = `
-  main { width: min(640px, calc(100vw - 64px)); margin: 0 auto; padding: 88px 0; }
-  h1 { margin: 0 0 14px; font-size: 28px; line-height: 1.2; font-weight: 650; }
-  .reason { margin: 0 0 22px; color: var(--ink-muted); font-size: 14px; line-height: 1.6; }
-  .target { display: flex; align-items: baseline; gap: 10px; margin: 0 0 26px; padding: 10px 12px;
-            border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-  .target span { flex: 0 0 auto; color: var(--ink-faint); font-size: 12px; }
+  body { min-height: 100vh; display: grid; align-content: center; padding: 24px; }
+  main { width: min(560px, 100%); margin: 0 auto; }
+  h1 { margin: 0 0 12px; font-size: calc(22px * var(--font-scale)); line-height: 1.25; font-weight: 700; letter-spacing: -.02em; }
+  .reason { margin: 0 0 24px; color: var(--ink-muted); font-size: calc(14px * var(--font-scale)); line-height: 1.6; }
+  .target { display: flex; align-items: baseline; gap: 8px; margin: 0 0 24px; padding: 8px 12px;
+            border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+  .target span { flex: 0 0 auto; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
   .target code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-                 color: var(--ink); font-size: 13px; }
-  .actions { display: flex; align-items: center; gap: 10px; margin: 0 0 30px; }
-  .actions a { display: inline-flex; align-items: center; height: 36px; padding: 0 16px; border-radius: 8px;
-               border: 1px solid var(--border); color: var(--ink); font-size: 13px; text-decoration: none; }
+                 color: var(--ink); font-size: calc(13px * var(--font-scale)); }
+  .actions { display: flex; align-items: center; gap: 8px; margin: 0 0 24px; }
+  .actions a { display: inline-flex; align-items: center; height: 36px; padding: 0 16px; border-radius: var(--radius-md);
+               border: 1px solid var(--border); color: var(--ink); font-size: calc(13px * var(--font-scale)); text-decoration: none; }
+  .actions a:hover { border-color: var(--accent); color: var(--accent); }
+  .actions a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .actions .retry { border-color: var(--danger); color: var(--danger-text); background: var(--danger-surface); }
-  .code { margin: 0; color: var(--ink-faint); font-size: 12px; }
+  .code { margin: 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
   .code summary { cursor: pointer; }
-  .code p { margin: 6px 0 0; }
+  .code summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .code p { margin: 8px 0 0; }
 `

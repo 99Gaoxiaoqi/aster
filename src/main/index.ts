@@ -2339,7 +2339,7 @@ function unknownInternalPage(url: URL): string {
   }
   main { width: min(680px, calc(100vw - 64px)); text-align: center; }
   mark { font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-faint); }
-  h1 { margin: 14px 0 20px; font-size: 22px; line-height: 1.2; letter-spacing: -.02em; font-weight: 650; }
+  h1 { margin: 14px 0 20px; font-size: 22px; line-height: 1.2; letter-spacing: -.02em; font-weight: 700; }
   .target { margin: 0 0 22px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
             background: var(--surface); color: var(--ink-muted); font-size: 13px; overflow-wrap: anywhere; }
   .actions { display: flex; justify-content: center; gap: 10px; margin: 0; }
@@ -2385,16 +2385,27 @@ const PAGE_TOKENS = `
     --backboard: #bdd9fa;
     --surface: #ffffff;
     --surface-secondary: #f2f3f5;
+    --surface-raised: #ffffff;
     --border: #d6d9dd;
+    --border-strong: #c3c7cd;
     --separator: #dfe1e5;
     --ink: #2e445e;
     --ink-muted: #3a4c62;
-    --ink-faint: #5c6e83;
-    --accent: #0485f7;
+    --ink-faint: #47596d;
+    --accent: #0d6ac4;
     --accent-ink: #ffffff;
+    --accent-wash: #0d6ac41a;
     --danger: #d32f3f;
     --danger-text: #a82537;
+    --danger-line: #d32f3f45;
     --danger-surface: #fdecee;
+    --wash: #0b1b330a;
+    --hover: #0b1b3314;
+    --control-rest: #0b1b3314;
+    --control-hover: #0b1b331f;
+    /* Generated pages are separate documents: the renderer's --font-scale cannot reach them, so the
+       page's type scale is multiplied by this local 1. Its absence made every reader font-size invalid. */
+    --font-scale: 1;
     --radius-sm: 4px;
     --radius-md: 8px;
     --radius-lg: 12px;
@@ -2419,17 +2430,25 @@ const PAGE_TOKENS = `
       --backboard: #0d1420;
       --surface: #16202e;
       --surface-secondary: #1b2431;
+      --surface-raised: #24303f;
       --border: #33404f;
+      --border-strong: #41505f;
       --separator: #2b3646;
       --ink: #e7edf5;
       --ink-muted: #b3c1d1;
       --ink-faint: #8fa3bf;
       --accent: #4ba3ff;
       --accent-ink: #08131f;
+      --accent-wash: #4ba3ff1f;
       --danger: #ff6b7a;
       --danger-text: #ffa8b0;
+      --danger-line: #ff6b7a55;
       --danger-surface: #3a1a20;
       --danger-ink: #ffd0d4;
+      --wash: #ffffff08;
+      --hover: #ffffff14;
+      --control-rest: #ffffff14;
+      --control-hover: #ffffff1f;
       --radius-sm: 4px;
       --radius-md: 8px;
       --radius-lg: 12px;
@@ -2833,7 +2852,7 @@ function historyPage(url: URL): string {
   header, main { width: min(900px, calc(100% - 52px)); margin: auto; }
   header { padding: 30px 0 14px; }
   mark { color: var(--ink-faint); font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
-  h1 { margin: 8px 0 18px; font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 650; }
+  h1 { margin: 8px 0 18px; font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 700; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   form.search { flex: 1; min-width: 220px; display: flex; height: 36px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
   form.search input { flex: 1; min-width: 0; border: 0; padding: 0 12px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 13px; }
