@@ -2284,7 +2284,14 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .reason-tip {
   position: fixed;
   z-index: 70;
-  max-width: min(260px, calc(100vw - 12px));
+  /* One line by default: the topbar row is 54px, and a two-line tip (50px) cannot fit the 48px left
+     after the margins - a wrap is what pushed this sentence out of the row and onto the fallback. The
+     width limit is the window, so a sentence that fits the screen never needs to wrap; one that does not
+     is ellipsised rather than growing a second line. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(100vw - 16px);
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
