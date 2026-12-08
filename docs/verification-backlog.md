@@ -373,6 +373,65 @@ env = "  C:\\tmp\\x  "
 但它同时说明那次运行**改写了 owner 的真实配置**（被修的那一份）。
 这不是错误操作，是当时没人知道 `--user-data-dir` 管不到这里。
 
+
+## L. 技能录制：页面动作能不能记下来
+
+> 最后验证 **lane-skills-parity @ 8caa263**（Aster_dev，2026-12-08）· 结论：**通过（链路）· 部分（步骤类型）**
+
+```
+按  起一次录制 → 在一个 http(s) 页面上点一下 / 填一个字段 / 勾一个框
+看  步骤列表里除了 go（导航）以外，至少出现一条 click / fill / check
+没  见下面"什么算没发生"
+```
+
+**应该看到**
+```
+· 步骤列表里除了 go（导航）以外，至少出现一条 click / fill / check
+· 该步骤写的是控件的标识（tag / id / name / role / 可见的标签文字），不是页面正文
+· 密码框只记「在这里输入过」，不记内容
+```
+
+**什么算没发生**
+```
+· 只有 go ⇒ 捕获脚本没装到页面，或装上了但它的事件出口（preload 的 relay）没挂
+· 一条都没有、且 innerWidth 是 0 ⇒ 页面视图没挂载，这不是录制的锅，记"环境未验"
+· 页面是 file:// ⇒ 设计如此：捕获脚本只对 http(s) 安装（browser-manager.ts 的 installRecordingCapture）
+· 点了有反应、但步骤里控件名是空的 ⇒ 元素没有可读的 id/label，属"能记但记不准"，值得报
+· 输入过但没见到 fill ⇒ 先看有没有 blur / change；没有就不是缺陷
+```
+
+**那一次按下去到底看到了什么**（Aster_dev，2026-12-08）
+
+```
+起法    electron . （Aster 工作树）· ASTER_USER_DATA=%TEMP%aster-ad-probe
+页面    本地 http://127.0.0.1:8765/，含 input#name、input#agree[type=checkbox]、button#go
+动作    起录制 → 新建标签 → CDP 派发鼠标点击 → 输入文字 → 点复选框 → 停止
+读数    steps = [ {"action":"go","url":"…8765/"},
+                  {"action":"check","target":{"tag":"input","id":"agree","role":"checkbox","label":"Agree"},"checked":true} ]
+⇒ 非导航步骤出现了，且带完整 target；check 的事件通过了 isTrusted 判定（合成 click 会被代码挡掉）
+⇒ 链路四段（页面脚本 → postMessage → preload relay → IPC → recorder）端到端是通的
+```
+
+**没覆盖到的部分，及原因**（不要读成"坏了"）
+
+```
+· 没见到 click  ·  没见到 fill
+  原因 那一次新建标签的页面视口也是 0×0，getBoundingClientRect 全 0，
+       坐标点击等于盲打，落到了复选框上；fill 需要在字段上 blur 才触发 change，那一轮没有 blur
+  ⇒ 这是"我的输入没瞄准"，不是"捕获失效"
+```
+
+**环境记录（2026-12-08，给后来人，不当作产品结论）**
+```
+用"外壳侧起窗 + 远程调试端口"的方式打开时，新建标签的页面视图恒为
+  innerWidth/innerHeight = 0、visibilityState = "hidden"、elementFromPoint = null
+  ⇒ 坐标输入到不了页面；三种入口（tabs.create / tabs.activate / UI「新标签页」）都一样
+  ⇒ 诊断：外壳没有跑到发 layout 那一步，contentBounds 为 null，视图从没被 setBounds
+     （唯一的入口是渲染进程发的 aster:layout:setContentBounds，见 App.tsx / little.tsx）
+`electron .` 直接起窗能拿到真实事件，差别在启动方式，不在产品代码
+⇒ 结论只到"这种起窗方式下拿不到可用视口"，不能推出"捕获失效"
+```
+
 ## 记录规则
 
 ```
