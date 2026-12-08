@@ -13,7 +13,16 @@ import { usePendingAction } from './pending-action'
 import type { AgentMessage, AgentState } from '../../shared/types'
 import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import { coversHost } from '../../shared/skill-file'
-import { missingRequiredInputs, openSkillRun, reduceSkillRun, runInFlight, skillInputPairs, type SkillRunEvent, type SkillRunState } from '../../shared/skill-run'
+import {
+  missingRequiredInputs,
+  openSkillRun,
+  reduceSkillRun,
+  runEnd,
+  runInFlight,
+  skillInputPairs,
+  type SkillRunEvent,
+  type SkillRunState
+} from '../../shared/skill-run'
 import { offerForReply, offerWhy, welcomeModel, type SkillSuggestionsView, type SuggestionOffer } from '../../shared/skill-suggestions'
 
 /** A local calendar date for a sentence: the person's own locale, never a fixed `MM/DD`. */
@@ -489,31 +498,30 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
     applyRun(openSkillRun(row, draftRef.current.inputs))
   }, [skillsRead, skills, agent.chatId])
 
-  // The agent's state is the run's progress. An idle state before the run was ever seen running
-  // belongs to the previous turn, so it is ignored; that ordering is the reason the card has a
-  // `sawRunning` flag rather than treating every idle push as completion.
+  // The agent's state is the run's progress. What that state *means* for the card is decided in
+  // `runEnd` (shared/skill-run.ts), because an effect cannot be trusted to see the pushes in the one
+  // order that gives the right answer: a deletion with nothing in flight sends "idle" and its reason as
+  // two pushes, and deciding on the first one reported an interrupted run as finished.
   useEffect(() => {
     const current = runRef.current
     if (current === null) return
-    if (current.phase === 'running') {
-      if (agent.status === 'running') {
-        dispatchRun({ type: 'running' })
-        return
-      }
-      if (!current.sawRunning) {
-        if (agent.error !== undefined && agent.error !== '') dispatchRun({ type: 'failed', error: agent.error })
-        return
-      }
-      const reply = [...agent.messages.slice(current.startIndex)]
-        .reverse()
-        .find((message) => message.role === 'assistant' && message.kind === undefined && message.status !== 'running')
-      dispatchRun({ type: 'settled', result: reply?.text ?? '' })
+    const end = runEnd(current, agent)
+    if (end.kind === 'settled') {
+      dispatchRun({ type: 'settled', result: end.text })
       return
     }
-    if (current.phase === 'cancelling' && agent.status !== 'running') {
-      dispatchRun({ type: 'stopped' })
+    if (end.kind === 'stopped') {
+      dispatchRun({ type: 'stopped', reason: end.reason })
+      return
     }
-  }, [agent.status, agent.messages, agent.error])
+    // A failure before the run was ever seen running is still worth showing; anything else is just an
+    // idle snapshot this card is not waiting on.
+    if (current.phase === 'running' && !current.sawRunning && agent.error !== undefined && agent.error !== '') {
+      dispatchRun({ type: 'failed', error: agent.error })
+    }
+    // `agent.runStopReason` is read above, so it is a dependency: without it the second push of a
+    // deletion (the one carrying the reason) would never reach this effect at all.
+  }, [agent.status, agent.messages, agent.error, agent.runStopReason])
 
   const onScroll = (): void => {
     const element = scrollRef.current

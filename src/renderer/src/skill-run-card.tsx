@@ -10,6 +10,7 @@ import type { ReactElement } from 'react'
 
 import type { SkillInputSpec } from '../../shared/skill-file'
 import { missingRequiredInputs, runInFlight, type SkillRunEvent, type SkillRunState } from '../../shared/skill-run'
+import { stoppedBodyKey, stoppedCopyKey } from './stopped-copy'
 import { useTranslate } from './use-i18n'
 
 /** One declared field, drawn by its type. Unknown types were already chosen as `text` when parsed. */
@@ -75,6 +76,12 @@ export function SkillRunCard({
   const collecting = run.phase === 'collecting'
   const missing = collecting ? missingRequiredInputs(run.inputs, run.values) : []
   const inFlight = runInFlight(run.phase)
+  // A stop is worded by why it happened: the card said "cancelled" for a run whose skill was deleted,
+  // which reads as "the person changed their mind" and was true of neither of the two removal cases.
+  const cancelledKey = stoppedCopyKey(run.stopReason)
+  // Which of the two sentences the card shows is a decision about the reason, so it is asked for rather than
+  // written here: a `=== 'skill-removed-requested'` in this file would be the second copy of the mapping.
+  const cancelledBodyKey = stoppedBodyKey(run.stopReason)
 
   return (
     <section aria-label={t('runCard.title', { name: run.skill })} className={`run-card run-card-${run.phase}`}>
@@ -93,7 +100,7 @@ export function SkillRunCard({
                 : run.phase === 'failed'
                   ? t('runCard.failed')
                   : run.phase === 'cancelled'
-                    ? t('runCard.cancelled')
+                    ? t(cancelledKey)
                     : t('runCard.collecting')}
         </span>
       </header>
@@ -123,7 +130,9 @@ export function SkillRunCard({
       {run.phase === 'failed' ? (
         <p className="run-card-result run-card-error">{run.error === '' ? t('runCard.startFailed') : run.error}</p>
       ) : null}
-      {run.phase === 'cancelled' ? <p className="run-card-result">{t('runCard.cancelledHint')}</p> : null}
+      {run.phase === 'cancelled' && cancelledBodyKey !== null ? (
+        <p className="run-card-result">{t(cancelledBodyKey)}</p>
+      ) : null}
 
       <div className="run-card-actions">
         {collecting ? (

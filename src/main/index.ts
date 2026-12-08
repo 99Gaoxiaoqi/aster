@@ -5007,7 +5007,12 @@ function registerIpc(): void {
     }
     return skills?.save(input.name, input.content)
   })
-  ipcMain.handle('aster:skills:delete', (_event, name: string) => skills?.remove(name) ?? false)
+  ipcMain.handle('aster:skills:delete', async (_event, name: string) => {
+    // Stop first, then delete: a run still reading the file would report an ENOENT to somebody who has
+    // just said they do not want it. The stop has its own 2s ceiling, so this cannot wedge the button.
+    await agent?.stopSkillRuns(name).catch(() => undefined)
+    return skills?.remove(name) ?? false
+  })
   // One recorded action from a page. The relay cannot know whether a recording is open - that is this
   // process's answer - and `push` refuses a step whose shape the recorder does not accept, so a page that
   // reports something odd costs one refused step rather than a crashed recording.

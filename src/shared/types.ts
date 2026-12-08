@@ -303,6 +303,13 @@ export interface AgentReference {
   url: string
 }
 
+/**
+ * Why a run was stopped by something other than Stop. One name for the unions below, because the agent
+ * publishes it, the transcript stores it and the run card words it: three copies of the same literal set
+ * drift apart silently the day a fourth reason appears.
+ */
+export type SkillStopReason = 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'
+
 export interface AgentMessage {
   id: string
   role: 'user' | 'assistant' | 'tool'
@@ -333,6 +340,12 @@ export interface AgentMessage {
   references?: AgentReference[]
   /** The skill selected for this turn, by name. */
   skill?: string
+  /**
+   * Why a stopped turn stopped, when the reason matters to the person reading it. `skill-removed` is the
+   * one case where the run was stopped by something other than Stop: the skill it was using was deleted,
+   * so "it failed" would be the wrong sentence for it.
+   */
+  stopReason?: SkillStopReason
   /** The host the person had open when they asked. The suggestion ledger counts a request per site. */
   site?: string
 }
@@ -360,6 +373,13 @@ export interface QueuedPrompt {
 
 export interface AgentState {
   status: AgentRunStatus
+  /** The skill the running turn is using, when there is one; the page names it when asking to delete. */
+  runningSkill?: string
+  /**
+   * Why the current or just-finished run was stopped. The run card words this, and the error text keeps its
+   * mouth shut while it is set: "you asked it to stop and it is finishing up" is not a failure.
+   */
+  runStopReason?: SkillStopReason
   /**
    * Monotonic per agent process. An RPC answer and a pushed event can describe two moments; the
    * renderer keeps the newer one instead of letting whichever arrived last overwrite it.

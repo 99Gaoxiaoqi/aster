@@ -64,6 +64,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
   | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
+  | { type: 'call'; id: number; method: 'stopSkillRuns'; params: { name: string } }
   | { type: 'browserResult'; id: number; outcome: RpcOutcome }
 
 type AgentToMain =
@@ -269,6 +270,11 @@ export class AgentHost {
     return this.call('editSkill', { messageId, content }) as Promise<AgentState>
   }
 
+  /** Stops the runs using a skill, so the file can be deleted. See `skill-run-removal.ts`. */
+  stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'nothing'> {
+    return this.call('stopSkillRuns', { name }) as Promise<'settled' | 'timeout' | 'nothing'>
+  }
+
   undoSkill(messageId: string): Promise<AgentState> {
     return this.call('undoSkill', { messageId }) as Promise<AgentState>
   }
@@ -304,6 +310,7 @@ export class AgentHost {
       | 'answerSkill'
       | 'editSkill'
       | 'undoSkill'
+      | 'stopSkillRuns'
       | 'mcpStates'
       | 'mcpReload',
     params: unknown

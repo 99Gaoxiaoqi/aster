@@ -21,6 +21,7 @@ import { captureForModel } from './screenshot-policy'
 import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { TimeoutError, withTimeout } from './with-timeout'
+import { planSkillRemoval, removalStopReason } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
 import { selectionTaskPrompt } from './selection-task'
@@ -102,6 +103,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
   | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
+  | { type: 'call'; id: number; method: 'stopSkillRuns'; params: { name: string } }
   | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
   | { type: 'browserResult'; id: number; outcome: RpcOutcome }
@@ -430,6 +432,34 @@ let runtimeError: string | undefined
 let transcript: AgentMessage[] = []
 let wireHistory: WireMessage[] = []
 let abortController: AbortController | null = null
+/**
+ * The skill the current turn was started with, or null.
+ *
+ * A variable rather than a read of the transcript: the transcript is trimmed, summarised and rewritten,
+ * and "which skill is this run using" is state, not history (the same mistake as reading a timeout out
+ * of an error message). Cleared by the getter when nothing is running, so a stale value cannot leak.
+ */
+let currentRunSkill: string | null = null
+/**
+ * Why the current (or just-finished) run was stopped, when something other than Stop stopped it.
+ *
+ * A field on the run rather than a scan of the transcript for `status === 'stopped'`: at the moment a 2s
+ * ceiling passes, the assistant message is still running, so a scan finds nothing and the reason lands on
+ * whichever message happens to be stopped later - a tool call. The card reads this value, not the messages.
+ */
+let currentRunStopReason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent' | undefined
+
+/**
+ * The skill the run in progress is using, or null.
+ *
+ * `starting` counts as running here; `stop()` only accepts `running`. Nothing in the repo writes
+ * `status = 'starting'` today, so the two agree in practice - but they are not equivalent by construction.
+ * If a run ever does start in `starting`, a Stop would return `nothing-to-stop` while this answered a name,
+ * and the delete path would record another `skill-removed-inconsistent` - a code the window readings require
+ * to be zero, so it would show up as a defect in the run card rather than as the new status it really is.
+ * Fix that by making `stop()` accept `starting`, not by narrowing this.
+ */
+const runningSkill = (): string | null => (status === 'running' || status === 'starting' ? currentRunSkill : null)
 let generation = 0
 let rpcId = 0
 /** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
@@ -541,6 +571,8 @@ async function receive(message: MainToAgent): Promise<void> {
       result = await editSavedSkill(message.params.messageId, message.params.content)
     } else if (message.method === 'undoSkill') {
       result = await undoSavedSkill(message.params.messageId)
+    } else if (message.method === 'stopSkillRuns') {
+      result = await stopSkillRuns(message.params.name)
     } else if (message.method === 'state') {
       result = currentState()
     } else if (message.method === 'chats') {
@@ -812,6 +844,8 @@ function wireTextFor(request: PromptRequest): string {
 
 function startPrompt(request: PromptRequest): void {
   generation++
+  currentRunSkill = request.skill ?? null
+  currentRunStopReason = undefined
   const token = generation.toString()
   generationToken = token
   abortController = new AbortController()
@@ -848,6 +882,16 @@ function startPrompt(request: PromptRequest): void {
   emitState()
   void run(token, scope, runStart).catch((error: unknown) => {
     if (token !== generationToken) return
+    // A run stopped because its skill was deleted ends here with the engine's abort message ("This
+    // operation was aborted"). That is not a failure to report: the person asked for the delete, and the
+    // card says so from `runStopReason`. Error text is left for runs that failed on their own.
+    if (currentRunStopReason !== undefined) {
+      status = 'idle'
+      runtimeError = undefined
+      persistChat()
+      emitState()
+      return
+    }
     status = 'error'
     runtimeError = error instanceof Error ? error.message : String(error)
     persistChat()
@@ -1006,7 +1050,18 @@ let generationToken = '0'
  */
 const inflight = new Map<string, Promise<unknown>>()
 
-async function stop(): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-to-stop' | 'gave-up'; text: string }> {
+/**
+ * Stop the running turn, and say what happened to the calls it had in flight.
+ *
+ * `deferEmit` exists for the one caller that must not publish the ending twice: a skill deletion stops the
+ * run *and* records why, and the renderer acts on the first push it sees. Emitting here first sent "idle,
+ * no reason" - a card read that as "finished" and showed an interrupted run's half-written text as its
+ * result - and the reason arrived in a second push nobody was waiting for. The caller records the reason
+ * and then emits once, so every push that ends a run already says why it ended.
+ */
+async function stop(
+  options: { deferEmit?: boolean } = {}
+): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-to-stop' | 'gave-up'; text: string }> {
   if (status !== 'running') {
     const outcome = await stopWithin([])
     return { stopped: false, status: outcome.status, text: describeStop(outcome) }
@@ -1018,7 +1073,13 @@ async function stop(): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-
   let outcome: StopOutcome
   stopping = true
   try {
-    outcome = await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+    outcome =
+      inflight.size === 0
+        ? // Nothing else to wait for, so this turn is stopped here and now. `stopWithin([])` answers
+          // "nothing-to-stop", and saying that about a run that was running is simply false - it was
+          // read, in the window, as "the plan and the status disagree".
+          { status: 'stopped', waitedMs: 0 }
+        : await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
   } finally {
     stopping = false
   }
@@ -1026,7 +1087,7 @@ async function stop(): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-
   // the kind of claim that makes every other status in the app distrustful.
   runtimeError = describeStop(outcome)
   persistChat()
-  emitState()
+  if (options.deferEmit !== true) emitState()
   applyPendingEngineRefresh()
   return { stopped: true, status: outcome.status, text: describeStop(outcome) }
 }
@@ -2186,6 +2247,71 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
  * something other than this card is left alone and said so. A failed delete or restore throws before
  * the card is marked undone - "undone" is a claim about the file, not about the attempt.
  */
+/**
+ * Stop whatever is using `name`, so the file can go away.
+ *
+ * Shared by Undo and by the skills page's delete: one rule, one place (the last time three write paths
+ * had their own copies of a lock, one of them was wrong). Queued runs with the same skill are dropped
+ * first - they would only start by reading the file that is about to disappear.
+ */
+async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'nothing'> {
+  const plan = planSkillRemoval(
+    runningSkill(),
+    queue.map((item) => ({ id: item.id, ...(item.request.skill === undefined ? {} : { skill: item.request.skill }) })),
+    name
+  )
+  if (plan.dropped.length > 0) {
+    const dropped = new Set(plan.dropped)
+    queue = queue.filter((item) => !dropped.has(item.id))
+    emitState()
+  }
+  if (!plan.stopRunning) return 'nothing'
+
+  // `stop()` is the one stop in this process: it aborts, waits for the tool calls that are still holding
+  // the run (`stopWithin`), and reports what it found. Setting `status = 'idle'` here instead would make
+  // the wait meaningless - the status is already idle the moment abort is called, which is exactly the
+  // "looks stopped while a capture keeps running" bug `stop()` was written to end.
+  let capTimer: ReturnType<typeof setTimeout> | undefined
+  const cap = new Promise<null>((resolve) => {
+    capTimer = setTimeout(() => resolve(null), SKILL_REMOVAL_STOP_MS)
+  })
+  let outcome: Awaited<ReturnType<typeof stop>> | null = null
+  let threw = false
+  // The one emit for this ending is below, after the reason is recorded - `stop()` must not publish an
+  // "idle, no reason" state first, or the card acts on that one and calls an interrupted run finished.
+  const stopWork = stop({ deferEmit: true })
+  try {
+    outcome = await Promise.race([stopWork, cap])
+  } catch (error) {
+    // A stop that throws is not a stop that finished: the record says "requested", and the error goes to
+    // the log where somebody can find it - swallowing it here would be the silence this lane is about.
+    threw = true
+    console.warn(`[skills] stop for "${name}" failed:`, error)
+  } finally {
+    // The losing timer keeps a test process alive for its full 2s and makes exit times look slower.
+    clearTimeout(capTimer)
+  }
+
+  // Four ways out, and only one of them means "the run really stopped"; the mapping is a value in
+  // `skill-run-removal.ts` so each branch can be tested without an engine.
+  const reason = removalStopReason(outcome, threw)
+  markStopReason(reason)
+  persistChat()
+  emitState()
+  // When the 2s ceiling won, `stop()` is still waiting on a call that outlived it. Its own ending is a
+  // later fact - the runtime error it writes says which calls are still going - so it gets its own push
+  // rather than being folded into the one above, which claimed only that the stop was requested.
+  if (outcome === null) {
+    void stopWork.then(
+      () => emitState(),
+      () => undefined
+    )
+  }
+  return reason === 'skill-removed' || reason === 'skill-removed-inconsistent' ? 'settled' : 'timeout'
+}
+
+const SKILL_REMOVAL_STOP_MS = 2_000
+
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
   const conflict = exclusiveWorkConflict(status, 'skill-undo', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
@@ -2196,6 +2322,9 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
     }
     const card = message.result as Partial<SkillSavedCard>
     if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可撤销的技能。')
+    // Undo means "I do not want this", and a run still using it would read a file that is about to go.
+    // Stopping first is what keeps that from arriving as an ENOENT after the click.
+    await stopSkillRuns(card.name)
     const current = await readSkill(card.name).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
       throw error
@@ -2409,6 +2538,17 @@ function updateToolMessage(
   transcript = transcript.map((message) => (message.id === id ? { ...message, ...patch } : message))
 }
 
+/** Give the turns that already stopped a reason, once the outcome of the stop is known. */
+function markStopReason(reason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'): void {
+  // The card reads `currentRunStopReason` (published in the state); the messages keep a copy for the
+  // archive. Writing only to the messages was the bug: at the ceiling the assistant is still running, so
+  // the copy landed on a tool call and the card saw an error instead.
+  currentRunStopReason = reason
+  transcript = transcript.map((message) =>
+    message.status === 'stopped' ? { ...message, stopReason: reason } : message
+  )
+}
+
 function markStopped(): void {
   transcript = transcript.map((message) =>
     message.status === 'running' ? { ...message, status: 'stopped', endedAt: Date.now() } : message
@@ -2430,6 +2570,8 @@ function currentState(): AgentState {
     ...(selection ? { engineId: selection.engineId } : {}),
     ...(currentEngine ? { engineName: currentEngine.name } : {}),
     ...(selection?.effort ? { effort: selection.effort } : {}),
+    ...(runningSkill() === null ? {} : { runningSkill: runningSkill() as string }),
+    ...(currentRunStopReason === undefined ? {} : { runStopReason: currentRunStopReason }),
     ...(effortAdjusted ? { effortAdjusted: true } : {}),
     engines: structuredClone(engineCatalog),
     queue: summarizeQueue(queue),
