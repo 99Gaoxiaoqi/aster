@@ -1414,6 +1414,9 @@ function SkillSavedCard({
   const previous = typeof fields.previous === 'string' ? fields.previous : null
   const action = fields.action === 'updated' ? 'updated' : 'created'
   const explanation = typeof fields.explanation === 'string' ? fields.explanation : ''
+  // A save that had to pick another folder says so: the name above is not the one that was asked for, and
+  // "why is it -2" is exactly the question a person would otherwise carry to the folder.
+  const renamed = fields.renamedFrom === true
   const undone = fields.undone === true
   const edited = fields.edited === true
   const [editing, setEditing] = useState(false)
@@ -1426,6 +1429,7 @@ function SkillSavedCard({
           {action === 'updated' ? t('suggestions.skillUpdated') : t('suggestions.skillSaved')} · <strong>{name}</strong>
           {undone ? <span className="skills-status"> · {t('suggestions.undone')}</span> : null}
         </p>
+        {renamed ? <p>{t('suggestions.skillRenamed', { name })}</p> : null}
         {explanation !== '' ? <p>{explanation}</p> : null}
         {editing ? (
           <>

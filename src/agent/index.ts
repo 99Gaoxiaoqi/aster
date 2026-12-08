@@ -41,6 +41,7 @@ import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './
 import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
 import { planSkillUndo, savedSkillCard } from './skill-undo'
+import { planSkillFolder } from './skill-folder'
 import {
   exclusiveWorkConflict,
   skillWriteIsCurrent,
@@ -1528,6 +1529,8 @@ interface SkillSavedCard {
   content: string
   previous: string | null
   explanation?: string
+  /** True when the wanted folder was taken and the skill was saved under a free one instead. */
+  renamedFrom?: boolean
   undone?: boolean
   edited?: boolean
 }
@@ -1839,42 +1842,51 @@ async function runSkillWrite(
     const instructions = typeof fields.instructions === 'string' ? fields.instructions.trim() : ''
     const name = typeof fields.name === 'string' && fields.name.trim() !== '' ? fields.name.trim() : ''
     if (name === '' || instructions === '') throw new Error('模型返回的技能不完整，请重试。')
-    const replaces = typeof fields.replaces === 'string' && existing.names.includes(fields.replaces.trim())
-      ? fields.replaces.trim()
-      : existing.names.find((entry) => entry.toLowerCase() === name.toLowerCase())
+    const declared = typeof fields.replaces === 'string' ? fields.replaces.trim() : ''
     showChatForSkill(record.id)
-    const folder = replaces ?? suggestionSkillName(name)
-    // The replacement branch is not the only way to land on an existing file: a suggestion slug can
-    // collide with a skill the model never mentioned. Reading the folder itself is what makes the
-    // card's `previous` true, so Undo restores that file instead of deleting it.
-    const previous = await readSkill(folder).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw error
+    // The folder choice and the write share `changeSkills`, the same lock site learning and the offer save
+    // take: two writers must never make the same new skill, and the chat path is the third writer.
+    const written = await changeSkills(skillsDirectory!, async () => {
+      // Listed inside the lock, so the choice is made against the folder as it is now, not as it was when
+      // the prompt was built.
+      const onDisk = (await listSkills().catch(() => [])).map((entry) => entry.name)
+      const plan = planSkillFolder({ declared, name, existing: onDisk }, suggestionSkillName)
+      const folder = plan.id
+      // Only a declared replacement has anything to keep: a new folder's Undo deletes it, and a snapshot of
+      // somebody else's skill would make Undo overwrite it.
+      const previous = plan.mode === 'replace'
+        ? await readSkill(folder).catch((error: unknown) => {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+            throw error
+          })
+        : null
+      const previousMeta = previous === null ? null : parseSkillFile(previous).meta
+      const sites = Array.isArray(fields.sites)
+        ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
+        : previousMeta?.sites ?? []
+      const content = renderSkillFile(
+        {
+          name,
+          description: typeof fields.description === 'string' ? fields.description : previousMeta?.description ?? '',
+          version: previousMeta?.version ?? '1',
+          ...(previousMeta?.source === undefined ? {} : { source: previousMeta.source }),
+          sites,
+          ...(previousMeta?.icon === undefined ? {} : { icon: previousMeta.icon }),
+          inputs: previousMeta?.inputs ?? parseSkillFile(instructions).meta.inputs,
+          // A run that asked for a habit replaces it; a plain save keeps whatever the file had.
+          ...(schedule !== undefined
+            ? { schedule }
+            : previousMeta?.schedule === undefined
+              ? {}
+              : { schedule: previousMeta.schedule })
+        },
+        parseSkillFile(instructions).body
+      )
+      await saveSkillFile(folder, content)
+      return { folder, previous, content, renamed: plan.mode === 'create' && plan.renamed }
     })
-    const previousMeta = previous === null ? null : parseSkillFile(previous).meta
-    const sites = Array.isArray(fields.sites)
-      ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
-      : previousMeta?.sites ?? []
-    const content = renderSkillFile(
-      {
-        name,
-        description: typeof fields.description === 'string' ? fields.description : previousMeta?.description ?? '',
-        version: previousMeta?.version ?? '1',
-        ...(previousMeta?.source === undefined ? {} : { source: previousMeta.source }),
-        sites,
-        ...(previousMeta?.icon === undefined ? {} : { icon: previousMeta.icon }),
-        inputs: previousMeta?.inputs ?? parseSkillFile(instructions).meta.inputs,
-        // A run that asked for a habit replaces it; a plain save keeps whatever the file had.
-        ...(schedule !== undefined
-          ? { schedule }
-          : previousMeta?.schedule === undefined
-            ? {}
-            : { schedule: previousMeta.schedule })
-      },
-      parseSkillFile(instructions).body
-    )
-    await saveSkillFile(folder, content)
     if (!skillWriteIsCurrent(token, generationToken)) return currentState()
+    const { folder, previous, content, renamed } = written
     transcript = [...transcript, {
       id: crypto.randomUUID(),
       role: 'assistant',
@@ -1882,6 +1894,7 @@ async function runSkillWrite(
       kind: 'skill-saved',
       result: {
         ...savedSkillCard(folder, previous, content),
+        ...(renamed ? { renamedFrom: true } : {}),
         ...(typeof fields.explanation === 'string' && fields.explanation.trim() !== ''
           ? { explanation: fields.explanation.trim() }
           : {})
