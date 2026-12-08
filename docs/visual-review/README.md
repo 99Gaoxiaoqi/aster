@@ -248,3 +248,45 @@ tests/row-units.test.ts           UNJUDGED_HEIGHT_RULES 77 →  78   （+1：chi
 
 **main 上的几何没有重测**：本轮只跑了两道静态门，没有任何一条真窗口读数。真窗口证据（`ASTER_USER_DATA`
 指临时目录，light + dark 两个主题）由测试线出，出之前这一轮的状态是"代码与静态门已过、真窗口未验"。
+
+### 真窗口读数（Aster_test，2026-12-08，树 = `ea29716`）
+
+```
+tree        D:/orca/workspaces/aster/lane-composer-main  HEAD=ea29716  git status 0 paths
+构建        npm run build（先证 out/renderer 是这次构建出来的，见下）
+起窗        electron . --remote-debugging-port=9334 · ASTER_USER_DATA=C:\...\Temp\aster-verify-composer
+量法        CDP Runtime.evaluate → getBoundingClientRect + getComputedStyle
+```
+
+| 位置 | 读数 | 结论 |
+|---|---|---|
+| `textarea` 空 | 20.14px | 「一行高」成立（旧基线 44.3px） |
+| `textarea` 一行 / 四行 / 清空 | 20.14 / 80.56 / 20.14px | `field-sizing: content` 真的跟着内容长，清空后收回 |
+| `textarea` 计算样式 | `padding 0` · `min-height 20px` · `overflow-y auto` | 占位文案不再隔一行 |
+| 聚焦前 → 聚焦后 | `border rgb(224,224,224)+outline none` → `border rgba(13,106,196,.333)+outline solid` | 键盘焦点看得见 |
+| `.composer` | 348 × 146.14（`composer-wrap` 380 × 178.14，内边距 16px） | 卡片高与旧基线 after 的 146.1px 一致 |
+| `.composer-submit` | 28 × 28 · `flex: 0 0 auto` | 发送键不再被压成椭圆 |
+| 文案 | placeholder「先连接一个模型」· textarea `title`「Enter 发送 · Shift+Enter 换行」 | 唯一告诉用户 Shift+Enter 能换行的那句还在 |
+
+**这一轮没验到的两条，不要读成"验过"**：
+
+```
+录制 chip 透明      这棵树上 .recorder 没有渲染（未开始录制）
+模型胶囊 24px       .composer-model / .model-pill 没有渲染（未连接模型）
+                   ⇐ 侧栏 .foot-model 的 28px 是另一个元素，不能拿来顶替
+⇒ 两条都是「按既定默认值已装、待运行态或 owner 扫图」，不是「屏幕上看过」
+```
+
+**隔离是否成立**（这一行缺了，上面所有读数只说明"当时看起来对"）：
+
+```
+① %APPDATA%\aster 进程启动前 / 全部退出后各记一次 (名字, 大小, mtime)
+   273 个文件 · digest a8c3d4de… 两次相同 ⇒ 零变化
+② 反证：第一次启动环境变量没传进去，同一量法看到该目录从「不存在」变成 273 个文件
+   ⇒ 这个量法抓得住写真实配置，不是"看不见就等于没写"
+③ ASTER_USER_DATA 指向的临时目录里有 session.json / settings 相关 store / 40+ 条目
+```
+
+**一个先证后量的坑**：第一次开窗时 `out/renderer` 还是前一天的旧构建，而 `out/main` 是当天的，
+于是那一窗是「新主进程 + 旧渲染进程」——技能页缺新区域，看起来像功能没上线。
+⇒ 任何窗口证据的第一句要先说 `out/` 是哪次构建出来的（`grep -c <新 class> out/renderer/assets/index-*.js` 最快）。
