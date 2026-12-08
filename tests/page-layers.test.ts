@@ -61,6 +61,10 @@ test('every floating box in the stylesheet has a disposition', () => {
 test('a registered disposition is one of the four, and it is carried out somewhere', () => {
   for (const layer of PAGE_LAYERS) {
     assert.ok(DISPOSITIONS.includes(layer.disposition), `${layer.selector} has an unknown disposition ${layer.disposition}`)
+    // A pending row has no mechanism yet, and saying otherwise is how the table starts lying: the
+    // `place(` and `placeTooltip` calls that existed before this task clamp to the window, not to the
+    // page. `pending` is the honest state, and the test below prints every one of them.
+    if (layer.pending !== undefined) continue
     const source = read(layer.where)
     assert.ok(
       source.includes(layer.mechanism),
@@ -96,8 +100,9 @@ test('every why is a sentence, not the disposition written twice', () => {
   }
 })
 
-test('nothing stays pending without saying so out loud', () => {
+test('nothing stays pending without saying so out loud', (context) => {
   const pending = PAGE_LAYERS.filter((layer) => layer.pending !== undefined)
+  for (const layer of pending) context.diagnostic(`${layer.selector}: ${layer.pending ?? ''}`)
   // Not an error: a pending row is a decision taken later, and the count is small and printed. The test
   // fails only when "later" stops being written down, or when the list grows into a parking lot.
   assert.ok(pending.length <= 2, `too many pending layers: ${pending.map((layer) => layer.selector).join(', ')}`)

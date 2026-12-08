@@ -75,14 +75,16 @@ export const PAGE_LAYERS: readonly PageLayer[] = [
     disposition: 'clamp',
     where: 'src/renderer/src/context-menu.tsx',
     mechanism: 'place(',
-    why: '标签和工具栏的右键菜单锚在侧栏列里，208 宽装得下，只要不越过页面矩形'
+    why: '标签和工具栏的右键菜单锚在侧栏列里，208 宽装得下，只要不越过页面矩形',
+    pending: '#7 第三笔：place() 现在只夹窗口，还没有 page 矩形的 keepOut，所以这一行的 clamp 还不成立'
   },
   {
     selector: '.reason-tip',
     disposition: 'clamp',
     where: 'src/renderer/src/tooltip-placement.ts',
     mechanism: 'placeTooltip',
-    why: '置灰控件的说明是两秒后的补充信息，不能为了它把页面藏起来'
+    why: '置灰控件的说明是两秒后的补充信息，不能为了它把页面藏起来',
+    pending: '#7 第三笔：placeTooltip 现在只夹窗口，还没有在顶栏行内的候选位置，所以 clamp 还不成立'
   },
   {
     selector: '.peek',
