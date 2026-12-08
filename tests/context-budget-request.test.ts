@@ -55,7 +55,10 @@ test('a long conversation is trimmed and the turn still completes', async () => 
       baseUrl: `http://127.0.0.1:${address.port}`,
       apiKey: 'test-key',
       model: 'test-model',
-      protocol: 'openai-chat'
+      protocol: 'openai-chat',
+      // A text-only model on purpose: what this file measures is the request the budget produces,
+      // and a provider that accepts pictures would add a second reason for the body to change shape.
+      supportsImages: false
     })
     const history: StoredWireMessage[] = []
     for (let index = 0; index < 60; index += 1) history.push(...round(index))
