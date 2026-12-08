@@ -45,10 +45,15 @@ test('the copy keeps the password out of the file too', () => {
 })
 
 test('an empty recording is refused by both renderers', () => {
-  // A skill with no steps opens fine and does nothing; both sides must agree it is not a skill.
+  // A skill with no steps opens fine and does nothing, so neither side may write one. The renderer
+  // used to render the empty case (and this test used to require that, so a file with `Replay: []`
+  // could be produced by one renderer and accepted by the save door); both refuse now.
   assert.throws(() => renderSkill({ name: 'Empty', steps: [] }), /no steps/)
-  assert.equal(renderSteps('Empty', []).includes('## Replay'), true)
-  assert.equal(parseSkill(renderSteps('Empty', [])), null, 'nothing to replay is not an empty skill')
+  assert.throws(() => renderSteps('Empty', []), /no steps/)
+  // A file written before the guard existed is still not replayable: the parser answers "nothing to
+  // replay" rather than an empty list, so an old empty skill is not offered as a run.
+  const stale = ['# Empty', '', '## Steps', '', '## Replay', '', '```json', '[]', '```', ''].join('\n')
+  assert.equal(parseSkill(stale), null, 'nothing to replay is not an empty skill')
 })
 
 test('a name is what appears as the heading, and it is not injected', () => {
