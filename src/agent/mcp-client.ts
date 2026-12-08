@@ -68,6 +68,43 @@ interface Connection {
 const MAX_STDERR = 2000
 const PROTOCOL_VERSION = '2024-11-05'
 
+/**
+ * What a failed `fetch` actually says, in words a person can act on.
+ *
+ * Under dynamic name resolution `fetch` rejects with an `AggregateError` whose `message` is the word
+ * "AggregateError" and nothing else: the codes live on `error.errors[]` (one per address tried) or, for a
+ * single address, on `error.cause.code` and `.syscall`. Reading only `.message` turned a refused
+ * connection into `not ready: AggregateError` - a reason that names no reason, which is the shape this
+ * whole batch of work is about.
+ *
+ * Only `code` and `syscall` are read as facts; `.syscall` has been observed on the single-address form and
+ * is optional everywhere. Anything else falls back to the message, then to the constructor name.
+ */
+export const describeTransportError = (error: unknown): string => {
+  const lines: string[] = []
+  const seen = new Set<unknown>()
+  const collect = (value: unknown, depth: number): void => {
+    if (value === null || typeof value !== 'object' || depth > 4 || seen.has(value)) return
+    seen.add(value)
+    const record = value as { code?: unknown; syscall?: unknown; errors?: unknown; cause?: unknown }
+    const code = typeof record.code === 'string' ? record.code : ''
+    const syscall = typeof record.syscall === 'string' ? record.syscall : ''
+    if (code !== '' || syscall !== '') {
+      const line = [code, syscall].filter((part) => part !== '').join(' ')
+      if (!lines.includes(line)) lines.push(line)
+    }
+    if (Array.isArray(record.errors)) for (const child of record.errors) collect(child, depth + 1)
+    collect(record.cause, depth + 1)
+  }
+  collect(error, 0)
+  if (lines.length > 0) {
+    const suffix = lines.length > 1 ? `（共 ${lines.length} 个地址）` : ''
+    return `连接失败：${lines.join(' / ')}${suffix}`
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  return message === '' ? '连接失败：没有原因' : `连接失败：${message}`
+}
+
 export class McpHost {
   private readonly connections = new Map<string, Connection>()
 
@@ -301,6 +338,10 @@ export class McpHost {
       throw new Error('响应里没有这次请求的回复')
     } catch (error) {
       if ((error as Error).name === 'AbortError') throw new Error(`请求超时（${timeoutMs}ms）`)
+      // A transport failure keeps the code and syscall: "fetch failed" is not a diagnosis.
+      if ((error as { cause?: unknown }).cause !== undefined || (error as { errors?: unknown }).errors !== undefined) {
+        throw new Error(describeTransportError(error))
+      }
       throw error
     } finally {
       clearTimeout(timer)

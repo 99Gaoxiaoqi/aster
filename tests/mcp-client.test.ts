@@ -224,3 +224,35 @@ test('a remote http server is discovered and called through a real socket', asyn
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
+
+test('a refused connection names the code, not just "fetch failed"', async () => {
+  // `localhost` resolves to both ::1 and 127.0.0.1, so a refused connect arrives as an AggregateError
+  // whose message is the word "AggregateError" on its own. Every other test here uses 127.0.0.1, which
+  // takes the single-address path - so this shape could never appear in the suite before.
+  //
+  // The port is taken by binding and then releasing it, which is the one way to be refused for a
+  // reason other than "someone happened to be listening". Port 1 or 9 would not do: fetch rejects those
+  // during construction as forbidden ports, with no code at all.
+  const { createServer } = await import('node:http')
+  const probe = createServer()
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()))
+  const address = probe.address()
+  const port = typeof address === 'object' && address !== null ? address.port : 0
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+
+  const host = new McpHost()
+  try {
+    const states = await host.sync([
+      { name: 'gone', transport: 'http', command: '', args: [], url: `http://localhost:${port}/mcp`, timeoutMs: 2000 }
+    ])
+    const reason = states[0]?.reason ?? ''
+    assert.notEqual(states[0]?.status, 'ready', 'a closed port must not be ready')
+    assert.match(
+      reason,
+      /ECONNREFUSED/,
+      `the reason must name the code so a person can act on it; got: ${reason === '' ? '(empty)' : reason}`
+    )
+  } finally {
+    host.stopAll()
+  }
+})
