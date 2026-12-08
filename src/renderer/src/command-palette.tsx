@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ACTIONS, matchActions, type ActionId } from '../../shared/actions'
+import { acceleratorText } from '../../shared/accelerator'
 import { EMPTY_MENU_CONTEXT, actionsAvailableIn } from '../../shared/context-menu'
 import { HISTORY_ROWS, historyRows, worthAsking, type HistoryRow } from './palette-history'
 import { matchTabs, tabRowLabel } from './palette-tabs'
@@ -352,12 +353,6 @@ export function useActionRunner(): (id: ActionId, target?: ActionTarget) => void
   return run
 }
 
-/** The accelerator as something a person can read: `CmdOrCtrl+Shift+T` -> `Ctrl+Shift+T`. */
-function readableAccelerator(accelerator: string | null): string {
-  if (!accelerator) return ''
-  return accelerator.replace('CmdOrCtrl', 'Ctrl').replace(/\+/g, '+')
-}
-
 export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   const t = useTranslate()
   const open = useShell((state) => state.paletteOpen)
@@ -575,7 +570,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
                 <>
                   <span className="palette-label">{row.action.label}</span>
                   {row.action.accelerator ? (
-                    <kbd className="palette-key">{readableAccelerator(row.action.accelerator)}</kbd>
+                    <kbd className="palette-key">{acceleratorText(row.action.accelerator)}</kbd>
                   ) : null}
                 </>
               )}
