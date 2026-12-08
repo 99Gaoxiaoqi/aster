@@ -133,8 +133,10 @@ export const describeTransportError = (error: unknown): string => {
 const messageLayers = (value: unknown, depth: number, into: Map<number, string[]>): void => {
   if (value === null || typeof value !== 'object' || depth > 4) return
   const record = value as { message?: unknown; cause?: unknown; errors?: unknown }
-  // An empty message is still a layer: an AggregateError is constructed with '' and the depth of everything
-  // below it is counted from there, so dropping the empty level would move its children up.
+  // Only a layer that says something is recorded. An empty message is still a *level*: children are always
+  // walked at `depth + 1` whether or not their parent had text, so an `AggregateError(…, '')` cannot lift its
+  // children up into the wrapper's place. (Noel read this comment against the code and was right that the
+  // first version said the empty level was recorded; it never was, and the behaviour does not need it to be.)
   const text = typeof record.message === 'string' ? record.message.trim() : ''
   if (text !== '') {
     const list = into.get(depth) ?? []

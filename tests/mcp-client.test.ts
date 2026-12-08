@@ -377,13 +377,19 @@ test('the sentence does not depend on what the runtime calls its wrapper', () =>
 })
 
 test('an empty aggregate level still counts as a level', () => {
-  // `new AggregateError([…], '')` carries an empty message, and its children belong one level below it. If the
-  // empty level were dropped, the children of a two-address failure would move up and be mistaken for the
-  // wrapper's own words.
+  // `new AggregateError([…], '')` carries an empty message. Children are walked at `depth + 1` whether or not
+  // their parent had text, so the child's sentence is still the deepest one and does not get confused with
+  // the wrapper's own words. (This is a fact about the walk, not about the empty level being recorded - the
+  // comment in `messageLayers` says which is which.)
   const wrapped = new TypeError('fetch failed', {
     cause: new AggregateError([new Error('bad port')], '')
   })
   assert.equal(describeTransportError(wrapped), '连接失败：bad port')
+
+  // And when nothing anywhere says anything, the outer text is what a person reads - the case the walk has
+  // no better answer for, pinned so a future "cleaner" fallback does not invent one.
+  const silent = new TypeError('fetch failed', { cause: new AggregateError([new Error('')], '') })
+  assert.equal(describeTransportError(silent), '连接失败：fetch failed')
 })
 
 test('a failure with no code still says something a person can act on', () => {
