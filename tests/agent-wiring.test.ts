@@ -19,6 +19,9 @@ import { bodyOf, lineOf } from './support/source-window.js'
 
 const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
+// Newlines are left alone on purpose. The windows below end at `\n}` and `\n`, which a CRLF file still
+// contains, and no assertion here looks at `\r` - so normalising would be a habit rather than a fix, and it
+// would hide the day a boundary starts depending on the newline form.
 const read = (rel: string): string => readFileSync(path.join(ROOT, rel), 'utf8')
 
 test('runOnce refuses image history before it resolves the endpoint or spawns', () => {

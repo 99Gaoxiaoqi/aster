@@ -8,9 +8,17 @@
  * Two rules, both learned the hard way:
  * - the window ends at the `}` that closes the signature on a line of its own, so nested blocks inside the
  *   body cannot end it early;
- * - every window carries a floor, `minChars`, because that is the only assertion here that can fail *only*
- *   because the window got smaller. A `doesNotMatch` over a truncated window passes for the wrong reason,
- *   and that is indistinguishable from an extractor that works.
+ * - every window carries a floor, `minChars`. It is the only assertion here that fails *because* the window
+ *   got smaller - but it only catches a gross truncation, one that loses more than about half the body. A cut
+ *   inside that margin still passes the floor, and a `doesNotMatch` over it passes for the wrong reason. So the
+ *   floor is a backstop, not full coverage.
+ *
+ * `streamCompletion` is the one site where a truncation would slip past a `doesNotMatch`, and what saves it is
+ * geometry rather than this floor: both of its `assert.match` calls sit in the last 385 characters of a 1_983
+ * character body, and the floor is 44% of it - so a window small enough to lose them is already red. Move one of
+ * those matches up to the head of the function and that stops being true: the window could then be cut after the
+ * match and before the `doesNotMatch` evidence, and pass. That was checked by injecting a decoy signature and
+ * watching the suite fail (it failed on the missing match, as the geometry says it would).
  */
 import assert from 'node:assert/strict'
 
