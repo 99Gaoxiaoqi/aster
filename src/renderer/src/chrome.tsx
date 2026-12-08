@@ -1258,6 +1258,16 @@ export function Topbar() {
       })
       .then((result) => {
         setSuggestions(result.view)
+        // Still open on purpose: a writer that ran out of time wrote nothing wrong, so the offer is
+        // exactly as usable as it was a minute ago.
+        if (result.outcome === 'timedOut') {
+          showToast(t('skills.offer.writeTimeout', { seconds: result.seconds }))
+          return
+        }
+        if (result.outcome === 'badOutput') {
+          showToast(t('skills.offer.writeBadOutput'))
+          return
+        }
         if (result.outcome === 'notOne') {
           showToast(t('skills.noticed.notOne'))
           return
@@ -1437,6 +1447,9 @@ export function Topbar() {
                   <div className="address-offer-card" role="dialog">
                     <p>{t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}</p>
                     <p className="address-offer-text">{siteOffer.text}</p>
+                    {/* Same sentence the skills page puts on its card, and the same key: a wait that says
+                        nothing but "disabled" is the "grey and unexplained" shape this round is about. */}
+                    {offerBusy ? <p className="address-offer-status" role="status">{t('skills.noticed.writing')}</p> : null}
                     <div className="address-offer-actions">
                       <SkillSchedulePicker
                         disabled={offerBusy}
