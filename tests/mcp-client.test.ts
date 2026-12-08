@@ -185,12 +185,32 @@ test('a remote http server is discovered and called through a real socket', asyn
   const address = server.address()
   const port = typeof address === 'object' && address !== null ? address.port : 0
 
+  const config = { name: 'remote', transport: 'http' as const, command: '', args: [], url: `http://127.0.0.1:${port}/mcp`, timeoutMs: 5000 }
   const host = new McpHost()
   try {
-    const states = await host.sync([
-      { name: 'remote', transport: 'http', command: '', args: [], url: `http://127.0.0.1:${port}/mcp`, timeoutMs: 5000 }
-    ])
-    assert.equal(states[0]?.status, 'ready', `not ready: ${states[0]?.reason ?? 'no reason'}`)
+    // A failed connect here is a real transport outcome, and it was reported twice in one evening on a
+    // loaded machine (`not ready: fetch failed`) while the same tree passed a minute later. So the first
+    // attempt is retried - but every attempt's reason is kept and printed, because a retry that swallows
+    // its cause turns an occasional red into "no such problem". Three tries, 250ms apart.
+    const attempts: string[] = []
+    let states: Awaited<ReturnType<McpHost['sync']>> = []
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      states = await host.sync([config])
+      const state = states[0]
+      if (state?.status === 'ready') {
+        if (attempts.length > 0) {
+          console.warn(`[mcp-client] the remote server became ready on attempt ${attempt}; earlier attempts: ${attempts.join(' | ')}`)
+        }
+        break
+      }
+      attempts.push(`attempt ${attempt}: ${state?.status ?? 'no state'} (${state?.reason ?? 'no reason'})`)
+      if (attempt < 3) await new Promise<void>((resolve) => setTimeout(resolve, 250 * attempt))
+    }
+    assert.equal(
+      states[0]?.status,
+      'ready',
+      attempts.length === 0 ? `not ready: ${states[0]?.reason ?? 'no reason'}` : `not ready after ${attempts.length} attempts: ${attempts.join(' | ')}`
+    )
     assert.deepEqual(states[0]?.tools.map((tool) => tool.name), ['ping'])
     assert.equal(await host.callTool(toolNameFor('remote', 'ping'), {}), 'pong')
 

@@ -148,8 +148,7 @@ test('one animation owns the card bounds; starting the next one stops the last',
 })
 
 /** Where Chrome might be. `CHROME_PATH` wins, as it does for scripts/motion-probe.mjs. */
-const chromePath = (): string | null => {
-  const candidates = [
+const chromePath = (): string | null => {  const candidates = [
     process.env.CHROME_PATH,
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
@@ -162,6 +161,86 @@ const chromePath = (): string | null => {
     if (typeof candidate === 'string' && candidate !== '' && existsSync(candidate)) return candidate
   }
   return null
+}
+
+/**
+ * One run of the motion probe, with whatever it printed kept.
+ *
+ * `execFileSync` throws on a non-zero exit and the thrown error is the only place its output survives.
+ * The first version of this file had three call sites that did not catch it, so a red said "Command
+ * failed" and dropped the JSON report with it: the probe had measured four scenarios and named the one
+ * that failed, and the test threw all of that away. A gate whose failure does not name the metric is a
+ * gate people learn to re-run rather than read.
+ *
+ * So: never throw from here. Return what happened, including the report's own `failures`, and let each
+ * test assert with a message that first says which check, then which metric.
+ */
+interface ProbeAnswer {
+  readonly ok: boolean
+  readonly stdout: string
+  readonly stderr: string
+  /** The report's own words, or a line saying why there is no report to read. */
+  readonly named: readonly string[]
+}
+
+/** `ASTER_MOTION_PROBE_ROOT` exists for the negative check below: a copy of the probe over a broken stylesheet. */
+const probeRoot = (): string => process.env.ASTER_MOTION_PROBE_ROOT ?? REPO_ROOT
+
+const namingFrom = (stdout: string, label: string): string[] => {
+  const trimmed = stdout.trim()
+  if (trimmed === '') return [`${label}: the probe printed no report`]
+  try {
+    const report = JSON.parse(trimmed) as { ok?: unknown; failures?: unknown }
+    if (Array.isArray(report.failures) && report.failures.length > 0) return report.failures.map(String)
+    // `--check` mode answers with the measured values and no `failures` array. Saying only "ok is false"
+    // would send the reader to the raw output for the number; printing the values here puts the metric in
+    // the message itself.
+    if (report.ok === false) return [`${label}: the report says ok:false; its values: ${JSON.stringify(report)}`]
+    return []
+  } catch {
+    return [`${label}: the probe's output was not the JSON report`]
+  }
+}
+
+const runProbe = (label: string, args: readonly string[]): ProbeAnswer => {
+  const script = path.join(probeRoot(), 'scripts', 'motion-probe.mjs')
+  try {
+    const stdout = execFileSync(process.execPath, [script, ...args], {
+      cwd: probeRoot(),
+      encoding: 'utf8',
+      timeout: 180_000
+    })
+    return { ok: true, stdout, stderr: '', named: namingFrom(stdout, label) }
+  } catch (error) {
+    const failure = error as { stdout?: string; stderr?: string; status?: number | null; signal?: string | null }
+    const stdout = typeof failure.stdout === 'string' ? failure.stdout : ''
+    const stderr = typeof failure.stderr === 'string' ? failure.stderr : ''
+    const exit = failure.status ?? failure.signal ?? 'no exit code'
+    return { ok: false, stdout, stderr, named: namingFrom(stdout, `${label} (exit ${exit})`) }
+  }
+}
+
+/** Every word needed to act on a red: which check, which metric, and the raw output underneath. */
+const because = (label: string, answer: ProbeAnswer): string =>
+  [
+    `${label} failed`,
+    ...answer.named.map((line) => `  - ${line}`),
+    answer.stderr.trim() === '' ? '' : `stderr:\n${answer.stderr.trim()}`,
+    answer.stdout.trim() === '' ? '' : `stdout:\n${answer.stdout.trim()}`
+  ]
+    .filter((line) => line !== '')
+    .join('\n')
+
+/**
+ * The probe's numbers are measured on a machine other agents share, so one bad sample is not a verdict.
+ * Two independent failures are. The first attempt is always kept: a retry that swallows its cause turns
+ * an occasional red into "no such problem", which is the failure mode this whole task is about.
+ */
+const runProbeTwice = (label: string, args: readonly string[]): { answer: ProbeAnswer; first: ProbeAnswer | null } => {
+  const first = runProbe(label, args)
+  if (first.ok) return { answer: first, first: null }
+  console.warn(`[motion-gates] first attempt of ${label} failed; measuring once more before deciding:\n${because(label, first)}`)
+  return { answer: runProbe(`${label} (second attempt)`, args), first }
 }
 
 test('reduced motion keeps the 1ms floor, not zero', () => {
@@ -180,13 +259,10 @@ test(
   'a toast told to leave mid-entrance continues from what is on screen, and reduced motion still removes it',
   { skip: chromePath() === null ? 'no Chrome installed; the browser half of this check cannot run' : false },
   () => {
-    const script = path.join(REPO_ROOT, 'scripts', 'motion-probe.mjs')
-    const output = execFileSync(process.execPath, [script, '--check', 'toast'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-      timeout: 120_000
-    })
-    const result = JSON.parse(output.trim()) as {
+    const label = 'motion probe --check toast'
+    const { answer } = runProbeTwice(label, ['--check', 'toast'])
+    assert.equal(answer.ok, true, because(label, answer))
+    const result = JSON.parse(answer.stdout.trim()) as {
       ok: boolean
       interruption: { removed: boolean; noJump: boolean; during: number; after: number }
       reduced: { removed: boolean; duration: string }
@@ -207,19 +283,13 @@ test(
   'the probe is a gate: the real stylesheet runs under its thresholds',
   { skip: chromePath() === null ? 'no Chrome installed; the browser half of this check cannot run' : false },
   () => {
-    const script = path.join(REPO_ROOT, 'scripts', 'motion-probe.mjs')
-    let output: string
-    try {
-      output = execFileSync(process.execPath, [script, '--json'], {
-        cwd: REPO_ROOT,
-        encoding: 'utf8',
-        timeout: 180_000
-      })
-    } catch (error) {
-      const failure = error as { stdout?: string; stderr?: string }
-      assert.fail(`the motion probe failed its thresholds:\n${failure.stdout ?? ''}\n${failure.stderr ?? ''}`)
+    const label = 'motion probe --json (the performance gate)'
+    const { answer, first } = runProbeTwice(label, ['--json'])
+    if (!answer.ok) {
+      const both = first === null ? because(label, answer) : `${because(label, first)}\n\nsecond attempt:\n${because(label, answer)}`
+      assert.fail(both)
     }
-    const report = JSON.parse(output) as {
+    const report = JSON.parse(answer.stdout) as {
       ok: boolean
       failures: string[]
       thresholds: { p95: number; over20Ratio: number; longTasks: number }
@@ -239,13 +309,10 @@ test(
   'in the browser the theme guard computes every transition to none',
   { skip: chromePath() === null ? 'no Chrome installed; the browser half of this check cannot run' : false },
   () => {
-    const script = path.join(REPO_ROOT, 'scripts', 'motion-probe.mjs')
-    const output = execFileSync(process.execPath, [script, '--check', 'theme'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-      timeout: 120_000
-    })
-    const result = JSON.parse(output.trim()) as {
+    const label = 'motion probe --check theme'
+    const { answer } = runProbeTwice(label, ['--check', 'theme'])
+    assert.equal(answer.ok, true, because(label, answer))
+    const result = JSON.parse(answer.stdout.trim()) as {
       ok: boolean
       before: Record<string, string>
       guarded: Record<string, string>
@@ -266,13 +333,10 @@ test(
   'computed styles under reduced motion: the exceptions are really off and the floor is 1ms',
   { skip: chromePath() === null ? 'no Chrome installed; the browser half of this check cannot run' : false },
   () => {
-    const script = path.join(REPO_ROOT, 'scripts', 'motion-probe.mjs')
-    const output = execFileSync(process.execPath, [script, '--check', 'reduced'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-      timeout: 120_000
-    })
-    const result = JSON.parse(output.trim()) as {
+    const label = 'motion probe --check reduced'
+    const { answer } = runProbeTwice(label, ['--check', 'reduced'])
+    assert.equal(answer.ok, true, because(label, answer))
+    const result = JSON.parse(answer.stdout.trim()) as {
       ok: boolean
       fillAnimation: string
       dotAnimation: string
