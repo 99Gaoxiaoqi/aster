@@ -151,10 +151,12 @@ export const runInFlight = (phase: SkillRunPhase): boolean => phase === 'running
 export type RunEnd =
   | { kind: 'settled'; text: string }
   | { kind: 'stopped'; reason: SkillStopReason | undefined }
+  | { kind: 'failed'; error: string }
   | { kind: 'wait' }
 
 export interface RunEndAgent {
   status: AgentRunStatus
+  error?: string | undefined
   runStopReason?: SkillStopReason | undefined
   messages: readonly AgentMessage[]
 }
@@ -179,16 +181,19 @@ export const runEnd = (
   if (reply !== undefined) return { kind: 'settled', text: reply.text }
   // Stop was pressed and the run is no longer running. The reason is absent for a stop by the person.
   if (run.phase === 'cancelling') return { kind: 'stopped', reason: agent.runStopReason }
-  // Nobody pressed Stop, and the run ended: its skill was deleted underneath it.
-  if (agent.runStopReason !== undefined) return { kind: 'stopped', reason: agent.runStopReason }
+  // Nobody pressed Stop, and the run ended: its skill was deleted underneath it. The card has to have seen
+  // *its own* run for the reason to be about it - the field holds the last run's reason until a new run starts,
+  // so a card that never saw running would otherwise be ended by a previous run's ending (#13).
+  if (run.sawRunning && agent.runStopReason !== undefined) return { kind: 'stopped', reason: agent.runStopReason }
   // Something in this run was marked stopped and no reason came with it: the ending is being recorded, and
   // the reason travels with it. Answering "settled" here is the A/D defect - an interrupted run announced as
   // finished, showing whatever text had been written so far as its result.
   if (tail.some((message) => message.status === 'stopped')) return { kind: 'wait' }
   // An idle snapshot that arrived before the card ever saw the run start belongs to the previous run.
   if (!run.sawRunning) return { kind: 'wait' }
-  // Known gap, tracked separately (#12): a run that ran and then failed ends here as a finished run with no
-  // result, so the card says done for something that went wrong. It predates this change and is deliberately
-  // not fixed here - an error path needs its own sentence, not a re-labelling of this one.
+  // A run that was seen running and then failed, with nothing said: this used to end as a finished run with
+  // no result, so the card announced "done" about a run that had gone wrong. Its error is the agent's, not a
+  // sentence of the card's: the panel's head and the card then say the same thing about the same failure.
+  if (agent.status === 'error') return { kind: 'failed', error: agent.error ?? '' }
   return { kind: 'settled', text: '' }
 }

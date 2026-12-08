@@ -304,16 +304,16 @@ export interface AgentReference {
 }
 
 /**
- * Why a run was stopped by something other than Stop. One name for the unions below, because the agent
- * publishes it, the transcript stores it and the run card words it: three copies of the same literal set
- * drift apart silently the day a fourth reason appears.
- */
-/**
  * Why a run ended early.
+ *
+ * One name for the unions below, because the agent publishes it, the transcript stores it and the run card
+ * words it: three copies of the same literal set drift apart silently the day a fourth reason appears.
  *
  * `user` is the ordinary case - somebody pressed Stop - and it is a value rather than an absent field so the
  * card's sentence is chosen from the same place as the two removal cases. The panel used to carry the stop in
  * `error`, which is how a run the person asked to end was reported as something needing attention.
+ * `skill-removed-inconsistent` words the same as `skill-removed`: the record and the run's status disagreed,
+ * the skill is gone and nothing is running, so the removal sentence is still the true one.
  */
 export type SkillStopReason =
   | 'user'
