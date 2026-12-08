@@ -68,6 +68,95 @@ interface Connection {
 const MAX_STDERR = 2000
 const PROTOCOL_VERSION = '2024-11-05'
 
+/**
+ * What a failed `fetch` actually says, in words a person can act on.
+ *
+ * Under dynamic name resolution `fetch` rejects with an `AggregateError` whose `message` is the word
+ * "AggregateError" and nothing else: the codes live on `error.errors[]` (one per address tried) or, for a
+ * single address, on `error.cause.code` and `.syscall`. Reading only `.message` turned a refused
+ * connection into `not ready: AggregateError` - a reason that names no reason, which is the shape this
+ * whole batch of work is about.
+ *
+ * Only `code` and `syscall` are read as facts; `.syscall` has been observed on the single-address form and
+ * is optional everywhere. Anything else falls back to the message, then to the constructor name.
+ */
+export const describeTransportError = (error: unknown): string => {
+  const lines: string[] = []
+  const seen = new Set<unknown>()
+  const collect = (value: unknown, depth: number): void => {
+    if (value === null || typeof value !== 'object' || depth > 4 || seen.has(value)) return
+    seen.add(value)
+    const record = value as { code?: unknown; syscall?: unknown; errors?: unknown; cause?: unknown }
+    const code = typeof record.code === 'string' ? record.code : ''
+    const syscall = typeof record.syscall === 'string' ? record.syscall : ''
+    if (code !== '' || syscall !== '') {
+      const line = [code, syscall].filter((part) => part !== '').join(' ')
+      if (!lines.includes(line)) lines.push(line)
+    }
+    if (Array.isArray(record.errors)) for (const child of record.errors) collect(child, depth + 1)
+    collect(record.cause, depth + 1)
+  }
+  collect(error, 0)
+  if (lines.length > 0) {
+    // "lines" counts distinct code+syscall pairs, not addresses: two different hosts refused with the same
+    // code and no syscall collapse into one line. Saying "共 N 个地址" would tell a bug report reader that N
+    // addresses were tried, which this function never counted.
+    // Sorted, not traversal order: two addresses refused with different codes arrive in whatever order the
+    // resolver answered, and the sentence a person reads should not change between two runs of the same thing.
+    const sorted = [...lines].sort()
+    const suffix = sorted.length > 1 ? `（共 ${sorted.length} 条不同原因）` : ''
+    return `连接失败：${sorted.join(' / ')}${suffix}`
+  }
+  // No code anywhere. undici puts a contentless wrapper on top of a transport failure, so the sentence a
+  // person can act on is deeper in the chain; the walk below takes it by depth, not by matching the wrapper's
+  // words. Only when nothing in the chain says anything does this fall back to naming that fact.
+  const message = deepestSaid(error)
+  return message === '' ? '连接失败：没有原因' : `连接失败：${message}`
+}
+
+/**
+ * The sentence a person can act on, taken from the deepest layer that says anything.
+ *
+ * undici wraps a failed `fetch` in a `TypeError('fetch failed')` whose only content is the cause, so the
+ * outer message names nothing. Depth is structure: it is measured, not matched. This deliberately contains
+ * no copy of undici's wrapper text - a rule that lists the wrapper's words goes quiet the day undici renames
+ * it, and the bug it was written for comes back with the tests still green.
+ *
+ * It holds because that outer error is a bare wrapper (measured 2026-12-08, builtin undici 6.27.0). If that
+ * ever changes - an outer message that says something real, e.g. "unsupported protocol" - this rule keeps
+ * working but prefers the shallower text; the condition is recorded here so the next reader can judge it
+ * instead of guessing why "deepest" was chosen.
+ *
+ * Every sibling at that depth is kept, because picking one makes the sentence depend on `errors[]` order:
+ * two addresses refused with different messages would print whichever was answered first.
+ */
+const messageLayers = (value: unknown, depth: number, into: Map<number, string[]>): void => {
+  if (value === null || typeof value !== 'object' || depth > 4) return
+  const record = value as { message?: unknown; cause?: unknown; errors?: unknown }
+  // Only a layer that says something is recorded. An empty message is still a *level*: children are always
+  // walked at `depth + 1` whether or not their parent had text, so an `AggregateError(…, '')` cannot lift its
+  // children up into the wrapper's place. (Noel read this comment against the code and was right that the
+  // first version said the empty level was recorded; it never was, and the behaviour does not need it to be.)
+  const text = typeof record.message === 'string' ? record.message.trim() : ''
+  if (text !== '') {
+    const list = into.get(depth) ?? []
+    list.push(text)
+    into.set(depth, list)
+  }
+  if (Array.isArray(record.errors)) for (const child of record.errors) messageLayers(child, depth + 1, into)
+  messageLayers(record.cause, depth + 1, into)
+}
+
+const deepestSaid = (value: unknown): string => {
+  const layers = new Map<number, string[]>()
+  messageLayers(value, 0, layers)
+  const depths = [...layers.keys()].sort((a, b) => b - a)
+  const deepest = depths[0]
+  if (deepest === undefined) return ''
+  // Sorted and deduped like the code path above: the same failure has to read the same way twice.
+  return [...new Set(layers.get(deepest) ?? [])].sort().join(' / ')
+}
+
 export class McpHost {
   private readonly connections = new Map<string, Connection>()
 
@@ -301,6 +390,10 @@ export class McpHost {
       throw new Error('响应里没有这次请求的回复')
     } catch (error) {
       if ((error as Error).name === 'AbortError') throw new Error(`请求超时（${timeoutMs}ms）`)
+      // A transport failure keeps the code and syscall: "fetch failed" is not a diagnosis.
+      if ((error as { cause?: unknown }).cause !== undefined || (error as { errors?: unknown }).errors !== undefined) {
+        throw new Error(describeTransportError(error))
+      }
       throw error
     } finally {
       clearTimeout(timer)
