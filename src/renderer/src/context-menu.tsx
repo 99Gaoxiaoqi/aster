@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+﻿import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ActionId } from '../../shared/actions'
 import { useExitPresence } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
@@ -27,20 +27,39 @@ interface Point {
   readonly y: number
 }
 
+/**
+ * The narrowest the menu ever is, and the widest it may become.
+ *
+ * 208 was a fixed width and the reason labels wrapped onto a second line while the row stayed 28px high,
+ * so the second line was painted over the next row. A menu sizes to its content where it can afford to -
+ * which is what makes a fixed accelerator column possible - and 244 is the ceiling the sidebar allows:
+ * the page starts at x=256 and a menu crossing into it is painted under the page view, so the menu's right
+ * edge has to stay at 252 or less.
+ */
 const MENU_WIDTH = 208
+const MENU_MAX_WIDTH = 244
+
+/** The size the menu actually came out as, measured after it was laid out. */
+export interface MenuSize {
+  width: number
+  height: number
+}
 
 /**
  * Keeps the menu inside the window. A menu opened near the right or bottom edge would otherwise be
  * clipped, and the rows under the cursor are the ones the user aimed at.
+ *
+ * `size` is measured, never estimated: `rows * 28 + 16` was wrong by 27px on a ten-row menu because it
+ * ignored the separators and the border, and an estimate that is close is indistinguishable from one that
+ * is right until the menu sits at the bottom edge and the last row is cut off.
  */
 export const place = (
   point: Point,
-  width: number,
-  rows: number,
+  size: MenuSize,
   viewport: { width: number; height: number },
   keepOut: PageRect | null = null
 ): Point => {
-  const height = rows * 28 + 16
+  const { width, height } = size
   // The menu opens in the sidebar column, and 208px fits inside it: the page's left edge is the real
   // right-hand limit, because a menu that crosses into the page's rectangle is painted under the page
   // view and the rows near that edge cannot be clicked. The window edge still applies - whichever is
@@ -52,11 +71,15 @@ export const place = (
 }
 
 const rowStyle: React.CSSProperties = {
-  display: 'flex',
+  // The row is a subgrid of the menu's two columns, so every accelerator starts at the same x: the column
+  // is as wide as the widest accelerator in *this* menu, measured by layout rather than guessed at, and the
+  // label column is therefore the same width on every row.
+  gridColumn: '1 / -1',
+  display: 'grid',
+  gridTemplateColumns: 'subgrid',
+  columnGap: 8,
   alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 8,
-  height: 28,
+  minHeight: 28,
   padding: '0 8px',
   border: 0,
   borderRadius: 'var(--radius-sm)',
@@ -64,12 +87,29 @@ const rowStyle: React.CSSProperties = {
   color: 'var(--ink)',
   fontSize: 'calc(13px * var(--font-scale))',
   textAlign: 'left',
-  width: '100%'
+  width: '100%',
+  boxSizing: 'border-box'
+}
+
+/**
+ * One line per row, and the label gives way rather than the row.
+ *
+ * A menu row is not a paragraph: every platform draws menus with each item on one line and drops the tail
+ * of a label that cannot fit. Wrapping was how a second line got painted over the row below, because the
+ * row's height was fixed - and a menu that grows to three lines per item stops being a menu.
+ */
+const labelStyle: React.CSSProperties = {
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap'
 }
 
 const keyStyle: React.CSSProperties = {
   color: 'var(--ink-faint)',
-  fontSize: 'calc(12px * var(--font-scale))'
+  fontSize: 'calc(12px * var(--font-scale))',
+  whiteSpace: 'nowrap',
+  textAlign: 'right'
 }
 
 /**
@@ -89,6 +129,30 @@ export function ContextMenu({ items, point, onPick, onClose }: {
   const { leaving, requestExit, onAnimationEnd } = useExitPresence<HTMLDivElement>(onClose, 80, `${point.x}:${point.y}`)
   const firstEnabled = useMemo(() => items.findIndex((item) => (item.kind === 'role' ? item.enabled : true)), [items])
   const [active, setActive] = useState(firstEnabled)
+  /**
+   * The menu's real size, taken after layout.
+   *
+   * `place` used to compute the height as `rows * 28 + 16`, which was 27px short on a ten-row menu: it
+   * counted neither the separators nor the border. A box that has to fit above the bottom edge cannot be
+   * positioned from an estimate - this is the same lesson as the peek card's height, one surface over.
+   * The first render is laid out but invisible, so the measurement never reaches the screen.
+   */
+  // Keyed to the row list it measured: a second right-click replaces the rows and this component is reused,
+  // so a size measured for the previous menu must not position the new one even for a frame.
+  const [measured, setMeasured] = useState<{ rows: readonly MenuItem[]; size: MenuSize } | null>(null)
+  const size = measured !== null && measured.rows === items ? measured.size : null
+  useLayoutEffect(() => {
+    const element = menuRef.current
+    if (element === null) return
+    // offsetWidth/offsetHeight are the box the menu occupies as laid out - border, padding, separators and
+    // every row included - which is exactly what `place` needs to keep it on screen.
+    const next = { width: element.offsetWidth, height: element.offsetHeight }
+    setMeasured((previous) =>
+      previous !== null && previous.rows === items && previous.size.width === next.width && previous.size.height === next.height
+        ? previous
+        : { rows: items, size: next }
+    )
+  }, [items])
 
   const enabled = useCallback((index: number): boolean => {
     const item = items[index]
@@ -175,13 +239,10 @@ export function ContextMenu({ items, point, onPick, onClose }: {
   if (items.length === 0) return null
 
   const keepOut = pageRect()
-  const { x, y } = place(
-    point,
-    MENU_WIDTH,
-    items.length,
-    { width: window.innerWidth, height: window.innerHeight },
-    keepOut
-  )
+  // Until the menu has been measured there is nothing honest to position it by, so the first pass is laid
+  // out at the origin and hidden - a layout effect runs before paint, so nobody sees it there.
+  const position =
+    size === null ? null : place(point, size, { width: window.innerWidth, height: window.innerHeight }, keepOut)
 
   return (
     <div
@@ -193,9 +254,17 @@ export function ContextMenu({ items, point, onPick, onClose }: {
       onAnimationEnd={onAnimationEnd}
       style={{
         position: 'fixed',
-        left: x,
-        top: y,
-        width: MENU_WIDTH,
+        left: position?.x ?? 0,
+        top: position?.y ?? 0,
+        visibility: position === null ? 'hidden' : 'visible',
+        // Sized by its content between these two: 208 is the narrowest a menu may be, 244 the widest the
+        // sidebar allows, and inside that range the accelerator column decides how much the labels get.
+        width: 'max-content',
+        minWidth: MENU_WIDTH,
+        maxWidth: MENU_MAX_WIDTH,
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr) max-content',
+        alignItems: 'center',
         padding: 8,
         border: '1px solid var(--separator)',
         borderRadius: 'var(--radius-md)',
@@ -207,8 +276,19 @@ export function ContextMenu({ items, point, onPick, onClose }: {
       {items.map((item, index) => {
         const isEnabled = enabled(index)
         return (
-          <div key={item.kind + ':' + String(index)}>
-            {item.separated ? <div style={{ height: 1, margin: '4px 0', background: 'var(--separator)' }} /> : null}
+          // `display: contents` so the separator and the row are children of the menu's grid, which is what
+          // lets a row be a subgrid of it and share the accelerator column.
+          <div key={item.kind + ':' + String(index)} style={{ display: 'contents' }}>
+            {item.separated ? (
+              <div
+                style={{
+                  gridColumn: '1 / -1',
+                  height: 1,
+                  margin: '4px 0',
+                  background: 'var(--separator)'
+                }}
+              />
+            ) : null}
             <button
               type="button"
               role="menuitem"
@@ -227,8 +307,10 @@ export function ContextMenu({ items, point, onPick, onClose }: {
                 opacity: isEnabled ? 1 : 0.45
               }}
             >
-              <span>{item.label}</span>
-              {item.kind === 'action' && item.accelerator !== null ? <span style={keyStyle}>{item.accelerator}</span> : null}
+              <span style={labelStyle}>{item.label}</span>
+              {item.kind === 'action' && item.accelerator !== null ? (
+                <span style={keyStyle}>{item.accelerator}</span>
+              ) : null}
             </button>
           </div>
         )

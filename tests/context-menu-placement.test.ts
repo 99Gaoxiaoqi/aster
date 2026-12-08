@@ -9,6 +9,8 @@
  * menu off the screen to satisfy the page.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
 
 import { place } from '../src/renderer/src/context-menu.js'
@@ -17,12 +19,12 @@ const window = { width: 1440, height: 920 }
 const page = { left: 256, top: 54, right: 1440, bottom: 920 }
 
 test('a menu opened at the column edge stops at the page, not past it', () => {
-  const { x } = place({ x: 200, y: 300 }, 208, 4, window, page)
+  const { x } = place({ x: 200, y: 300 }, { width: 208, height: 128 }, window, page)
   assert.ok(x + 208 <= page.left - 4, `the menu ends at ${x + 208}, past the page's ${page.left}px edge`)
 })
 
 test('a menu with room stays where the pointer is', () => {
-  const { x, y } = place({ x: 20, y: 300 }, 208, 4, window, page)
+  const { x, y } = place({ x: 20, y: 300 }, { width: 208, height: 128 }, window, page)
   assert.equal(x, 20)
   assert.equal(y, 300)
 })
@@ -30,11 +32,51 @@ test('a menu with room stays where the pointer is', () => {
 test('the window still wins when it is narrower than the page gap', () => {
   const narrowWindow = { width: 200, height: 400 }
   const narrowPage = { left: 120, top: 54, right: 200, bottom: 400 }
-  const { x } = place({ x: 150, y: 100 }, 208, 4, narrowWindow, narrowPage)
+  const { x } = place({ x: 150, y: 100 }, { width: 208, height: 128 }, narrowWindow, narrowPage)
   assert.equal(x, 4, 'a menu pushed off the left edge is not a menu')
 })
 
 test('with no page measured the menu is clamped to the window, as before', () => {
-  const { x } = place({ x: 1400, y: 100 }, 208, 4, window, null)
+  const { x } = place({ x: 1400, y: 100 }, { width: 208, height: 128 }, window, null)
   assert.equal(x, 1440 - 208 - 4)
+})
+
+/**
+ * The height is measured now, so these are the numbers a real ten-row menu reports: 323 as laid out, and
+ * 296 as `rows * 28 + 16` used to guess. The menu is opened low enough that the clamp decides the top, which
+ * is the only place the two answers differ - and there they differ by 27px, the separators and the border.
+ */
+test('the top comes from the measured height, not from counting rows', () => {
+  const measured = place({ x: 20, y: 900 }, { width: 208, height: 323 }, window, null)
+  assert.equal(measured.y, 920 - 323 - 4)
+  const estimated = place({ x: 20, y: 900 }, { width: 208, height: 10 * 28 + 16 }, window, null)
+  assert.equal(estimated.y, 920 - 296 - 4)
+  assert.equal(estimated.y - measured.y, 27, 'an estimate that is 27px short leaves the last rows off the screen')
+})
+
+test('the widest the menu may be still fits the sidebar', () => {
+  // 244 is the ceiling `MENU_MAX_WIDTH` allows; at the page's edge the menu must end at 252, not 256.
+  const { x } = place({ x: 200, y: 300 }, { width: 244, height: 128 }, window, page)
+  assert.ok(x + 244 <= page.left - 4, `the widest menu ends at ${x + 244}, past ${page.left - 4}`)
+  assert.equal(x, 8)
+})
+
+/**
+ * The pure function can only be as good as its input, so the input is checked too: the component has to hand
+ * `place` the box it measured. The old call passed `items.length` and let the callee multiply by 28, which is
+ * the exact shape this gate exists to keep out.
+ */
+test('the component positions the menu from the box it measured, never from a row count', () => {
+  const root = process.env.ASTER_REPO_ROOT ?? ''
+  assert.notEqual(root, '', 'the runner must pass ASTER_REPO_ROOT')
+  const source = readFileSync(path.join(root, 'src/renderer/src/context-menu.tsx'), 'utf8')
+  assert.match(source, /useLayoutEffect\(/, 'the size is measured after layout, not during render')
+  assert.match(source, /offsetHeight/, 'the measured height is what goes into the position')
+  assert.match(source, /place\(\s*point,\s*size,/, 'place is given the measured size')
+  assert.doesNotMatch(source, /place\([^)]*items\.length/, 'a row count is not a height')
+  // The comment above `place` still names the old formula - that is the record of what was wrong. What must
+  // not come back is the arithmetic itself.
+  assert.doesNotMatch(source, /const height = rows \* 28/, 'the row-count estimate has to stay gone')
+  // Invisible for the first pass, so the menu never appears at an estimated position and then jumps.
+  assert.match(source, /visibility: position === null \? 'hidden' : 'visible'/)
 })

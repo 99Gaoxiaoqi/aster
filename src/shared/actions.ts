@@ -129,7 +129,7 @@ export const ACTIONS: readonly AppAction[] = [
     keywords: ['close', 'others', 'clear', '关闭', '其他']
   },
   { id: 'tabs:toggleMute', label: '静音这个标签', accelerator: null, scope: 'tab', keywords: ['mute', 'silence', '声音'] },
-  { id: 'tabs:reopen', label: '重新打开关闭的标签页', accelerator: 'CmdOrCtrl+Shift+T', scope: 'app', keywords: ['reopen', 'undo'] },
+  { id: 'tabs:reopen', label: '重新打开标签页', accelerator: 'CmdOrCtrl+Shift+T', scope: 'app', keywords: ['reopen', 'undo'] },
   { id: 'tabs:next', label: '下一个标签页', accelerator: 'Ctrl+Tab', scope: 'app', keywords: ['next', 'tab'] },
   { id: 'tabs:previous', label: '上一个标签页', accelerator: 'Ctrl+Shift+Tab', scope: 'app', keywords: ['previous', 'tab'] },
   { id: 'tabs:activate', label: '切换到该标签页', accelerator: null, scope: 'tab' },
