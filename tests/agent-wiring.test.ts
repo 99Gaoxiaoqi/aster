@@ -95,6 +95,25 @@ test('the offer writer cannot wait forever', () => {
   assert.match(deadline, /60_000/, '60s: past every round that worked, well short of the 90s+ hang')
 })
 
+test('a stop ends the run, records why, and is not published as an error', () => {
+  const source = read('src/agent/index.ts')
+  const stopFn = bodyOf(source, 'async function stop(', 1_500)
+  // The counter alone ends nothing: the run compares its own token against `generationToken`, so a stop that
+  // moved only one of them left the aborted turn's rejection coming back as a failure of that turn.
+  assert.match(stopFn, /endCurrentRun\(\)/, 'the stop has to move the token, not only the counter')
+  assert.match(stopFn, /markStopReason\('user'\)/, 'a stop the person pressed records why the run ended')
+  assert.match(stopFn, /runtimeError = stopRuntimeError\(outcome\)/, 'one place decides which stop is an error')
+  assert.doesNotMatch(
+    stopFn,
+    /runtimeError = describeStop\(/,
+    'a clean stop writes "Stopped." into the error field, which the panel renders as needs-attention'
+  )
+
+  const fresh = bodyOf(source, 'function newChat(): AgentState {', 600)
+  assert.match(fresh, /status = 'idle'/, 'a new chat is not left needing attention')
+  assert.match(fresh, /currentRunStopReason = undefined/, 'a new chat does not inherit the last stop reason')
+})
+
 test('the main-process draft read passes chatId and checks real paths', () => {
   const main = read('src/main/index.ts')
   assert.match(

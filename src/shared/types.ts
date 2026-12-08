@@ -308,7 +308,18 @@ export interface AgentReference {
  * publishes it, the transcript stores it and the run card words it: three copies of the same literal set
  * drift apart silently the day a fourth reason appears.
  */
-export type SkillStopReason = 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'
+/**
+ * Why a run ended early.
+ *
+ * `user` is the ordinary case - somebody pressed Stop - and it is a value rather than an absent field so the
+ * card's sentence is chosen from the same place as the two removal cases. The panel used to carry the stop in
+ * `error`, which is how a run the person asked to end was reported as something needing attention.
+ */
+export type SkillStopReason =
+  | 'user'
+  | 'skill-removed'
+  | 'skill-removed-requested'
+  | 'skill-removed-inconsistent'
 
 export interface AgentMessage {
   id: string

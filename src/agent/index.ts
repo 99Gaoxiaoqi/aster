@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SKILL_FILE_NAME, skillDirectory, skillFilePath, skillId } from '../main/skill-path'
-import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
+import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
 import type { EngineInfo, EngineModelInfo, EngineSelection } from '../shared/engines'
 import {
   DEFAULT_ENGINE_ID,
@@ -18,7 +18,7 @@ import { negotiateEffort } from '../shared/effort'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
-import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
+import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { TimeoutError, withTimeout } from './with-timeout'
 import { planSkillRemoval, removalStopReason } from './skill-run-removal'
@@ -447,7 +447,7 @@ let currentRunSkill: string | null = null
  * ceiling passes, the assistant message is still running, so a scan finds nothing and the reason lands on
  * whichever message happens to be stopped later - a tool call. The card reads this value, not the messages.
  */
-let currentRunStopReason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent' | undefined
+let currentRunStopReason: SkillStopReason | undefined
 
 /**
  * The skill the run in progress is using, or null.
@@ -881,10 +881,17 @@ function startPrompt(request: PromptRequest): void {
   persistChat()
   emitState()
   void run(token, scope, runStart).catch((error: unknown) => {
+    // A newer generation owns the run, which covers every stop: `stop()` and `beginStop` move the token with
+    // the counter, and whoever stopped it published the ending itself. An error that surfaces after a stop
+    // is therefore attributed to the stop and not to the run - deliberate: the person asked for the run to
+    // end, and a turn unwinding mid-flight reports failure by construction. An error that was already in
+    // hand before the stop still reaches the branch below, because the reason is written after it.
     if (token !== generationToken) return
     // A run stopped because its skill was deleted ends here with the engine's abort message ("This
     // operation was aborted"). That is not a failure to report: the person asked for the delete, and the
-    // card says so from `runStopReason`. Error text is left for runs that failed on their own.
+    // card says so from `runStopReason`. Error text is left for runs that failed on their own. The check is
+    // kept from when the token did not move on a stop; the invariant it names - a recorded reason means the
+    // ending is idle, whatever ended the run - is the one worth keeping written down.
     if (currentRunStopReason !== undefined) {
       status = 'idle'
       runtimeError = undefined
@@ -931,7 +938,9 @@ function sendNowHost(): SendNowHost<AgentState> {
     },
     status: () => status,
     beginStop: () => {
-      generation++
+      // The one place a stop is written outside `stop()`, because send-now takes the message over without
+      // going through the skill flow. It ends the run the same way, or the reply it replaced keeps running.
+      endCurrentRun()
       abortController?.abort()
       status = 'idle'
       stopping = true
@@ -1044,6 +1053,18 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
 let generationToken = '0'
 
 /**
+ * End whatever run is current, so that every guard inside it starts answering "not mine".
+ *
+ * The counter and the token have to move together. `generation` alone decides nothing: the run compares its
+ * own `token` against `generationToken`, so a stop that bumped only the counter left every check saying "still
+ * current" and the aborted turn's own rejection came back as a failure of that turn.
+ */
+function endCurrentRun(): void {
+  generation++
+  generationToken = generation.toString()
+}
+
+/**
  * Every tool call that is still in flight, by name, so a stop can wait for them and report the ones that
  * did not end. Before this, `stop()` set the status to idle and returned at once: the run looked stopped
  * while a capture or an MCP request kept running, and the next prompt started on top of it.
@@ -1066,10 +1087,18 @@ async function stop(
     const outcome = await stopWithin([])
     return { stopped: false, status: outcome.status, text: describeStop(outcome) }
   }
-  generation++
+  // The run's own guards compare `token` against `generationToken`, and until this line existed only a new
+  // run moved `generationToken`: after a stop every `token !== generationToken` check still said "current",
+  // so the aborted turn's rejection came back through the run's catch and was published as a failure.
+  endCurrentRun()
   abortController?.abort()
   status = 'idle'
   markStopped()
+  // A stop the person pressed has a reason like any other. Only on this path: `deferEmit` belongs to the
+  // skill removal, whose caller records the real reason after the await and publishes one state - writing
+  // `user` here first would be a value that is overwritten before anybody can read it, and a lie if it ever
+  // were read.
+  if (options.deferEmit !== true) markStopReason('user')
   let outcome: StopOutcome
   stopping = true
   try {
@@ -1083,9 +1112,9 @@ async function stop(
   } finally {
     stopping = false
   }
-  // The sentence says which calls are still running, because 'stopped' followed by a spinning capture is
-  // the kind of claim that makes every other status in the app distrustful.
-  runtimeError = describeStop(outcome)
+  // Only a stop that could not finish its work is an error. The sentence for a clean stop is the card's, and
+  // putting it here is what made the panel say "needs attention" about a run the person ended on purpose.
+  runtimeError = stopRuntimeError(outcome)
   persistChat()
   if (options.deferEmit !== true) emitState()
   applyPendingEngineRefresh()
@@ -1164,6 +1193,11 @@ function newChat(): AgentState {
   queue = []
   runtimeError = undefined
   effortAdjusted = false
+  // A new chat has nothing to attend to: `status` and `error` are cleared together, the way `openChat`
+  // already did. Clearing only the error left the head reading "needs attention" over a chat that had not
+  // run anything, and a stop reason from the previous conversation is not this one's to inherit.
+  status = 'idle'
+  currentRunStopReason = undefined
   emitState()
   return currentState()
 }
@@ -1825,8 +1859,7 @@ function beginSkillWrite(): string {
   const conflict = exclusiveWorkConflict(status, 'skill-write', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   exclusiveAction = 'skill-write'
-  generation++
-  generationToken = generation.toString()
+  endCurrentRun()
   abortController = new AbortController()
   status = 'running'
   runtimeError = undefined
@@ -2539,7 +2572,7 @@ function updateToolMessage(
 }
 
 /** Give the turns that already stopped a reason, once the outcome of the stop is known. */
-function markStopReason(reason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'): void {
+function markStopReason(reason: SkillStopReason): void {
   // The card reads `currentRunStopReason` (published in the state); the messages keep a copy for the
   // archive. Writing only to the messages was the bug: at the ceiling the assistant is still running, so
   // the copy landed on a tool call and the card saw an error instead.

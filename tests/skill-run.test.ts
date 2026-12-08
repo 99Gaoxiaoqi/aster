@@ -157,6 +157,13 @@ test('a reply that landed just as the person pressed Stop settles as finished, n
   assert.deepEqual(runEnd(cancelling, agent({ messages: [user, finished] })), { kind: 'settled', text: 'five items' })
 })
 
+test('a stop the person pressed arrives as a reason, like the two removal cases do', () => {
+  // #11: this stop used to reach the renderer only as `error`, so the card had no reason to read and the
+  // panel's head said "needs attention" about a run the person ended on purpose.
+  const end = runEnd(started(), agent({ runStopReason: 'user', messages: [user, stoppedText] }))
+  assert.deepEqual(end, { kind: 'stopped', reason: 'user' })
+})
+
 test('a run that is still going is waited on, whatever the transcript already holds', () => {
   assert.deepEqual(runEnd(started(), agent({ status: 'running', messages: [user, finished] })), { kind: 'wait' })
 })

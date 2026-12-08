@@ -58,6 +58,9 @@ test('the three stopped sentences are different from each other, in each languag
 test('the reason picks the sentence, and a plain stop stays the plain one', () => {
   assert.equal(stoppedCopyKey(undefined), 'runStopped.user')
   assert.equal(stoppedCopyKey(null), 'runStopped.user')
+  // The agent records a plain stop as `user` (#11), so the two spellings of "the person stopped it" have to
+  // land on the same sentence - and on a different one from the two removal cases.
+  assert.equal(stoppedCopyKey('user'), 'runStopped.user')
   assert.equal(stoppedCopyKey('skill-removed'), 'runStopped.skillRemoved')
   assert.equal(stoppedCopyKey('skill-removed-requested'), 'runStopped.skillRemovedRequested')
   // The record disagreed with the run's status, but the skill is gone and nothing is running: the
