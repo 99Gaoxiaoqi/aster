@@ -2461,6 +2461,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .address-offer { position: relative; }
 .address-offer-card { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 280px; padding: 12px; border-radius: var(--radius-lg); background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-deep); }
 .address-offer-text { color: var(--ink-faint); margin: 4px 0 8px; }
+.address-offer-status { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); margin: 0 0 8px; }
 .address-offer-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
 /* The agent's empty state: this site's skills, what is often asked here, then the starters. */

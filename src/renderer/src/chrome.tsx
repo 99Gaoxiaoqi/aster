@@ -1447,6 +1447,9 @@ export function Topbar() {
                   <div className="address-offer-card" role="dialog">
                     <p>{t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}</p>
                     <p className="address-offer-text">{siteOffer.text}</p>
+                    {/* Same sentence the skills page puts on its card, and the same key: a wait that says
+                        nothing but "disabled" is the "grey and unexplained" shape this round is about. */}
+                    {offerBusy ? <p className="address-offer-status" role="status">{t('skills.noticed.writing')}</p> : null}
                     <div className="address-offer-actions">
                       <SkillSchedulePicker
                         disabled={offerBusy}
