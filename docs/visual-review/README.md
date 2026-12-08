@@ -268,14 +268,18 @@ tree        D:/orca/workspaces/aster/lane-composer-main  HEAD=ea29716  git statu
 | `.composer-submit` | 28 × 28 · `flex: 0 0 auto` | 发送键不再被压成椭圆 |
 | 文案 | placeholder「先连接一个模型」· textarea `title`「Enter 发送 · Shift+Enter 换行」 | 唯一告诉用户 Shift+Enter 能换行的那句还在 |
 
-**这一轮没验到的两条，不要读成"验过"**：
+**这一轮没量到的两条，与它们的审美结论是两笔账**：
 
 ```
 录制 chip 透明      这棵树上 .recorder 没有渲染（未开始录制）
 模型胶囊 24px       .composer-model / .model-pill 没有渲染（未连接模型）
                    ⇐ 侧栏 .foot-model 的 28px 是另一个元素，不能拿来顶替
-⇒ 两条都是「按既定默认值已装、待运行态或 owner 扫图」，不是「屏幕上看过」
+⇒ 两条都没有尺寸读数；上面那几张数字里没有它们
 ```
+
+**审美结论已由 @Aster_product_maneger 看图裁决（2026-12-08，两份 lane 的 visual-review 截图）：透明确认、24px 确认。**
+两笔账分开记：**「看过图」不等于「在运行态量过」**——裁决的是「该不该这样」，不是「这里实际是多少」；
+后者要等到有模型/在录制的时候才能量，那一天再补读数。
 
 **隔离是否成立**（这一行缺了，上面所有读数只说明"当时看起来对"）：
 
