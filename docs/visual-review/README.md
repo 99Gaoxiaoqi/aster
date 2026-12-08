@@ -190,3 +190,61 @@ hex 139 → 138；字重 7 种 → **2 种（600/700）**。`npm test`：1889 te
 重拍（CDP 2x，六张均非黑帧；settings-dark 与上一版逐字节相同，因为 dark 侧本轮没有 token 变化）。
 
 
+## 第六轮：composer 排版（落在 main b92dc7a 上，2026-12-08）
+
+这一轮不是一次新设计，而是一份**在旧基线上做了两遍、各自都不完整的修复**，在 main 上重新落地。
+
+### 为什么不是"合并其中一个"
+
+两份候选（`lane-composerfix` 与 `lane-composerfix2`）都长在 `3c8d36a`，而 main 已经比它多 22 个提交，
+`styles.css` 在那 22 个提交里动了 450 行。所以：
+
+- 两边的补丁都贴不上 main，行号对不上；
+- 两边改的常量（`TRANSLUCENT_PAIRS` 91→95、`UNJUDGED_HEIGHT_RULES` 73→74）**在 main 上都是错数**
+  （main 当时是 93 / 77）；
+- 更要紧的是，两份 diff 里有一大块**在 main 上已经存在**：`.hint` 的 `flex: 1 + min-width: 0 +
+  nowrap + ellipsis`、`.send,.stop` 的 `flex: none + nowrap`、`.composer-submit` 的 `flex: none`、
+  `.composer-actions` 的 `justify-content: flex-end`。这些在旧基线上是修复，在 main 上是空转。
+
+### 本轮实际装上的五条（只动样式与两处计数）
+
+| 项目 | main 修前 | 本轮 |
+|---|---|---|
+| `.composer` 轨道 | `display: grid`（单列隐含 `auto`） | `grid-template-columns: minmax(0, 1fr)`，长模型名 / nowrap hint 让自己这一行收缩，而不是把卡片撑宽 |
+| 键盘焦点 | 只有 `border-color` | `.composer:focus-within` 画 2px accent `outline`（offset 2px），焦点属于整张卡片 |
+| textarea（空） | 两行默认高度 + UA 内边距 | `field-sizing: content` + `padding: 0` + `overflow-y: auto`，`min-height` 跟 `--font-scale` |
+| 录制控件 | 裸文字 + 有描边的按钮（两个控件拼在一起） | **透明 24px chip**：`.recorder` 透明 + 1px 边框，按钮 22px（22 + 2 边框 = 与同排 chip 同高），`recorder-input` 改为下划线 |
+| 上下文 chip 的 × | `padding: 0 4px` | 16px 网格盒，点击区是原来的两倍 |
+
+判定依据是**一致性**，不是审美：同排的 `.tool-button` 是 `transparent` + 1px 边框，所以录制 chip 取透明；
+模型胶囊保持 24px，与上面那排 chip 同高（`lane-composerfix` 提的 28px 未采纳）。
+`agent.hint` 的文案**没动**——那条字符串同时是 textarea 的 `title`，删掉 "Shift+Enter 换行" 等于把这个产品里
+唯一告诉用户能换行的地方删掉。
+
+### 计数在 main 上重数（不是搬旧值）
+
+```
+node scripts/check-tokens.mjs                                  0 violation（3157 declarations）
+tests/ink-surface-matrix.test.ts  TRANSLUCENT_PAIRS     93 →  97   （+4：透明 chip 上的状态文字、段按钮、hover、无填充的 name 输入）
+tests/row-units.test.ts           UNJUDGED_HEIGHT_RULES 77 →  78   （+1：chip 内 22px 段按钮）
+两条静态门 16 tests / 16 pass / 0 fail（只编译并跑这两个文件）
+```
+
+### 旧 lane 保留的测量表（基线 `3c8d36a`，不是 main）
+
+两张表在这里保留，是因为它们记录的**缺陷本身**仍然成立；但里面的 px 是在旧基线上用 CDP
+`getBoundingClientRect` 量的，main 的 `composer-wrap` / `.composer` 内边距已经从 12px 变成 16px，
+所以**这些数字不能当作 main 的前后对比**：
+
+| 位置 | 旧基线 before | 旧基线 after（fix1 / fix2） |
+|---|---|---|
+| textarea（空） | 44.3px（两行 + UA 2px 内边距） | 20.1px（`field-sizing: content`） |
+| 占位行 → chip 行 | 32px（fix2）/ 视觉约 28px（fix1） | 8px（grid gap） |
+| 底行高 | 45px（hint 折三行，fix1）/ 32px（fix2） | 28px（单行） |
+| 发送键（运行中） | 21.5px 宽（被 flex 压成椭圆） | 28×28 |
+| 停止按钮 | 42.5×28（可被压缩） | 48×28 |
+| 模型胶囊 | 24px | 28px（fix1，未采纳）/ 24px（fix2） |
+| 卡片高（354px fixture） | 174.3px | 146.1px（fix2） |
+
+**main 上的几何没有重测**：本轮只跑了两道静态门，没有任何一条真窗口读数。真窗口证据（`ASTER_USER_DATA`
+指临时目录，light + dark 两个主题）由测试线出，出之前这一轮的状态是"代码与静态门已过、真窗口未验"。
