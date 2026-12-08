@@ -453,7 +453,11 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // label - text over a parent it does not paint, counted like the rest.
 // 93 since the settings error line: `.settings-error` paints `--danger-wash` behind danger text. It is
 // text over a wash its own rule defines, the same counted-not-judged shape as the sign-ins pill.
-const TRANSLUCENT_PAIRS = 93;
+// 97 since the composer's record chip: `.recorder` became transparent like the `.tool-button` chips
+// beside it, its status text and segment button keep painting on it, and `.recorder-input` lost its
+// opaque `--surface` fill so the review name sits on the same chip as the status. Four more
+// text-over-parent pairs, counted rather than judged.
+const TRANSLUCENT_PAIRS = 97;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

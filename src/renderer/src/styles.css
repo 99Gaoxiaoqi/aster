@@ -1272,6 +1272,9 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .composer-wrap { padding: 16px; }
 .composer {
   display: grid;
+  /* One track that can fall below the widest child's min-content: a nowrap hint or a long model
+     name must make its own row shrink, not widen the card and push the send button out. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 16px;
   border: 1px solid var(--separator);
@@ -1281,9 +1284,16 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   background: var(--surface-raised);
   transition: border-color var(--motion-base) var(--motion-ease);
 }
-.composer:focus-within { border-color: var(--accent-line); }
+/* The focus mark belongs to the card, not to the textarea: the person is writing a message and every
+   control under it belongs to that message, so the mark is drawn around all of them. */
+.composer:focus-within { border-color: var(--accent-line); outline: 2px solid var(--accent); outline-offset: 2px; }
 .composer textarea {
-  width: 100%; min-height: 20px; max-height: 130px;
+  width: 100%; min-height: calc(20px * var(--font-scale)); max-height: 130px;
+  /* One line while empty, then grow with the text: two default rows plus the UA's padding turned the
+     empty field into a blank second line, which is what put the placeholder a row away from the
+     chips. Content sizing keeps the growth. */
+  field-sizing: content; overflow-y: auto;
+  padding: 0;
   border: 0; outline: 0; resize: none;
   background: transparent; color: var(--ink);
   font-size: calc(13px * var(--font-scale)); line-height: 1.55;
@@ -2341,7 +2351,9 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .context-icon { width: 14px; height: 14px; flex: none; border-radius: var(--radius-sm); }
 .context-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--ink-faint); }
 .context-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip-remove { flex: none; padding: 0 4px; border: 0; background: transparent; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+/* A 16px box rather than 4px of padding: the × is the only way to stop quoting a page, and a 12px
+   glyph with padding was the smallest target in the composer. */
+.chip-remove { flex: none; display: grid; place-items: center; width: 16px; padding: 0; border: 0; background: transparent; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .chip-remove:hover { color: var(--ink); }
 .composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* Attach / quote are icon chips; the skill picker is the same 24px box with its own caret. */
@@ -2354,15 +2366,24 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .skill-pill { position: relative; display: inline-flex; align-items: center; }
 .skill-select { height: 24px; max-width: 160px; padding: 0 24px 0 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); appearance: none; cursor: pointer; }
 .skill-caret { position: absolute; right: 6px; width: 12px; height: 12px; pointer-events: none; color: var(--ink-faint); }
-/* The record control is a chip group in the same row; it used to be a full-width bar above the card. */
-.recorder { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.recorder-status { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+/* The record control used to be a full-width bar above the card. It is now one chip in this row, and a
+   transparent one like the three `.tool-button` chips beside it: status text and buttons share one 24px
+   container instead of a bare sentence beside a bordered button, which read as two controls that
+   happened to sit together. */
+.recorder { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 4px; min-height: 24px; max-width: 100%; padding: 0 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); }
+.recorder-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1; white-space: nowrap; }
 .recorder-hint { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
-.recorder-input { width: 120px; height: 24px; padding: 0 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); outline: none; }
+/* Inside the chip a button is a segment, not a second control: 22px + the chip's 2px of border is the
+   same 24px as the chips beside it, and no second border is drawn. */
+.recorder .tool-button { height: 22px; padding: 0; border: 0; background: transparent; color: var(--ink-muted); white-space: nowrap; }
+.recorder .tool-button:hover:not(:disabled) { color: var(--accent); background: transparent; }
+.recorder .tool-button:disabled { color: var(--ink-faint); }
+.recorder-input { flex: none; width: 120px; height: 20px; padding: 0; border: 0; border-bottom: 1px solid var(--separator); border-radius: 0; background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); outline: none; }
 .recorder-note { color: var(--danger-text); font-size: calc(12px * var(--font-scale)); }
 /* The model picker pill on the send row: one line, 24px, the engine menu opens above it. */
-.composer-model { position: relative; display: inline-flex; align-items: center; }
-.model-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; max-width: 150px; padding: 0 8px; flex: none; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+/* `min-width: 0` on both: the name carries the ellipsis, so a long model never widens the row. */
+.composer-model { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.model-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; min-width: 0; max-width: 150px; padding: 0 8px; flex: none; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .model-pill:hover { color: var(--ink); background: var(--wash); }
 .model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-effort { flex: none; color: var(--ink-faint); }

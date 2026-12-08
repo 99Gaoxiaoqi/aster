@@ -179,7 +179,10 @@ const INLINE_UNJUDGED_RULES = 1;
 // 77 since the settings pane cross-dissolve: the two `::view-transition-(old|new)(settings-panes)`
 // snapshot pseudos carry `height: 100%` / `height: auto` so the outgoing snapshot covers the box
 // while the incoming one lays out - both are transition plumbing, not row units.
-const UNJUDGED_HEIGHT_RULES = 77;
+// 78 since the composer's record chip: `.recorder .tool-button` is 22px so that 22 + the chip's 2px of
+// border is the same 24px as its siblings. It is a segment inside one chip, not a control with a
+// sibling in its own row, so there is no row unit to hold it to.
+const UNJUDGED_HEIGHT_RULES = 78;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();
