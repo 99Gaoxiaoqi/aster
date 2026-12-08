@@ -501,7 +501,19 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
         return
       }
       if (!current.sawRunning) {
+        // A run stopped by a skill deletion can end before the card ever saw it running. The reason is
+        // stronger evidence than the missing "running" snapshot, so it wins over the guard below.
+        if (agent.runStopReason !== undefined) {
+          dispatchRun({ type: 'stopped', reason: agent.runStopReason })
+          return
+        }
         if (agent.error !== undefined && agent.error !== '') dispatchRun({ type: 'failed', error: agent.error })
+        return
+      }
+      // A run stopped because its skill was deleted also ends with the agent idle. Without this the card
+      // would read the empty reply and call it a finished run, which is the same lie one step later.
+      if (agent.runStopReason !== undefined) {
+        dispatchRun({ type: 'stopped', reason: agent.runStopReason })
         return
       }
       const reply = [...agent.messages.slice(current.startIndex)]
@@ -511,7 +523,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
       return
     }
     if (current.phase === 'cancelling' && agent.status !== 'running') {
-      dispatchRun({ type: 'stopped' })
+      dispatchRun({ type: 'stopped', reason: agent.runStopReason })
     }
   }, [agent.status, agent.messages, agent.error])
 

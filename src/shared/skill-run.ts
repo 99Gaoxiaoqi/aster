@@ -10,6 +10,7 @@
  * The card is deliberately single-use. Running the same skill again opens a card again; nothing here
  * keeps history, because the transcript already does.
  */
+import type { SkillStopReason } from './types'
 import type { SkillInputSpec } from './skill-file'
 
 export type SkillRunPhase = 'collecting' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled'
@@ -24,6 +25,12 @@ export interface SkillRunState {
   startIndex: number
   /** The agent was seen running. An idle snapshot before this is the old run, not this one. */
   sawRunning: boolean
+  /**
+   * Why this run was stopped, when it was stopped by something other than Stop. Captured at the one
+   * transition into `cancelled` from the agent's `runStopReason`, so the sentence on the card is the
+   * reason that ended *this* run and cannot change afterwards when the next run clears the agent's field.
+   */
+  stopReason: SkillStopReason | null
   result: string
   error: string
 }
@@ -52,6 +59,7 @@ export const openSkillRun = (skill: SkillForRun, seed: Record<string, string> = 
     phase: 'collecting',
     startIndex: 0,
     sawRunning: false,
+    stopReason: null,
     result: '',
     error: ''
   }
@@ -88,8 +96,8 @@ export type SkillRunEvent =
   | { type: 'failed'; error: string }
   /** Stop was pressed during the run; waits for the agent to go idle. */
   | { type: 'cancel' }
-  /** The agent is idle after a stop (or after it had already stopped). */
-  | { type: 'stopped' }
+  /** The agent is idle after a stop (or after it had already stopped), with the reason when one is known. */
+  | { type: 'stopped'; reason?: SkillStopReason | undefined }
 
 /**
  * Every transition, with the guard that makes it true.
@@ -105,7 +113,7 @@ export const reduceSkillRun = (state: SkillRunState, event: SkillRunEvent): Skil
       return { ...state, values: { ...state.values, [event.name]: event.value } }
     case 'start':
       if (state.phase !== 'collecting' || missingRequiredInputs(state.inputs, state.values).length > 0) return state
-      return { ...state, phase: 'running', startIndex: event.startIndex, sawRunning: false, result: '', error: '' }
+      return { ...state, phase: 'running', startIndex: event.startIndex, sawRunning: false, result: '', error: '', stopReason: null }
     case 'running':
       if (state.phase !== 'running' || state.sawRunning) return state
       return { ...state, sawRunning: true }
@@ -121,7 +129,7 @@ export const reduceSkillRun = (state: SkillRunState, event: SkillRunEvent): Skil
       return { ...state, phase: 'cancelling' }
     case 'stopped':
       if (state.phase !== 'cancelling' && state.phase !== 'running') return state
-      return { ...state, phase: 'cancelled' }
+      return { ...state, phase: 'cancelled', stopReason: event.reason ?? null }
   }
 }
 
