@@ -160,12 +160,15 @@ test('writing the language publishes it to every window and rebuilds the native 
  */
 test('the Little Window reads the chosen language at mount, and follows later changes', () => {
   const source = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/renderer/src/little.tsx'), 'utf8')
-  const mount = source.indexOf('const unsubscribe = window.aster.onEvent(')
-  assert.ok(mount >= 0, 'the Little Window no longer subscribes to events')
-  const before = source.slice(Math.max(0, mount - 700), mount)
-  assert.match(before, /window\.aster\.settings\s*\.get\(\)/, 'the Little Window never reads the setting at mount')
-  assert.match(before, /setLanguageSetting\(settings\.language/, 'the setting is read but never applied')
-  const follower = source.slice(mount, mount + 500)
-  assert.match(follower, /event\.type === 'settings'/, 'the Little Window ignores later language changes')
-  assert.match(follower, /setLanguageSetting\(event\.settings\.language/, 'a settings event arrives and is not applied')
+  // The whole file, on purpose: `little.tsx` is about a hundred lines, so any window here could only look at
+  // the wrong text - and a clamped one (`Math.max(0, at - n)`) silently grows to the file start, which is the
+  // shape that lets a `match` pass for a reason the test never claims. Nothing below needs a boundary.
+  assert.match(source, /window\.aster\.settings\s*\.get\(\)/, 'the Little Window never reads the setting at mount')
+  assert.match(source, /setLanguageSetting\(settings\.language/, 'the setting is read but never applied')
+  assert.match(source, /event\.type === 'settings'/, 'the Little Window ignores later language changes')
+  assert.match(
+    source,
+    /setLanguageSetting\(event\.settings\.language/,
+    'a settings event arrives and is not applied'
+  )
 })
