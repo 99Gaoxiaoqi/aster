@@ -17,6 +17,7 @@
 
 import { installPageIdentity } from './page-identity';
 import { installLinkRelay, type LinkDocument } from './page-links';
+import { installRecordRelay } from './page-recorder';
 import { installSelectionRelay, type SelectionEnv } from './page-selection';
 
 interface ElectronForPage {
@@ -62,6 +63,9 @@ const install = (): void => {
   const windowLike = pageWindow();
   if (ipc !== undefined && windowLike !== null) {
     installSelectionRelay({ ipc, window: windowLike });
+    // Recording reports through the same `postMessage` traffic; main ignores steps when no recording is
+    // open, so this listener is inert until someone presses record.
+    installRecordRelay({ ipc, window: windowLike });
   }
 
   // Links are reported from the document, so the relay needs one; a page without a document (an
