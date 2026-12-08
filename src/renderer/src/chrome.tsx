@@ -93,8 +93,10 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
     }
   }
   return (
+    // `data-tab-id` is the handle a surface that opened a tab uses to leave focus on the strip.
     <button
       className={`tab${active ? ' active' : ''}${selected ? ' selected' : ''}${tab.agent ? ' agent' : ''}${dragging ? ' dragging' : ''}${dropTarget ? ' drop-target' : ''}`}
+      data-tab-id={tab.id}
       onClick={onActivate}
       draggable={!tab.agent && onDragStart !== undefined}
       onDragStart={(event) => {
@@ -912,6 +914,8 @@ export function Topbar() {
   const windowKind = useShell((state) => state.windowKind)
   const setAgentOpen = useShell((state) => state.setAgentOpen)
   const activeTab = tabs.find((tab) => tab.id === activeId)
+  /** The shell draws this tab's page itself, so there is no document for reload to fetch again. */
+  const shellDrawnPage = activeTab?.shellPage !== undefined
   const run = useAction()
   const [address, setAddress] = useState('')
   const [suggestRows, setSuggestRows] = useState<SuggestionRow[]>([])
@@ -1334,9 +1338,15 @@ export function Topbar() {
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
           </button>
+          {/* A shell page has no document, so reload is grey and says why. The native title is the
+              answer that reaches this row today: the page view paints over `.reason-tip`. #7 clamps
+              that tip into the topbar and deletes this line. */}
           <button
             aria-label={activeTab?.loading ? t('chrome.stopLoading') : t('chrome.reload')}
             className="nav-button"
+            data-disabled-reason={shellDrawnPage ? t('chrome.noReload') : undefined}
+            disabled={shellDrawnPage}
+            title={shellDrawnPage ? t('chrome.noReload') : undefined}
             onClick={() => (activeTab?.loading ? void window.aster.tabs.stop(activeId ?? undefined) : void window.aster.tabs.reload(activeId ?? undefined))}
             type="button"
           >

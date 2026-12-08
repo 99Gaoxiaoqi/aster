@@ -285,7 +285,9 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
   }
 
   return (
-    <section aria-label={t('skills.section')} className="skills-page">
+    // `tabIndex` is a repair hook, not a stop in the tab order: the page is where focus goes when the
+    // tab it lives in never reaches the strip (`open-skills-page.ts`).
+    <section aria-label={t('skills.section')} className="skills-page" tabIndex={-1}>
       <header className="skills-page-head">
         <h1 className="skills-page-title">{t('skills.pageTitle')}</h1>
         <div className="skills-page-tools">

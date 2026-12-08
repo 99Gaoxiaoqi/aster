@@ -331,10 +331,17 @@ function AppearancePane(): ReactElement {
  */
 function SkillsPageLink(): ReactElement {
   const t = useTranslate()
+  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  // Close first, then open: the tab does change either way, but a dialog left standing in front of it
+  // reads as "the button did nothing" - which is what sent somebody looking for this fix.
+  const open = (): void => {
+    setSettingsOpen(false)
+    openSkillsPage()
+  }
   return (
     <section className="settings-section">
       <p className="settings-status">{t('settings.skillsOpenPageHint')}</p>
-      <button className="ghost" onClick={openSkillsPage} type="button">
+      <button className="ghost" onClick={open} type="button">
         {t('settings.skillsOpenPage')}
       </button>
     </section>

@@ -154,4 +154,8 @@
 - **自动更新安装**：没有签名与稳定发布管线时，做“自动安装”只是把不可验证的代码装到用户机器上；先做检查提示，签名到位后再开安装。
 - **进程级反检测 / 自建 Electron 分支**：Kaze 用 fork 的 Electron 改 C++ 行为（Chrome UA、原生 `window.chrome`、权限提示、手势）。Aster 已用 `browser-identity.ts` 从脚本层对齐主要可观测面，不建议为此维护 Electron fork。
 - **`identity.getAuthToken`**：Kaze 与 Aster 都明确拒绝（需要 Chrome 自己的 OAuth client）；保持拒绝，不列为缺口。
+- **已有技能卡片的「运行」vs Kaze 的「试一下」**：有意偏离。Kaze 两处都叫「试一下」，Aster 只有
+  offer 卡片叫「试一下」（`skills.offer.tryIt`），已有技能卡片叫「运行」（`skills.run`）。理由：offer 的
+  「试一下」带一个副作用——写盘 + 可撤销；已有技能的「运行」没有可撤销的东西。同一个词盖住两种副作用，
+  就是让标签说谎。对齐时不要把它当漏项改回去。
 - **DNR 30k 静态规则上限 / cosmetic filtering**：Aster 的过滤器子集已写明；这属于引擎能力边界，不是功能对齐项，另立评估。
