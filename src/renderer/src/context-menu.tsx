@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ActionId } from '../../shared/actions'
+import { acceleratorText } from '../../shared/accelerator'
 import { useExitPresence } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
 import { pageRect, type PageRect } from './page-rect'
@@ -335,7 +336,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
             >
               <span style={labelStyle}>{item.label}</span>
               {item.kind === 'action' && item.accelerator !== null ? (
-                <span style={keyStyle}>{item.accelerator}</span>
+                <span style={keyStyle}>{acceleratorText(item.accelerator)}</span>
               ) : null}
             </button>
           </div>
