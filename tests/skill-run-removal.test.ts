@@ -5,14 +5,14 @@
  * the same skill - those start by reading the file that is about to go, so leaving them is only delaying
  * the same failure to a moment further from the click.
  *
- * The stop has a ceiling. The person pressed delete; an engine that does not let go in time must not
- * hold their intent hostage, so past the deadline the removal happens anyway and the record says the
- * stop was requested.
+ * The stop itself is `stop()` in the agent - the one stop that waits for the tool calls still holding the
+ * run - and the ceiling is a race around it (`SKILL_REMOVAL_STOP_MS`). It is not tested here: a helper
+ * that watched `status` would be green the instant `status` was set, which is why it was deleted.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { planSkillRemoval, settleStop } from '../src/agent/skill-run-removal.js'
+import { planSkillRemoval } from '../src/agent/skill-run-removal.js'
 
 test('the running turn is stopped when it is using that skill', () => {
   assert.deepEqual(planSkillRemoval('report', [], 'report'), { stopRunning: true, dropped: [] })
@@ -31,16 +31,4 @@ test('queued runs of the same skill go with it, in order', () => {
     { id: 'd' }
   ]
   assert.deepEqual(planSkillRemoval(null, queue, 'report').dropped, ['a', 'c'])
-})
-
-test('a stop that lands is reported as settled', async () => {
-  let running = true
-  setTimeout(() => (running = false), 10)
-  assert.equal(await settleStop(() => !running, 500, 5), 'settled')
-})
-
-test('a stop that never lands gives up at the deadline instead of hanging the click', async () => {
-  const started = Date.now()
-  assert.equal(await settleStop(() => false, 30, 5), 'timeout')
-  assert.ok(Date.now() - started < 2_000, 'the deadline is the ceiling, not a suggestion')
 })

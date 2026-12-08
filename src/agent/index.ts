@@ -21,7 +21,7 @@ import { captureForModel } from './screenshot-policy'
 import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { TimeoutError, withTimeout } from './with-timeout'
-import { planSkillRemoval, settleStop } from './skill-run-removal'
+import { planSkillRemoval } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
 import { selectionTaskPrompt } from './selection-task'
@@ -2221,17 +2221,21 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
     emitState()
   }
   if (!plan.stopRunning) return 'nothing'
-  generation++
-  abortController?.abort()
-  status = 'idle'
-  markStopped('skill-removed')
-  currentRunSkill = null
-  runtimeError = undefined
+
+  // `stop()` is the one stop in this process: it aborts, waits for the tool calls that are still holding
+  // the run (`stopWithin`), and reports what it found. Setting `status = 'idle'` here instead would make
+  // the wait meaningless - the status is already idle the moment abort is called, which is exactly the
+  // "looks stopped while a capture keeps running" bug `stop()` was written to end.
+  const stopping = stop().then((): 'settled' => 'settled', (): 'settled' => 'settled')
+  const cap = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), SKILL_REMOVAL_STOP_MS))
+  const outcome = await Promise.race([stopping, cap])
+
+  // The reason is written after the answer, so the record can tell "the run was stopped" from "we asked
+  // it to stop and went ahead with the delete" - two different things for whoever reads the card.
+  markStopReason(outcome === 'settled' ? 'skill-removed' : 'skill-removed-requested')
   persistChat()
   emitState()
-  // The deadline is the person's, not the engine's: past two seconds the removal happens anyway and the
-  // record says the stop was requested rather than completed.
-  return settleStop(() => status !== 'running' && status !== 'starting', SKILL_REMOVAL_STOP_MS)
+  return outcome
 }
 
 const SKILL_REMOVAL_STOP_MS = 2_000
@@ -2462,11 +2466,16 @@ function updateToolMessage(
   transcript = transcript.map((message) => (message.id === id ? { ...message, ...patch } : message))
 }
 
-function markStopped(reason?: AgentMessage['stopReason']): void {
+/** Give the turns that already stopped a reason, once the outcome of the stop is known. */
+function markStopReason(reason: 'skill-removed' | 'skill-removed-requested'): void {
   transcript = transcript.map((message) =>
-    message.status === 'running'
-      ? { ...message, status: 'stopped', endedAt: Date.now(), ...(reason === undefined ? {} : { stopReason: reason }) }
-      : message
+    message.status === 'stopped' ? { ...message, stopReason: reason } : message
+  )
+}
+
+function markStopped(): void {
+  transcript = transcript.map((message) =>
+    message.status === 'running' ? { ...message, status: 'stopped', endedAt: Date.now() } : message
   )
 }
 

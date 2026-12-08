@@ -31,24 +31,3 @@ export const planSkillRemoval = (
   stopRunning: runningSkill === name,
   dropped: queue.filter((item) => item.skill === name).map((item) => item.id)
 })
-
-/**
- * Wait until the run really is not running any more, or give up.
- *
- * A stop is a request: the engine is aborted, but a tool call can hold the run open for a moment. The
- * person pressed delete, so the wait has a ceiling - past it the removal happens anyway and the record
- * says the stop was only requested. Polling rather than an event because the answer the caller needs is
- * "is `status` still running", which is a value this process owns.
- */
-export const settleStop = async (
-  isSettled: () => boolean,
-  ms: number,
-  pollMs = 50
-): Promise<'settled' | 'timeout'> => {
-  const deadline = Date.now() + ms
-  for (;;) {
-    if (isSettled()) return 'settled'
-    if (Date.now() >= deadline) return 'timeout'
-    await new Promise((resolve) => setTimeout(resolve, pollMs))
-  }
-}
