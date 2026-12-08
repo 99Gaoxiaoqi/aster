@@ -38,7 +38,10 @@ test('runOnce refuses image history before it resolves the endpoint or spawns', 
 
 test('a run freezes its scope once and every model round reads that scope', () => {
   const source = read('src/agent/index.ts')
-  const start = windowOf(source, 'function startPrompt(request: PromptRequest): void {', 1_500)
+  // 2_500 rather than 1_500: the body has grown (the stop-reason reset sits before the run), and a byte
+  // budget that close to the call makes a comment decide whether this passes. The window is here to say the
+  // call is in *this* function, not to measure the function.
+  const start = windowOf(source, 'function startPrompt(request: PromptRequest): void {', 2_500)
   assert.match(start, /turnScope\(selection,\s*chat\?\.id \?\? 'new'\)/, 'the run scope is created at start')
   assert.match(start, /run\(token, scope, runStart\)/, 'the same scope is handed to the run')
 
