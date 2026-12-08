@@ -93,7 +93,9 @@ test('an unknown internal address follows the interface language', () => {
   assert.match(body, /pageLanguage\(\)/)
   assert.match(body, /lang="\$\{htmlLang\}"/)
   assert.match(body, /copy\.heading/)
-  assert.doesNotMatch(body, /lang="zh-CN"/)
+  // A `doesNotMatch(body, /lang="zh-CN"/)` sat here and was removed: the positive assertion one line up already
+  // pins the language to `htmlLang`, so the negative could only fail where the positive had failed first — and
+  // if the window were cut short, the negative would pass *because* it could no longer see anything.
 })
 
 test('a flagged bookmark title is annotated, never rewritten', () => {

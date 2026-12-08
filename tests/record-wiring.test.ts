@@ -58,8 +58,26 @@ test('the capture script is installed again once the new document exists', () =>
   // Line-based on purpose: the checked-in file is CRLF, and a multi-line needle would fail on that alone.
   const at = manager.indexOf('this.installRecordingCapture(record, wc.getURL())')
   assert.ok(at > 0, 'dom-ready is where a script for the new document can land')
+  // The back-window used to be `slice(Math.max(0, at - 200), at)`, which clamps instead of failing: once the
+  // anchor drifts into the first 200 characters, the start silently becomes the top of the file, the window
+  // grows, and the assertion below passes for a reason it never checked. A paragraph boundary cannot clamp —
+  // if there is no blank line above the anchor, the search returns -1 and that is a failure, not a wider window.
+  //
+  // Both line endings are searched for: the checked-in file is CRLF (see the note above), so a bare '\n\n'
+  // never occurs in it — the first version of this check failed on exactly that, which is why the needle here
+  // is a pair, not a policy.
+  const crlfBlank = manager.lastIndexOf('\r\n\r\n', at)
+  const lfBlank = manager.lastIndexOf('\n\n', at)
+  const blankAt = Math.max(crlfBlank, lfBlank)
   assert.ok(
-    manager.slice(Math.max(0, at - 200), at).includes("wc.on('dom-ready'"),
+    blankAt >= 0,
+    'no blank line above the dom-ready install: the paragraph this reads cannot be bounded (it used to clamp to the file top instead)'
+  )
+  const paragraphStart = blankAt + (blankAt === crlfBlank ? 4 : 2)
+  const paragraph = manager.slice(paragraphStart, at)
+  assert.ok(paragraph.trim().length > 0, 'the paragraph above the install is empty, so this reads nothing')
+  assert.ok(
+    paragraph.includes("wc.on('dom-ready'"),
     'the second install has to hang off dom-ready, not off the same navigation event'
   )
   const method = manager.slice(manager.indexOf('private installRecordingCapture('))

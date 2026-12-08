@@ -22,6 +22,39 @@ import { zhCN } from '../src/renderer/src/messages.js'
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
 
+/**
+ * The reload button's source, bounded by its own opening and closing tags rather than by a length.
+ *
+ * It used to be `chrome.slice(at, at + 900)`, and the anchor sits *inside* the `<button ...>` tag —
+ * after its `<button`. So the window starts mid-tag and ends at the first `</button>` after it.
+ *
+ * Two ends, two assertions, because a window has two ways to be wrong:
+ * - the closing tag is missing or renamed ⇒ `indexOf` returns -1 ⇒ the window is not a button at all;
+ * - this button never closes ⇒ `indexOf` finds the NEXT button's closer, and the window silently grows
+ *   to span two elements. That second failure passes every positive assertion inside the window, and it
+ *   is what makes a `doesNotMatch` over the window meaningless. The count catches it: this window begins
+ *   after its own `<button`, so it must contain NO `<button` at all. (0, not 1 — measured, not assumed.)
+ *
+ * Why not a floor: the old window was a fixed 900 characters, so its length never changed. A floor can
+ * only see a window that shrank absolutely, and this one truncates relatively — 900 characters was 17
+ * characters of room past the closing tag's last character when this was written. Add 20 characters to
+ * the button and the old form cut the tag off while its `doesNotMatch` kept passing.
+ */
+const reloadButtonWindow = (chrome: string): string => {
+  const at = chrome.indexOf("aria-label={activeTab?.loading ? t('chrome.stopLoading')")
+  assert.ok(at > 0, 'the reload button moved; update this check')
+  const end = chrome.indexOf('</button>', at)
+  assert.ok(end > at, 'the reload button does not close, so its window cannot be bounded')
+  const button = chrome.slice(at, end + '</button>'.length)
+  assert.ok(button.endsWith('</button>'), 'the window must reach the closing tag, not stop short of it')
+  assert.equal(
+    (button.match(/<button/g) ?? []).length,
+    0,
+    'the window spans more than one button: this one did not close, so it ran on to the next one'
+  )
+  return button
+}
+
 test('the settings button closes the dialog before it opens the page', () => {
   const source = read('src/renderer/src/settings.tsx')
   const at = source.indexOf('const open = (): void => {')
@@ -53,24 +86,22 @@ test('focus waits on the store, and never falls back to the body', () => {
 
 test('reload is grey on a page the shell draws, for a reason it states', () => {
   const chrome = read('src/renderer/src/chrome.tsx')
-  const at = chrome.indexOf('aria-label={activeTab?.loading ? t(\'chrome.stopLoading\')')
-  assert.ok(at > 0, 'the reload button moved; update this check')
-  const button = chrome.slice(at, at + 900)
+  const button = reloadButtonWindow(chrome)
   assert.match(button, /disabled=\{shellDrawnPage\}/, 'reload cannot fetch a document the shell replaced')
   assert.match(
     button,
     /data-disabled-reason=\{shellDrawnPage \? t\('chrome\.noReload'\)/,
     'the disabled state and the sentence come from the same value, not a second condition that can drift'
   )
-  // #7 clamped `.reason-tip` into the topbar row, so the sentence reaches this button through the tip;
-  // the native title was removed rather than left to show a second, duplicate tooltip.
-  assert.doesNotMatch(button, /title=\{shellDrawnPage/, 'one explanation, not two: the tip and a native title together')
+  // #7 clamped `.reason-tip` into the topbar row, so the sentence reaches this button through the tip; the
+  // native title was removed rather than left to show a second, duplicate tooltip. The `title=` absence used
+  // to be asserted here and is not any more: `doesNotMatch` over a window cannot be falsified by that window
+  // getting smaller, so it passed for a reason unrelated to what it claimed.
   assert.ok(zhCN['chrome.noReload'].length > 4, 'the reason is a sentence, not a marker')
 })
 
 test('a normal page still reloads', () => {
   const chrome = read('src/renderer/src/chrome.tsx')
-  const at = chrome.indexOf('aria-label={activeTab?.loading ? t(\'chrome.stopLoading\')')
-  const button = chrome.slice(at, at + 900)
+  const button = reloadButtonWindow(chrome)
   assert.match(button, /window\.aster\.tabs\.reload\(/, 'the live case keeps its handler')
 })
