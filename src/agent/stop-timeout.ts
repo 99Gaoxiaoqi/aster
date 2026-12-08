@@ -98,3 +98,16 @@ export const describeStop = (outcome: StopOutcome): string => {
     '). They may finish on their own; the next prompt will start a fresh run either way.'
   )
 }
+
+/**
+ * What goes in `runtimeError` after a stop - which is "nothing" for every outcome but one.
+ *
+ * A clean stop is not a problem to report. Writing "Stopped." into the error field put that sentence in the
+ * panel's red block, and the panel reads an error as "needs attention": the person who pressed Stop was told,
+ * in red, that something was wrong. The card already says the run stopped, from the recorded reason.
+ *
+ * `gave-up` is different and stays: a call outlived the stop budget and is still running. That is a fact the
+ * person cannot see anywhere else, and `describeStop` names the call so it can be acted on.
+ */
+export const stopRuntimeError = (outcome: StopOutcome): string | undefined =>
+  outcome.status === 'gave-up' ? describeStop(outcome) : undefined
