@@ -93,6 +93,10 @@ test('an unknown internal address follows the interface language', () => {
   assert.match(body, /pageLanguage\(\)/)
   assert.match(body, /lang="\$\{htmlLang\}"/)
   assert.match(body, /copy\.heading/)
+  // The positive above pins where the language comes from; this negative pins that nothing else pins it again.
+  // It is worth keeping now that the window ends at the function's own closing brace: on a window that could
+  // shorten, the absence of a string proved nothing, because losing sight of it and there being nothing to see
+  // are the same observation. Here the boundary is the function, so absence means absence.
   assert.doesNotMatch(body, /lang="zh-CN"/)
 })
 
