@@ -20,6 +20,7 @@ import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
+import { TimeoutError, withTimeout } from './with-timeout'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
 import { selectionTaskPrompt } from './selection-task'
@@ -1980,6 +1981,19 @@ function occurrenceEvidence(chatIds: readonly string[], text: string): string {
   return parts.join('\n\n')
 }
 
+/**
+ * How long one offer writer may stay "writing".
+ *
+ * The round that worked took about 8s; the one that hung was a gateway 503 ("No available accounts")
+ * that came back after 90s+, so the failure was real but the wait was not readable - the card, its
+ * disabled button and its silence were indistinguishable from a writer at work.
+ *
+ * 60s is past every round we have seen succeed and well short of that. On expiry the request is aborted
+ * (it stops spending tokens) and the card is told to try again in a moment: a slow gateway usually
+ * answers the second time, it just answers slowly.
+ */
+const OFFER_WRITE_TIMEOUT_MS = 60_000
+
 /** One background turn on the background model, the runner Settings › Agent › Models points at. */
 async function offerWriterTurn(prompt: string): Promise<unknown> {
   if (!provider || !selection) throw new Error('Configure a model provider first.')
@@ -1991,18 +2005,24 @@ async function offerWriterTurn(prompt: string): Promise<unknown> {
   const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
   const conversationId = `offer-${crypto.randomUUID()}`
   forgetCliSession(job.engineId, conversationId)
+  const controller = new AbortController()
   try {
-    const result = await engine.completeTurn({
-      history: [{ role: 'user', content: prompt }],
-      systemPrompt: OFFER_SYSTEM,
-      tools: [],
-      model: job.model,
-      conversationId,
-      effort: decision.effort,
-      budgetTokens: contextBudgetTokens,
-      signal: new AbortController().signal,
-      onText: () => undefined
-    })
+    const result = await withTimeout(
+      engine.completeTurn({
+        history: [{ role: 'user', content: prompt }],
+        systemPrompt: OFFER_SYSTEM,
+        tools: [],
+        model: job.model,
+        conversationId,
+        effort: decision.effort,
+        budgetTokens: contextBudgetTokens,
+        signal: controller.signal,
+        onText: () => undefined
+      }),
+      OFFER_WRITE_TIMEOUT_MS,
+      `The skill writer did not answer within ${OFFER_WRITE_TIMEOUT_MS / 1000}s.`,
+      () => controller.abort()
+    )
     return firstJsonObject(result.content)
   } finally {
     forgetCliSession(job.engineId, conversationId)
@@ -2041,7 +2061,18 @@ async function offerSkillFromRequest(params: {
     '',
     evidence === '' ? '' : `Evidence:\n${evidence}`
   ].filter((line) => line !== '').join('\n')
-  const answer = await offerWriterTurn(prompt)
+  let answer: unknown
+  try {
+    answer = await offerWriterTurn(prompt)
+  } catch (error) {
+    // Only the deadline is answered here. Everything else - a provider that refuses, a model that
+    // returns nothing usable - keeps throwing down the path it always took, because "it broke" and
+    // "it was too slow" are different sentences and only the second one means "try again shortly".
+    if (error instanceof TimeoutError) {
+      return { outcome: 'timedOut', seconds: Math.round(error.milliseconds / 1000) }
+    }
+    throw error
+  }
   const card = answer !== null && typeof answer === 'object' && !Array.isArray(answer)
     ? (answer as Record<string, unknown>)
     : null

@@ -27,6 +27,12 @@ export interface SkillOfferRequest {
 export type OfferedSkill =
   | { outcome: 'saved'; name: string; description: string; sites: string[] }
   | { outcome: 'notOne' }
+  /**
+   * The writer was still thinking when its deadline passed. Not a failure: nothing was written and
+   * nothing was thrown, so the offer is still there to try again - `seconds` is what the card quotes,
+   * because "it took too long" without a number is a shrug.
+   */
+  | { outcome: 'timedOut'; seconds: number }
 
 /** What the renderer receives: the writer's answer, and the ledger as it stands afterwards. */
 export type SkillOfferResult = OfferedSkill & { view: SkillSuggestionsView }

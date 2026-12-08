@@ -81,6 +81,17 @@ test('skill save and Undo go through the card planner and the staleness token', 
   assert.match(undo, /planSkillUndo\(/, 'Undo uses the tested plan')
 })
 
+test('the offer writer cannot wait forever', () => {
+  const source = read('src/agent/index.ts')
+  const writer = windowOf(source, 'async function offerWriterTurn(prompt: string)', 2_500)
+  assert.match(writer, /withTimeout\(/, 'the background turn is bounded by a deadline')
+  assert.match(writer, /OFFER_WRITE_TIMEOUT_MS,/, 'and by the constant, not a literal in the call')
+  assert.match(writer, /controller\.abort\(\)/, 'the deadline also frees the provider request')
+  assert.doesNotMatch(writer, /new AbortController\(\)\.signal/, 'a signal nobody owns is the wait this fixes')
+  const deadline = windowOf(source, 'const OFFER_WRITE_TIMEOUT_MS =', 40)
+  assert.match(deadline, /60_000/, '60s: past every round that worked, well short of the 90s+ hang')
+})
+
 test('the main-process draft read passes chatId and checks real paths', () => {
   const main = read('src/main/index.ts')
   assert.match(

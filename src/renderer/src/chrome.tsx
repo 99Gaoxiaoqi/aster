@@ -1258,6 +1258,12 @@ export function Topbar() {
       })
       .then((result) => {
         setSuggestions(result.view)
+        // Still open on purpose: a writer that ran out of time wrote nothing wrong, so the offer is
+        // exactly as usable as it was a minute ago.
+        if (result.outcome === 'timedOut') {
+          showToast(t('skills.offer.writeTimeout', { seconds: result.seconds }))
+          return
+        }
         if (result.outcome === 'notOne') {
           showToast(t('skills.noticed.notOne'))
           return

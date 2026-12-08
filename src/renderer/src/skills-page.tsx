@@ -217,6 +217,12 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
       })
       .then((result) => {
         setSuggestionsView(result.view)
+        // Back to a pressable card, with the reason: nothing was written, and the same press will do.
+        if (result.outcome === 'timedOut') {
+          setOfferState((current) => ({ ...current, [offer.id]: { kind: 'idle' } }))
+          setNotice(t('skills.offer.writeTimeout', { seconds: result.seconds }))
+          return
+        }
         if (result.outcome === 'notOne') {
           setOfferState((current) => ({ ...current, [offer.id]: { kind: 'notOne' } }))
           return
