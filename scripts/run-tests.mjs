@@ -31,6 +31,15 @@
  * `src/agent/index.ts`.
  *
  * Exit codes: 0 all tests passed, 1 some test failed, 2 the compile failed (nothing ran).
+ *
+ * ## The concurrency is pinned, because the default reports failures that are not code
+ *
+ * `node --test` starts `CPU - 1` child processes by default - 7 to 8 on this machine. With other agents
+ * running, that ran out of memory and 102 test files died before executing (`exitCode 3221225794`,
+ * `0xC0000142` STATUS_DLL_INIT_FAILED). The same compiled output at concurrency 3 finished 1914 pass /
+ * 0 fail. A number that depends on how much memory is free is not a reading, it is a coin toss, so the
+ * default here is the conservative 3 and `--concurrency N` overrides it. `NODE_OPTIONS=--test-concurrency`
+ * cannot be used instead: node refuses that flag in the environment and exits immediately.
  */
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -42,6 +51,23 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(os.tmpdir(), `aster-tests-${process.pid}`);
 const RUN_TEMP = path.join(os.tmpdir(), `aster-run-${process.pid}`);
 const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+
+/**
+ * How many test files run at once. Three by default: see the header for the run that lost 102 files
+ * to the default. The number is printed with the result, because a `0 fail` without it is a claim
+ * about this machine's free memory rather than about the code.
+ */
+const requested = process.argv.indexOf('--concurrency');
+const CONCURRENCY = (() => {
+  if (requested < 0) return 3;
+  const value = Number(process.argv[requested + 1]);
+  if (!Number.isInteger(value) || value < 1) {
+    console.error('--concurrency needs a whole number of 1 or more');
+    process.exit(2);
+  }
+  return value;
+})();
+const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /**
  * Leftovers from runs that did not reach their own cleanup, removed on the way in.
@@ -148,7 +174,8 @@ fs.mkdirSync(RUN_TEMP, { recursive: true });
 // The compiled tests live outside the repository, so a module that imports a runtime package (RE2,
 // tldts) would resolve it relative to the temp directory, where there is no node_modules. Node's CJS
 // loader honours NODE_PATH: the test tree sees the same packages the app does.
-const run = spawnSync(process.execPath, ['--test', ...files], {
+console.log(`# run concurrency=${CONCURRENCY} free-memory=${gigabytes(os.freemem())} files=${files.length}`)
+const run = spawnSync(process.execPath, [`--test-concurrency=${CONCURRENCY}`, '--test', ...files], {
   cwd: ROOT,
   stdio: 'inherit',
   env: {
@@ -172,6 +199,9 @@ if (leaked.length > 0) {
   console.error('a warning, not a failure: the number is not understood yet, and a check that turns a green suite red for an unexplained number gets deleted')
 }
 fs.rmSync(RUN_TEMP, { recursive: true, force: true });
+// The result line carries the two facts that decide whether it means anything: how many files ran at
+// once, and how much memory the machine had while they did.
+console.log(`# result exit=${status} concurrency=${CONCURRENCY} free-memory=${gigabytes(os.freemem())}`)
 if (status === 0) {
   fs.rmSync(OUT, { recursive: true, force: true });
 } else {

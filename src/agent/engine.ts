@@ -55,6 +55,8 @@ export interface EngineTurnRequest {
   /** Already negotiated against this model's declaration; null means no effort parameter. */
   effort: string | null
   budgetTokens: number
+  /** Characters this turn may send, at most. Trimmed with `budgetTokens`; omitted means the default. */
+  budgetChars?: number
   signal: AbortSignal
   onText: (delta: string) => void
 }

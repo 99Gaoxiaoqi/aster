@@ -82,7 +82,8 @@ const parseToolArguments = (input: string): Record<string, unknown> => {
 const fittedHistory = (request: EngineTurnRequest): StoredWireMessage[] => {
   const fitted = fitToBudget(
     request.history as unknown as readonly WireMessageLike[],
-    request.budgetTokens
+    request.budgetTokens,
+    request.budgetChars
   )
   return fitted.messages as unknown as StoredWireMessage[]
 }

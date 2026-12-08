@@ -286,3 +286,91 @@ test('这些断言有机会失败：两个天真实现在同一批输入上会�
 // 技能目录的断言搬去了 skill-catalog.test.ts：那里守的是真正被系统提示词调用的那一个实现。
 // 原先这里还有一份同名同义的 `skillCatalogSection`，两处各写一遍，改一处忘一处的风险比多测一遍高。
 
+
+// ---------------------------------------------------------------- Kaze 口径：字符预算与 800 字工具结果
+
+test('工具结果超过 800 字符时截断，最近一次也截', () => {
+  // token 预算给到很大，只有字符预算在起作用：一条 5000 字的工具结果不能整条发出去。
+  // 最近一次也截，否则"这一轮只有一个巨大工具结果"时预算等于不存在。
+  const messages: WireMessageLike[] = [
+    { role: 'system', content: ascii(40) },
+    { role: 'user', content: ascii(40) },
+    { role: 'tool', content: ascii(5000) },
+  ];
+  const result = fitToBudget(messages, 1_000_000, 2_000);
+
+  assert.equal(result.messages.length, 3, '截断不是丢弃');
+  assert.equal(textOf(result.messages, 'system')[0], ascii(40), 'system 一个字都不动');
+  assert.equal(textOf(result.messages, 'user')[0], ascii(40), '最近一轮 user 完整');
+  const tool = textOf(result.messages, 'tool')[0] ?? '';
+  assert.ok(tool.length < 900, `一条工具结果必须收在 800 字附近，实际 ${tool.length}`);
+  assert.ok(tool.startsWith(ascii(800)), '保留开头：结论通常在最前面');
+  assert.match(tool, /truncated 4200 characters/, '截了多少要说出来');
+  assert.match(result.note, /1 条工具结果截到 800 字符/);
+});
+
+test('字符预算能单独触发裁剪，此时 token 预算还很宽', () => {
+  // 纯 ASCII 的 40000 字只估 10000 token，宽松的 token 预算会放行；但请求体确实很大。
+  // 字符预算先撞上，旧轮整轮丢弃，system 与最近一轮留下。
+  const messages: WireMessageLike[] = [
+    { role: 'system', content: ascii(40) },
+    { role: 'user', content: ascii(40) },
+    { role: 'assistant', content: ascii(40_000) },
+    { role: 'user', content: ascii(40) },
+  ];
+  const result = fitToBudget(messages, 1_000_000, 10_000);
+
+  assert.deepEqual(roles(result.messages), ['system', 'user']);
+  assert.equal(result.dropped, 2, '旧的 user/assistant 整轮走，不劈半轮');
+  assert.equal(textOf(result.messages, 'system')[0], ascii(40));
+  assert.equal(textOf(result.messages, 'user')[0], ascii(40));
+  assert.match(result.note, /省略了/);
+});
+
+test('预算字符数可配：同一批历史按传入的上限决定裁不裁', () => {
+  const messages: WireMessageLike[] = [
+    { role: 'system', content: ascii(40) },
+    { role: 'user', content: ascii(40) },
+    { role: 'assistant', content: ascii(3_000) },
+    { role: 'user', content: ascii(40) },
+  ];
+  const loose = fitToBudget(messages, 1_000_000, 10_000);
+  const tight = fitToBudget(messages, 1_000_000, 1_000);
+
+  assert.equal(loose.dropped, 0, '上限宽时一条都不丢');
+  assert.equal(loose.messages.length, messages.length);
+  assert.equal(tight.dropped, 2, '同一个 token 预算下，收紧字符上限就会裁');
+  assert.match(loose.note, /没有省略/);
+  assert.match(tight.note, /省略了/);
+});
+
+test('两个预算都满足时才算够：字符够了但 token 还超也继续裁', () => {
+  const messages: WireMessageLike[] = [
+    { role: 'system', content: cjk(100) },
+    { role: 'user', content: cjk(20) },
+    { role: 'assistant', content: cjk(200) },
+    { role: 'user', content: cjk(20) },
+  ];
+  const result = fitToBudget(messages, 100, 10_000);
+  assert.deepEqual(roles(result.messages), ['system', 'user']);
+  assert.equal(result.dropped, 2);
+  assert.match(result.note, /省略了/);
+});
+
+test('工具调用的参数也计入预算', () => {
+  // 参数随助手消息一起发出去；只数 content 会把一次大调用当成零字节。
+  // 这条预算 1000 字符：content 一共 160，算上 2000 字符的参数才会真超。
+  const messages: WireMessageLike[] = [
+    { role: 'system', content: ascii(40) },
+    { role: 'user', content: ascii(40) },
+    { role: 'assistant', content: ascii(40), toolCalls: [{ arguments: ascii(2000) }] },
+    { role: 'user', content: ascii(40) },
+  ];
+  const counted = fitToBudget(messages, 1_000_000, 1_000);
+  assert.equal(counted.dropped, 2, '参数把旧轮推过了字符预算，整轮丢弃');
+
+  const ignored: WireMessageLike[] = messages.map((message) =>
+    message.role === 'assistant' ? { role: 'assistant', content: ascii(40) } : message,
+  );
+  assert.equal(fitToBudget(ignored, 1_000_000, 1_000).dropped, 0, '同一批消息去掉参数就装得下');
+});
