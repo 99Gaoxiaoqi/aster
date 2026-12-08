@@ -446,6 +446,11 @@ let currentRunSkill: string | null = null
  * A field on the run rather than a scan of the transcript for `status === 'stopped'`: at the moment a 2s
  * ceiling passes, the assistant message is still running, so a scan finds nothing and the reason lands on
  * whichever message happens to be stopped later - a tool call. The card reads this value, not the messages.
+ *
+ * Its life is one run. It is cleared where a run starts (`startPrompt`), where the conversation changes
+ * (`newChat`, `openChat`, `branchChat`, `deleteChat`) and where a removal turns out to stop nothing
+ * (`stopSkillRuns`). A value left over from another run is a sentence about somebody else's run, and the card
+ * cannot tell: `runEnd` also refuses a reason for a card that never saw its own run going.
  */
 let currentRunStopReason: SkillStopReason | undefined
 
@@ -1216,6 +1221,7 @@ function openChat(id: string): AgentState {
   wireHistory = chat.wireHistory
   queue = []
   runtimeError = undefined
+  currentRunStopReason = undefined
   effortAdjusted = false
   status = 'idle'
   emitState()
@@ -1249,6 +1255,7 @@ function deleteChat(id: string): AgentState {
     wireHistory = chat.wireHistory
     queue = []
     runtimeError = undefined
+    currentRunStopReason = undefined
     effortAdjusted = false
     status = 'idle'
   }
@@ -1290,6 +1297,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   selectForChat(chat)
   queue = []
   runtimeError = undefined
+  currentRunStopReason = undefined
   effortAdjusted = false
   status = 'idle'
   emitState()
@@ -2298,7 +2306,13 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
     queue = queue.filter((item) => !dropped.has(item.id))
     emitState()
   }
-  if (!plan.stopRunning) return 'nothing'
+  // Nothing is using the skill, so this removal stops nothing - and `currentRunStopReason` still describes the
+  // previous run. Leaving it there let the next card read somebody else's ending (#13); clearing it here is the
+  // other half of the card's `sawRunning` guard.
+  if (!plan.stopRunning) {
+    currentRunStopReason = undefined
+    return 'nothing'
+  }
 
   // `stop()` is the one stop in this process: it aborts, waits for the tool calls that are still holding
   // the run (`stopWithin`), and reports what it found. Setting `status = 'idle'` here instead would make

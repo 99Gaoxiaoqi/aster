@@ -163,6 +163,22 @@ test('a reason that arrives with a finished reply does not rewrite a completed r
   assert.deepEqual(end, { kind: 'settled', text: 'five items' })
 })
 
+test('a reason from the previous run does not end a card that never saw its own run', () => {
+  // #13: `runStopReason` is the last run's until a new one starts, so a card whose own run has not been seen
+  // going must not be ended by whatever the previous run left behind - the sentence would be about somebody
+  // else's ending, and the card cannot tell.
+  const notSeen = reduceSkillRun(
+    reduceSkillRun(openSkillRun({ name: 'Digest', inputs }), { type: 'value', name: 'topic', value: 'AI' }),
+    { type: 'start', startIndex: 1 }
+  )
+  assert.deepEqual(runEnd(notSeen, agent({ runStopReason: 'skill-removed', messages: [user] })), { kind: 'wait' })
+  // A card that did see its own run keeps reading the reason - that is the A/D case working.
+  assert.deepEqual(runEnd(started(), agent({ runStopReason: 'skill-removed', messages: [user, stoppedText] })), {
+    kind: 'stopped',
+    reason: 'skill-removed'
+  })
+})
+
 test('stop pressed by the person ends as stopped with no reason, even with a reply in the transcript', () => {
   const cancelling = reduceSkillRun(started(), { type: 'cancel' })
   assert.deepEqual(runEnd(cancelling, agent({ messages: [user, stoppedText] })), {

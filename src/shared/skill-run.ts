@@ -181,8 +181,10 @@ export const runEnd = (
   if (reply !== undefined) return { kind: 'settled', text: reply.text }
   // Stop was pressed and the run is no longer running. The reason is absent for a stop by the person.
   if (run.phase === 'cancelling') return { kind: 'stopped', reason: agent.runStopReason }
-  // Nobody pressed Stop, and the run ended: its skill was deleted underneath it.
-  if (agent.runStopReason !== undefined) return { kind: 'stopped', reason: agent.runStopReason }
+  // Nobody pressed Stop, and the run ended: its skill was deleted underneath it. The card has to have seen
+  // *its own* run for the reason to be about it - the field holds the last run's reason until a new run starts,
+  // so a card that never saw running would otherwise be ended by a previous run's ending (#13).
+  if (run.sawRunning && agent.runStopReason !== undefined) return { kind: 'stopped', reason: agent.runStopReason }
   // Something in this run was marked stopped and no reason came with it: the ending is being recorded, and
   // the reason travels with it. Answering "settled" here is the A/D defect - an interrupted run announced as
   // finished, showing whatever text had been written so far as its result.

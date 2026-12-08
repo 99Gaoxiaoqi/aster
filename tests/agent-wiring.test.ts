@@ -114,6 +114,28 @@ test('a stop ends the run, records why, and is not published as an error', () =>
   assert.match(fresh, /currentRunStopReason = undefined/, 'a new chat does not inherit the last stop reason')
 })
 
+test('a stop reason is cleared where a run is not the current one any more', () => {
+  const source = read('src/agent/index.ts')
+  // `runEnd` refuses a reason for a card that never saw its own run, but the field itself must not go on
+  // describing a finished run across conversations either (#13): the two halves are checked here because a
+  // missing clear produces a state that looks valid.
+  for (const signature of [
+    'function newChat(): AgentState {',
+    'function openChat(id: string): AgentState {',
+    'function branchChat(input: { messageId: string; chatId?: string }): AgentState {',
+    'function deleteChat(id: string): AgentState {'
+  ]) {
+    const body = bodyOf(source, signature, 300)
+    assert.match(body, /currentRunStopReason = undefined/, `${signature} leaves the previous run's stop reason behind`)
+  }
+  const removal = bodyOf(source, 'async function stopSkillRuns(name: string)', 900)
+  assert.match(
+    removal,
+    /if \(!plan\.stopRunning\) \{[^}]*currentRunStopReason = undefined/,
+    'a removal that stops nothing still has to clear the reason it did not use'
+  )
+})
+
 test('the main-process draft read passes chatId and checks real paths', () => {
   const main = read('src/main/index.ts')
   assert.match(
