@@ -423,13 +423,20 @@ env = "  C:\\tmp\\x  "
 
 **环境记录（2026-12-08，给后来人，不当作产品结论）**
 ```
-用"外壳侧起窗 + 远程调试端口"的方式打开时，新建标签的页面视图恒为
-  innerWidth/innerHeight = 0、visibilityState = "hidden"、elementFromPoint = null
-  ⇒ 坐标输入到不了页面；三种入口（tabs.create / tabs.activate / UI「新标签页」）都一样
-  ⇒ 诊断：外壳没有跑到发 layout 那一步，contentBounds 为 null，视图从没被 setBounds
-     （唯一的入口是渲染进程发的 aster:layout:setContentBounds，见 App.tsx / little.tsx）
-`electron .` 直接起窗能拿到真实事件，差别在启动方式，不在产品代码
-⇒ 结论只到"这种起窗方式下拿不到可用视口"，不能推出"捕获失效"
+两次运行的两个事实：
+  Aster_test 那次（外壳侧起窗 + 远程调试端口）
+    新建标签的页面视图 innerWidth/innerHeight = 0、visibilityState = "hidden"、elementFromPoint = null
+    坐标输入**没有到达页面**（同一次渲染进程内 el.click() 能收到，CDP 坐标点击收不到）
+    三种建标签入口（tabs.create / tabs.activate / UI「新标签页」）结果一样
+  Aster_dev 那次（electron . 直接起窗）
+    事件**到达了页面**（check 被记下且带完整 target），但那个新标签的 rect 同样是 0，属盲打命中
+⇒ 两次的差别在"事件到没到页面"，**不在视口是不是 0**（两边都是 0）
+⇒ 为什么不同起窗方式会有这个差别，**没有对照实验，不作结论**
+
+该查的地方（已确认的唯一入口，不是猜的）：
+  contentBounds 只有 setContentBounds 一个写入口，它的唯一调用方是渲染进程发的
+  aster:layout:setContentBounds（App.tsx / little.tsx）；外壳没走到这一步时 contentBounds 为 null，
+  activate() 里的 `if (this.contentBounds) applyBounds(...)` 直接跳过，视图从没被 setBounds
 ```
 
 ## 记录规则
