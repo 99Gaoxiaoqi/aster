@@ -46,28 +46,28 @@ export const PAGE_LAYERS: readonly PageLayer[] = [
     selector: '.address-suggest',
     disposition: 'hide',
     where: 'src/renderer/src/chrome.tsx',
-    mechanism: 'useCoversPage(',
+    mechanism: 'useCoversPage(suggestOpen)',
     why: '联想列表从地址栏往下长，正好落在页面矩形里；列表开着的时候人在打字，不在读页面'
   },
   {
     selector: '.address-offer-card',
     disposition: 'hide',
     where: 'src/renderer/src/chrome.tsx',
-    mechanism: 'useCoversPage(',
+    mechanism: 'useCoversPage(offerOpen)',
     why: '同一个位置、同一个理由：开卡片是为了读它，不是为了同时读页面'
   },
   {
     selector: '.overlay',
     disposition: 'hide',
-    where: 'src/renderer/src/App.tsx',
-    mechanism: 'modalOpen',
+    where: 'src/renderer/src/store.ts',
+    mechanism: 'settingsOpen',
     why: '对话框本身就是那个时刻的全部内容，页面在它后面本来也不该可读'
   },
   {
     selector: '.palette-scrim',
     disposition: 'hide',
-    where: 'src/renderer/src/App.tsx',
-    mechanism: 'modalOpen',
+    where: 'src/renderer/src/store.ts',
+    mechanism: 'paletteOpen',
     why: '命令面板与对话框同一条：打开时页面让位，这正是 0.6.3 修的那个 bug'
   },
   {
@@ -87,10 +87,9 @@ export const PAGE_LAYERS: readonly PageLayer[] = [
   {
     selector: '.peek',
     disposition: 'clamp',
-    where: 'src/renderer/src/peek.tsx',
-    mechanism: 'place',
-    why: '悬停预览是顺手看的东西，藏页面会让鼠标扫过标签栏时整块内容闪',
-    pending: '#7 的第二笔：卡片 320 宽 > 侧栏 256，几何上躲不开页面矩形，等口径定了再落地'
+    where: 'src/renderer/src/styles.css',
+    mechanism: 'width: calc(var(--sidebar-width) - 12px)',
+    why: '悬停预览是顺手看的东西，藏页面会让鼠标扫过标签栏时整块内容闪；卡在侧栏列内就不会进页面矩形'
   },
   {
     selector: '.space-list',

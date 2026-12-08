@@ -2004,7 +2004,10 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .peek {
   position: fixed;
   z-index: 40;
-  width: 320px;
+  /* The sidebar column, minus 12px so the card clears the page's rectangle (page left = 256, card
+     right = 8 + 236 = 244) instead of hanging outside the window as it did at 320px wide. */
+  left: 8px;
+  width: calc(var(--sidebar-width) - 12px);
   padding: var(--pad-row);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

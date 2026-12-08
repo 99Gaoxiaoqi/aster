@@ -17,8 +17,14 @@ export interface PeekTarget {
   readonly id: number
   readonly title: string
   readonly url: string
-  /** Where the tab is, in viewport coordinates, so the card can sit next to it. */
-  readonly rect: { readonly top: number; readonly right: number; readonly height: number }
+  /**
+   * Where the tab's top edge is, in viewport coordinates.
+   *
+   * Only the vertical position comes from the tab: the card cannot follow the tab horizontally without
+   * crossing into the page's rectangle, because the tabs live in a 248px column and the card is as wide
+   * as that column. So the card is aligned to the tab and stays in the column (`styles.css`, `.peek`).
+   */
+  readonly rect: { readonly top: number }
 }
 
 export interface PeekProps {
@@ -83,7 +89,7 @@ export function Peek({ target, capture }: PeekProps): React.ReactElement | null 
       aria-hidden="true"
       className={`peek${peek.leaving ? ' leaving' : ''}`}
       onAnimationEnd={peek.onAnimationEnd}
-      style={{ top: `${Math.round(shown.rect.top)}px`, right: `${Math.round(shown.rect.right)}px` }}
+      style={{ top: `${Math.round(shown.rect.top)}px` }}
     >
       <div className="peek-title">{shown.title}</div>
       <div className="peek-url">{shown.url}</div>

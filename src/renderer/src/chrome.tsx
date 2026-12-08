@@ -68,7 +68,7 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
   /** Right-click opens the shared tab menu; the row only reports where and which tab. */
   onMenu: (event: React.MouseEvent, tab: TabInfo) => void
   /** Reports where the row is, so the preview can sit next to it. Null when the mouse leaves. */
-  onPeek: (target: { id: number; title: string; url: string; rect: { top: number; right: number; height: number } } | null) => void
+  onPeek: (target: { id: number; title: string; url: string; rect: { top: number; height: number } } | null) => void
   /** Drag wiring. Absent on agent rows, which are not draggable. */
   onDragStart?: () => void
   onDragOver?: (event: React.DragEvent) => void
@@ -120,12 +120,15 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
         // The timer is cleared on leave, so only a rest produces a card.
         const row = event.currentTarget
         peekTimer.current = window.setTimeout(() => {
+            // The card lives in the sidebar column, aligned to this tab's top. It used to be placed
+          // relative to the tab's left edge (`right: viewport - left`), which put a 320px card at
+          // x=-312 - entirely outside the window - because the tabs are inside the 248px sidebar.
           const rect = row.getBoundingClientRect()
           onPeek({
             id: tab.id,
             title: tabLabel(tab, t),
             url: tab.displayUrl,
-            rect: { top: rect.top, right: window.innerWidth - rect.left + 8, height: rect.height }
+            rect: { top: rect.top, height: rect.height }
           })
         }, 400)
       }}

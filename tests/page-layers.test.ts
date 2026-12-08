@@ -70,11 +70,21 @@ test('a registered disposition is one of the four, and it is carried out somewhe
 })
 
 test('a hidden page is hidden for both kinds of overlay', () => {
+  const store = read('src/renderer/src/store.ts')
   for (const layer of PAGE_LAYERS.filter((entry) => entry.disposition === 'hide')) {
-    assert.match(
-      read(layer.where),
-      /useCoversPage\(|modalOpen/,
-      `${layer.selector} is registered as hiding the page, but nothing in ${layer.where} does it`
+    if (layer.mechanism.startsWith('useCoversPage(')) {
+      assert.ok(
+        read(layer.where).includes(layer.mechanism),
+        `${layer.selector} says ${layer.mechanism} hides the page, and ${layer.where} does not call it`
+      )
+      continue
+    }
+    // The other kind: a store flag. It hides the page only if `MODAL_FLAGS` names it, because that list
+    // is what `App` reads - the same drift that hid `providerOpen` behind the page for a release.
+    const flags = /MODAL_FLAGS\s*=\s*\[[^\]]*\]/.exec(store)?.[0] ?? ''
+    assert.ok(
+      flags.includes(`'${layer.mechanism}'`),
+      `${layer.selector} relies on ${layer.mechanism}, which is not in MODAL_FLAGS, so nothing hides the page`
     )
   }
 })
@@ -93,5 +103,39 @@ test('nothing stays pending without saying so out loud', () => {
   assert.ok(pending.length <= 2, `too many pending layers: ${pending.map((layer) => layer.selector).join(', ')}`)
   for (const layer of pending) {
     assert.ok((layer.pending ?? '').length > 20, `${layer.selector}'s pending note does not say what is missing`)
+  }
+})
+
+test('the tab preview stays inside the sidebar column by arithmetic, not by measurement', () => {
+  const css = read('src/renderer/src/styles.css')
+  const sidebar = Number(/--sidebar-width:\s*(\d+)px/.exec(css)?.[1])
+  assert.ok(Number.isFinite(sidebar) && sidebar > 100, 'the sidebar width has to be a token, not a guess')
+  const peek = /\.peek \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  assert.match(peek, /left:\s*8px/, 'the card is pinned to the column, not to the tab\'s left edge')
+  assert.match(
+    peek,
+    /width:\s*calc\(var\(--sidebar-width\) - 12px\)/,
+    'the width is expressed in the column, so the two cannot drift apart'
+  )
+  assert.doesNotMatch(peek, /width:\s*\d+px/, 'a fixed width is what put a 320px card at x=-312')
+  // 8px inset + (sidebar - 12) wide = sidebar - 4 at most: inside the column, and the page starts one
+  // 8px gutter after it (`App.tsx` lays the page beside the sidebar), so the page left edge is
+  // sidebar + 8 and the card's right edge is sidebar - 4: a 12px gap, not luck. Measured on screen as
+  // page.left 256 with the card ending at 244.
+  const cardRight = 8 + (sidebar - 12)
+  const pageLeft = sidebar + 8
+  assert.ok(pageLeft - cardRight >= 8, `the card ends at ${cardRight}px and the page starts at ${pageLeft}px`)
+})
+
+test('each row names its own mechanism, so deleting one call turns exactly one row red', () => {
+  const seen = new Map<string, string>()
+  for (const layer of PAGE_LAYERS) {
+    const previous = seen.get(layer.mechanism)
+    assert.equal(
+      previous,
+      undefined,
+      `${layer.selector} and ${previous ?? ''} share the mechanism "${layer.mechanism}": removing one call would leave both green`
+    )
+    seen.set(layer.mechanism, layer.selector)
   }
 })
