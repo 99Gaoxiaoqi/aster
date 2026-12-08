@@ -9,7 +9,8 @@
  * The card is positioned against the tab that asked for it rather than centred on the window: a
  * preview that appears far from its trigger reads as a different feature.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { clampPeekTop } from './peek-placement'
 import { useExitWhenClosed } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
 
@@ -45,6 +46,13 @@ export function Peek({ target, capture }: PeekProps): React.ReactElement | null 
    * target the card drew, and the capture below reads it so the exit keeps its picture.
    */
   const [shown, setShown] = useState<PeekTarget | null>(target)
+  const card = useRef<HTMLDivElement>(null)
+  /**
+   * The card's height, measured rather than assumed: it grows when the capture lands (a placeholder is
+   * shorter than a picture), and a top clamped against the empty version would put the picture's foot
+   * below the window - the vertical half of the bug this fixed horizontally.
+   */
+  const [cardHeight, setCardHeight] = useState(0)
   const peek = useExitWhenClosed<HTMLDivElement>(target !== null, () => setShown(null), 80)
 
   useEffect(() => {
@@ -82,14 +90,29 @@ export function Peek({ target, capture }: PeekProps): React.ReactElement | null 
     }
   }, [shown, capture])
 
+  // Re-measured whenever the contents can change size, and by observer for anything else (a title that
+  // wraps, a slow picture). `max-height` in the stylesheet is the last resort if this never runs.
+  useLayoutEffect(() => {
+    const element = card.current
+    if (element === null) return
+    const measure = (): void => setCardHeight(element.getBoundingClientRect().height)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [shown, image, failed])
+
   if (shown === null) return null
+
+  const top = clampPeekTop(shown.rect.top, cardHeight, window.innerHeight)
 
   return (
     <div
+      ref={card}
       aria-hidden="true"
       className={`peek${peek.leaving ? ' leaving' : ''}`}
       onAnimationEnd={peek.onAnimationEnd}
-      style={{ top: `${Math.round(shown.rect.top)}px` }}
+      style={{ top: `${Math.round(top)}px` }}
     >
       <div className="peek-title">{shown.title}</div>
       <div className="peek-url">{shown.url}</div>

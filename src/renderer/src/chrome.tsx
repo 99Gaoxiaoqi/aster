@@ -1357,15 +1357,14 @@ export function Topbar() {
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
           </button>
-          {/* A shell page has no document, so reload is grey and says why. The native title is the
-              answer that reaches this row today: the page view paints over `.reason-tip`. #7 clamps
-              that tip into the topbar and deletes this line. */}
+          {/* A shell page has no document, so reload is grey and says why. The sentence is the same
+              key the reason tip uses (`chrome.noReload`): the tip is clamped into the topbar now, so it
+              reaches this row and a second native tooltip would only repeat it. */}
           <button
             aria-label={activeTab?.loading ? t('chrome.stopLoading') : t('chrome.reload')}
             className="nav-button"
             data-disabled-reason={shellDrawnPage ? t('chrome.noReload') : undefined}
             disabled={shellDrawnPage}
-            title={shellDrawnPage ? t('chrome.noReload') : undefined}
             onClick={() => (activeTab?.loading ? void window.aster.tabs.stop(activeId ?? undefined) : void window.aster.tabs.reload(activeId ?? undefined))}
             type="button"
           >

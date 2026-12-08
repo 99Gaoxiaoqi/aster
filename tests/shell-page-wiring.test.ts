@@ -62,7 +62,9 @@ test('reload is grey on a page the shell draws, for a reason it states', () => {
     /data-disabled-reason=\{shellDrawnPage \? t\('chrome\.noReload'\)/,
     'the disabled state and the sentence come from the same value, not a second condition that can drift'
   )
-  assert.match(button, /title=\{shellDrawnPage \? t\('chrome\.noReload'\)/, 'a native title explains it where the custom tip cannot reach')
+  // #7 clamped `.reason-tip` into the topbar row, so the sentence reaches this button through the tip;
+  // the native title was removed rather than left to show a second, duplicate tooltip.
+  assert.doesNotMatch(button, /title=\{shellDrawnPage/, 'one explanation, not two: the tip and a native title together')
   assert.ok(zhCN['chrome.noReload'].length > 4, 'the reason is a sentence, not a marker')
 })
 

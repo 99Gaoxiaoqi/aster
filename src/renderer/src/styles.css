@@ -2008,6 +2008,10 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
      right = 8 + 236 = 244) instead of hanging outside the window as it did at 320px wide. */
   left: 8px;
   width: calc(var(--sidebar-width) - 12px);
+  /* Last resort for the vertical clamp: if a measurement races a picture arriving, the card still
+     cannot grow past the window. The title stays readable, which is the part that has to survive. */
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
   padding: var(--pad-row);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

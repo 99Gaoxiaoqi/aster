@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { TOOLTIP_GAP, placeTooltip } from '../src/renderer/src/tooltip-placement.js'
+import {
+  TOOLTIP_GAP,
+  placeTooltip,
+  type TooltipPosition,
+  type TooltipRect,
+  type TooltipSize
+} from '../src/renderer/src/tooltip-placement.js'
 
 /**
  * @kind behavior
@@ -51,4 +57,51 @@ test('nowhere fits: the side with more room wins, still clamped inside the windo
   const placed = placeTooltip(at(10, 60), { width: 400, height: 120 }, { width: 200, height: 200 })
   assert.equal(placed.side, 'below')
   assert.ok(placed.top >= 6)
+})
+
+/**
+ * The page's rectangle, as a keep-out.
+ *
+ * Two separate questions, and they fail independently: a tip can be outside the page and still stick out
+ * of the topbar row (a 260px tip over a 54px row), or fit the row and overlap the page (the bug the owner
+ * reported on the address bar). Both are asserted below.
+ */
+const page: TooltipRect = { left: 256, top: 54, right: 1440, bottom: 920 }
+const intersects = (p: TooltipPosition, size: TooltipSize, box: TooltipRect): boolean =>
+  p.left + size.width > box.left && p.left < box.right && p.top + size.height > box.top && p.top < box.bottom
+
+test('a tip under a topbar control goes into the row instead of onto the page', () => {
+  // The reload button, disabled on a skills page: the tip is wider than the sidebar, so "beside" cannot
+  // work and "below" would land in the page.
+  const reload = at(1100, 16)
+  const size = { width: 260, height: 34 }
+  const placed = placeTooltip(reload, size, { width: 1440, height: 920 }, page)
+  assert.equal(intersects(placed, size, page), false, 'the tip must not be painted under the page view')
+  assert.ok(
+    placed.top + size.height <= page.top,
+    `the tip has to stay in the topbar row (foot ${placed.top + size.height} vs page top ${page.top})`
+  )
+})
+
+test('the same tip still keeps clear of the page when its control sits on the page\'s left edge', () => {
+  const nearEdge = at(258, 16)
+  const size = { width: 200, height: 30 }
+  const placed = placeTooltip(nearEdge, size, { width: 1440, height: 920 }, page)
+  assert.equal(intersects(placed, size, page), false)
+})
+
+test('a narrow window: the window wins, and this is the one case that cannot be both', () => {
+  // 260px of tip in a 400px window whose page starts at x=120: there is no rectangle inside the window
+  // and outside the page. The window wins, because a tip half off the screen cannot be read at all -
+  // and the recorded decision is that a hint painted under the page view for a moment is the lesser
+  // problem. If that ever has to be impossible, the tip needs a native surface, not another branch.
+  const narrow: TooltipRect = { left: 120, top: 54, right: 400, bottom: 300 }
+  const size = { width: 260, height: 34 }
+  const placed = placeTooltip(at(130, 16), size, { width: 400, height: 300 }, narrow)
+  assert.ok(placed.left >= 6 && placed.left + size.width <= 400 - 6, 'the tip stays inside the window')
+})
+
+test('with no page measured, the placement is what it always was', () => {
+  const placed = placeTooltip(at(100, 20), tip, window)
+  assert.equal(placed.side, 'below')
 })

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { DISABLED_HINT_MS } from './disabled-reason-model'
+import { pageRect } from './page-rect'
 import { placeTooltip, type TooltipPosition } from './tooltip-placement'
 
 /**
@@ -71,11 +72,14 @@ export function DisabledReasonLayer(): ReactElement | null {
     const element = tipRef.current
     if (tip === null || element === null) return
     const measured = element.getBoundingClientRect()
+    const tipKeepOut = pageRect()
     setPosition(
-      placeTooltip(tip.anchor, { width: measured.width, height: measured.height }, {
-        width: window.innerWidth,
-        height: window.innerHeight
-      })
+      placeTooltip(
+        tip.anchor,
+        { width: measured.width, height: measured.height },
+        { width: window.innerWidth, height: window.innerHeight },
+        tipKeepOut
+      )
     )
   }, [tip])
 
