@@ -104,7 +104,11 @@ test('the layer fix is actually called, not just computed', () => {
   assert.match(app, /setPageHidden\(/, APP + ' computes modalOpen but never tells the main process to hide the page')
   assert.match(
     app,
-    /setPageHidden\(modalOpen\)/,
-    'modalOpen must be what is passed to setPageHidden, or the two drift apart silently'
+    /setPageHidden\(pageHidden\)/,
+    'the derived value must be what is passed to setPageHidden, or the two drift apart silently'
   )
+  // Since #7 the hidden state is not "a modal is open" but "something is over the page": the address
+  // bar's dropdowns live in local state, so the store carries a count of them.
+  assert.match(app, /const pageHidden = modalOpen \|\| coveringPage/, 'both sources feed the one value')
+  assert.match(app, /state\.coveringPage > 0/, 'the count comes from the store, not from a second flag list')
 })

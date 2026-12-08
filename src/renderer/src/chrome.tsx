@@ -35,6 +35,7 @@ const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
 import { useMotionLive } from './motion-live'
 import { useExitWhenClosed } from './use-exit-presence'
+import { useCoversPage } from './covering-page'
 import { useTranslate } from './use-i18n'
 import { tabLabel } from './tab-label'
 
@@ -930,6 +931,11 @@ export function Topbar() {
   const suggestions = useShell((state) => state.suggestions)
   const setSuggestions = useShell((state) => state.setSuggestions)
   const [offerOpen, setOfferOpen] = useState(false)
+  // Both of these are drawn under the address bar, which is inside the page's rectangle: while they are
+  // open the page view steps aside (`page-layers.ts` says why the two that matter are these).
+  const suggestOpen = shouldShowList(address, suggestRows)
+  useCoversPage(suggestOpen)
+  useCoversPage(offerOpen)
   const [offerBusy, setOfferBusy] = useState(false)
   const [offerPick, setOfferPick] = useState<SchedulePick>(NO_SCHEDULE)
   const siteHost = (() => {
@@ -1398,7 +1404,7 @@ export function Topbar() {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
               <input
                 aria-autocomplete="list"
-                aria-expanded={shouldShowList(address, suggestRows)}
+                aria-expanded={suggestOpen}
                 autoComplete="off"
                 onChange={(event) => setAddress(event.target.value)}
                 onKeyDown={(event) => {
@@ -1524,7 +1530,7 @@ export function Topbar() {
               </div>
             ) : null}
             {siteOpen ? <SitePanel onClose={() => setSiteOpen(false)} trust={siteTrust} /> : null}
-            {shouldShowList(address, suggestRows) ? (
+            {suggestOpen ? (
               <ul className="address-suggest" role="listbox">
                 {suggestRows.map((row, index) => (
                   <li key={row.key}>
