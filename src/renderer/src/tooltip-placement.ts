@@ -48,6 +48,9 @@ const clamp = (value: number, low: number, high: number): number => Math.max(low
  *
  * `side` says what happened, which is what a test can assert without reproducing pixel arithmetic:
  * moving a button to the bottom of the window must flip the tip above it, not merely move it.
+ *
+ * `null` means "there is no position that satisfies the keep-out", and it is returned only when a
+ * keep-out was given: the caller falls back to a native tooltip rather than drawing half a sentence.
  */
 export const placeTooltip = (
   anchor: TooltipRect,
@@ -56,7 +59,7 @@ export const placeTooltip = (
   keepOut: TooltipRect | null = null,
   gap = TOOLTIP_GAP,
   margin = TOOLTIP_MARGIN
-): TooltipPosition => {
+): TooltipPosition | null => {
   const maxLeft = Math.max(margin, viewport.width - size.width - margin)
   const maxTop = Math.max(margin, viewport.height - size.height - margin)
   const centeredLeft = clamp((anchor.left + anchor.right) / 2 - size.width / 2, margin, maxLeft)
@@ -91,8 +94,11 @@ export const placeTooltip = (
   const left = anchor.left - gap - size.width
   if (left >= margin && !covered(left, centeredTop)) return { left, top: centeredTop, side: 'left' }
 
-  // Nowhere fits without covering something. Use the side with more room and stay inside the window;
-  // the gap still keeps the shadow off the control where that is possible.
+  // Nowhere fits. With a page to keep off, "nowhere" is a real answer: a tip clamped into what room is
+  // left would be half off the window (unreadable) or under the page view (invisible) - the caller draws
+  // a native tooltip instead, which the browser paints above the page view at any window size. Without a
+  // page rectangle there is only the window, and the side with more room inside it is still the answer.
+  if (keepOut !== null) return null
   const roomBelow = viewport.height - anchor.bottom
   const roomAbove = anchor.top
   if (roomBelow >= roomAbove) return { left: centeredLeft, top: clamp(below, margin, maxTop), side: 'below' }

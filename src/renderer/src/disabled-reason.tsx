@@ -18,7 +18,7 @@ import { placeTooltip, type TooltipPosition } from './tooltip-placement'
  * because "is there room below" is a question about the text's real height, not a guess.
  */
 export function DisabledReasonLayer(): ReactElement | null {
-  const [tip, setTip] = useState<{ text: string; anchor: DOMRect } | null>(null)
+  const [tip, setTip] = useState<{ text: string; anchor: DOMRect; element: Element } | null>(null)
   const [position, setPosition] = useState<TooltipPosition | null>(null)
   const tipRef = useRef<HTMLDivElement>(null)
 
@@ -28,6 +28,9 @@ export function DisabledReasonLayer(): ReactElement | null {
 
     const hide = (): void => {
       window.clearTimeout(timer)
+      // A tip that fell back to the native title leaves it on the control; without this the browser's
+      // own tooltip would keep arriving on every hover, with no two-second wait and no way to know why.
+      anchor?.removeAttribute('title')
       anchor = null
       setTip(null)
       setPosition(null)
@@ -44,7 +47,7 @@ export function DisabledReasonLayer(): ReactElement | null {
       const text = target.getAttribute('data-disabled-reason') ?? ''
       if (text === '') return
       timer = window.setTimeout(() => {
-        setTip({ text, anchor: target.getBoundingClientRect() })
+        setTip({ text, anchor: target.getBoundingClientRect(), element: target })
       }, DISABLED_HINT_MS)
     }
 
@@ -73,14 +76,21 @@ export function DisabledReasonLayer(): ReactElement | null {
     if (tip === null || element === null) return
     const measured = element.getBoundingClientRect()
     const tipKeepOut = pageRect()
-    setPosition(
-      placeTooltip(
-        tip.anchor,
-        { width: measured.width, height: measured.height },
-        { width: window.innerWidth, height: window.innerHeight },
-        tipKeepOut
-      )
+    const placed = placeTooltip(
+      tip.anchor,
+      { width: measured.width, height: measured.height },
+      { width: window.innerWidth, height: window.innerHeight },
+      tipKeepOut
     )
+    if (placed === null) {
+      // Nowhere the shell can draw it: hand the same sentence to the browser's own tooltip, which is
+      // painted above the page view at any window size. One explanation either way, never two.
+      tip.element.setAttribute('title', tip.text)
+      setPosition(null)
+      return
+    }
+    tip.element.removeAttribute('title')
+    setPosition(placed)
   }, [tip])
 
   if (tip === null) return null
