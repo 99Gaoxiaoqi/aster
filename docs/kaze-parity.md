@@ -16,6 +16,10 @@
 >
 > ⚠️ **过期文档比没文档更危险**：第五节第一次重写时发现，原表里三条 Skills 标注的“缺失”其实已经全部落地
 > （`35e3ba7`）。看到“缺失”先 `rg` 一遍，再决定要不要做。
+>
+> 引用口径：Kaze 的一侧一律写成 `kaze@0.43.0 app.asar :\src\<path>`。它是**发行包里的源码副本**，不是 git 仓库
+> （没有 commit 历史，拿不到“哪次改动引进来的”），所以不能写“Kaze 仓库里的 xxx”。本仓库**不收录** Kaze 的任何源码
+> 或测试文件（许可证 + 清洁室），只引用路径与机制描述。
 
 ## Top 5 建议先做
 
@@ -90,16 +94,16 @@
 
 | 功能 | Kaze 出处（文件 / CHANGELOG） | Aster 现状（`e73b5ce` 重写） | Kaze 的机制 | 工作量 | 依赖 |
 |---|---|---|---|---|---|
-| **站点知识（agent 学到的站点笔记，可编辑并复用于下次）** | `src/main/skills/skill-store.ts`；`skill-editor.tsx` 的 “What the agent has noted”；CHANGELOG 0.38.0、0.41.0 | **已对齐（`35e3ba7`）**。`src/agent/site-learning.ts` 就是 Kaze 那套：一次跑满 `MIN_CALLS=4` 次工具调用或一次失败后，由后台模型把该站点笔记整体重写；每行带最后确认日期，`STALE_DAYS=90` 未确认的行退场；每站点一个普通站点技能（frontmatter 带 `sites`、不带 `inputs`），与技能同目录同编辑器；`DAILY_TOKENS=3_000_000` 日预算 + 空闲任务队列（`site-jobs.ts`）；`site-lessons.ts` 给技能页“agent 对网站的了解”出列表。**用户可编辑**：列表行点了跳到“我的技能”并选中该文件，正文就是那个 `textarea` 编辑器 | 笔记不入单独存储，直接是技能文件；只有 agent 自己的消息被读，从不读人的浏览历史 | — | — |
-| **录制点击/输入** | `src/main/skills/skill-recorder.ts`（0.43.0）；CHANGELOG 录制技能 | **本 lane 补齐（`lane-skills-parity`）**。步骤模型七种动作与 `[[secret]]` 占位原本就有，缺的是页面侧采集；现在 `main/record-script.ts` 在独立 world（`RECORD_WORLD=1901`）里监听 click/change/focusout/keydown-Enter/submit，`preload/page-recorder.ts` 中继到 `aster:record:step`，`index.ts` 在录制期间才接收（`SkillRecorderSession.push` 里再按 `recordStep` 判合法性）；录制开始/结束开关 `BrowserManager.setRecordingCapture`，**私有标签永不安装** | 页面只报“我点了哪个控件（tag/id/name/role/可读标签）”，不报页面文本、不生成 CSS 路径；密码字段只报 `secret: true`；只收 `isTrusted` 事件（否则页面自己合成的点击会写进技能） | — | — |
-| **技能定时（“每个工作日 9 点跑这个技能”）** | `src/main/scheduled/scheduler.ts`、`src/agent/scheduled.ts`；CHANGELOG 0.40.0 | **已对齐（`35e3ba7`）**。`src/main/skill-schedule-runner.ts` + `shared/skill-schedule.ts` + `renderer/skill-schedule-picker.tsx`：`SKILL.md` frontmatter 的 `schedule: {freq, hour, minute}`，到期写 `.skill-schedules.json` 的 `lastRunAt`（写的是“开始之前”，所以不会重复跑），技能页的邀请卡与录制卡都能选习惯（每天/工作日/关闭） | 定时不是 cron：一个 runner 按“到期且今天没跑过”决定，结果作为一次普通 agent 会话 | — | — |
+| **站点知识（agent 学到的站点笔记，可编辑并复用于下次）** | `kaze@0.43.0 app.asar :\src\main\skills\skill-store.ts`；`kaze@0.43.0 app.asar :\src\renderer\src\views\pages\skills\skill-editor.tsx` 的 “What the agent has noted”；CHANGELOG 0.38.0、0.41.0 | **已对齐（`35e3ba7`）**。`src/agent/site-learning.ts` 就是 Kaze 那套：一次跑满 `MIN_CALLS=4` 次工具调用或一次失败后，由后台模型把该站点笔记整体重写；每行带最后确认日期，`STALE_DAYS=90` 未确认的行退场；每站点一个普通站点技能（frontmatter 带 `sites`、不带 `inputs`），与技能同目录同编辑器；`DAILY_TOKENS=3_000_000` 日预算 + 空闲任务队列（`site-jobs.ts`）；`site-lessons.ts` 给技能页“agent 对网站的了解”出列表。**用户可编辑**：列表行点了跳到“我的技能”并选中该文件，正文就是那个 `textarea` 编辑器 | 笔记不入单独存储，直接是技能文件；只有 agent 自己的消息被读，从不读人的浏览历史 | — | — |
+| **录制点击/输入** | `kaze@0.43.0 app.asar :\src\main\skills\skill-recorder.ts`（`install()`/`drain()`、`RECORD_WORLD=1901`）；CHANGELOG 录制技能 | **本 lane 补齐（`lane-skills-parity`）**。步骤模型七种动作与 `[[secret]]` 占位原本就有，缺的是页面侧采集；现在 `main/record-script.ts` 在独立 world（`RECORD_WORLD=1901`）里监听 click/change/focusout/keydown-Enter/submit，`preload/page-recorder.ts` 中继到 `aster:record:step`，`index.ts` 在录制期间才接收（`SkillRecorderSession.push` 里再按 `recordStep` 判合法性）；录制开始/结束开关 `BrowserManager.setRecordingCapture`，**私有标签永不安装** | 页面只报“我点了哪个控件（tag/id/name/role/可读标签）”，不报页面文本、不生成 CSS 路径；密码字段只报 `secret: true`；只收 `isTrusted` 事件（否则页面自己合成的点击会写进技能） | — | — |
+| **技能定时（“每个工作日 9 点跑这个技能”）** | `kaze@0.43.0 app.asar :\src\main\scheduled\scheduler.ts`、`:\src\agent\scheduled.ts`；CHANGELOG 0.40.0 | **已对齐（`35e3ba7`）**。`src/main/skill-schedule-runner.ts` + `shared/skill-schedule.ts` + `renderer/skill-schedule-picker.tsx`：`SKILL.md` frontmatter 的 `schedule: {freq, hour, minute}`，到期写 `.skill-schedules.json` 的 `lastRunAt`（写的是“开始之前”，所以不会重复跑），技能页的邀请卡与录制卡都能选习惯（每天/工作日/关闭） | 定时不是 cron：一个 runner 按“到期且今天没跑过”决定，结果作为一次普通 agent 会话 | — | — |
 
 ## 五之二、Skills 还没对齐的部分（同一基线，四件小事）
 
 | 项 | Kaze 出处 | 现状 | 说明 |
 |---|---|---|---|
-| **观察卡的时间范围 + 频次** | `skill-offer-popover.tsx`、`shared/skill-suggestions.ts` | **本 lane 补齐**：`SuggestionOffer` 带 `firstAt`/`lastAt`，`offerWhy()` 一处生成“11/25 到 12/03 之间你问了我 6 次这类问题：”，技能页与回复下的卡共用；单日另有两条文案。地址栏那条仍用“最近 30 天”（它的数是 `recentCount`，与全时段 `count` 不是一个总体） | 数据本来就有（`SuggestionRecord`），缺的是卡片口径 |
-| **录制器“说得出录了什么”** | `skill-recorder.ts:describeSteps` | **未做**：我们的报告在 `skill-recorder.ts` 的 `describeStep`（人读那一半），但没有 Kaze 那种“连续同一页的导航只记一次”的折叠 | 想对齐再加，不影响回放 |
+| **观察卡的时间范围 + 频次** | `kaze@0.43.0 app.asar :\src\renderer\src\views\overlay\skill-offer-popover.tsx`、`:\src\shared\skill-suggestions.ts` | **本 lane 补齐**：`SuggestionOffer` 带 `firstAt`/`lastAt`，`offerWhy()` 一处生成“11/25 到 12/03 之间你问了我 6 次这类问题：”，技能页与回复下的卡共用；单日另有两条文案。地址栏那条仍用“最近 30 天”（它的数是 `recentCount`，与全时段 `count` 不是一个总体） | 数据本来就有（`SuggestionRecord`），缺的是卡片口径 |
+| **录制器“说得出录了什么”** | `kaze@0.43.0 app.asar :\src\main\skills\skill-recorder.ts` 的 `describeSteps` | **未做**：我们的报告在 `skill-recorder.ts` 的 `describeStep`（人读那一半），但没有 Kaze 那种“连续同一页的导航只记一次”的折叠 | 想对齐再加，不影响回放 |
 | **录制完给模型的那段话** | 同上 `describeSteps` | **部分**：文件里两半（列表 + JSON）已有，模型只读列表 | 可以另议 |
 | **真窗口验证** | — | **未做**：本 lane 的页面采集没有任何真窗口读数，只有单元测试（协议/中继/脚本字符串） | 合并前需由验证线开一次窗口：开始录制 → 点一个按钮 → 填一个字段 → 停止 → 看步骤条数与动作类型 |
 
