@@ -87,9 +87,11 @@ export const PAGE_LAYERS: readonly PageLayer[] = [
   {
     selector: '.peek',
     disposition: 'clamp',
-    where: 'src/renderer/src/styles.css',
-    mechanism: 'width: calc(var(--sidebar-width) - 12px)',
-    why: '悬停预览是顺手看的东西，藏页面会让鼠标扫过标签栏时整块内容闪；卡在侧栏列内就不会进页面矩形'
+    where: 'src/renderer/src/peek.tsx',
+    mechanism: 'clampPeekTop(shown.rect.top',
+    why:
+      '悬停预览是顺手看的东西，藏页面会让鼠标扫过标签栏时整块内容闪；' +
+      '横向天然不越界，因为卡片宽度锁在 calc(var(--sidebar-width) - 12px)，真正要夹的是纵向'
   },
   {
     selector: '.space-list',

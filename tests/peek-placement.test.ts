@@ -9,6 +9,8 @@
  * is already on screen, and a picture is taller than the placeholder.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
 
 import { clampPeekTop } from '../src/renderer/src/peek-placement.js'
@@ -31,4 +33,25 @@ test('the height is the real one: growing the card moves the top up', () => {
   const placeholder = clampPeekTop(700, 161, 920)
   const withPicture = clampPeekTop(700, 260, 920)
   assert.ok(withPicture < placeholder, 'a taller card has to sit higher, or its foot leaves the window')
+})
+
+/**
+ * Where the height the clamp uses comes from, checked as source because it is a decision about which
+ * number to measure.
+ *
+ * The entrance animation scales the card (`motion-pop`), so `getBoundingClientRect().height` reports the
+ * projected size - smaller while it plays, and `ResizeObserver` does not fire when only a transform
+ * changes. Clamping with it left a margin chosen by the animation's phase: 3px of window gap on one
+ * hover and 8px on the next, from identical code.
+ */
+const SOURCE = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/renderer/src/peek.tsx'), 'utf8')
+
+test('the clamp measures layout height, not the transform-projected one', () => {
+  assert.match(SOURCE, /clampPeekTop\(shown\.rect\.top, cardHeight/, 'the clamp call moved; update this check')
+  assert.match(SOURCE, /element\.offsetHeight/, 'the height has to come from layout, which a transform does not change')
+  assert.doesNotMatch(
+    SOURCE,
+    /getBoundingClientRect\(\)\.height/,
+    'a projected height is only correct at the end of the entrance animation, and this clamp runs during it'
+  )
 })

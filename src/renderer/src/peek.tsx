@@ -95,7 +95,11 @@ export function Peek({ target, capture }: PeekProps): React.ReactElement | null 
   useLayoutEffect(() => {
     const element = card.current
     if (element === null) return
-    const measure = (): void => setCardHeight(element.getBoundingClientRect().height)
+    // `offsetHeight`, not the rect: the entrance animation scales the card with a transform, and a rect
+    // is the projected size - measuring during those 200ms under-reports the height, and the clamp then
+    // leaves a margin nobody chose (3px one hover, 8px the next). Layout height is what this clamp is
+    // about: how much room the card takes, not how big it looks mid-animation.
+    const measure = (): void => setCardHeight(element.offsetHeight)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
