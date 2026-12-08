@@ -39,10 +39,14 @@ test('take over means the user takes the page, and its label says so', () => {
   assert.ok(takeOver && handBack)
   // `takeOverTab()` sets agent=false: the page becomes the user's. A label claiming it hands the
   // page to the agent is the one mistake a person cannot detect until the page changes under them.
-  assert.match(takeOver.label, /接管/)
-  assert.doesNotMatch(takeOver.label, /交由.*Agent|交给.*Agent/)
-  assert.match(handBack.label, /Agent/)
-  assert.doesNotMatch(handBack.label, /交还给用户|还给你/)
+  assert.match(takeOver.label.zh, /接管/)
+  assert.doesNotMatch(takeOver.label.zh, /交由.*Agent|交给.*Agent/)
+  assert.match(handBack.label.zh, /Agent/)
+  assert.doesNotMatch(handBack.label.zh, /交还给用户|还给你/)
+  // The English rows have to say the same thing: a label that reverses the action is undetectable until
+  // the page changes under the person, and that is true in either language.
+  assert.match(takeOver.label.en, /[Tt]ake over/)
+  assert.match(handBack.label.en, /Agent/)
 })
 
 test('the takeover pair follows ownership, not the tab existing', () => {

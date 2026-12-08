@@ -45,9 +45,19 @@ export const currentLanguage = (systemLocale: string = navigatorLanguage()): Lan
   return resolveLanguage(setting, systemLocale)
 }
 
+/**
+ * The language the window is drawn in, for the surfaces that pick copy from somewhere other than the
+ * catalog: the action table carries both languages in each row.
+ *
+ * It reads the same snapshot `useTranslate` does, and `useTranslate` is written in terms of it, so the two
+ * cannot disagree about what language the window is in.
+ */
+export const useLanguage = (): Language =>
+  useSyncExternalStore(subscribe, languageSnapshot, languageSnapshot)
+
 /** A `t(key, params)` bound to the current language, re-rendering its component when the language changes. */
 export const useTranslate = (): ((key: string, params?: Record<string, string | number>) => string) => {
-  const language = useSyncExternalStore(subscribe, languageSnapshot, languageSnapshot)
+  const language = useLanguage()
   return useCallback(
     (key: string, params) => translatorFor(catalogs[language])(key, params),
     [language]

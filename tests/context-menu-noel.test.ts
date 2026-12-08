@@ -49,7 +49,10 @@ test('every action-shaped row resolves in the action table', () => {
 
 test('the four menus are not the same menu', () => {
   const rows = (kind: 'tab' | 'page' | 'link' | 'selection'): string[] =>
-    menuItemsFor(kind, tabContext({ linkUrl: 'https://example.test/' })).map((item) => item.kind + ':' + item.label)
+    menuItemsFor(kind, tabContext({ linkUrl: 'https://example.test/' })).map(
+      // Labels are bilingual rows now; the Chinese side is the one this file has always asserted on.
+      (item) => item.kind + ':' + item.label.zh
+    )
 
   const tab = rows('tab')
   const page = rows('page')
@@ -126,6 +129,7 @@ test('the template runs the row it was built for, and copies the link it was bui
   const copied: string[] = []
 
   const pageTemplate = templateFor(menuItemsFor('page', tabContext({ canGoBack: true })), {
+    language: 'zh-CN',
     run: (id) => ran.push(id),
     writeText: (text) => copied.push(text)
   })
@@ -135,6 +139,7 @@ test('the template runs the row it was built for, and copies the link it was bui
   assert.deepEqual(ran, ['tabs:back'], 'the Back row ran something else')
 
   const linkTemplate = templateFor(menuItemsFor('link', tabContext({ linkUrl: 'https://a.test/x' })), {
+    language: 'zh-CN',
     run: (id) => ran.push(id),
     writeText: (text) => copied.push(text)
   })
@@ -147,6 +152,7 @@ test('the template runs the row it was built for, and copies the link it was bui
 
 test('a disabled row is passed through as disabled, not silently enabled', () => {
   const template = templateFor(menuItemsFor('page', tabContext({ canGoBack: false })), {
+    language: 'zh-CN',
     run: () => undefined,
     writeText: () => undefined
   })
@@ -195,6 +201,7 @@ test('attachContextMenu pops once with the rows for the kind, and detaches clean
   }
 
   const detach = attachContextMenu(host, {
+    language: () => 'zh-CN',
     runtime,
     run: () => undefined,
     writeText: () => undefined,
@@ -234,6 +241,7 @@ test('a context function is asked again on every popup, so a navigated tab is ju
 
   let canGoBack = false
   attachContextMenu(host, {
+    language: () => 'zh-CN',
     runtime,
     run: () => undefined,
     writeText: () => undefined,

@@ -26,7 +26,7 @@ const flatten = (items: readonly AppMenuItem[]): AppMenuItem[] =>
   items.flatMap((item) => [item, ...(item.submenu === undefined ? [] : flatten(item.submenu))])
 
 test('the menu has the five named groups, in the order a person reads them', () => {
-  const menu = buildAppMenuTemplate({ run: () => undefined })
+  const menu = buildAppMenuTemplate({ run: () => undefined, language: 'zh-CN' })
   assert.deepEqual(
     menu.map((group) => group.label),
     ['文件', '编辑', '视图', '历史', '帮助']
@@ -36,7 +36,7 @@ test('the menu has the five named groups, in the order a person reads them', () 
 
 test('every clickable row runs an id from the action table, and nothing else', () => {
   const ran: ActionId[] = []
-  const clickable = flatten(buildAppMenuTemplate({ run: (id) => ran.push(id) })).filter(
+  const clickable = flatten(buildAppMenuTemplate({ run: (id) => ran.push(id), language: 'zh-CN' })).filter(
     (item) => item.click !== undefined
   )
   assert.ok(clickable.length >= 10, `expected a usable menu, found ${clickable.length} clickable rows`)
@@ -56,7 +56,7 @@ test('every clickable row runs an id from the action table, and nothing else', (
 
 test('roles cover the editing commands, so the menu does not reimplement them', () => {
   const roles = new Set(
-    flatten(buildAppMenuTemplate({ run: () => undefined }))
+    flatten(buildAppMenuTemplate({ run: () => undefined, language: 'zh-CN' }))
       .map((item) => item.role)
       .filter((role): role is string => role !== undefined)
   )
@@ -66,7 +66,7 @@ test('roles cover the editing commands, so the menu does not reimplement them', 
 })
 
 test('no row carries an accelerator: the keyboard layer already claims those keys', () => {
-  const withAccelerator = flatten(buildAppMenuTemplate({ run: () => undefined })).filter(
+  const withAccelerator = flatten(buildAppMenuTemplate({ run: () => undefined, language: 'zh-CN' })).filter(
     (item) => 'accelerator' in item || 'accelerator' in (item as Record<string, unknown>)
   )
   assert.deepEqual(withAccelerator, [], 'a menu accelerator would deliver a second copy of the same keystroke')
@@ -99,7 +99,7 @@ function code(text: string): string {
  */
 test('the File menu has one recording row, labelled by the recorder state', () => {
   const rowsFor = (recording: boolean): AppMenuItem[] =>
-    flatten(buildAppMenuTemplate({ run: () => undefined, recording: () => recording })).filter(
+    flatten(buildAppMenuTemplate({ run: () => undefined, recording: () => recording, language: 'zh-CN' })).filter(
       (item) => item.click !== undefined && (item.label ?? '').includes('录制')
     )
 
@@ -107,7 +107,7 @@ test('the File menu has one recording row, labelled by the recorder state', () =
   assert.deepEqual(rowsFor(true).map((item) => item.label), ['停止录制'])
 
   const ran: ActionId[] = []
-  const row = flatten(buildAppMenuTemplate({ run: (id) => ran.push(id) })).find(
+  const row = flatten(buildAppMenuTemplate({ run: (id) => ran.push(id), language: 'zh-CN' })).find(
     (item) => (item.label ?? '').includes('录制')
   )
   row?.click?.()

@@ -9,7 +9,7 @@
  * Kept free of `electron` imports so the template can be built and inspected in a node test. `index.ts` owns the
  * one call that turns it into a real menu.
  */
-import type { ActionId } from '../shared/actions'
+import { actionById, translated, type ActionId, type Bilingual } from '../shared/actions'
 
 /** The subset of Electron's menu item shape this module builds. */
 export interface AppMenuItem {
@@ -25,66 +25,92 @@ export interface AppMenuDeps {
   run: (id: ActionId) => void
   /** Whether a skill recording is open, for the File row's label. Absent means not recording. */
   recording?: () => boolean
+  /** The language the window is drawn in. A native menu cannot ask the renderer, so it is passed in. */
+  language: 'zh-CN' | 'en'
 }
 
-export const buildAppMenuTemplate = (deps: AppMenuDeps): AppMenuItem[] => [
+const MENU_TITLES = {
+  file: { zh: '文件', en: 'File' },
+  edit: { zh: '编辑', en: 'Edit' },
+  view: { zh: '视图', en: 'View' },
+  history: { zh: '历史', en: 'History' },
+  help: { zh: '帮助', en: 'Help' }
+} as const satisfies Record<string, Bilingual>
+
+export const buildAppMenuTemplate = (deps: AppMenuDeps): AppMenuItem[] => {
+  const title = (name: keyof typeof MENU_TITLES): string => translated(MENU_TITLES[name], deps.language)
+  // Every action row reads its words from the one table. This file used to spell them again, which is how a
+  // menu row and the palette row for the same action could say different things.
+  const row = (id: ActionId, label?: Bilingual): AppMenuItem => {
+    const action = actionById(id)
+    const text = label ?? action?.label
+    return {
+      label: text === undefined ? id : translated(text, deps.language),
+      click: () => deps.run(id)
+    }
+  }
+
+  return [
   {
-    label: '文件',
+    label: title('file'),
     submenu: [
-      { label: '新窗口', click: () => deps.run('window:new') },
-      { label: '新标签页', click: () => deps.run('tabs:create') },
-      { label: '新建隐私窗口', click: () => deps.run('tabs:newPrivate') },
+      row('window:new'),
+      row('tabs:create'),
+      row('tabs:newPrivate'),
       // The label follows the recorder's state, as a start/stop row reads; the window rebuilds the menu
       // when recording changes, because a menu built once would keep saying "record" while it records.
-      { label: deps.recording?.() === true ? '停止录制' : '录制技能…', click: () => deps.run('skills:record') },
+      row('skills:record', deps.recording?.() === true
+        ? { zh: '停止录制', en: 'Stop recording' }
+        : undefined),
       { type: 'separator' },
-      { label: '关闭标签页', click: () => deps.run('tabs:close') },
+      row('tabs:close'),
       { type: 'separator' },
-      { label: '设置', click: () => deps.run('settings:open') },
+      row('settings:open'),
       { type: 'separator' },
       { label: '退出', role: 'quit' }
     ]
   },
   {
-    label: '编辑',
+    label: title('edit'),
     submenu: [
-      { label: '撤销', role: 'undo' },
-      { label: '重做', role: 'redo' },
+      { label: translated({ zh: '撤销', en: 'Undo' }, deps.language), role: 'undo' },
+      { label: translated({ zh: '重做', en: 'Redo' }, deps.language), role: 'redo' },
       { type: 'separator' },
-      { label: '剪切', role: 'cut' },
-      { label: '复制', role: 'copy' },
-      { label: '粘贴', role: 'paste' },
-      { label: '全选', role: 'selectAll' }
+      { label: translated({ zh: '剪切', en: 'Cut' }, deps.language), role: 'cut' },
+      { label: translated({ zh: '复制', en: 'Copy' }, deps.language), role: 'copy' },
+      { label: translated({ zh: '粘贴', en: 'Paste' }, deps.language), role: 'paste' },
+      { label: translated({ zh: '全选', en: 'Select all' }, deps.language), role: 'selectAll' }
     ]
   },
   {
-    label: '视图',
+    label: title('view'),
     submenu: [
-      { label: '刷新', click: () => deps.run('tabs:reload') },
-      { label: '后退', click: () => deps.run('tabs:back') },
-      { label: '前进', click: () => deps.run('tabs:forward') },
+      row('tabs:reload'),
+      row('tabs:back'),
+      row('tabs:forward'),
       { type: 'separator' },
-      { label: '放大页面', click: () => deps.run('zoom:in') },
-      { label: '缩小页面', click: () => deps.run('zoom:out') },
-      { label: '恢复页面缩放', click: () => deps.run('zoom:reset') },
+      row('zoom:in'),
+      row('zoom:out'),
+      row('zoom:reset'),
       { type: 'separator' },
-      { label: '阅读模式', click: () => deps.run('page:reader') },
-      { label: '开发者工具', click: () => deps.run('page:devTools') },
+      row('page:reader'),
+      row('page:devTools'),
       { type: 'separator' },
-      { label: '全屏 / 退出全屏', click: () => deps.run('window:fullscreen') }
+      row('window:fullscreen')
     ]
   },
   {
-    label: '历史',
+    label: title('history'),
     submenu: [
-      { label: '历史记录', click: () => deps.run('history:open') },
-      { label: '书签', click: () => deps.run('bookmarks:open') },
-      { label: '活动记录', click: () => deps.run('activity:open') },
-      { label: '下载', click: () => deps.run('downloads:open') }
+      row('history:open'),
+      row('bookmarks:open'),
+      row('activity:open'),
+      row('downloads:open')
     ]
   },
   {
-    label: '帮助',
+    label: title('help'),
     submenu: [{ label: '关于 Aster', role: 'about' }]
   }
-]
+  ]
+}

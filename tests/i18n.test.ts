@@ -6,7 +6,11 @@
  * screen, and the only question worth testing is whether what renders is *recognisably wrong*.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
+
+import { bodyOf } from './support/source-window.js'
 
 import {
   MISSING_MARKER,
@@ -100,4 +104,26 @@ test('two languages must agree about placeholders, or one of them renders a para
   assert.notDeepEqual(placeholdersOf('{n} items'), placeholdersOf('{count} items'))
   assert.deepEqual(placeholdersOf(zh['a.two'] ?? ''), placeholdersOf(en['a.two'] ?? ''))
   assert.deepEqual(placeholdersOf('no params'), [])
+})
+
+/**
+ * `useLanguage()` and `t()` must answer for the same language.
+ *
+ * #15's original defect was a window that was English everywhere except the menus, which stayed Chinese. Two
+ * readers of "what language is this window in" that can disagree reproduce exactly that, and in the harder
+ * direction: a menu in English while every catalog string around it is Chinese. So the hook that hands the
+ * action table its language is written in terms of the same snapshot `useTranslate` reads - this test pins
+ * that, by reading the source of both.
+ */
+test('the language hook and the translator read the same snapshot', () => {
+  const source = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/renderer/src/use-i18n.ts'), 'utf8')
+  const languageHook = bodyOf(source, 'export const useLanguage = (): Language =>', 20)
+  assert.match(languageHook, /languageSnapshot/, 'useLanguage does not read the one language snapshot')
+  const translator = bodyOf(
+    source,
+    'export const useTranslate = (): ((key: string, params?: Record<string, string | number>) => string) => {',
+    40
+  )
+  assert.match(translator, /const language = useLanguage\(\)/, 'useTranslate computes its own language again')
+  assert.doesNotMatch(translator, /resolveLanguage\(/, 'useTranslate resolves the language a second time')
 })

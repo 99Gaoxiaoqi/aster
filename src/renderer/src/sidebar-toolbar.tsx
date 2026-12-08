@@ -1,12 +1,12 @@
 import { createElement, useEffect, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import { ACTIONS, actionById } from '../../shared/actions'
+import { ACTIONS, actionById, actionLabel } from '../../shared/actions'
 import type { ActionId } from '../../shared/actions'
 import { ACTION_ICONS } from './action-icons'
 import { useAction } from './command-palette'
 import { useExitWhenClosed } from './use-exit-presence'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
 import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
 
 /**
@@ -111,6 +111,7 @@ export function SidebarToolbar(): ReactElement {
 
   // Actions that could still be added, in the order `ACTIONS` lists them.
   const t = useTranslate()
+  const language = useLanguage()
   const available = ACTIONS.filter((action) => !pinned.includes(action.id))
   const full = pinned.length >= TOOLBAR_LIMIT
   // The add menu's every close path (a pin, the button again, the bar filling up) goes through
@@ -129,8 +130,8 @@ export function SidebarToolbar(): ReactElement {
             key={id}
             type="button"
             className="icon-button"
-            title={`${action.label} · ${t('toolbar.unpinHint')}`}
-            aria-label={action.label}
+            title={`${actionLabel(action, language)} · ${t('toolbar.unpinHint')}`}
+            aria-label={actionLabel(action, language)}
             draggable
             onDragStart={() => setDragging(pinned.indexOf(id))}
             onDragOver={(event) => event.preventDefault()}
@@ -149,7 +150,7 @@ export function SidebarToolbar(): ReactElement {
             }}
           >
             {Icon === undefined ? (
-              <span className="toolbar-glyph" aria-hidden="true">{action.label.slice(0, 1)}</span>
+              <span className="toolbar-glyph" aria-hidden="true">{actionLabel(action, language).slice(0, 1)}</span>
             ) : (
               <Icon aria-hidden="true" className="toolbar-icon" size={16} strokeWidth={1.5} />
             )}
@@ -198,7 +199,7 @@ export function SidebarToolbar(): ReactElement {
               className="toolbar-menu-item"
               onClick={() => pin(action.id)}
             >
-              {action.label}
+              {actionLabel(action, language)}
             </button>
           ))}
           {available.length === 0 ? <span className="toolbar-menu-empty">{t('toolbar.empty')}</span> : null}

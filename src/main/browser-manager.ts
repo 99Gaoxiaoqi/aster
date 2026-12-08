@@ -488,7 +488,8 @@ export class BrowserManager {
    * this window exactly one more `WebContentsView`.
    */
   private agentOverlay: AgentOverlayView | null = null
-  private agentLanguage: (() => 'zh-CN' | 'en') | null = null
+  /** The language every surface this manager draws should use: the agent overlay and the native menus. */
+  private uiLanguage: (() => 'zh-CN' | 'en') | null = null
   /** Where the current run's step comes from; index.ts owns the run, this only asks. */
   private agentRunSource: (() => AgentRunView) | null = null
   /** Stop the run from the dock. One agent process for the whole app, so one sink. */
@@ -502,8 +503,8 @@ export class BrowserManager {
   private cursorDismissed = false
   private lastAgentPointAt = 0
 
-  setAgentLanguage(source: () => 'zh-CN' | 'en'): void {
-    this.agentLanguage = source
+  setUiLanguage(source: () => 'zh-CN' | 'en'): void {
+    this.uiLanguage = source
   }
 
   /** index.ts owns the run; the manager owns where it shows. */
@@ -563,7 +564,7 @@ export class BrowserManager {
         action: (action, tabId) => this.agentOverlayAction(action, tabId),
         restoreFocus: () => this.activePageContents()?.focus()
       },
-      agentOverlayLabels(this.agentLanguage?.() ?? 'zh-CN')
+      agentOverlayLabels(this.uiLanguage?.() ?? 'zh-CN')
     )
     return this.agentOverlay
   }
@@ -3138,6 +3139,7 @@ export class BrowserManager {
     attachContextMenu(wc, {
       runtime: menuRuntime,
       window: this.win,
+      language: () => this.uiLanguage?.() ?? 'zh-CN',
       run: (id) => {
         // Rows answered here rather than forwarded: the page's own facts (the selection) are in this
         // process. A row that a menu offers and nothing handles is the failure the menu gates exist to

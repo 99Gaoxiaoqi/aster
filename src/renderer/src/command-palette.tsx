@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ACTIONS, matchActions, type ActionId } from '../../shared/actions'
+import { ACTIONS, actionLabel, matchActions, type ActionId } from '../../shared/actions'
 import { acceleratorText } from '../../shared/accelerator'
 import { EMPTY_MENU_CONTEXT, actionsAvailableIn } from '../../shared/context-menu'
 import { HISTORY_ROWS, historyRows, worthAsking, type HistoryRow } from './palette-history'
@@ -11,7 +11,7 @@ import { openSkillsPage } from './open-skills-page'
 import { useExitWhenClosed } from './use-exit-presence'
 import { readableError } from './surface-error'
 import { undoOrReport } from './undo'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
 
 /**
  * The command palette: one input, one list, four keys.
@@ -355,6 +355,7 @@ export function useActionRunner(): (id: ActionId, target?: ActionTarget) => void
 
 export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
   const t = useTranslate()
+  const language = useLanguage()
   const open = useShell((state) => state.paletteOpen)
   const setPaletteOpen = useShell((state) => state.setPaletteOpen)
   const [query, setQuery] = useState('')
@@ -568,7 +569,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
                 </>
               ) : (
                 <>
-                  <span className="palette-label">{row.action.label}</span>
+                  <span className="palette-label">{actionLabel(row.action, language)}</span>
                   {row.action.accelerator ? (
                     <kbd className="palette-key">{acceleratorText(row.action.accelerator)}</kbd>
                   ) : null}
