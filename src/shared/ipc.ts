@@ -22,6 +22,7 @@ import type { SiteTrust } from './site-info'
 import type { MarketView } from './skill-market'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { SkillInputSpec } from './skill-file'
+import type { SkillOfferRequest, SkillOfferResult } from './skill-offer'
 import type { SearchProviderId, SearchState } from './search'
 import type { DropTarget } from './tab-drag'
 import type { RunTabsOffer } from './agent-run-tabs'
@@ -370,6 +371,13 @@ export interface IpcContract {
   'aster:skills:answer': (input: { messageId: string; answer: string }) => Promise<AgentState | null>
   'aster:skills:edit': (input: { messageId: string; content: string }) => Promise<AgentState | null>
   'aster:skills:undo': (messageId: string) => Promise<AgentState | null>
+  // The four the skills slice grew and did not write down. `record` is the menu's and the palette's one
+  // toggle: it answers with the recording state after the press, so a caller can render it without a
+  // second round trip. `offer` / `lessons` / `reveal` came with the one-press try and site lessons.
+  'aster:skills:record': () => Promise<{ recording: boolean; steps: unknown[] }>
+  'aster:skills:offer': (input: SkillOfferRequest) => Promise<SkillOfferResult>
+  'aster:skills:lessons': () => Promise<SiteLessonRow[]>
+  'aster:skills:reveal': () => Promise<string>
   'aster:settings:skills': () => Promise<SkillSettings>
   'aster:settings:skillsWrite': (patch: Partial<SkillSettings>) => Promise<SkillSettings>
 }
