@@ -223,6 +223,13 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
           setNotice(t('skills.offer.writeTimeout', { seconds: result.seconds }))
           return
         }
+        // The writer answered and the answer was not a skill: a different sentence, because "the gateway
+        // is slow" and "the model did not produce anything usable" are different news.
+        if (result.outcome === 'badOutput') {
+          setOfferState((current) => ({ ...current, [offer.id]: { kind: 'idle' } }))
+          setNotice(t('skills.offer.writeBadOutput'))
+          return
+        }
         if (result.outcome === 'notOne') {
           setOfferState((current) => ({ ...current, [offer.id]: { kind: 'notOne' } }))
           return

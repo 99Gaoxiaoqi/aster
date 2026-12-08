@@ -1264,6 +1264,10 @@ export function Topbar() {
           showToast(t('skills.offer.writeTimeout', { seconds: result.seconds }))
           return
         }
+        if (result.outcome === 'badOutput') {
+          showToast(t('skills.offer.writeBadOutput'))
+          return
+        }
         if (result.outcome === 'notOne') {
           showToast(t('skills.noticed.notOne'))
           return

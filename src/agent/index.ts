@@ -2079,12 +2079,15 @@ async function offerSkillFromRequest(params: {
   if (card !== null && card.notOne === true) return { outcome: 'notOne' }
   const skill = card?.skill
   if (skill === null || typeof skill !== 'object' || Array.isArray(skill)) {
-    throw new Error('模型没有返回可保存的技能，请重试。')
+    // Answered, but not with a skill: an outcome, not a thrown error. The renderer cannot tell two
+    // failures apart by message alone (and a code put on an Error does not survive IPC), so the shape
+    // of the answer is what carries the difference.
+    return { outcome: 'badOutput' }
   }
   const fields = skill as Record<string, unknown>
   const instructions = typeof fields.instructions === 'string' ? fields.instructions.trim() : ''
   const name = typeof fields.name === 'string' && fields.name.trim() !== '' ? fields.name.trim() : suggestionSkillName(text)
-  if (instructions === '') throw new Error('模型返回的技能是空的，请重试。')
+  if (instructions === '') return { outcome: 'badOutput' }
   const sites = Array.isArray(fields.sites)
     ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
     : params.site === undefined || params.site === ''
