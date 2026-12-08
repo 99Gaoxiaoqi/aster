@@ -15,7 +15,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { McpHost } from '../src/agent/mcp-client.js'
+import { describeTransportError, McpHost } from '../src/agent/mcp-client.js'
 import { toolNameFor } from '../src/agent/mcp.js'
 
 // The runner compiles the tests into a temp directory, so `__dirname` is not the repository. It
@@ -225,15 +225,28 @@ test('a remote http server is discovered and called through a real socket', asyn
   }
 })
 
-test('a refused connection names the code, not just "fetch failed"', async () => {
-  // `localhost` resolves to both ::1 and 127.0.0.1, so a refused connect arrives as an AggregateError
-  // whose message is the word "AggregateError" on its own. Every other test here uses 127.0.0.1, which
-  // takes the single-address path - so this shape could never appear in the suite before.
+test('a refused connection names the code, not just "fetch failed"', async (t) => {
+  // `localhost` usually resolves to both ::1 and 127.0.0.1, and a refused connect over two addresses arrives
+  // as an AggregateError whose message is the word "AggregateError" on its own. Every other test here uses
+  // 127.0.0.1, which takes the single-address path - so this shape could never appear in the suite before.
   //
-  // The port is taken by binding and then releasing it, which is the one way to be refused for a
-  // reason other than "someone happened to be listening". Port 1 or 9 would not do: fetch rejects those
-  // during construction as forbidden ports, with no code at all.
+  // Whether that branch is reached is a property of THIS machine's name resolution, not of the code, so the
+  // test measures it instead of assuming it in a comment: on an IPv4-only host the aggregate branch cannot
+  // be reached at all, and silently passing there would be a green that no longer tests what it claims.
+  // Skipping by name makes that visible; when both addresses are there, the reason must carry the
+  // "how many addresses" fingerprint, which is the only thing that proves the aggregate path ran.
+  //
+  // The port is taken by binding and then releasing it, which is the one way to be refused for a reason
+  // other than "someone happened to be listening". Port 1 or 9 would not do: fetch rejects those during
+  // construction as forbidden ports, with no code at all.
   const { createServer } = await import('node:http')
+  const { lookup } = await import('node:dns/promises')
+  const addresses = await lookup('localhost', { all: true }).catch(() => [])
+  if (addresses.length < 2) {
+    t.skip(`localhost resolves to ${addresses.length} address here; the aggregate branch cannot be reached`)
+    return
+  }
+
   const probe = createServer()
   await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()))
   const address = probe.address()
@@ -252,7 +265,57 @@ test('a refused connection names the code, not just "fetch failed"', async () =>
       /ECONNREFUSED/,
       `the reason must name the code so a person can act on it; got: ${reason === '' ? '(empty)' : reason}`
     )
+    // The fingerprint that the aggregate branch ran: describeTransportError appends a count only when more
+    // than one distinct reason was collected. Without this, a single-address machine would pass the check
+    // above under a name that claims coverage it does not have.
+    assert.match(
+      reason,
+      /共 \d+ 条不同原因/,
+      `expected the aggregate path (${addresses.length} addresses resolved here); got: ${reason}`
+    )
   } finally {
     host.stopAll()
   }
+})
+
+/**
+ * The formatter's own shape, without a machine underneath it.
+ *
+ * `localhost` reaching the aggregate branch is a property of the host's name resolution, so an end-to-end
+ * test can only sometimes reach it. A hand-made error reaches it everywhere.
+ *
+ * The fixture is not invented: its two children are the ones a real refused connect produced on this
+ * machine on 2026-12-08 (node 22.23.1, undici's fetch): one address with only a code, one with a code and
+ * a syscall. What that observation cannot promise is that a future undici keeps producing this shape -
+ * which is why the end-to-end test beside it stays, and why this one is checked against the exact string
+ * the real run printed.
+ */
+test('an aggregate transport failure is described line by line, with a count of distinct reasons', () => {
+  const aggregate = new AggregateError(
+    [
+      Object.assign(new Error('connect ECONNREFUSED ::1:50689'), { code: 'ECONNREFUSED' }),
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:50689'), { code: 'ECONNREFUSED', syscall: 'connect' })
+    ],
+    'fetch failed'
+  )
+  assert.equal(describeTransportError(aggregate), '连接失败：ECONNREFUSED / ECONNREFUSED connect（共 2 条不同原因）')
+
+  // Same reason twice is one line: the count is of distinct code+syscall pairs, not of addresses tried.
+  const same = new AggregateError(
+    [
+      Object.assign(new Error('connect ECONNREFUSED ::1:50689'), { code: 'ECONNREFUSED' }),
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:50689'), { code: 'ECONNREFUSED' })
+    ],
+    'fetch failed'
+  )
+  assert.equal(describeTransportError(same), '连接失败：ECONNREFUSED')
+
+  // A single-address failure arrives as a plain TypeError with a cause.
+  const single = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:50689'), { code: 'ECONNREFUSED', syscall: 'connect' })
+  })
+  assert.equal(describeTransportError(single), '连接失败：ECONNREFUSED connect')
+
+  // Nothing useful inside: the message is still better than a bare constructor name.
+  assert.equal(describeTransportError(new Error('boom')), '连接失败：boom')
 })

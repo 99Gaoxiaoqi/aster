@@ -98,7 +98,10 @@ export const describeTransportError = (error: unknown): string => {
   }
   collect(error, 0)
   if (lines.length > 0) {
-    const suffix = lines.length > 1 ? `（共 ${lines.length} 个地址）` : ''
+    // "lines" counts distinct code+syscall pairs, not addresses: two different hosts refused with the same
+    // code and no syscall collapse into one line. Saying "共 N 个地址" would tell a bug report reader that N
+    // addresses were tried, which this function never counted.
+    const suffix = lines.length > 1 ? `（共 ${lines.length} 条不同原因）` : ''
     return `连接失败：${lines.join(' / ')}${suffix}`
   }
   const message = error instanceof Error ? error.message : String(error)
