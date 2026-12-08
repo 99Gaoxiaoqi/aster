@@ -104,3 +104,27 @@ test('the width ceiling comes from the sidebar, not from a number in the menu', 
   assert.equal(cramped.maxWidth, 208)
   assert.equal(place({ x: 100, y: 100 }, { width: cramped.maxWidth, height: 128 }, window, { ...page, left: 200 }).x, 4)
 })
+
+/**
+ * The measurement above is only correct while this menu's entrance animation has no scale: a scaled first
+ * frame would report a smaller box, and the menu would be positioned by a number that is not its size. A
+ * comment asking the next person to check is not a check - this is.
+ */
+test('the menu animates without scaling, which is what makes the rect a safe measurement', () => {
+  const root = process.env.ASTER_REPO_ROOT ?? ''
+  assert.notEqual(root, '', 'the runner must pass ASTER_REPO_ROOT')
+  const css = readFileSync(path.join(root, 'src/renderer/src/styles.css'), 'utf8')
+
+  const framesAt = css.indexOf('@keyframes motion-drop')
+  assert.ok(framesAt >= 0, 'motion-drop must still exist; the menu entrance is built on it')
+  const frames = css.slice(framesAt, css.indexOf('}', framesAt) + 1)
+  assert.doesNotMatch(frames, /scale/, 'a scaling entrance makes the measured rect smaller than the menu')
+
+  // The rule that gives the menu its animation, read as a block: its selector list, then its declarations.
+  const menuAt = css.indexOf('.context-menu')
+  assert.ok(menuAt >= 0, 'the .context-menu rule must exist')
+  const open = css.indexOf('{', menuAt)
+  const rule = css.slice(css.lastIndexOf('\n', menuAt) + 1, css.indexOf('}', open))
+  assert.match(rule, /animation: motion-drop/, 'the menu still enters with motion-drop')
+  assert.doesNotMatch(rule, /motion-(pop|palette)/, 'motion-pop scales, and scaling breaks the measurement')
+})
