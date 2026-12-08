@@ -21,6 +21,7 @@ import { captureForModel } from './screenshot-policy'
 import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { TimeoutError, withTimeout } from './with-timeout'
+import { planSkillRemoval, settleStop } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
 import { selectionTaskPrompt } from './selection-task'
@@ -102,6 +103,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
   | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
+  | { type: 'call'; id: number; method: 'stopSkillRuns'; params: { name: string } }
   | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
   | { type: 'browserResult'; id: number; outcome: RpcOutcome }
@@ -430,6 +432,17 @@ let runtimeError: string | undefined
 let transcript: AgentMessage[] = []
 let wireHistory: WireMessage[] = []
 let abortController: AbortController | null = null
+/**
+ * The skill the current turn was started with, or null.
+ *
+ * A variable rather than a read of the transcript: the transcript is trimmed, summarised and rewritten,
+ * and "which skill is this run using" is state, not history (the same mistake as reading a timeout out
+ * of an error message). Cleared by the getter when nothing is running, so a stale value cannot leak.
+ */
+let currentRunSkill: string | null = null
+
+/** The skill in use right now - null unless a turn is actually running. */
+const runningSkill = (): string | null => (status === 'running' || status === 'starting' ? currentRunSkill : null)
 let generation = 0
 let rpcId = 0
 /** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
@@ -541,6 +554,8 @@ async function receive(message: MainToAgent): Promise<void> {
       result = await editSavedSkill(message.params.messageId, message.params.content)
     } else if (message.method === 'undoSkill') {
       result = await undoSavedSkill(message.params.messageId)
+    } else if (message.method === 'stopSkillRuns') {
+      result = await stopSkillRuns(message.params.name)
     } else if (message.method === 'state') {
       result = currentState()
     } else if (message.method === 'chats') {
@@ -812,6 +827,7 @@ function wireTextFor(request: PromptRequest): string {
 
 function startPrompt(request: PromptRequest): void {
   generation++
+  currentRunSkill = request.skill ?? null
   const token = generation.toString()
   generationToken = token
   abortController = new AbortController()
@@ -2186,6 +2202,40 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
  * something other than this card is left alone and said so. A failed delete or restore throws before
  * the card is marked undone - "undone" is a claim about the file, not about the attempt.
  */
+/**
+ * Stop whatever is using `name`, so the file can go away.
+ *
+ * Shared by Undo and by the skills page's delete: one rule, one place (the last time three write paths
+ * had their own copies of a lock, one of them was wrong). Queued runs with the same skill are dropped
+ * first - they would only start by reading the file that is about to disappear.
+ */
+async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'nothing'> {
+  const plan = planSkillRemoval(
+    runningSkill(),
+    queue.map((item) => ({ id: item.id, ...(item.request.skill === undefined ? {} : { skill: item.request.skill }) })),
+    name
+  )
+  if (plan.dropped.length > 0) {
+    const dropped = new Set(plan.dropped)
+    queue = queue.filter((item) => !dropped.has(item.id))
+    emitState()
+  }
+  if (!plan.stopRunning) return 'nothing'
+  generation++
+  abortController?.abort()
+  status = 'idle'
+  markStopped('skill-removed')
+  currentRunSkill = null
+  runtimeError = undefined
+  persistChat()
+  emitState()
+  // The deadline is the person's, not the engine's: past two seconds the removal happens anyway and the
+  // record says the stop was requested rather than completed.
+  return settleStop(() => status !== 'running' && status !== 'starting', SKILL_REMOVAL_STOP_MS)
+}
+
+const SKILL_REMOVAL_STOP_MS = 2_000
+
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
   const conflict = exclusiveWorkConflict(status, 'skill-undo', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
@@ -2196,6 +2246,9 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
     }
     const card = message.result as Partial<SkillSavedCard>
     if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可撤销的技能。')
+    // Undo means "I do not want this", and a run still using it would read a file that is about to go.
+    // Stopping first is what keeps that from arriving as an ENOENT after the click.
+    await stopSkillRuns(card.name)
     const current = await readSkill(card.name).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
       throw error
@@ -2409,9 +2462,11 @@ function updateToolMessage(
   transcript = transcript.map((message) => (message.id === id ? { ...message, ...patch } : message))
 }
 
-function markStopped(): void {
+function markStopped(reason?: AgentMessage['stopReason']): void {
   transcript = transcript.map((message) =>
-    message.status === 'running' ? { ...message, status: 'stopped', endedAt: Date.now() } : message
+    message.status === 'running'
+      ? { ...message, status: 'stopped', endedAt: Date.now(), ...(reason === undefined ? {} : { stopReason: reason }) }
+      : message
   )
 }
 
@@ -2430,6 +2485,7 @@ function currentState(): AgentState {
     ...(selection ? { engineId: selection.engineId } : {}),
     ...(currentEngine ? { engineName: currentEngine.name } : {}),
     ...(selection?.effort ? { effort: selection.effort } : {}),
+    ...(runningSkill() === null ? {} : { runningSkill: runningSkill() as string }),
     ...(effortAdjusted ? { effortAdjusted: true } : {}),
     engines: structuredClone(engineCatalog),
     queue: summarizeQueue(queue),

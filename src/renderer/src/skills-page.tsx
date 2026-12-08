@@ -63,6 +63,7 @@ function SkillTile({ icon, name }: { icon?: string; name: string }): ReactElemen
 }
 
 export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement {
+  const runningSkill = useShell((state) => state.agent.runningSkill)
   const t = useTranslate()
   const [rows, setRows] = useState<SkillRow[]>([])
   const [query, setQuery] = useState('')
@@ -448,7 +449,12 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
                   <p className="skills-card-age">{describeAge(row.updatedAt, now, t)}</p>
                   {confirming === row.name ? (
                     <div className="skills-confirm" role="alert">
-                      <span>{t('skills.deleteConfirm', { name: row.name })}</span>
+                      <span>
+                        {t('skills.deleteConfirm', { name: row.name })}
+                        {/* Deleting a skill that is running right now stops that run; saying so before
+                            the click is the difference between a surprise and a decision. */}
+                        {runningSkill === row.name ? ` ${t('skills.deleteRunning')}` : ''}
+                      </span>
                       <div className="skills-confirm-actions">
                         <button className="skills-action danger" onClick={() => deleteSkill(row)} type="button">
                           {t('skills.deleteYes')}

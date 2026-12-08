@@ -333,6 +333,12 @@ export interface AgentMessage {
   references?: AgentReference[]
   /** The skill selected for this turn, by name. */
   skill?: string
+  /**
+   * Why a stopped turn stopped, when the reason matters to the person reading it. `skill-removed` is the
+   * one case where the run was stopped by something other than Stop: the skill it was using was deleted,
+   * so "it failed" would be the wrong sentence for it.
+   */
+  stopReason?: 'skill-removed'
   /** The host the person had open when they asked. The suggestion ledger counts a request per site. */
   site?: string
 }
@@ -360,6 +366,8 @@ export interface QueuedPrompt {
 
 export interface AgentState {
   status: AgentRunStatus
+  /** The skill the running turn is using, when there is one; the page names it when asking to delete. */
+  runningSkill?: string
   /**
    * Monotonic per agent process. An RPC answer and a pushed event can describe two moments; the
    * renderer keeps the newer one instead of letting whichever arrived last overwrite it.
