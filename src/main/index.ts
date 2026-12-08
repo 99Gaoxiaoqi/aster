@@ -4980,7 +4980,12 @@ function registerIpc(): void {
   })
   // The menu's and palette's one row: recording if it is not, stopping it if it is. A `start` that
   // resets a recording already open would silently throw away the steps the person just took.
-  ipcMain.handle('aster:skills:record', () => {
+  ipcMain.handle('aster:skills:record', (event) => {
+    // A private window does not record: its pages never get the capture script and its visits are never reported,
+    // so a recording started there would open, capture nothing, and hand back an empty skill as if the person had
+    // done nothing. Kaze refuses to start in a private window for the same reason.
+    const context = contextOfEvent(event)
+    if (context !== null && context.kind !== 'regular') return recorder?.handle('state') ?? { recording: false, steps: [] }
     const recording = recorder?.handle('state').recording === true
     const state = recorder?.handle(recording ? 'stop' : 'start') ?? { recording: false, steps: [] }
     // Page capture follows the recording: on when it opens, off when it closes. The manager keeps the flag,
