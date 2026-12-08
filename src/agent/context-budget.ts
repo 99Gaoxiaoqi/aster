@@ -21,6 +21,11 @@
 export interface WireMessageLike {
   role: string
   content: string
+  /**
+   * Tool-call arguments on an assistant message. They go into the request body too, so the budget
+   * counts them; a history of many tool calls was otherwise under-counted by the envelope's size.
+   */
+  toolCalls?: ReadonlyArray<{ arguments?: string }>
 }
 
 /**
@@ -46,6 +51,18 @@ export const estimateTokens = (text: string): number => {
   const cjk = text.match(CJK_CHAR)?.length ?? 0
   return cjk + Math.ceil((text.length - cjk) / 4)
 }
+
+/**
+ * 一轮请求最多发送的字符数，默认值对齐 Kaze 的 `MAX_TRANSCRIPT`（40k）。
+ *
+ * 为什么还要字符预算：上游拒绝的是字节/字符，不是这里估出来的 token。CJK 一动就是几十万字，
+ * 光看 token 会让一条抄满中文的旧历史把请求体撑到中继的上限之外。两个预算同时生效，先撞到哪个
+ * 就按哪个裁。
+ */
+export const MAX_TRANSCRIPT_CHARS = 40_000
+
+/** 每条工具结果的字符上限，对齐 Kaze 的 `MAX_RESULT`（800）。 */
+export const MAX_TOOL_RESULT_CHARS = 800
 
 export interface FitToBudgetResult {
   messages: WireMessageLike[]
@@ -76,17 +93,21 @@ function lastIndexOfRole(messages: readonly WireMessageLike[], role: string): nu
 
 interface Omission {
   compressed: number
+  truncated: number
   dropped: number
   estimated: number
   budget: number
+  chars: number
+  charBudget: number
 }
 
 function noteFor(omission: Omission): string {
-  const size = `估算 ${omission.estimated} tokens，预算 ${omission.budget} tokens`
+  const size = `估算 ${omission.estimated} tokens / ${omission.chars} 字符，预算 ${omission.budget} tokens / ${omission.charBudget} 字符`
   const parts: string[] = []
+  if (omission.truncated > 0) parts.push(`${omission.truncated} 条工具结果截到 ${MAX_TOOL_RESULT_CHARS} 字符`)
   if (omission.compressed > 0) parts.push(`${omission.compressed} 条较早的工具结果（换成了占位行）`)
   if (omission.dropped > 0) parts.push(`${omission.dropped} 条较早的对话（整条不再发送）`)
-  const over = omission.estimated > omission.budget
+  const over = omission.estimated > omission.budget || omission.chars > omission.charBudget
   if (parts.length === 0) {
     return over ? `没有可省略的内容，还在超预算：${size}。` : `没有省略：${size}。`
   }
@@ -96,46 +117,71 @@ function noteFor(omission: Omission): string {
 /**
  * 按预算裁剪要发出去的历史。
  *
- * 三步，顺序是有理由的，不是随便排的：
+ * 四步，顺序是有理由的，不是随便排的：
  *   1. 旧轮里的工具结果换成占位行。体积大半在这里（一次网页读取几千字），而这一轮已经用不上
  *      了；先把体积压下去，能不动对话就不动对话。
- *   2. 还超，就从最老的一轮开始整轮丢。整轮而不是半轮：半轮会把 tool 应答和它的 tool_call
+ *   2. 还活着（旧轮没压掉、当前轮）的工具结果一律截到 800 字符，和 Kaze 的 `MAX_RESULT` 一致。
+ *      最近一次也截：它可能是这一轮唯一的巨物，留着全文等于没有预算。
+ *   3. 还超，就从最老的一轮开始整轮丢。整轮而不是半轮：半轮会把 tool 应答和它的 tool_call
  *      拆开，请求直接非法。
- *   3. 旧轮丢光了还超，说明这一轮自己就太大。这时才去压这一轮的工具结果，并且最近一次永远
- *      留着——模型正要用的很可能就是它。
+ *   4. 旧轮丢光了还超，说明这一轮自己就太大。这时才去压这一轮其余的工具结果，最近一次留全
+ *      （已经被第 2 步截到 800 字）。
  *
- * 三步都做完还在预算之上，就按现状返回（可能是原样），并在 note 里说「还在超」。宁可返回一个
- * 真实的超预算，也不要返回一个看起来合规、实际已经把 system 或用户刚说的话吃掉的列表。
+ * 两个预算同时生效：token（给模型上下文）和字符（给请求体上限，默认 `MAX_TRANSCRIPT_CHARS`）。
+ * 先撞到哪个就按哪个裁。四步都做完还在预算之上，就按现状返回（可能是原样），并在 note 里说
+ * 「还在超」。宁可返回一个真实的超预算，也不要返回一个看起来合规、实际已经把 system 或用户
+ * 刚说的话吃掉的列表。
  */
 export const fitToBudget = (
   messages: readonly WireMessageLike[],
-  budgetTokens: number
+  budgetTokens: number,
+  budgetChars: number = MAX_TRANSCRIPT_CHARS
 ): FitToBudgetResult => {
   const budget = Number.isFinite(budgetTokens) ? Math.max(0, Math.floor(budgetTokens)) : 0
-  const total = (list: readonly WireMessageLike[]): number =>
-    list.reduce((sum, message) => sum + estimateTokens(message.content), 0)
+  const charBudget = Number.isFinite(budgetChars) ? Math.max(0, Math.floor(budgetChars)) : MAX_TRANSCRIPT_CHARS
+  /** Everything in the message that is sent as text: its content plus any tool-call arguments. */
+  const wireText = (message: WireMessageLike): string =>
+    message.toolCalls === undefined || message.toolCalls.length === 0
+      ? message.content
+      : message.content + message.toolCalls.map((call) => call.arguments ?? '').join('')
+  const tokensOf = (list: readonly WireMessageLike[]): number =>
+    list.reduce((sum, message) => sum + estimateTokens(wireText(message)), 0)
+  const charsOf = (list: readonly WireMessageLike[]): number =>
+    list.reduce((sum, message) => sum + wireText(message).length, 0)
 
-  const before = total(messages)
-  if (before <= budget) {
+  const beforeTokens = tokensOf(messages)
+  const beforeChars = charsOf(messages)
+  if (beforeTokens <= budget && beforeChars <= charBudget) {
     // 预算内一条都不动；返回新数组，因为调用方要把结果交给请求体，不该和 wireHistory 共享对象。
     return {
       messages: messages.map((message) => ({ ...message })),
       dropped: 0,
-      note: noteFor({ compressed: 0, dropped: 0, estimated: before, budget })
+      note: noteFor({
+        compressed: 0,
+        truncated: 0,
+        dropped: 0,
+        estimated: beforeTokens,
+        budget,
+        chars: beforeChars,
+        charBudget
+      })
     }
   }
 
-  // 结构先算清楚，之后只做"压缩"和"丢弃"两件事，不再回头改结构。
+  // 结构先算清楚，之后只做"压缩"、"截断"和"丢弃"三件事，不再回头改结构。
   const tailStart = lastIndexOfRole(messages, 'user') // 最近一条 user 起到末尾 = 当前这一轮，整段保留
-  const newestTool = lastIndexOfRole(messages, 'tool') // 最近一次工具结果，正文留着
+  const newestTool = lastIndexOfRole(messages, 'tool') // 最近一次工具结果，最后才考虑压
 
   const out = messages.map((message) => ({ ...message }))
   const keep = messages.map(() => true)
   let compressed = 0
   let dropped = 0
+  const truncatedIndexes = new Set<number>()
 
   const live = (): WireMessageLike[] => out.filter((_, index) => keep[index] === true)
-  const liveTokens = (): number => total(live())
+  const liveTokens = (): number => tokensOf(live())
+  const liveChars = (): number => charsOf(live())
+  const fits = (): boolean => liveTokens() <= budget && liveChars() <= charBudget
   const compress = (index: number): void => {
     const message = messages[index]
     const target = out[index]
@@ -143,7 +189,19 @@ export const fitToBudget = (
     const placeholder = toolPlaceholder(message.content.length)
     if (target.content === placeholder) return
     target.content = placeholder
+    // 这条已经换成占位行，不再算"截到 800 字"。
+    truncatedIndexes.delete(index)
     compressed += 1
+  }
+  /** 截到 800 字符，保留开头。 */
+  const cut = (index: number): void => {
+    const message = messages[index]
+    const target = out[index]
+    if (message === undefined || target === undefined || message.role !== 'tool') return
+    if (target.content.length <= MAX_TOOL_RESULT_CHARS) return
+    // 保留开头：工具结果的开头通常是结论，去掉的是后面那段正文。
+    target.content = `${target.content.slice(0, MAX_TOOL_RESULT_CHARS)}\n… [truncated ${target.content.length - MAX_TOOL_RESULT_CHARS} characters]`
+    truncatedIndexes.add(index)
   }
 
   // 第 1 步：旧轮（当前这一轮之前）的工具结果。
@@ -152,14 +210,19 @@ export const fitToBudget = (
     compress(index)
   }
 
-  // 第 2 步：整轮丢旧的中间对话，最老的先丢，够用就停。
-  if (liveTokens() > budget) {
+  // 第 2 步：还活着的工具结果封顶 800 字符。
+  for (let index = 0; index < out.length; index += 1) {
+    if (keep[index] === true) cut(index)
+  }
+
+  // 第 3 步：整轮丢旧的中间对话，最老的先丢，够用就停。
+  if (!fits()) {
     const roundStarts: number[] = []
     for (let index = 0; index < Math.max(tailStart, 0); index += 1) {
       if (messages[index]?.role === 'user') roundStarts.push(index)
     }
     for (let round = 0; round < roundStarts.length; round += 1) {
-      if (liveTokens() <= budget) break
+      if (fits()) break
       const from = roundStarts[round] ?? 0
       const to = roundStarts[round + 1] ?? Math.max(tailStart, 0)
       for (let index = from; index < to; index += 1) {
@@ -172,19 +235,28 @@ export const fitToBudget = (
     }
   }
 
-  // 第 3 步：这一轮太大。压它自己的工具结果，最近一次留全。
-  if (liveTokens() > budget) {
-    for (let index = Math.max(tailStart, 0); index < out.length && liveTokens() > budget; index += 1) {
+  // 第 4 步：这一轮太大。压它自己的工具结果，最近一次留全（已在第 2 步截到 800 字）。
+  if (!fits()) {
+    for (let index = Math.max(tailStart, 0); index < out.length && !fits(); index += 1) {
       if (messages[index]?.role !== 'tool' || index === newestTool) continue
       compress(index)
     }
   }
 
   const fitted = live()
+  const truncated = [...truncatedIndexes].filter((index) => keep[index] === true).length
   return {
     messages: fitted,
     dropped,
-    note: noteFor({ compressed, dropped, estimated: total(fitted), budget })
+    note: noteFor({
+      compressed,
+      truncated,
+      dropped,
+      estimated: tokensOf(fitted),
+      budget,
+      chars: charsOf(fitted),
+      charBudget
+    })
   }
 }
 

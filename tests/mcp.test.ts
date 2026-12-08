@@ -164,6 +164,28 @@ test('a listed tool becomes a model function, and a schema we do not understand 
   assert.match(noSchema.description, /no description/)
 })
 
+test('a schema the relay would reject is repaired, not sent', () => {
+  // The relay's strict backend requires a top-level type of exactly 'object'. A missing type is the
+  // common MCP case; an array type or a non-object `properties` is a broken schema. All three would
+  // otherwise come back as the same 400 ("rejected by an internal MaaS component") on half the
+  // requests, because the relay has one backend that validates and one that does not.
+  const missingType = toToolFunction('files', {
+    name: 'search',
+    inputSchema: { properties: { q: { type: 'string' } }, required: ['q'] }
+  })
+  assert.deepEqual(missingType.parameters, {
+    properties: { q: { type: 'string' } },
+    required: ['q'],
+    type: 'object'
+  })
+
+  const badType = toToolFunction('files', { name: 'x', inputSchema: { type: ['object', 'null'], properties: {} } })
+  assert.deepEqual(badType.parameters, { type: 'object', properties: {}, additionalProperties: true })
+
+  const badProperties = toToolFunction('files', { name: 'y', inputSchema: { type: 'object', properties: [] } })
+  assert.deepEqual(badProperties.parameters, { type: 'object', properties: {} })
+})
+
 test('two messages in one chunk are both read, and a partial line waits', () => {
   const one = encodeMessage({ jsonrpc: '2.0', id: 1, result: { ok: true } })
   const two = encodeMessage({ jsonrpc: '2.0', id: 2, result: { ok: false } })

@@ -170,7 +170,11 @@ const piMessages = (history: readonly StoredWireMessage[], apiId: string): unkno
 }
 
 const fittedHistory = (request: EngineTurnRequest): StoredWireMessage[] => {
-  const fitted = fitToBudget(request.history as unknown as readonly WireMessageLike[], request.budgetTokens)
+  const fitted = fitToBudget(
+    request.history as unknown as readonly WireMessageLike[],
+    request.budgetTokens,
+    request.budgetChars
+  )
   return fitted.messages as unknown as StoredWireMessage[]
 }
 

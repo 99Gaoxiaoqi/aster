@@ -190,20 +190,41 @@ export const sanitizeMcpConfig = (raw: unknown): McpConfig => {
 }
 
 /**
+ * The schema as the model receives it.
+ *
+ * One MaaS backend in the relay requires `input_schema.type === 'object'` and answers anything else
+ * with "the request was rejected by an internal MaaS component"; the other backend accepts it, so the
+ * same request alternates 200/400. A missing `type` is common in MCP servers even though their
+ * arguments are objects, so filling it in changes no call. A `type` of anything else, or a
+ * `properties` that is not an object, is not a usable tool schema: send the empty object schema
+ * instead of a request with a known-bad field.
+ */
+const modelSchema = (schema: unknown): unknown => {
+  const empty = { type: 'object', properties: {}, additionalProperties: true }
+  if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return empty
+  const record = schema as Record<string, unknown>
+  if (record.type === 'object') {
+    if (record.properties === undefined) return record
+    return record.properties !== null && typeof record.properties === 'object' && !Array.isArray(record.properties)
+      ? record
+      : { ...record, properties: {} }
+  }
+  if (record.type === undefined) return { ...record, type: 'object' }
+  return empty
+}
+
+/**
  * A listed tool as the model's function shape.
  *
- * The description is capped and the schema is passed through as-is: an MCP server's schema is its
- * contract, and rewriting it here would make the call it describes and the call we make disagree.
+ * The description is capped. The schema keeps its own keywords and required lists; only the one field
+ * the relay rejects (a top-level `type` that is not exactly `object`) is repaired.
  */
 export const toToolFunction = (server: string, tool: McpToolSpec): { name: string; description: string; parameters: unknown } => {
   const description = (tool.description ?? '').replace(/\s+/g, ' ').trim()
   return {
     name: toolNameFor(server, tool.name),
     description: `${description === '' ? '(no description)' : description} [MCP: ${cleanName(server)}]`.slice(0, 1000),
-    parameters:
-      tool.inputSchema !== null && typeof tool.inputSchema === 'object'
-        ? tool.inputSchema
-        : { type: 'object', properties: {}, additionalProperties: true }
+    parameters: modelSchema(tool.inputSchema)
   }
 }
 

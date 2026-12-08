@@ -27,7 +27,7 @@ import type { SelectionTaskRequest } from '../shared/selection-card'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
 import { buildSkillCatalog, summarizeSkill } from './skill-catalog'
-import { fitToBudget, type WireMessageLike } from './context-budget'
+import { fitToBudget, MAX_TRANSCRIPT_CHARS, type WireMessageLike } from './context-budget'
 import {
   buildEngineSet,
   catalogWithModels,
@@ -966,7 +966,11 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
       ...(next.effort ? { effort: next.effort } : {})
     }
     if (plan.changed) {
-      const fitted = fitToBudget(wireHistory as unknown as readonly WireMessageLike[], contextBudgetTokens)
+      const fitted = fitToBudget(
+        wireHistory as unknown as readonly WireMessageLike[],
+        contextBudgetTokens,
+        contextBudgetChars
+      )
       transcript = [
         ...transcript,
         {
@@ -1403,6 +1407,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
     conversationId: scope.conversationId,
     effort: decision.effort,
     budgetTokens: contextBudgetTokens,
+    budgetChars: contextBudgetChars,
     signal: abortController?.signal ?? new AbortController().signal,
     onText
   })
@@ -1445,6 +1450,16 @@ function offeredTools(): ToolFunction[] {
  * short conversation only loses detail.
  */
 const contextBudgetTokens = 60_000
+
+/**
+ * Characters one turn may send, at most. `ASTER_CONTEXT_BUDGET_CHARS` overrides the default so an
+ * install pointed at a stricter relay can be tightened without a rebuild; the default matches Kaze's
+ * MAX_TRANSCRIPT (40k).
+ */
+const contextBudgetChars = (() => {
+  const configured = Number(process.env.ASTER_CONTEXT_BUDGET_CHARS)
+  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : MAX_TRANSCRIPT_CHARS
+})()
 
 
 
@@ -1622,6 +1637,7 @@ async function skillWriterTurn(
       conversationId,
       effort: decision.effort,
       budgetTokens: contextBudgetTokens,
+      budgetChars: contextBudgetChars,
       signal,
       onText: () => undefined
     })
@@ -1669,6 +1685,7 @@ async function activityInterpret(input: {
       conversationId,
       effort: decision.effort,
       budgetTokens: contextBudgetTokens,
+      budgetChars: contextBudgetChars,
       signal: new AbortController().signal,
       onText: () => undefined
     })
@@ -1711,6 +1728,7 @@ async function selectionTurn(request: SelectionTaskRequest): Promise<{ text: str
       conversationId,
       effort: decision.effort,
       budgetTokens: contextBudgetTokens,
+      budgetChars: contextBudgetChars,
       signal: new AbortController().signal,
       onText: () => undefined
     })
@@ -2233,6 +2251,7 @@ async function runDelegate(args: Record<string, unknown>, context: ToolContext |
         conversationId: turn.conversationId,
         effort,
         budgetTokens: 40_000,
+        budgetChars: MAX_TRANSCRIPT_CHARS,
         signal: turn.signal,
         onText: turn.onText
       }),
