@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { TabInfo } from '../../shared/types'
-import { useTranslate } from './use-i18n'
+import { setLanguageSetting, useTranslate } from './use-i18n'
 import './styles.css'
 
 function LittleWindow(): React.ReactElement {
@@ -26,7 +26,20 @@ function LittleWindow(): React.ReactElement {
         if (tabs[0] !== undefined) void window.aster.tabs.activate(tabs[0].id)
       })
       .catch(() => undefined)
+    // The header is drawn in the chosen language, the same one the shell draws in. Without this the page
+    // keeps the module's default and a reader who chose one language reads another here - the
+    // half-translated shape this window's copy was already exposed to.
+    void window.aster.settings
+      .get()
+      .then((settings) => {
+        if (mounted) setLanguageSetting(settings.language ?? 'system')
+      })
+      .catch(() => undefined)
     const unsubscribe = window.aster.onEvent((event) => {
+      if (event.type === 'settings') {
+        setLanguageSetting(event.settings.language ?? 'system')
+        return
+      }
       if (event.type !== 'tabs') return
       setTab(event.tabs[0] ?? null)
     })

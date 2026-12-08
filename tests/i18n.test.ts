@@ -127,3 +127,48 @@ test('the language hook and the translator read the same snapshot', () => {
   assert.match(translator, /const language = useLanguage\(\)/, 'useTranslate computes its own language again')
   assert.doesNotMatch(translator, /resolveLanguage\(/, 'useTranslate resolves the language a second time')
 })
+
+/**
+ * A language write has to publish itself.
+ *
+ * The setting is one process-wide value, and three surfaces draw strings from it: the shell, the Little
+ * Window, and the native application menu (which is built from a template, once, with the language of that
+ * moment). A handler that only writes the file and answers leaves the second and third in the old language
+ * until something unrelated rebuilds them - measured as "switching to en needs a reload before the menus
+ * follow", which is the same half-translated shape #15 was opened for.
+ *
+ * Read from the source, because the handler is inline in `registerIpc()` and the window is not a function:
+ * the block ends at its own two-space closing line.
+ */
+test('writing the language publishes it to every window and rebuilds the native menu', () => {
+  const source = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/index.ts'), 'utf8')
+  const at = source.indexOf("ipcMain.handle('aster:settings:language'")
+  assert.ok(at >= 0, 'the language handler is gone from main')
+  const end = source.indexOf('\n  })', at)
+  assert.ok(end > at, 'the language handler does not close on a two-space line, so its body cannot be bounded')
+  const handler = source.slice(at, end + 5)
+  assert.ok(handler.length >= 300, `the handler came out ${handler.length} chars: that is not its body`)
+  assert.match(handler, /written !== previous/, 'the handler publishes unconditionally, or compares nothing')
+  assert.match(handler, /broadcast\(\{ type: 'settings'/, 'other windows never hear that the language changed')
+  assert.match(handler, /installAppMenu\(\)/, 'the native application menu keeps the language it was built in')
+})
+
+/**
+ * The Little Window is drawn by a second renderer entry, and it has its own `setLanguageSetting` to call:
+ * nothing else runs on that page. It was never reading the setting, so it stayed in the default language
+ * while the shell followed the reader's choice.
+ */
+test('the Little Window reads the chosen language at mount, and follows later changes', () => {
+  const source = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/renderer/src/little.tsx'), 'utf8')
+  // The whole file, on purpose: `little.tsx` is about a hundred lines, so any window here could only look at
+  // the wrong text - and a clamped one (`Math.max(0, at - n)`) silently grows to the file start, which is the
+  // shape that lets a `match` pass for a reason the test never claims. Nothing below needs a boundary.
+  assert.match(source, /window\.aster\.settings\s*\.get\(\)/, 'the Little Window never reads the setting at mount')
+  assert.match(source, /setLanguageSetting\(settings\.language/, 'the setting is read but never applied')
+  assert.match(source, /event\.type === 'settings'/, 'the Little Window ignores later language changes')
+  assert.match(
+    source,
+    /setLanguageSetting\(event\.settings\.language/,
+    'a settings event arrives and is not applied'
+  )
+})

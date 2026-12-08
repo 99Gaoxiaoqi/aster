@@ -4084,7 +4084,21 @@ function registerIpc(): void {
   ipcMain.handle('aster:settings:get', () => settings?.publicPath())
   // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
   // boolean would let a renderer un-answer a question that has been answered.
-  ipcMain.handle('aster:settings:language', (_event, language: string) => settings?.setLanguage(language) ?? 'system')
+  /**
+   * Writing a language publishes it. A language is not one window's private value: the shell, the Little
+   * Window and the native application menu all draw strings, and the menu was built once at startup with
+   * the language of that moment. Broadcasting is the path the shell already listens on, so a reader who
+   * picks a language in Settings does not have to reload to see it everywhere.
+   */
+  ipcMain.handle('aster:settings:language', (_event, language: string) => {
+    const previous = settings?.getLanguage() ?? 'system'
+    const written = settings?.setLanguage(language) ?? 'system'
+    if (written !== previous) {
+      broadcast({ type: 'settings', settings: settings?.publicPath() })
+      installAppMenu()
+    }
+    return written
+  })
   ipcMain.handle('aster:firstrun:done', () => settings?.markFirstRunDone() ?? false)
   /**
    * Importing from another browser: detection, preview and the run.
