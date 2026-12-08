@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { place } from '../src/renderer/src/context-menu.js'
+import { menuBounds, place } from '../src/renderer/src/context-menu.js'
 
 const window = { width: 1440, height: 920 }
 const page = { left: 256, top: 54, right: 1440, bottom: 920 }
@@ -71,7 +71,11 @@ test('the component positions the menu from the box it measured, never from a ro
   assert.notEqual(root, '', 'the runner must pass ASTER_REPO_ROOT')
   const source = readFileSync(path.join(root, 'src/renderer/src/context-menu.tsx'), 'utf8')
   assert.match(source, /useLayoutEffect\(/, 'the size is measured after layout, not during render')
-  assert.match(source, /offsetHeight/, 'the measured height is what goes into the position')
+  // The fractional rect, rounded up: the grid gives the menu a 236.23px box, `offsetWidth` rounds that down to
+  // 236, and positioning by 236 leaves 0.23px of the menu past the clamp - measured in the window.
+  assert.ok(source.includes('getBoundingClientRect()'), 'the measured box is the fractional rect')
+  assert.match(source, /Math\.ceil\(box\.width\)/, 'the width is rounded up, never down')
+  assert.match(source, /Math\.ceil\(box\.height\)/, 'the height is rounded up too, or the bottom edge inherits the same fraction')
   assert.match(source, /place\(\s*point,\s*size,/, 'place is given the measured size')
   assert.doesNotMatch(source, /place\([^)]*items\.length/, 'a row count is not a height')
   // The comment above `place` still names the old formula - that is the record of what was wrong. What must
@@ -79,4 +83,24 @@ test('the component positions the menu from the box it measured, never from a ro
   assert.doesNotMatch(source, /const height = rows \* 28/, 'the row-count estimate has to stay gone')
   // Invisible for the first pass, so the menu never appears at an estimated position and then jumps.
   assert.match(source, /visibility: position === null \? 'hidden' : 'visible'/)
+})
+
+/**
+ * The width ceiling is not the menu's number to own: today the sidebar is 248px wide, so 244 happens to be
+ * right, but a menu that hard-codes it goes wrong silently the day the sidebar changes - the peek card
+ * already paid for that lesson. `menuBounds` is the single source both the clamp and the ceiling read.
+ */
+test('the width ceiling comes from the sidebar, not from a number in the menu', () => {
+  const standard = menuBounds(window, page)
+  assert.equal(standard.rightLimit, page.left - 4)
+  assert.equal(standard.maxWidth, standard.rightLimit - 8)
+
+  const widerSidebar = menuBounds(window, { ...page, left: 280 })
+  assert.equal(widerSidebar.maxWidth, 268, 'a wider sidebar gives the menu more room, with no other edit')
+
+  // A sidebar too narrow for the minimum cannot make the menu smaller than readable: the floor wins, and
+  // `place` then pushes the menu to x=4 rather than off the left edge.
+  const cramped = menuBounds(window, { ...page, left: 200 })
+  assert.equal(cramped.maxWidth, 208)
+  assert.equal(place({ x: 100, y: 100 }, { width: cramped.maxWidth, height: 128 }, window, { ...page, left: 200 }).x, 4)
 })

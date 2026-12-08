@@ -28,21 +28,41 @@ interface Point {
 }
 
 /**
- * The narrowest the menu ever is, and the widest it may become.
+ * The narrowest a menu ever is.
  *
- * 208 was a fixed width and the reason labels wrapped onto a second line while the row stayed 28px high,
- * so the second line was painted over the next row. A menu sizes to its content where it can afford to -
- * which is what makes a fixed accelerator column possible - and 244 is the ceiling the sidebar allows:
- * the page starts at x=256 and a menu crossing into it is painted under the page view, so the menu's right
- * edge has to stay at 252 or less.
+ * 208 was a fixed width, and the reason labels wrapped onto a second line while the row stayed 28px high,
+ * so the second line was painted over the next row. A menu sizes to its content where it has room - which is
+ * what makes a fixed accelerator column possible. The *upper* bound is not a constant of this menu's own:
+ * it belongs to the sidebar, so it comes from `menuBounds` below.
  */
-const MENU_WIDTH = 208
-const MENU_MAX_WIDTH = 244
+const MENU_MIN_WIDTH = 208
 
 /** The size the menu actually came out as, measured after it was laid out. */
 export interface MenuSize {
   width: number
   height: number
+}
+
+/** Where the menu may reach, and the widest it may be given that edge. */
+export interface MenuBounds {
+  /** The rightmost x the menu's own right edge may occupy. */
+  rightLimit: number
+  /** The width ceiling that follows: everything left of the limit, minus the 4px the menu keeps as a margin. */
+  maxWidth: number
+}
+
+/**
+ * The one place that decides how far right a menu may go.
+ *
+ * The sidebar owns that number, not the menu: the page's left edge is a keep-out rectangle, because a menu
+ * crossing into it is painted under the page view and those rows cannot be clicked. `place` and the width
+ * ceiling both read it from here, so a sidebar that changes width moves both instead of leaving a second
+ * hard-coded 244 behind - the mistake the peek card made with its own width.
+ */
+export const menuBounds = (viewport: { width: number; height: number }, keepOut: PageRect | null = null): MenuBounds => {
+  const rightLimit = keepOut === null ? viewport.width - 4 : Math.min(viewport.width - 4, keepOut.left - 4)
+  // 4px is what `place` keeps clear at the left; the rest is what a menu may occupy.
+  return { rightLimit, maxWidth: Math.max(MENU_MIN_WIDTH, rightLimit - 8) }
 }
 
 /**
@@ -60,11 +80,10 @@ export const place = (
   keepOut: PageRect | null = null
 ): Point => {
   const { width, height } = size
-  // The menu opens in the sidebar column, and 208px fits inside it: the page's left edge is the real
-  // right-hand limit, because a menu that crosses into the page's rectangle is painted under the page
-  // view and the rows near that edge cannot be clicked. The window edge still applies - whichever is
-  // smaller wins.
-  const rightLimit = keepOut === null ? viewport.width - 4 : Math.min(viewport.width - 4, keepOut.left - 4)
+  // The menu opens in the sidebar column: the page's left edge is the real right-hand limit, because a menu
+  // that crosses into the page's rectangle is painted under the page view and the rows near that edge cannot
+  // be clicked. The window edge still applies - whichever is smaller wins.
+  const { rightLimit } = menuBounds(viewport, keepOut)
   const x = Math.max(4, Math.min(point.x, rightLimit - width))
   const y = Math.max(4, Math.min(point.y, viewport.height - height - 4))
   return { x, y }
@@ -144,9 +163,13 @@ export function ContextMenu({ items, point, onPick, onClose }: {
   useLayoutEffect(() => {
     const element = menuRef.current
     if (element === null) return
-    // offsetWidth/offsetHeight are the box the menu occupies as laid out - border, padding, separators and
-    // every row included - which is exactly what `place` needs to keep it on screen.
-    const next = { width: element.offsetWidth, height: element.offsetHeight }
+    // The border box as the compositor will paint it, rounded *up*. `getBoundingClientRect` because the grid
+    // makes the menu 236.23px wide, not 236: `offsetWidth` rounds to the nearest integer, so positioning by it
+    // leaves a fraction of the menu past the limit - measured in the window at 0.23px, which is enough to put
+    // the edge of the menu inside the page rectangle. Reserving the ceiling of the real box keeps `place`'s
+    // promise true to the pixel, on the right edge and on the bottom one.
+    const box = element.getBoundingClientRect()
+    const next = { width: Math.ceil(box.width), height: Math.ceil(box.height) }
     setMeasured((previous) =>
       previous !== null && previous.rows === items && previous.size.width === next.width && previous.size.height === next.height
         ? previous
@@ -239,10 +262,13 @@ export function ContextMenu({ items, point, onPick, onClose }: {
   if (items.length === 0) return null
 
   const keepOut = pageRect()
+  const viewport = { width: window.innerWidth, height: window.innerHeight }
+  // The width ceiling comes from the same limit `place` clamps to, so a narrower sidebar narrows the menu
+  // instead of leaving it 244 wide with its right edge inside the page.
+  const bounds = menuBounds(viewport, keepOut)
   // Until the menu has been measured there is nothing honest to position it by, so the first pass is laid
   // out at the origin and hidden - a layout effect runs before paint, so nobody sees it there.
-  const position =
-    size === null ? null : place(point, size, { width: window.innerWidth, height: window.innerHeight }, keepOut)
+  const position = size === null ? null : place(point, size, viewport, keepOut)
 
   return (
     <div
@@ -260,8 +286,8 @@ export function ContextMenu({ items, point, onPick, onClose }: {
         // Sized by its content between these two: 208 is the narrowest a menu may be, 244 the widest the
         // sidebar allows, and inside that range the accelerator column decides how much the labels get.
         width: 'max-content',
-        minWidth: MENU_WIDTH,
-        maxWidth: MENU_MAX_WIDTH,
+        minWidth: MENU_MIN_WIDTH,
+        maxWidth: bounds.maxWidth,
         display: 'grid',
         gridTemplateColumns: 'minmax(0, 1fr) max-content',
         alignItems: 'center',
