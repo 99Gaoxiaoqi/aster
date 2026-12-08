@@ -117,7 +117,24 @@ test('the menu animates without scaling, which is what makes the rect a safe mea
 
   const framesAt = css.indexOf('@keyframes motion-drop')
   assert.ok(framesAt >= 0, 'motion-drop must still exist; the menu entrance is built on it')
-  const frames = css.slice(framesAt, css.indexOf('}', framesAt) + 1)
+  // The whole block, brace-matched: slicing to the first '}' stops at the end of the *first* keyframe, so a
+  // `scale` added to a second one would be outside the text this reads - a gate that misses the case it exists
+  // for. Verified by putting `scale(.9)` into a `to` keyframe and watching this go red.
+  const openAt = css.indexOf('{', framesAt)
+  let depth = 0
+  let closeAt = -1
+  for (let i = openAt; i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1
+    else if (css[i] === '}') {
+      depth -= 1
+      if (depth === 0) {
+        closeAt = i
+        break
+      }
+    }
+  }
+  assert.ok(closeAt > openAt, 'the motion-drop block must close')
+  const frames = css.slice(openAt, closeAt + 1)
   assert.doesNotMatch(frames, /scale/, 'a scaling entrance makes the measured rect smaller than the menu')
 
   // The rule that gives the menu its animation, read as a block: its selector list, then its declarations.
