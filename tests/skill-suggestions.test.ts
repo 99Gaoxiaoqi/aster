@@ -13,9 +13,11 @@ import {
   normaliseRequest,
   offerForReply,
   offerForSite,
+  offerWhy,
   suggestionsView,
   emptySuggestions,
   suggestionId,
+  toOffer,
   type ObservedPrompt,
   type SuggestionsFile
 } from '../src/shared/skill-suggestions.js'
@@ -104,4 +106,51 @@ test('an offer already shown in the address bar loses only the site offer, not t
   )
   assert.equal(offerForSite(view, 'news.example.com'), undefined)
   assert.ok(offerForReply(view, 'chat-1', 'r3'))
+})
+
+/**
+ * The sentence above an offer states the range and the count, because "you asked six times" is a claim
+ * the person cannot check while "between 25/11 and 03/12" is one they can. The two shapes that read as
+ * mistakes - a range whose ends are the same day, and a site name dropped from a site offer - are pinned
+ * here rather than left to the caller.
+ */
+test('an offer says when, how often, and where - and never a one-day range', () => {
+  const day = (ms: number) => new Date(ms).toLocaleDateString('en-GB')
+  const t = (key: string, params: Record<string, string | number> = {}) =>
+    `${key}|${Object.entries(params).map(([k, v]) => `${k}=${v}`).join(',')}`
+  const first = Date.UTC(2026, 10, 25)
+  const last = Date.UTC(2026, 11, 3)
+
+  assert.equal(
+    offerWhy(t, { count: 6, firstAt: first, lastAt: last }, day),
+    `skills.offer.times|count=6,from=${day(first)},to=${day(last)}`
+  )
+  assert.equal(
+    offerWhy(t, { count: 6, firstAt: first, lastAt: last, site: 'github.com' }, day),
+    `skills.offer.timesAt|count=6,from=${day(first)},to=${day(last)},site=github.com`
+  )
+  assert.equal(
+    offerWhy(t, { count: 3, firstAt: last, lastAt: last, site: 'github.com' }, day),
+    `skills.offer.timesOneDayAt|count=3,date=${day(last)},site=github.com`
+  )
+  assert.equal(
+    offerWhy(t, { count: 3, firstAt: last, lastAt: last }, day),
+    `skills.offer.timesOneDay|count=3,date=${day(last)}`
+  )
+})
+
+/** The offer carries the range, so a card can state it without going back to the record. */
+test('an offer built from a record keeps when the asks happened', () => {
+  const record = {
+    id: 'r',
+    text: 'summarise the open pull requests',
+    site: 'github.com',
+    count: 3,
+    firstAt: 1000,
+    lastAt: 2000,
+    state: 'new' as const
+  }
+  const offer = toOffer(record, 2000, [])
+  assert.equal(offer.firstAt, 1000)
+  assert.equal(offer.lastAt, 2000)
 })
