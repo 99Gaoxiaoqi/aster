@@ -47,6 +47,11 @@ test('a run freezes its scope once and every model round reads that scope', () =
   assert.match(round, /engines\.get\(scope\.engineId\)/, 'the engine comes from the scope')
   assert.match(round, /model: scope\.model/, 'the model comes from the scope')
   assert.doesNotMatch(round, /model: selection\.model/, 'the global selection is not read per round')
+  // Both matches above sit in the first third of the body, so a window cut after them satisfies the lot and
+  // this `doesNotMatch` passes over what is left - the floor only catches a cut below 44%. The window therefore
+  // has to reach the function's last statement: found by putting a column-0 `}` inside the body, which was green
+  // before this line existed and red after.
+  assert.match(round, /message\.id !== streaming\.id/, 'the window reaches the end of the function')
 })
 
 test('cache edits, Undo, skill writes and chat switches all pass the gate', () => {
