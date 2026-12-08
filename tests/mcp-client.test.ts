@@ -321,3 +321,18 @@ test('an aggregate transport failure is described line by line, with a count of 
   // Nothing useful inside: the message is still better than a bare constructor name.
   assert.equal(describeTransportError(new Error('boom')), '连接失败：boom')
 })
+
+test('a failure with no code still says something a person can act on', () => {
+  // undici wraps every transport failure in `fetch failed`, so the outer message is noise; the sentence
+  // worth printing is one level in. `bad port` is what a forbidden port produced in a real run on this
+  // machine (node 22.23.1); the wrapped shape is reproduced here by hand because it needs no network.
+  const wrapped = new TypeError('fetch failed', { cause: new Error('bad port') })
+  assert.equal(describeTransportError(wrapped), '连接失败：bad port')
+
+  // A cause with nothing useful in it leaves only the wrapper's own words, which say nothing: better to say
+  // there is no reason than to print "fetch failed" as if it were one.
+  assert.equal(describeTransportError(Object.assign(new TypeError('fetch failed'), { cause: {} })), '连接失败：没有原因')
+
+  // Nothing at all: same answer, not an empty reason.
+  assert.equal(describeTransportError(new Error('')), '连接失败：没有原因')
+})

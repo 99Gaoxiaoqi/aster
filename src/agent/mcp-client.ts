@@ -104,8 +104,32 @@ export const describeTransportError = (error: unknown): string => {
     const suffix = lines.length > 1 ? `（共 ${lines.length} 条不同原因）` : ''
     return `连接失败：${lines.join(' / ')}${suffix}`
   }
-  const message = error instanceof Error ? error.message : String(error)
+  // No code anywhere. The outer error is usually undici's wrapper - `fetch failed` - while the sentence a
+  // person can act on is one level in (`bad port`, or the server's own words). Prefer the first message that
+  // says something, and only then give up.
+  const message = firstUsefulMessage(error, 0)
   return message === '' ? '连接失败：没有原因' : `连接失败：${message}`
+}
+
+/**
+ * The first message in the chain that is not the wrapper's own noise.
+ *
+ * `fetch failed` is what undici puts on top of every transport failure (observed on node 22.23.1), so it
+ * carries no information beyond "this was a fetch"; printing it sent readers looking for a code that the
+ * fallback had already failed to find. Anything else - a cause's own sentence - is more useful.
+ */
+const firstUsefulMessage = (value: unknown, depth: number): string => {
+  if (value === null || typeof value !== 'object' || depth > 4) return ''
+  const record = value as { message?: unknown; cause?: unknown; errors?: unknown }
+  const text = typeof record.message === 'string' ? record.message.trim() : ''
+  if (text !== '' && text !== 'fetch failed') return text
+  if (Array.isArray(record.errors)) {
+    for (const child of record.errors) {
+      const found = firstUsefulMessage(child, depth + 1)
+      if (found !== '') return found
+    }
+  }
+  return firstUsefulMessage(record.cause, depth + 1)
 }
 
 export class McpHost {
