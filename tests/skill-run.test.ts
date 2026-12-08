@@ -149,6 +149,14 @@ test('stop pressed by the person ends as stopped with no reason, even with a rep
   })
 })
 
+test('a reply that landed just as the person pressed Stop settles as finished, not as stopped', () => {
+  // `runEnd` asks about the reply before it asks about `cancelling`. That order is a decision: a run whose
+  // answer is already on screen is not "stopped", and calling it stopped would hide the answer. Pinned here so
+  // swapping the two steps turns this red instead of silently changing what the card says.
+  const cancelling = reduceSkillRun(started(), { type: 'cancel' })
+  assert.deepEqual(runEnd(cancelling, agent({ messages: [user, finished] })), { kind: 'settled', text: 'five items' })
+})
+
 test('a run that is still going is waited on, whatever the transcript already holds', () => {
   assert.deepEqual(runEnd(started(), agent({ status: 'running', messages: [user, finished] })), { kind: 'wait' })
 })

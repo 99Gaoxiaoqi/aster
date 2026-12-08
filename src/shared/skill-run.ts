@@ -165,6 +165,8 @@ export const runEnd = (
 ): RunEnd => {
   if (run.phase !== 'running' && run.phase !== 'cancelling') return { kind: 'wait' }
   // Still going: nothing about the end is known yet, whatever the transcript already holds.
+  // Only `running` counts, the same way `stop()` sees it - `starting` is never written today, so waiting on it
+  // would only matter on the day a run really starts there, and then the card should wait, not guess.
   if (agent.status === 'running') return { kind: 'wait' }
   const tail = agent.messages.slice(run.startIndex)
   const last = tail[tail.length - 1]
@@ -185,5 +187,8 @@ export const runEnd = (
   if (tail.some((message) => message.status === 'stopped')) return { kind: 'wait' }
   // An idle snapshot that arrived before the card ever saw the run start belongs to the previous run.
   if (!run.sawRunning) return { kind: 'wait' }
+  // Known gap, tracked separately (#12): a run that ran and then failed ends here as a finished run with no
+  // result, so the card says done for something that went wrong. It predates this change and is deliberately
+  // not fixed here - an error path needs its own sentence, not a re-labelling of this one.
   return { kind: 'settled', text: '' }
 }

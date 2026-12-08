@@ -449,7 +449,6 @@ let currentRunSkill: string | null = null
  */
 let currentRunStopReason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent' | undefined
 
-/** The skill in use right now - null unless a turn is actually running. */
 /**
  * The skill the run in progress is using, or null.
  *
