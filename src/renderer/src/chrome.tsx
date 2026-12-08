@@ -36,6 +36,7 @@ const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && N
 import { useMotionLive } from './motion-live'
 import { useExitWhenClosed } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
+import { tabLabel } from './tab-label'
 
 const PlusIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
@@ -119,7 +120,7 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
           const rect = row.getBoundingClientRect()
           onPeek({
             id: tab.id,
-            title: tab.title,
+            title: tabLabel(tab, t),
             url: tab.displayUrl,
             rect: { top: rect.top, right: window.innerWidth - rect.left + 8, height: rect.height }
           })
@@ -132,7 +133,7 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
         }
         onPeek(null)
       }}
-      title={`${tab.title}\n${tab.displayUrl}`}
+      title={`${tabLabel(tab, t)}\n${tab.displayUrl}`}
       type="button"
     >
       <span className="tab-icon">
@@ -152,7 +153,7 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
         )}
       </span>
       <span className="tab-title">
-        {tab.loading ? tab.title || t('chrome.loading') : tab.title || tab.displayUrl}
+        {tab.loading ? tab.title || t('chrome.loading') : tabLabel(tab, t)}
         {presence === undefined || presence.state === 'idle' ? null : (
           <span className={`tab-presence ${presence.state}`}>
             {presenceText(presence.state)}
@@ -231,7 +232,7 @@ function PinnedTile({ tab, active, selected, onActivate, onClose, onMenu, onDrag
   dropTarget: boolean
 }) {
   const t = useTranslate()
-  const label = tab.title || tab.displayUrl || t('chrome.tabFallback')
+  const label = tabLabel(tab, t) || t('chrome.tabFallback')
   const initial = Array.from(label.trim())[0] ?? '?'
   return (
     <button

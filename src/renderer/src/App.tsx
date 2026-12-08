@@ -5,6 +5,7 @@ import { CommandPalette, useActionRunner } from './command-palette'
 import { useExitWhenClosed } from './use-exit-presence'
 import { FindBar } from './find-bar'
 import { SettingsPage } from './settings'
+import { SkillsPage } from './skills-page'
 import { FirstRunWizard } from './first-run'
 import { CpuBanner } from './cpu-banner'
 import { PageHangPrompt } from './page-hang-prompt'
@@ -76,6 +77,11 @@ export default function App() {
   const windowKind = useShell((state) => state.windowKind)
   const setWindowKind = useShell((state) => state.setWindowKind)
   const activeId = useShell((state) => state.activeId)
+  const tabs = useShell((state) => state.tabs)
+  // A tab may name a page the shell draws instead of a document (`shared/pages.ts`). Main keeps that tab's
+  // view out of the window; the page is rendered here, inside the rectangle the view would have had, so it
+  // lines up with every other page to the pixel.
+  const shellPage = tabs.find((tab) => tab.id === activeId)?.shellPage ?? null
   // The panel is a dock, not a modal, and the toggle, the palette and `agentShow` all drop
   // `agentOpen`; the hook keeps the dock for its 180ms push-out whichever of them closed it.
   const agentPanel = useExitWhenClosed<HTMLElement>(
@@ -229,7 +235,9 @@ export default function App() {
         <CpuBanner />
         <PageHangPrompt />
         <FindBar />
-        <div className="page" ref={pageRef} />
+        <div className="page" ref={pageRef}>
+          {shellPage === 'skills' ? <SkillsPage onRecord={() => runAction('skills:record')} /> : null}
+        </div>
         </section>
         {agentPanel.mounted && windowKind !== 'private' ? (
           <AgentPanel leaving={agentPanel.leaving} onAnimationEnd={agentPanel.onAnimationEnd} />

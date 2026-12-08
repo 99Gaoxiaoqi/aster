@@ -6,6 +6,7 @@ import { matchTabs, tabRowLabel } from './palette-tabs'
 import { tabsToClose } from './tab-selection'
 import { tabMenuContext } from './context-menu'
 import { useShell } from './store'
+import { openSkillsPage } from './open-skills-page'
 import { useExitWhenClosed } from './use-exit-presence'
 import { readableError } from './surface-error'
 import { undoOrReport } from './undo'
@@ -325,6 +326,10 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         return
       case 'settings:open':
         state.setSettingsOpen(true)
+        return
+      case 'skills:open':
+        // The page, not its settings pane: the pane now only holds what is scheduled.
+        openSkillsPage()
         return
       case 'skills:record':
         // The recorder lives in main; its panel is where a recording is stopped and named, so the

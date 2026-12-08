@@ -61,11 +61,11 @@ test('a private tab is never added to the extension library, switched in it, or 
   // handed to their library only when it is neither private nor browsing in another profile.
   assert.match(
     manager,
-    /if \(this\.extensionVisible && !isPrivate && profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/
+    /if \(this\.extensionVisible && !isPrivate && shellPage === null && profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/
   )
   assert.match(
     manager,
-    /if \(this\.extensionVisible && !record\.private && record\.profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/
+    /if \(this\.extensionVisible && !record\.private && record\.shellPage === null && record\.profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/
   )
   assert.match(
     manager,
