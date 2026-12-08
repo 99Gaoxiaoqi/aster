@@ -94,9 +94,12 @@ test('reload is grey on a page the shell draws, for a reason it states', () => {
     'the disabled state and the sentence come from the same value, not a second condition that can drift'
   )
   // #7 clamped `.reason-tip` into the topbar row, so the sentence reaches this button through the tip; the
-  // native title was removed rather than left to show a second, duplicate tooltip. The `title=` absence used
-  // to be asserted here and is not any more: `doesNotMatch` over a window cannot be falsified by that window
-  // getting smaller, so it passed for a reason unrelated to what it claimed.
+  // native title was removed rather than left to show a second, duplicate tooltip.
+  //
+  // This negative is safe to keep now that the window is bounded by the button's own tags: it used to sit on a
+  // fixed 900-character slice, where shrinking the window could only remove evidence and therefore could only
+  // make this assertion truer. The window no longer varies with length, so a `title=` inside it is a fact.
+  assert.doesNotMatch(button, /title=\{shellDrawnPage/, 'one explanation, not two: the tip and a native title together')
   assert.ok(zhCN['chrome.noReload'].length > 4, 'the reason is a sentence, not a marker')
 })
 

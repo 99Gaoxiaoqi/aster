@@ -59,26 +59,20 @@ test('the capture script is installed again once the new document exists', () =>
   const at = manager.indexOf('this.installRecordingCapture(record, wc.getURL())')
   assert.ok(at > 0, 'dom-ready is where a script for the new document can land')
   // The back-window used to be `slice(Math.max(0, at - 200), at)`, which clamps instead of failing: once the
-  // anchor drifts into the first 200 characters, the start silently becomes the top of the file, the window
-  // grows, and the assertion below passes for a reason it never checked. A paragraph boundary cannot clamp —
-  // if there is no blank line above the anchor, the search returns -1 and that is a failure, not a wider window.
+  // anchor drifts into the first 200 characters the start silently becomes the top of the file, the window
+  // grows, and the assertion passes for a reason it never checked.
   //
-  // Both line endings are searched for: the checked-in file is CRLF (see the note above), so a bare '\n\n'
-  // never occurs in it — the first version of this check failed on exactly that, which is why the needle here
-  // is a pair, not a policy.
-  const crlfBlank = manager.lastIndexOf('\r\n\r\n', at)
-  const lfBlank = manager.lastIndexOf('\n\n', at)
-  const blankAt = Math.max(crlfBlank, lfBlank)
-  assert.ok(
-    blankAt >= 0,
-    'no blank line above the dom-ready install: the paragraph this reads cannot be bounded (it used to clamp to the file top instead)'
-  )
-  const paragraphStart = blankAt + (blankAt === crlfBlank ? 4 : 2)
-  const paragraph = manager.slice(paragraphStart, at)
-  assert.ok(paragraph.trim().length > 0, 'the paragraph above the install is empty, so this reads nothing')
-  assert.ok(
-    paragraph.includes("wc.on('dom-ready'"),
-    'the second install has to hang off dom-ready, not off the same navigation event'
+  // A paragraph-sized window fails that too, in the other direction: the paragraph above this call is ~4800
+  // characters and holds several other `wc.on('dom-ready'` registrations, so moving THIS install to
+  // `did-navigate` — the exact regression this test exists for — would still satisfy a paragraph-wide search.
+  // What the test claims is not "a dom-ready registration is somewhere above" but "the install hangs off
+  // the nearest registration, and that registration is dom-ready". So read the nearest one, not the region.
+  const near = manager.lastIndexOf('wc.on(', at)
+  assert.ok(near >= 0, 'no registration above the install, so this reads nothing')
+  assert.match(
+    manager.slice(near, near + 40),
+    /^wc\.on\('dom-ready'/,
+    'the capture install hangs off the nearest registration, and that has to be dom-ready'
   )
   const method = manager.slice(manager.indexOf('private installRecordingCapture('))
   const body = method.slice(0, method.indexOf('\n  }'))
