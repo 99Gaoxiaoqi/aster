@@ -90,6 +90,21 @@ export const controlsFor = (state: RecordingState): {
  */
 export const canSave = (state: RecordingState): boolean => state.status === 'review' && state.count > 0
 
+/**
+ * Why the save button cannot be pressed, or null when it can.
+ *
+ * A disabled button and a press that does nothing look the same from the outside, so the reason is a
+ * value rather than a branch inside the component: this way a test can assert the sentence that
+ * reaches the person, instead of someone having once seen it on screen. The order matters - a
+ * recording with no steps is refused for that reason even when the name is also empty, because the
+ * name is the thing the person can fix and the missing steps are the thing they cannot.
+ */
+export const saveBlocker = (state: RecordingState, name: string): 'skill.nothingToSave' | 'skill.nameRequired' | null => {
+  if (!canSave(state)) return 'skill.nothingToSave'
+  if (name.trim() === '') return 'skill.nameRequired'
+  return null
+}
+
 /** Every catalogue key this module can produce. A test walks it against both catalogues. */
 export const SKILL_KEYS = [
   'skill.section',
@@ -104,7 +119,9 @@ export const SKILL_KEYS = [
   'skill.review',
   'skill.empty',
   'skill.failed',
-  'skill.namePrompt'
+  'skill.namePrompt',
+  'skill.nothingToSave',
+  'skill.nameRequired'
 ] as const
 
 /**
@@ -121,6 +138,10 @@ export const SKILL_KEYS = [
  */
 export const renderSteps = (name: string, steps: readonly unknown[]): string => {
   const title = name.trim()
+  // The same refusal the main process makes, in the other renderer: two renderers is one too many, and
+  // the empty one is exactly how a recording whose steps never reached this component was saved as a
+  // skill that replays nothing.
+  if (steps.length === 0) throw new Error('A recording with no steps would do nothing when run.')
   return [
     `# ${title}`,
     '',

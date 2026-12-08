@@ -12,7 +12,14 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import { applySkillEvent, canSave, controlsFor, IDLE, renderSteps, type RecordingState } from './skill-recording'
+import {
+  applySkillEvent,
+  controlsFor,
+  IDLE,
+  renderSteps,
+  saveBlocker,
+  type RecordingState
+} from './skill-recording'
 import { usePendingAction } from './pending-action'
 import { useTranslate } from './use-i18n'
 
@@ -52,6 +59,8 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
   }, [])
 
   const controls = controlsFor(state)
+  // The same value disables the button and explains it, so the two can never disagree.
+  const blocker = saveBlocker(state, name)
   const [pending, runPending] = usePendingAction()
 
   // Recording is offered after there is a run worth repeating. Before the first message there is
@@ -83,18 +92,31 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
   }
 
   const save = (): void => {
-    if (!canSave(state) || name.trim() === '') return
     const count = state.count
+    // Nothing is written either way, but a button that silently does nothing is the one outcome a person
+    // cannot read: say which of the two stopped it. (The button is also disabled in this state, and the
+    // reason shows there - this path stays for anything that reaches the handler another way.)
+    if (blocker !== null) {
+      setNotice(t(blocker))
+      return
+    }
     setState({ status: 'saving', count })
     runPending(async () => {
       try {
         const rendered = renderSteps(name.trim(), steps)
-        await window.aster.skills.save(name.trim(), rendered)
+        const saved = await window.aster.skills.save(name.trim(), rendered)
+        // Main refuses a file whose replay block is empty; the panel says which of the two happened
+        // rather than showing "saved" for a write that did not happen.
+        if (saved === null) {
+          setNotice(t('skill.nothingToSave'))
+          setState({ status: 'review', count })
+          return
+        }
         setNotice(t('skill.saved'))
         setState(IDLE)
         setSteps([])
       } catch {
-        setNotice(t('skill.failed'))
+        setNotice(t('skill.nothingToSave'))
         setState({ status: 'review', count })
       }
     })
@@ -107,8 +129,8 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
         <button
           type="button"
           className="tool-button"
-          data-disabled-reason={name.trim() === '' ? t('skill.nameRequired') : undefined}
-          disabled={pending || name.trim() === ''}
+          data-disabled-reason={blocker === null ? undefined : t(blocker)}
+          disabled={pending || blocker !== null}
           onClick={save}
         >
           {t('skill.save')}

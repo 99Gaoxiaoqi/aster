@@ -10,7 +10,7 @@ import { SkillMarketView } from './skill-market-view'
 import { SkillSchedulePicker } from './skill-schedule-picker'
 import { runSavedSkill } from './skill-offer-flow'
 import { NO_SCHEDULE, pickToSchedule, type SchedulePick } from '../../shared/skill-schedule'
-import type { SuggestionOffer } from '../../shared/skill-suggestions'
+import { offerWhy, type SuggestionOffer } from '../../shared/skill-suggestions'
 import type { SiteLessonRow } from '../../shared/ipc'
 import type { SkillRow } from './skills-list'
 
@@ -301,9 +301,7 @@ export function SkillsView(): ReactElement {
                 <li className="skills-offer" key={offer.id}>
                   <div className="skills-offer-body">
                     <span className="skills-offer-why">
-                      {offer.site === undefined
-                        ? t('skills.offer.times', { count: offer.count })
-                        : t('skills.offer.timesAt', { count: offer.count, site: offer.site })}
+                      {offerWhy(t, offer, dayOf)}
                     </span>
                     <span className="skills-offer-text" title={offer.text}>{t('skills.noticed.quote', { text: offer.text })}</span>
                     {rowState.kind === 'notOne' ? <span className="skills-status">{t('skills.noticed.notOne')}</span> : null}

@@ -183,6 +183,13 @@ export interface SuggestionOffer {
   count: number
   /** How many of the count fall inside the rolling month that a site offer is about. */
   recentCount: number
+  /**
+   * When the first and newest of those asks were seen. The card states the range, not just the total:
+   * "asked six times" is not checkable, "asked six times between 25/11 and 03/12" is - the person can
+   * look at the dates and either recognise them or disagree with them.
+   */
+  firstAt: number
+  lastAt: number
   skillName: string
   /** The reply the offer sits under, for the chat's offer card. */
   reply?: { chatId: string; messageId: string }
@@ -206,6 +213,8 @@ export const toOffer = (record: SuggestionRecord, now: number, prompts: readonly
     ...(record.site === undefined ? {} : { site: record.site }),
     count: record.count,
     recentCount: recent,
+    firstAt: record.firstAt,
+    lastAt: record.lastAt,
     skillName: suggestionSkillName(record.text),
     ...(record.reply === undefined ? {} : { reply: record.reply }),
     chats: record.chats ?? [],
@@ -332,4 +341,34 @@ export const welcomeModel = (input: {
       ...(offer.site === undefined ? {} : { site: offer.site })
     }))
   return { skills, suggestions, starters: WELCOME_STARTERS }
+}
+
+/**
+ * The sentence above an offer: how often, and over what stretch of time.
+ *
+ * It lives here, with the records, because three cards draw it - the Skills page row, the offer under
+ * the reply, and (with its own rolling-month wording) the address bar - and three copies of one
+ * sentence drift. The date format is passed in: main has no locale, and a card that formats its own
+ * dates in a second place is how "25/11" and "11/25" end up on the same screen.
+ *
+ * A single day is not a range: "between 03/12 and 03/12" reads like a mistake, so the one-day case
+ * has its own two strings rather than a special case in the caller.
+ */
+export const offerWhy = (
+  t: (key: string, params?: Record<string, string | number>) => string,
+  offer: Pick<SuggestionOffer, 'count' | 'firstAt' | 'lastAt' | 'site'>,
+  formatDay: (ms: number) => string
+): string => {
+  const from = formatDay(offer.firstAt)
+  const to = formatDay(offer.lastAt)
+  const sameDay = from === to
+  const site: Record<string, string> = offer.site === undefined ? {} : { site: offer.site }
+  if (sameDay) {
+    return offer.site === undefined
+      ? t('skills.offer.timesOneDay', { count: offer.count, date: from })
+      : t('skills.offer.timesOneDayAt', { count: offer.count, date: from, ...site })
+  }
+  return offer.site === undefined
+    ? t('skills.offer.times', { count: offer.count, from, to })
+    : t('skills.offer.timesAt', { count: offer.count, from, to, ...site })
 }

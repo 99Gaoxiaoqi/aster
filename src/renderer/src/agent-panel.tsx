@@ -14,7 +14,10 @@ import type { AgentMessage, AgentState } from '../../shared/types'
 import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import { coversHost } from '../../shared/skill-file'
 import { missingRequiredInputs, openSkillRun, reduceSkillRun, runInFlight, skillInputPairs, type SkillRunEvent, type SkillRunState } from '../../shared/skill-run'
-import { offerForReply, welcomeModel, type SkillSuggestionsView, type SuggestionOffer } from '../../shared/skill-suggestions'
+import { offerForReply, offerWhy, welcomeModel, type SkillSuggestionsView, type SuggestionOffer } from '../../shared/skill-suggestions'
+
+/** A local calendar date for a sentence: the person's own locale, never a fixed `MM/DD`. */
+const dayOf = (ms: number): string => new Date(ms).toLocaleDateString()
 import { NO_SCHEDULE, pickToSchedule, type SchedulePick } from '../../shared/skill-schedule'
 import { runSavedSkill } from './skill-offer-flow'
 import { saveOutcome } from '../../shared/skill-offer'
@@ -1531,7 +1534,7 @@ function ReplyOfferCard({
   }
   return (
     <div className="reply-offer">
-      <span className="reply-offer-why">{t('suggestions.whyReply', { count: offer.count })}</span>
+      <span className="reply-offer-why">{offerWhy(t, offer, dayOf)}</span>
       <span className="reply-offer-text" title={offer.text}>{t('skills.noticed.quote', { text: offer.text })}</span>
       <SkillSchedulePicker disabled={busy} onChange={setPick} pick={pick} />
       <button className="skills-button" disabled={busy} onClick={() => take(true)} type="button">

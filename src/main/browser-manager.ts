@@ -35,6 +35,8 @@ import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
 import { EXTRACT_SCRIPT, readable, type ReaderResult } from './reader'
 import { join } from 'node:path'
 import { identitySource, presentsAsChrome } from './browser-identity'
+import { RECORD_WORLD } from '../shared/record-protocol'
+import { recordInstallScript } from './record-script'
 import { selectionBarInstallScript, selectionBarWriteScript } from './selection-bar-script'
 import { SelectionCardView, selectionCardUrl } from './selection-card-view'
 import { placeSelectionCard } from '../shared/selection-card'
@@ -1845,6 +1847,51 @@ export class BrowserManager {
   recordingSink: ((url: string) => void) | null = null
 
   /**
+   * Set by index.ts: whether the capture script should be installed into this window's pages.
+   *
+   * Kept as a flag here rather than a sink, because installing is not reporting: the manager has the
+   * `webContents` and the isolated world, and the page half has no way to find itself. A recording that
+   * is not open installs nothing, so a tab the person is merely reading costs no script.
+   */
+  private recordingCapture = false
+
+  /**
+   * Turn page-side capture on or off for this window.
+   *
+   * Turning it on installs into the pages that are already open, because the recording starts with the
+   * page the person is looking at - waiting for the next navigation would lose that page's clicks.
+   * Turning it off installs nothing and removes nothing: the script stops being told anything by main
+   * (`index.ts` ignores steps with no recording open), and a page may navigate before the stop lands.
+   */
+  setRecordingCapture(on: boolean): void {
+    this.recordingCapture = on
+    if (!on) return
+    for (const record of this.tabs.values()) this.installRecordingCapture(record)
+  }
+
+  /**
+   * The capture script, into one page's isolated world.
+   *
+   * Private tabs are skipped for the same reason they are skipped by `recordingSink`: a skill written from
+   * a private visit would carry that page into a file the skills folder keeps. Failures are swallowed - the
+   * page may have navigated or crashed between the decision and the call, and a recording that keeps its
+   * navigation steps is better than one that throws.
+   */
+  private installRecordingCapture(record: TabRecord, navigatedTo?: string): void {
+    if (!this.recordingCapture || record.private) return
+    // The url is passed in by the navigation handlers, which have just read it from the webContents. A
+    // tab created with a url carries it in the record from the start, but a tab that navigated later may
+    // still hold the old address here - and the first page of a session is exactly the one a recording
+    // starts on.
+    if (!/^https?:/i.test(navigatedTo ?? record.url)) return
+    const contents = record.view.webContents
+    if (contents.isDestroyed()) return
+    void contents
+      .executeJavaScriptInIsolatedWorld(RECORD_WORLD, [{ code: recordInstallScript() }])
+      .catch(() => undefined)
+  }
+
+  /**
    * Set by index.ts: every navigation that can become a recorded visit.
    *
    * The manager owns the event (it has the `webContents` and the history); the
@@ -2868,6 +2915,13 @@ export class BrowserManager {
     wc.on('dom-ready', () => {
       if (!wc.isDestroyed()) wc.send(LINK_MODE_CHANNEL, this.behaviourSource?.().openLinksInQuickLook === true)
     })
+    // Twice, like `injectIdentity` above and for the same reason: `did-navigate` is early enough that the
+    // isolated world can still belong to the document being replaced, and a script that lands there is
+    // discarded with it. `dom-ready` is the point where the new document exists, and the script refuses a
+    // second run of itself, so the two can both fire.
+    wc.on('dom-ready', () => {
+      if (!wc.isDestroyed()) this.installRecordingCapture(record, wc.getURL())
+    })
     wc.on('did-navigate', () => {
       refresh()
       const history = wc.navigationHistory
@@ -2893,6 +2947,9 @@ export class BrowserManager {
       // A recording is a sequence of pages the person moved through. Private pages are not reported: a skill
       // written from a private visit would carry that url into a file the skills folder keeps.
       if (!record.private && /^https?:/i.test(url)) this.recordingSink?.(url)
+      // The capture script has to be in place before the person acts on this page. A private tab never gets
+      // it, for the same reason it is not reported as a visit.
+      this.installRecordingCapture(record, url)
       // A private tab is not visited as far as anything on disk is concerned: no history entry, no
       // activity line. Both are written down, and a page somebody opened privately that shows up in a
       // list tomorrow is the exact failure the mode exists to prevent.

@@ -148,7 +148,18 @@ import type { SkillOfferRequest } from '../shared/skill-offer'
 import { SignIns } from './sign-ins'
 import { SignInsStore } from './signins-store'
 import { blankSession, readPageIdentity } from './signin-probe'
+import { RECORD_STEP_CHANNEL } from '../shared/record-protocol'
 import { SkillRecorderSession } from './skill-record-session'
+import { recordedStepCount } from './skill-recorder'
+
+/**
+ * The regular windows a recording can capture pages in.
+ *
+ * Page capture is per window - the manager holds the `webContents` and knows which tabs are private - but the
+ * recording is one session for the app, so start and stop walk this list. Private and Little windows are never
+ * in it: a skill written from a private visit would carry that page into the skills folder.
+ */
+const recordingWindows = new Set<BrowserManager>()
 import {
   alreadyInTarget,
   selectionProblem,
@@ -1406,10 +1417,13 @@ function configureBrowser(context: WindowContext): void {
     })
     manager.traceSink = (event) => recordActivityTrace(event)
     manager.recordingSink = (url) => recorder?.push({ action: 'go', url })
+    // Page capture is installed per window; this is the list that start and stop walk.
+    recordingWindows.add(manager)
   } else {
     manager.setSessionSaver(null)
     manager.traceSink = null
     manager.recordingSink = null
+    recordingWindows.delete(manager)
   }
   if (context.kind === 'private') {
     const session = context.privateSession
@@ -4956,19 +4970,51 @@ function registerIpc(): void {
     })
   ipcMain.handle('aster:skills:list', () => skillRows())
   ipcMain.handle('aster:skills:read', (_event, name: string) => skills?.read(name) ?? '')
-  ipcMain.handle('aster:skill:record', (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) =>
-    recorder?.handle(request?.op) ?? { recording: false, steps: [] }
-  )
+  // One place that follows the session into the windows: page capture is on exactly while a recording is open.
+  const applyRecordCapture = (on: boolean): void => {
+    for (const manager of recordingWindows) manager.setRecordingCapture(on)
+  }
+  ipcMain.handle('aster:skill:record', (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => {
+    const state = recorder?.handle(request?.op) ?? { recording: false, steps: [] }
+    applyRecordCapture(state.recording)
+    return state
+  })
   // The menu's and palette's one row: recording if it is not, stopping it if it is. A `start` that
   // resets a recording already open would silently throw away the steps the person just took.
-  ipcMain.handle('aster:skills:record', () => {
+  ipcMain.handle('aster:skills:record', (event) => {
+    // A private window does not record: its pages never get the capture script and its visits are never reported,
+    // so a recording started there would open, capture nothing, and hand back an empty skill as if the person had
+    // done nothing. Kaze refuses to start in a private window for the same reason.
+    const context = contextOfEvent(event)
+    if (context !== null && context.kind !== 'regular') return recorder?.handle('state') ?? { recording: false, steps: [] }
     const recording = recorder?.handle('state').recording === true
-    return recorder?.handle(recording ? 'stop' : 'start') ?? { recording: false, steps: [] }
+    const state = recorder?.handle(recording ? 'stop' : 'start') ?? { recording: false, steps: [] }
+    // Page capture follows the recording: on when it opens, off when it closes. The manager keeps the flag,
+    // because it is the one that can reach a page's isolated world and knows which tabs are private.
+    applyRecordCapture(state.recording)
+    return state
   })
-  ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) =>
-    skills?.save(input.name, input.content)
-  )
+  ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) => {
+    // A recording whose steps never reached its renderer can still be handed to this door - the panel is one
+    // caller, not the only one. A file with a replay block and no steps reads as a working skill that does
+    // nothing when run, so it is refused here rather than discovered later; a hand-written skill has no replay
+    // block and is saved exactly as written. The refusal is logged, because "the save did nothing" is the one
+    // outcome nobody can debug from the interface.
+    const steps = recordedStepCount(input.content)
+    if (steps === 0) {
+      console.warn(`[skills] refused to save "${input.name}": the recording has no steps`)
+      return null
+    }
+    return skills?.save(input.name, input.content)
+  })
   ipcMain.handle('aster:skills:delete', (_event, name: string) => skills?.remove(name) ?? false)
+  // One recorded action from a page. The relay cannot know whether a recording is open - that is this
+  // process's answer - and `push` refuses a step whose shape the recorder does not accept, so a page that
+  // reports something odd costs one refused step rather than a crashed recording.
+  ipcMain.on(RECORD_STEP_CHANNEL, (_event, step: unknown) => {
+    if (typeof step !== 'object' || step === null) return
+    recorder?.push(step as Parameters<SkillRecorderSession['push']>[0])
+  })
   // What the agent learned about sites: the learned rows are site skills, and the number of runs that
   // taught each is the counter beside the folder (`.site-learning.json`, written by the learning pass).
   ipcMain.handle('aster:skills:lessons', () => {

@@ -215,6 +215,29 @@ export const renderSkill = (draft: SkillDraft): string => {
 }
 
 /**
+ * How many steps a saved file's replay block holds, or `null` when it has none / cannot be read.
+ *
+ * The difference matters at the save door: a hand-written skill has no replay block and must be saved
+ * as written, while a recorder-produced file with an empty one is a recording that lost its steps -
+ * saving that produces a skill that runs and does nothing, and nobody finds out until it is run.
+ */
+export const recordedStepCount = (markdown: string): number | null => {
+  const at = markdown.indexOf('## Replay')
+  if (at === -1) return null
+  const start = markdown.indexOf(FENCE, at)
+  if (start === -1) return null
+  const bodyStart = markdown.indexOf('\n', start)
+  const end = bodyStart === -1 ? -1 : markdown.indexOf('```', bodyStart)
+  if (bodyStart === -1 || end === -1) return null
+  try {
+    const parsed: unknown = JSON.parse(markdown.slice(bodyStart + 1, end))
+    return Array.isArray(parsed) ? parsed.length : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Reads the machine half back.
  *
  * Returns `null` rather than `[]` when the block is missing or unreadable: an empty step list means
