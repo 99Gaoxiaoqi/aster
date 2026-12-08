@@ -20,3 +20,17 @@ export const stoppedCopyKey = (reason: SkillStopReason | null | undefined): Stop
   if (reason === 'skill-removed-requested') return 'runStopped.skillRemovedRequested'
   return 'runStopped.user'
 }
+
+/**
+ * The body line under the chip, when there is one.
+ *
+ * `skill-removed-requested` gets none: the chip already says the stop was requested and the skill is gone,
+ * while the only body sentence we have asserts the run *has* stopped - which is the exact claim that case
+ * exists to refuse. Saying less there is the honest option; a fourth sentence for it would be a copy
+ * decision bigger than this one.
+ *
+ * `skill-removed-inconsistent` keeps the body, because that run is not going at all: the record disagreed
+ * about how it ended, not about whether it had.
+ */
+export const stoppedBodyKey = (reason: SkillStopReason | null | undefined): 'runCard.cancelledHint' | null =>
+  reason === 'skill-removed-requested' ? null : 'runCard.cancelledHint'

@@ -10,7 +10,7 @@
  * The card is deliberately single-use. Running the same skill again opens a card again; nothing here
  * keeps history, because the transcript already does.
  */
-import type { SkillStopReason } from './types'
+import type { AgentMessage, AgentRunStatus, SkillStopReason } from './types'
 import type { SkillInputSpec } from './skill-file'
 
 export type SkillRunPhase = 'collecting' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled'
@@ -135,3 +135,55 @@ export const reduceSkillRun = (state: SkillRunState, event: SkillRunEvent): Skil
 
 /** Phases in which the card is still the thing on screen doing something. */
 export const runInFlight = (phase: SkillRunPhase): boolean => phase === 'running' || phase === 'cancelling'
+
+/**
+ * How a run ended, decided from the transcript and the agent snapshot rather than from an event order.
+ *
+ * The card used to decide this inside an effect, which made the answer depend on which push arrived first.
+ * A deletion that stopped a run with nothing in flight produced two pushes - idle first, the reason second -
+ * and the card settled on the first one: it announced "done" for a run that had been interrupted, and
+ * showed the half-written text as its result. The order is not the fact; the transcript is.
+ *
+ * A reply from a model round always carries text (`run` only appends one when the content is not blank), so
+ * a blank one is not a final answer. Only the last message can be that answer: a round that asked for tools
+ * is followed by its tool messages, and the completing round appends nothing after itself.
+ */
+export type RunEnd =
+  | { kind: 'settled'; text: string }
+  | { kind: 'stopped'; reason: SkillStopReason | undefined }
+  | { kind: 'wait' }
+
+export interface RunEndAgent {
+  status: AgentRunStatus
+  runStopReason?: SkillStopReason | undefined
+  messages: readonly AgentMessage[]
+}
+
+export const runEnd = (
+  run: Pick<SkillRunState, 'phase' | 'sawRunning' | 'startIndex'>,
+  agent: RunEndAgent
+): RunEnd => {
+  if (run.phase !== 'running' && run.phase !== 'cancelling') return { kind: 'wait' }
+  // Still going: nothing about the end is known yet, whatever the transcript already holds.
+  if (agent.status === 'running') return { kind: 'wait' }
+  const tail = agent.messages.slice(run.startIndex)
+  const last = tail[tail.length - 1]
+  const reply =
+    last !== undefined && last.role === 'assistant' && last.kind === undefined && last.status === 'done' && last.text !== ''
+      ? last
+      : undefined
+  // A finished answer is a finished run, even if a stop was requested a moment before the reply landed:
+  // rewriting a completed run as "stopped because its skill was deleted" would swallow its result.
+  if (reply !== undefined) return { kind: 'settled', text: reply.text }
+  // Stop was pressed and the run is no longer running. The reason is absent for a stop by the person.
+  if (run.phase === 'cancelling') return { kind: 'stopped', reason: agent.runStopReason }
+  // Nobody pressed Stop, and the run ended: its skill was deleted underneath it.
+  if (agent.runStopReason !== undefined) return { kind: 'stopped', reason: agent.runStopReason }
+  // Something in this run was marked stopped and no reason came with it: the ending is being recorded, and
+  // the reason travels with it. Answering "settled" here is the A/D defect - an interrupted run announced as
+  // finished, showing whatever text had been written so far as its result.
+  if (tail.some((message) => message.status === 'stopped')) return { kind: 'wait' }
+  // An idle snapshot that arrived before the card ever saw the run start belongs to the previous run.
+  if (!run.sawRunning) return { kind: 'wait' }
+  return { kind: 'settled', text: '' }
+}

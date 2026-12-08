@@ -450,6 +450,16 @@ let currentRunSkill: string | null = null
 let currentRunStopReason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent' | undefined
 
 /** The skill in use right now - null unless a turn is actually running. */
+/**
+ * The skill the run in progress is using, or null.
+ *
+ * `starting` counts as running here; `stop()` only accepts `running`. Nothing in the repo writes
+ * `status = 'starting'` today, so the two agree in practice - but they are not equivalent by construction.
+ * If a run ever does start in `starting`, a Stop would return `nothing-to-stop` while this answered a name,
+ * and the delete path would record another `skill-removed-inconsistent` - a code the window readings require
+ * to be zero, so it would show up as a defect in the run card rather than as the new status it really is.
+ * Fix that by making `stop()` accept `starting`, not by narrowing this.
+ */
 const runningSkill = (): string | null => (status === 'running' || status === 'starting' ? currentRunSkill : null)
 let generation = 0
 let rpcId = 0
@@ -1041,7 +1051,18 @@ let generationToken = '0'
  */
 const inflight = new Map<string, Promise<unknown>>()
 
-async function stop(): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-to-stop' | 'gave-up'; text: string }> {
+/**
+ * Stop the running turn, and say what happened to the calls it had in flight.
+ *
+ * `deferEmit` exists for the one caller that must not publish the ending twice: a skill deletion stops the
+ * run *and* records why, and the renderer acts on the first push it sees. Emitting here first sent "idle,
+ * no reason" - a card read that as "finished" and showed an interrupted run's half-written text as its
+ * result - and the reason arrived in a second push nobody was waiting for. The caller records the reason
+ * and then emits once, so every push that ends a run already says why it ended.
+ */
+async function stop(
+  options: { deferEmit?: boolean } = {}
+): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-to-stop' | 'gave-up'; text: string }> {
   if (status !== 'running') {
     const outcome = await stopWithin([])
     return { stopped: false, status: outcome.status, text: describeStop(outcome) }
@@ -1067,7 +1088,7 @@ async function stop(): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-
   // the kind of claim that makes every other status in the app distrustful.
   runtimeError = describeStop(outcome)
   persistChat()
-  emitState()
+  if (options.deferEmit !== true) emitState()
   applyPendingEngineRefresh()
   return { stopped: true, status: outcome.status, text: describeStop(outcome) }
 }
@@ -2257,8 +2278,11 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
   })
   let outcome: Awaited<ReturnType<typeof stop>> | null = null
   let threw = false
+  // The one emit for this ending is below, after the reason is recorded - `stop()` must not publish an
+  // "idle, no reason" state first, or the card acts on that one and calls an interrupted run finished.
+  const stopWork = stop({ deferEmit: true })
   try {
-    outcome = await Promise.race([stop(), cap])
+    outcome = await Promise.race([stopWork, cap])
   } catch (error) {
     // A stop that throws is not a stop that finished: the record says "requested", and the error goes to
     // the log where somebody can find it - swallowing it here would be the silence this lane is about.
@@ -2275,6 +2299,15 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
   markStopReason(reason)
   persistChat()
   emitState()
+  // When the 2s ceiling won, `stop()` is still waiting on a call that outlived it. Its own ending is a
+  // later fact - the runtime error it writes says which calls are still going - so it gets its own push
+  // rather than being folded into the one above, which claimed only that the stop was requested.
+  if (outcome === null) {
+    void stopWork.then(
+      () => emitState(),
+      () => undefined
+    )
+  }
   return reason === 'skill-removed' || reason === 'skill-removed-inconsistent' ? 'settled' : 'timeout'
 }
 

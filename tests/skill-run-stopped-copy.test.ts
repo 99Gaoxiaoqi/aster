@@ -77,16 +77,31 @@ test('the reason is captured when the run ends, so the card cannot reword itself
   assert.equal(plain.stopReason, null, 'a stop with no reason must not inherit the previous run’s')
 })
 
-test('the card words the chip through this module, and the panel passes the agent’s reason in', () => {
+test('the card words the chip and the body through this module, and the panel ends runs through runEnd', () => {
   const card = readFileSync(path.join(RENDERER, 'skill-run-card.tsx'), 'utf8')
   assert.ok(card.includes('stoppedCopyKey('), 'the card does not call stoppedCopyKey; the chip is hardcoded again')
+  assert.ok(card.includes('stoppedBodyKey('), 'the card does not ask for the body key; the body is hardcoded again')
   assert.ok(
     !/['"]runStopped\./.test(card),
     'the card names a stopped key itself; that is the second copy of the mapping this module exists to remove'
   )
+  assert.ok(
+    !/stopReason\s*===/.test(card),
+    'the card tests the reason inline; every reason-to-copy decision belongs in stopped-copy.ts'
+  )
   const panel = readFileSync(path.join(RENDERER, 'agent-panel.tsx'), 'utf8')
   assert.ok(
-    panel.includes('type: \'stopped\', reason: agent.runStopReason'),
-    'the panel ends a stop without the agent’s runStopReason; the card would always say the plain sentence'
+    panel.includes('runEnd(current, agent)'),
+    'the panel does not ask runEnd how the run ended; the answer is being decided by push order again'
+  )
+  assert.ok(
+    panel.includes("dispatchRun({ type: 'stopped', reason: end.reason })"),
+    'the panel drops the reason runEnd decided on; the card would always say the plain sentence'
+  )
+  // `runEnd` reads the reason, so the effect must be subscribed to it: without it the push that carries
+  // the reason never re-runs the effect, which is exactly how the first reading of A/D stayed "done".
+  assert.ok(
+    /\}, \[agent\.status, agent\.messages, agent\.error, agent\.runStopReason\]\)/.test(panel),
+    'agent.runStopReason is read in the effect but is not a dependency'
   )
 })

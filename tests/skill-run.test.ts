@@ -13,7 +13,9 @@ import {
   missingRequiredInputs,
   openSkillRun,
   reduceSkillRun,
+  runEnd,
   skillInputPairs,
+  type RunEndAgent,
   type SkillRunState
 } from '../src/shared/skill-run.js'
 
@@ -91,4 +93,67 @@ test('stop from collecting does not turn the form into a cancelled run', () => {
 test('the prompt block names fields by their label and leaves blanks out', () => {
   const pairs = skillInputPairs(inputs, { topic: 'AI', notes: '  ' })
   assert.deepEqual(pairs, [{ name: 'Topic', value: 'AI' }])
+})
+
+/** A card that was started and seen running: the state `runEnd` is asked about in every case below. */
+const started = (): SkillRunState =>
+  reduceSkillRun(
+    reduceSkillRun(reduceSkillRun(collecting(), { type: 'value', name: 'topic', value: 'AI' }), {
+      type: 'start',
+      startIndex: 1
+    }),
+    { type: 'running' }
+  )
+
+const user = { id: 'u', role: 'user' as const, text: 'go', status: 'done' as const, startedAt: 1 }
+const stoppedText = { id: 'a1', role: 'assistant' as const, text: 'tick 3 tick 4', status: 'stopped' as const, startedAt: 2 }
+const finished = { id: 'a2', role: 'assistant' as const, text: 'five items', status: 'done' as const, startedAt: 3 }
+
+const agent = (patch: Partial<RunEndAgent>): RunEndAgent => ({
+  status: 'idle',
+  messages: [user],
+  ...patch
+})
+
+test('a deletion whose reason arrived first ends the card as stopped, with that reason', () => {
+  const end = runEnd(started(), agent({ runStopReason: 'skill-removed', messages: [user, stoppedText] }))
+  assert.deepEqual(end, { kind: 'stopped', reason: 'skill-removed' })
+})
+
+test('a deletion whose reason has not arrived yet says nothing, rather than "finished"', () => {
+  // This is the A/D reading: the run was interrupted, the transcript holds half-written text marked
+  // stopped, and the reason came in a second push. Settling here announced "done" with that text as the
+  // result, which is what the window caught.
+  const end = runEnd(started(), agent({ messages: [user, stoppedText] }))
+  assert.deepEqual(end, { kind: 'wait' })
+})
+
+test('a finished reply settles the card with its text', () => {
+  assert.deepEqual(runEnd(started(), agent({ messages: [user, finished] })), { kind: 'settled', text: 'five items' })
+})
+
+test('a run that ended with nothing said still settles, so the card can say there is no result', () => {
+  assert.deepEqual(runEnd(started(), agent({ messages: [user] })), { kind: 'settled', text: '' })
+})
+
+test('a reason that arrives with a finished reply does not rewrite a completed run as stopped', () => {
+  const end = runEnd(started(), agent({ runStopReason: 'skill-removed', messages: [user, finished] }))
+  assert.deepEqual(end, { kind: 'settled', text: 'five items' })
+})
+
+test('stop pressed by the person ends as stopped with no reason, even with a reply in the transcript', () => {
+  const cancelling = reduceSkillRun(started(), { type: 'cancel' })
+  assert.deepEqual(runEnd(cancelling, agent({ messages: [user, stoppedText] })), {
+    kind: 'stopped',
+    reason: undefined
+  })
+})
+
+test('a run that is still going is waited on, whatever the transcript already holds', () => {
+  assert.deepEqual(runEnd(started(), agent({ status: 'running', messages: [user, finished] })), { kind: 'wait' })
+})
+
+test('a card that is already finished is not re-decided', () => {
+  const done = reduceSkillRun(started(), { type: 'settled', result: 'five items' })
+  assert.deepEqual(runEnd(done, agent({ messages: [user, finished] })), { kind: 'wait' })
 })
