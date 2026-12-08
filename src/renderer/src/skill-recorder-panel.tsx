@@ -83,8 +83,14 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
   }
 
   const save = (): void => {
-    if (!canSave(state) || name.trim() === '') return
     const count = state.count
+    // Nothing is written either way, but a button that silently does nothing is the one outcome a person
+    // cannot read: say which of the two stopped it. (The button is also disabled in this state, and the
+    // reason shows there - this path stays for anything that reaches the handler another way.)
+    if (!canSave(state) || name.trim() === '') {
+      setNotice(count === 0 ? t('skill.nothingToSave') : t('skill.nameRequired'))
+      return
+    }
     setState({ status: 'saving', count })
     runPending(async () => {
       try {
@@ -114,8 +120,10 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
         <button
           type="button"
           className="tool-button"
-          data-disabled-reason={name.trim() === '' ? t('skill.nameRequired') : undefined}
-          disabled={pending || name.trim() === ''}
+          data-disabled-reason={
+            state.count === 0 ? t('skill.nothingToSave') : name.trim() === '' ? t('skill.nameRequired') : undefined
+          }
+          disabled={pending || name.trim() === '' || state.count === 0}
           onClick={save}
         >
           {t('skill.save')}
