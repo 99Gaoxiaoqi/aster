@@ -151,10 +151,12 @@ export const runInFlight = (phase: SkillRunPhase): boolean => phase === 'running
 export type RunEnd =
   | { kind: 'settled'; text: string }
   | { kind: 'stopped'; reason: SkillStopReason | undefined }
+  | { kind: 'failed'; error: string }
   | { kind: 'wait' }
 
 export interface RunEndAgent {
   status: AgentRunStatus
+  error?: string | undefined
   runStopReason?: SkillStopReason | undefined
   messages: readonly AgentMessage[]
 }
@@ -187,8 +189,9 @@ export const runEnd = (
   if (tail.some((message) => message.status === 'stopped')) return { kind: 'wait' }
   // An idle snapshot that arrived before the card ever saw the run start belongs to the previous run.
   if (!run.sawRunning) return { kind: 'wait' }
-  // Known gap, tracked separately (#12): a run that ran and then failed ends here as a finished run with no
-  // result, so the card says done for something that went wrong. It predates this change and is deliberately
-  // not fixed here - an error path needs its own sentence, not a re-labelling of this one.
+  // A run that was seen running and then failed, with nothing said: this used to end as a finished run with
+  // no result, so the card announced "done" about a run that had gone wrong. Its error is the agent's, not a
+  // sentence of the card's: the panel's head and the card then say the same thing about the same failure.
+  if (agent.status === 'error') return { kind: 'failed', error: agent.error ?? '' }
   return { kind: 'settled', text: '' }
 }

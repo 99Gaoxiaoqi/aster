@@ -514,6 +514,10 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
       dispatchRun({ type: 'stopped', reason: end.reason })
       return
     }
+    if (end.kind === 'failed') {
+      dispatchRun({ type: 'failed', error: end.error })
+      return
+    }
     // A failure before the run was ever seen running is still worth showing; anything else is just an
     // idle snapshot this card is not waiting on.
     if (current.phase === 'running' && !current.sawRunning && agent.error !== undefined && agent.error !== '') {

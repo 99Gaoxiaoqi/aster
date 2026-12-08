@@ -132,6 +132,28 @@ test('a finished reply settles the card with its text', () => {
   assert.deepEqual(runEnd(started(), agent({ messages: [user, finished] })), { kind: 'settled', text: 'five items' })
 })
 
+test('a run that was seen running and then failed is a failure, not a finished run with no result', () => {
+  // #12: "not running" was read as "finished". The card announced 已完成 over a run whose error was visible
+  // in the panel beside it.
+  const end = runEnd(started(), agent({ status: 'error', error: 'gateway returned 502', messages: [user] }))
+  assert.deepEqual(end, { kind: 'failed', error: 'gateway returned 502' })
+})
+
+test('a failure after the model already wrote its answer keeps that answer as the result', () => {
+  // The text that exists is the card's content; saying "no result" would discard the one thing the run did
+  // produce. The error is still on the panel, and `runEnd` is asked about the reply first on purpose.
+  const end = runEnd(started(), agent({ status: 'error', error: 'tool failed', messages: [user, finished] }))
+  assert.deepEqual(end, { kind: 'settled', text: 'five items' })
+})
+
+test('a failure the card never saw running is left to the panel, which already reported it', () => {
+  const notSeen = reduceSkillRun(
+    reduceSkillRun(openSkillRun({ name: 'Digest', inputs }), { type: 'value', name: 'topic', value: 'AI' }),
+    { type: 'start', startIndex: 1 }
+  )
+  assert.deepEqual(runEnd(notSeen, agent({ status: 'error', error: 'no provider', messages: [user] })), { kind: 'wait' })
+})
+
 test('a run that ended with nothing said still settles, so the card can say there is no result', () => {
   assert.deepEqual(runEnd(started(), agent({ messages: [user] })), { kind: 'settled', text: '' })
 })
