@@ -89,12 +89,19 @@ export function SkillRecorderPanel({ available }: { available: boolean }): React
     runPending(async () => {
       try {
         const rendered = renderSteps(name.trim(), steps)
-        await window.aster.skills.save(name.trim(), rendered)
+        const saved = await window.aster.skills.save(name.trim(), rendered)
+        // Main refuses a file whose replay block is empty; the panel says which of the two happened
+        // rather than showing "saved" for a write that did not happen.
+        if (saved === null) {
+          setNotice(t('skill.nothingToSave'))
+          setState({ status: 'review', count })
+          return
+        }
         setNotice(t('skill.saved'))
         setState(IDLE)
         setSteps([])
       } catch {
-        setNotice(t('skill.failed'))
+        setNotice(t('skill.nothingToSave'))
         setState({ status: 'review', count })
       }
     })

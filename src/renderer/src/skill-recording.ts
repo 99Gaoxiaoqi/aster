@@ -121,6 +121,10 @@ export const SKILL_KEYS = [
  */
 export const renderSteps = (name: string, steps: readonly unknown[]): string => {
   const title = name.trim()
+  // The same refusal the main process makes, in the other renderer: two renderers is one too many, and
+  // the empty one is exactly how a recording whose steps never reached this component was saved as a
+  // skill that replays nothing.
+  if (steps.length === 0) throw new Error('A recording with no steps would do nothing when run.')
   return [
     `# ${title}`,
     '',

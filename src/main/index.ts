@@ -150,6 +150,7 @@ import { SignInsStore } from './signins-store'
 import { blankSession, readPageIdentity } from './signin-probe'
 import { RECORD_STEP_CHANNEL } from '../shared/record-protocol'
 import { SkillRecorderSession } from './skill-record-session'
+import { recordedStepCount } from './skill-recorder'
 
 /**
  * The regular windows a recording can capture pages in.
@@ -4993,9 +4994,19 @@ function registerIpc(): void {
     applyRecordCapture(state.recording)
     return state
   })
-  ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) =>
-    skills?.save(input.name, input.content)
-  )
+  ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) => {
+    // A recording whose steps never reached its renderer can still be handed to this door - the panel is one
+    // caller, not the only one. A file with a replay block and no steps reads as a working skill that does
+    // nothing when run, so it is refused here rather than discovered later; a hand-written skill has no replay
+    // block and is saved exactly as written. The refusal is logged, because "the save did nothing" is the one
+    // outcome nobody can debug from the interface.
+    const steps = recordedStepCount(input.content)
+    if (steps === 0) {
+      console.warn(`[skills] refused to save "${input.name}": the recording has no steps`)
+      return null
+    }
+    return skills?.save(input.name, input.content)
+  })
   ipcMain.handle('aster:skills:delete', (_event, name: string) => skills?.remove(name) ?? false)
   // One recorded action from a page. The relay cannot know whether a recording is open - that is this
   // process's answer - and `push` refuses a step whose shape the recorder does not accept, so a page that
