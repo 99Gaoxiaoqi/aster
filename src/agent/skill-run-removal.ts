@@ -31,3 +31,22 @@ export const planSkillRemoval = (
   stopRunning: runningSkill === name,
   dropped: queue.filter((item) => item.skill === name).map((item) => item.id)
 })
+
+export type SkillStopReason = 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'
+
+/**
+ * What the record may claim, given how the stop ended.
+ *
+ * Only one answer means "the run really stopped": `stop()` telling us it did. A ceiling that arrives
+ * first, a stop that gave up, a stop that threw - all of them are "we asked", and saying more than that is
+ * the dishonesty this lane exists to remove. `nothing-to-stop` is its own case: the plan said this turn
+ * was using the skill and the stop said nothing was running, so the two disagree.
+ */
+export const removalStopReason = (
+  outcome: { status: 'stopped' | 'nothing-to-stop' | 'gave-up' } | null,
+  threw = false
+): SkillStopReason => {
+  if (outcome === null || threw || outcome.status === 'gave-up') return 'skill-removed-requested'
+  if (outcome.status === 'nothing-to-stop') return 'skill-removed-inconsistent'
+  return 'skill-removed'
+}

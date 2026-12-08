@@ -338,7 +338,7 @@ export interface AgentMessage {
    * one case where the run was stopped by something other than Stop: the skill it was using was deleted,
    * so "it failed" would be the wrong sentence for it.
    */
-  stopReason?: 'skill-removed' | 'skill-removed-requested'
+  stopReason?: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'
   /** The host the person had open when they asked. The suggestion ledger counts a request per site. */
   site?: string
 }

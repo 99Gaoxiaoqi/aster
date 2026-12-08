@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { planSkillRemoval } from '../src/agent/skill-run-removal.js'
+import { planSkillRemoval, removalStopReason } from '../src/agent/skill-run-removal.js'
 
 test('the running turn is stopped when it is using that skill', () => {
   assert.deepEqual(planSkillRemoval('report', [], 'report'), { stopRunning: true, dropped: [] })
@@ -31,4 +31,15 @@ test('queued runs of the same skill go with it, in order', () => {
     { id: 'd' }
   ]
   assert.deepEqual(planSkillRemoval(null, queue, 'report').dropped, ['a', 'c'])
+})
+
+test('only a completed stop may claim the run stopped', () => {
+  assert.equal(removalStopReason({ status: 'stopped' }), 'skill-removed')
+  assert.equal(removalStopReason(null), 'skill-removed-requested', 'the 2s ceiling went first')
+  assert.equal(removalStopReason({ status: 'gave-up' }), 'skill-removed-requested', 'tried, never confirmed')
+  assert.equal(removalStopReason({ status: 'stopped' }, true), 'skill-removed-requested', 'a stop that threw')
+})
+
+test('a plan that disagrees with the status is recorded, not swallowed', () => {
+  assert.equal(removalStopReason({ status: 'nothing-to-stop' }), 'skill-removed-inconsistent')
 })

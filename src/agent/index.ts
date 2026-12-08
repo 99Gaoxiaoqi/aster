@@ -21,7 +21,7 @@ import { captureForModel } from './screenshot-policy'
 import { describeStop, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { TimeoutError, withTimeout } from './with-timeout'
-import { planSkillRemoval } from './skill-run-removal'
+import { planSkillRemoval, removalStopReason } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
 import { selectionTaskPrompt } from './selection-task'
@@ -2226,16 +2226,31 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
   // the run (`stopWithin`), and reports what it found. Setting `status = 'idle'` here instead would make
   // the wait meaningless - the status is already idle the moment abort is called, which is exactly the
   // "looks stopped while a capture keeps running" bug `stop()` was written to end.
-  const stopping = stop().then((): 'settled' => 'settled', (): 'settled' => 'settled')
-  const cap = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), SKILL_REMOVAL_STOP_MS))
-  const outcome = await Promise.race([stopping, cap])
+  let capTimer: ReturnType<typeof setTimeout> | undefined
+  const cap = new Promise<null>((resolve) => {
+    capTimer = setTimeout(() => resolve(null), SKILL_REMOVAL_STOP_MS)
+  })
+  let outcome: Awaited<ReturnType<typeof stop>> | null = null
+  let threw = false
+  try {
+    outcome = await Promise.race([stop(), cap])
+  } catch (error) {
+    // A stop that throws is not a stop that finished: the record says "requested", and the error goes to
+    // the log where somebody can find it - swallowing it here would be the silence this lane is about.
+    threw = true
+    console.warn(`[skills] stop for "${name}" failed:`, error)
+  } finally {
+    // The losing timer keeps a test process alive for its full 2s and makes exit times look slower.
+    clearTimeout(capTimer)
+  }
 
-  // The reason is written after the answer, so the record can tell "the run was stopped" from "we asked
-  // it to stop and went ahead with the delete" - two different things for whoever reads the card.
-  markStopReason(outcome === 'settled' ? 'skill-removed' : 'skill-removed-requested')
+  // Four ways out, and only one of them means "the run really stopped"; the mapping is a value in
+  // `skill-run-removal.ts` so each branch can be tested without an engine.
+  const reason = removalStopReason(outcome, threw)
+  markStopReason(reason)
   persistChat()
   emitState()
-  return outcome
+  return reason === 'skill-removed' || reason === 'skill-removed-inconsistent' ? 'settled' : 'timeout'
 }
 
 const SKILL_REMOVAL_STOP_MS = 2_000
@@ -2467,7 +2482,7 @@ function updateToolMessage(
 }
 
 /** Give the turns that already stopped a reason, once the outcome of the stop is known. */
-function markStopReason(reason: 'skill-removed' | 'skill-removed-requested'): void {
+function markStopReason(reason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'): void {
   transcript = transcript.map((message) =>
     message.status === 'stopped' ? { ...message, stopReason: reason } : message
   )
