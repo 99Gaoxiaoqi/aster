@@ -42,7 +42,32 @@ test('every navigation while recording installs into that page', () => {
   const at = manager.indexOf('this.recordingSink?.(url)')
   assert.ok(at > 0, 'the navigation sink moved; update this check')
   const after = manager.slice(at, at + 400)
-  assert.ok(after.includes('this.installRecordingCapture(record)'), 'a page loaded mid-recording has to be captured too')
+  assert.ok(after.includes('this.installRecordingCapture(record, url)'), 'a page loaded mid-recording has to be captured too')
+})
+
+/**
+ * Aster_test clicked, filled and checked in a real window three times and got nothing but `go` steps. The
+ * install ran on `did-navigate` only, which is early enough for the isolated world to still belong to the
+ * document being replaced - the script then leaves with that document and the new page has no listener.
+ *
+ * `injectIdentity` in this same file is registered on both events for exactly this reason, and the capture
+ * script refuses a second run of itself, so installing twice costs nothing.
+ */
+test('the capture script is installed again once the new document exists', () => {
+  const manager = source('src/main/browser-manager.ts')
+  // Line-based on purpose: the checked-in file is CRLF, and a multi-line needle would fail on that alone.
+  const at = manager.indexOf('this.installRecordingCapture(record, wc.getURL())')
+  assert.ok(at > 0, 'dom-ready is where a script for the new document can land')
+  assert.ok(
+    manager.slice(Math.max(0, at - 200), at).includes("wc.on('dom-ready'"),
+    'the second install has to hang off dom-ready, not off the same navigation event'
+  )
+  const method = manager.slice(manager.indexOf('private installRecordingCapture('))
+  const body = method.slice(0, method.indexOf('\n  }'))
+  assert.ok(
+    body.includes('navigatedTo ?? record.url'),
+    'the install has to judge the url the page is on now, not the one the record held before the navigation'
+  )
 })
 
 test('a private window cannot open a recording', () => {

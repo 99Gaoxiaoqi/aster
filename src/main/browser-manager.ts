@@ -1877,9 +1877,13 @@ export class BrowserManager {
    * page may have navigated or crashed between the decision and the call, and a recording that keeps its
    * navigation steps is better than one that throws.
    */
-  private installRecordingCapture(record: TabRecord): void {
+  private installRecordingCapture(record: TabRecord, navigatedTo?: string): void {
     if (!this.recordingCapture || record.private) return
-    if (!/^https?:/i.test(record.url)) return
+    // The url is passed in by the navigation handlers, which have just read it from the webContents. A
+    // tab created with a url carries it in the record from the start, but a tab that navigated later may
+    // still hold the old address here - and the first page of a session is exactly the one a recording
+    // starts on.
+    if (!/^https?:/i.test(navigatedTo ?? record.url)) return
     const contents = record.view.webContents
     if (contents.isDestroyed()) return
     void contents
@@ -2911,6 +2915,13 @@ export class BrowserManager {
     wc.on('dom-ready', () => {
       if (!wc.isDestroyed()) wc.send(LINK_MODE_CHANNEL, this.behaviourSource?.().openLinksInQuickLook === true)
     })
+    // Twice, like `injectIdentity` above and for the same reason: `did-navigate` is early enough that the
+    // isolated world can still belong to the document being replaced, and a script that lands there is
+    // discarded with it. `dom-ready` is the point where the new document exists, and the script refuses a
+    // second run of itself, so the two can both fire.
+    wc.on('dom-ready', () => {
+      if (!wc.isDestroyed()) this.installRecordingCapture(record, wc.getURL())
+    })
     wc.on('did-navigate', () => {
       refresh()
       const history = wc.navigationHistory
@@ -2938,7 +2949,7 @@ export class BrowserManager {
       if (!record.private && /^https?:/i.test(url)) this.recordingSink?.(url)
       // The capture script has to be in place before the person acts on this page. A private tab never gets
       // it, for the same reason it is not reported as a visit.
-      this.installRecordingCapture(record)
+      this.installRecordingCapture(record, url)
       // A private tab is not visited as far as anything on disk is concerned: no history entry, no
       // activity line. Both are written down, and a page somebody opened privately that shows up in a
       // list tomorrow is the exact failure the mode exists to prevent.
