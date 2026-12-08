@@ -102,7 +102,7 @@ const EQUALITY =
 const RECORDED: Array<{ rel: string; text: string; reason: string }> = [
   {
     rel: 'src/main/browser-manager.ts',
-    text: "title: url === NEW_TAB_URL ? 'New tab' : url",
+    text: "title: shellPage !== null ? '' : url === NEW_TAB_URL ? 'New tab' : url",
     reason:
       'this url is built from options.url or falls back to the constant, so it is never the loaded trailing-slash form; switching it to the predicate would also be correct, and this record can be deleted when someone does',
   },

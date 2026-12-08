@@ -13,6 +13,7 @@ import type {
 } from '../shared/types'
 import { HIGH_RISK_ACTIONS, REMEMBERABLE_ACTIONS } from '../shared/types'
 import { normalizeDropTarget, planTabDrop, type DropTarget } from '../shared/tab-drag'
+import { shellPageOf, shellPageUrl, type ShellPage } from '../shared/pages'
 import { DEFAULT_PROFILE_ID } from '../shared/profiles'
 import {
   DEFAULT_GROUP_COLOR,
@@ -122,6 +123,14 @@ interface TabRecord {
   pinned: boolean
   /** A user group id, or '' for ungrouped. Separate from `group`, which is the agent's own label. */
   groupId: string
+  /**
+   * The shell page this tab shows, or null for an ordinary document.
+   *
+   * Not a document at all: the view exists (a tab has one) but is never put in front, and the renderer
+   * draws the page in the content rectangle instead. `url` still names it, so the address bar, the
+   * session file and the closed-tab stack treat it as a tab like any other.
+   */
+  shellPage: ShellPage | null
   /** Set when the tab was unloaded for being idle; the url to come back to. */
   suspendedUrl: string | null
   /** Last time this tab was the active one, used by the idle sweep. */
@@ -745,6 +754,9 @@ export class BrowserManager {
   createTab(options: CreateTabInput = {}, profileIdOverride?: string): TabInfo {
     const id = nextTabId()
     const url = options.url || NEW_TAB_URL
+    // A shell page (`aster://skills`) is a tab with no document: the view below exists because a tab has
+    // one, but it is never loaded and never put in front, and the shell draws the page in its rectangle.
+    const shellPage = shellPageOf(url)
     const agent = options.agent === true
     const isPrivate = options.private === true || this.defaultPrivate
 
@@ -796,10 +808,13 @@ export class BrowserManager {
     const record: TabRecord = {
       id,
       view,
-      title: url === NEW_TAB_URL ? 'New tab' : url,
+      // A shell page has no document to take a title from; the renderer names it from the interface's
+      // own language, so the strip reads "技能" / "Skills" rather than an address.
+      title: shellPage !== null ? '' : url === NEW_TAB_URL ? 'New tab' : url,
       url,
       displayUrl: url,
-      loading: true,
+      loading: shellPage === null,
+      shellPage,
       canGoBack: false,
       canGoForward: false,
       agent,
@@ -818,18 +833,20 @@ export class BrowserManager {
     this.tabs.set(id, record)
     this.bindTab(record)
     // Private tabs are outside media sniffing for the same reason they are outside the agent: a list of
-    // what a private page loaded is the page.
-    if (!isPrivate) this.mediaWatchSink?.(id, view.webContents, record.title)
+    // what a private page loaded is the page. A shell page loads nothing, so there is nothing to watch.
+    if (!isPrivate && shellPage === null) this.mediaWatchSink?.(id, view.webContents, record.title)
     // Chrome extension bookkeeping, for the Default profile only: extensions live in that profile's
     // session and must not be able to name (or read) a page that is signed in somewhere else.
-    if (this.extensionVisible && !isPrivate && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
+    if (this.extensionVisible && !isPrivate && shellPage === null && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
 
     // The contents are captured before loading: a tab or window closed mid-load leaves `view.webContents`
     // gone by the time this catch runs, and asking it whether it is destroyed throws instead of answering.
     const loading = view.webContents
     // An adopted page is already navigating, started by the window.open that asked for it; calling
-    // loadURL again would cancel that navigation and send the request twice.
-    if (adopted === undefined) {
+    // loadURL again would cancel that navigation and send the request twice. A shell page has nothing to
+    // load: its address is a name for a page the shell draws, and `aster://` answering it would be a
+    // second copy of the same screen.
+    if (adopted === undefined && shellPage === null) {
       void loading.loadURL(url).catch((error: unknown) => {
         if (!loading.isDestroyed() && !String(error).includes('ERR_ABORTED')) {
           record.crashed = true
@@ -1278,15 +1295,31 @@ export class BrowserManager {
     for (const tab of this.tabs.values()) {
       if (tab.id !== id) this.win.contentView.removeChildView(tab.view)
     }
-    this.applyWakeBudget(id)
-    this.win.contentView.addChildView(record.view)
-    record.view.setBackgroundColor('#ffffff') // colour-literal:ok #ffffff --surface: arbitrary sites are mostly white, so a blue wait behind a white page would flash twice
+    // A shell page loads nothing, so there is no page to make room for: waking (and sleeping) other tabs
+    // to host it would cost a real page its memory for nothing.
+    if (record.shellPage === null) this.applyWakeBudget(id)
+    // A shell page keeps its view out of the window: the page is the shell's own DOM, and a native view
+    // covering the same rectangle would paint over it. Everything below that touches the page contents -
+    // focus, bounds, extensions, the suspend/revive pair - has nothing to act on, so it is skipped rather
+    // than called on a view nobody can see.
+    if (record.shellPage === null) {
+      this.win.contentView.addChildView(record.view)
+      record.view.setBackgroundColor('#ffffff') // colour-literal:ok #ffffff --surface: arbitrary sites are mostly white, so a blue wait behind a white page would flash twice
+    } else {
+      this.win.contentView.removeChildView(record.view)
+    }
     this.activeId = id
     record.lastActiveAt = Date.now()
-    if (this.extensionVisible && !record.private && record.profileId === DEFAULT_PROFILE_ID) extensionTabs?.selectTab(record.view.webContents)
+    if (this.extensionVisible && !record.private && record.shellPage === null && record.profileId === DEFAULT_PROFILE_ID) extensionTabs?.selectTab(record.view.webContents)
     this.reviveSuspended(record)
-    if (this.contentBounds) this.applyBounds(record.view)
-    record.view.webContents.focus()
+    if (record.shellPage === null) {
+      if (this.contentBounds) this.applyBounds(record.view)
+      record.view.webContents.focus()
+    } else {
+      // The keyboard belongs to the shell while one of its pages is in front, or the address bar and
+      // Escape would go to a hidden view nobody is looking at.
+      this.win.webContents.focus()
+    }
     this.linkStatus.pageChanged()
     this.linkStatus.raise()
     this.refreshAgentOverlay()
@@ -2048,6 +2081,11 @@ export class BrowserManager {
     }
     if (route.action === 'rewrite') target = route.url
 
+    // A shell page is a page of ours, not a document: asking for it by address either goes to the tab that
+    // already shows it - one page, one home - or turns this tab into it.
+    const page = shellPageOf(target)
+    if (page !== null) return this.showShellPage(record, page)
+
     record.loading = true
     record.crashed = false
     void record.view.webContents.loadURL(target).catch(() => undefined)
@@ -2055,8 +2093,47 @@ export class BrowserManager {
     return this.info(record)
   }
 
+  /**
+   * Turn a tab into a shell page, or bring it there if it already is one.
+   *
+   * The tab keeps its place in the strip, its group and its address; only what draws it changes. A second
+   * request for the same page activates the tab that has it rather than making a duplicate - two skills
+   * pages would be two live copies of one folder, each with its own reload button.
+   */
+  private showShellPage(record: TabRecord, page: ShellPage): TabInfo {
+    const existing = [...this.tabs.values()].find((tab) => tab.id !== record.id && tab.shellPage === page)
+    if (existing !== undefined) {
+      this.activate(existing.id)
+      return this.info(existing)
+    }
+    record.shellPage = page
+    record.url = shellPageUrl(page)
+    record.displayUrl = record.url
+    record.title = ''
+    record.loading = false
+    record.crashed = false
+    // The view is about to be hidden, so its history is not a place the person can go back to; saying it
+    // can would leave the back button live over a page it cannot return from.
+    record.canGoBack = false
+    record.canGoForward = false
+    record.suspendedUrl = null
+    if (!record.view.webContents.isDestroyed()) {
+      void record.view.webContents.loadURL('about:blank').catch(() => undefined)
+    }
+    if (this.activeId === record.id) {
+      this.win.contentView.removeChildView(record.view)
+      this.win.webContents.focus()
+    }
+    this.publish()
+    this.scheduleSave()
+    return this.info(record)
+  }
+
   goBack(id?: number): void {
     const record = this.getTab(id)
+    // A shell page has no history: its view is an unloaded document, and stepping it would move a page
+    // nobody can see while the shell keeps drawing the one in front.
+    if (record?.shellPage != null) return
     if (record?.view.webContents.navigationHistory.canGoBack()) {
       record.view.webContents.navigationHistory.goBack()
     }
@@ -2064,6 +2141,7 @@ export class BrowserManager {
 
   goForward(id?: number): void {
     const record = this.getTab(id)
+    if (record?.shellPage != null) return
     if (record?.view.webContents.navigationHistory.canGoForward()) {
       record.view.webContents.navigationHistory.goForward()
     }
@@ -2071,6 +2149,9 @@ export class BrowserManager {
 
   reload(id?: number): void {
     const record = this.getTab(id)
+    // Reloading a shell page is the renderer's own re-read (its panel asks for the list again); reloading
+    // the blank document behind it would do nothing and look like a dead button.
+    if (record?.shellPage != null) return
     if (record && !record.view.webContents.isDestroyed()) record.view.webContents.reload()
   }
 
@@ -2811,6 +2892,10 @@ export class BrowserManager {
 
     const refresh = () => {
       if (wc.isDestroyed()) return
+      // A shell page's view is never loaded, so anything it reports is about:blank. Its title and address
+      // are ours (`aster://skills`), and letting a blank document overwrite them would put an empty tab in
+      // the strip and `about:blank` in the session file.
+      if (record.shellPage !== null) return
       const raw = wc.getTitle() || (isNewTabUrl(record.url) ? 'New tab' : record.url)
       // The site's own title is what the tab strip is for; tidying it is opt-in, because it edits
       // text the user did not write.
@@ -3262,6 +3347,7 @@ export class BrowserManager {
       crashed: record.crashed,
       muted: record.muted,
       private: record.private,
+      ...(record.shellPage === null ? {} : { shellPage: record.shellPage }),
       ...(icon === undefined ? {} : { favicon: icon }),
       ...(record.profileId === null ? {} : { profileId: record.profileId })
     }

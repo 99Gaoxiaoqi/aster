@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom'
 import { useEffect, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import { Compass, Keyboard, Puzzle, ScrollText, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
+import { Compass, Clock, Keyboard, Puzzle, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, withViewTransition, THEME_ENABLED } from './apply-appearance'
@@ -23,8 +23,8 @@ import { PermissionsView } from './permissions-view'
 import { ProfilesSettings } from './profiles-settings'
 import { RemoteSettings } from './remote-settings'
 import { ProviderSettings } from './provider-settings'
-import { SkillsView } from './skills-view'
 import { ScheduleView } from './schedule-view'
+import { openSkillsPage } from './open-skills-page'
 import { SignInsSettings } from './signins-settings'
 import { Toggle, SavedNotice } from './setting-controls'
 import { matchSettingsSections, resolveSettingsSection } from './settings-sections'
@@ -324,6 +324,31 @@ function AppearancePane(): ReactElement {
 }
 
 /**
+ * The one way out of settings and into the skills page.
+ *
+ * A button rather than a second copy of the editor: the page owns the folder, and a dialog that also
+ * edits it is the two-live-copies problem this pane was split to end.
+ */
+function SkillsPageLink(): ReactElement {
+  const t = useTranslate()
+  const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  // Close first, then open: the tab does change either way, but a dialog left standing in front of it
+  // reads as "the button did nothing" - which is what sent somebody looking for this fix.
+  const open = (): void => {
+    setSettingsOpen(false)
+    openSkillsPage()
+  }
+  return (
+    <section className="settings-section">
+      <p className="settings-status">{t('settings.skillsOpenPageHint')}</p>
+      <button className="ghost" onClick={open} type="button">
+        {t('settings.skillsOpenPage')}
+      </button>
+    </section>
+  )
+}
+
+/**
  * The panes, and the words the search looks through.
  *
  * `keywords` holds both languages on purpose: someone who reads English but runs a Chinese interface
@@ -420,14 +445,17 @@ const PANES: ReadonlyArray<{
     )
   },
   {
-    id: 'skills',
-    label: 'settings.pane.skills',
-    Icon: ScrollText,
-    words: 'settings.words.skills',
+    // Skills are a page of their own (`skills-page.tsx`); this pane used to hold the editor as well, and
+    // two live copies of the same folder - one in a dialog, one in a tab - is the shape that made people
+    // edit the wrong one. What is left is the one thing the page does not cover: what runs by itself.
+    id: 'schedule',
+    label: 'settings.pane.schedule',
+    Icon: Clock,
+    words: 'settings.words.schedule',
     Pane: () => (
       <>
-        <SettingsCard><SkillsView /></SettingsCard>
         <SettingsCard><ScheduleView /></SettingsCard>
+        <SettingsCard><SkillsPageLink /></SettingsCard>
       </>
     )
   },

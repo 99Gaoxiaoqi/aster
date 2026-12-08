@@ -38,7 +38,7 @@ const CONVERTED: ReadonlyArray<{ file: string; owner: string }> = [
   { file: 'src/renderer/src/sidebar-toolbar.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/relative-time.ts', owner: '@Walter' },
   { file: 'src/renderer/src/permissions-view.tsx', owner: '@Walter' },
-  { file: 'src/renderer/src/skills-view.tsx', owner: '@Walter' },
+  { file: 'src/renderer/src/skills-page.tsx', owner: '@Aster_dev' },
   { file: 'src/renderer/src/adblock-settings.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/find-bar.tsx', owner: '@Walter' },
   { file: 'src/renderer/src/default-browser-settings.tsx', owner: '@Walter' },

@@ -182,7 +182,10 @@ const INLINE_UNJUDGED_RULES = 1;
 // 78 since the composer's record chip: `.recorder .tool-button` is 22px so that 22 + the chip's 2px of
 // border is the same 24px as its siblings. It is a segment inside one chip, not a control with a
 // sibling in its own row, so there is no row unit to hold it to.
-const UNJUDGED_HEIGHT_RULES = 78;
+// 79 since the skills page: `.skills-page` fills the page rectangle (`height: 100%`) because it is the
+// tab's whole surface, not a control in a row - the native view it stands in for had that same box. Its
+// card icons are 28px squares by `aspect-ratio`, so they add no height declaration of their own.
+const UNJUDGED_HEIGHT_RULES = 79;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

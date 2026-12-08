@@ -72,6 +72,7 @@ export type ActionId =
   | 'downloads:open'
   | 'activity:open'
   | 'settings:open'
+  | 'skills:open'
   | 'skills:record'
 
 export interface AppAction {
@@ -184,6 +185,13 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'palette:open', label: '命令面板', accelerator: 'CmdOrCtrl+K', scope: 'app', keywords: ['palette', 'command'] },
   { id: 'settings:open', label: '设置', accelerator: 'CmdOrCtrl+,', scope: 'app', keywords: ['settings', 'preferences'] },
   {
+    id: 'skills:open',
+    label: '技能页',
+    accelerator: null,
+    scope: 'app',
+    keywords: ['skills', 'skill', '技能', '录制', '市场']
+  },
+  {
     id: 'skills:record',
     label: '录制技能…',
     accelerator: null,
@@ -240,6 +248,7 @@ export const RENDERER_ONLY: ReadonlyArray<{ id: ActionId; reason: string }> = [
   { id: 'tabs:next', reason: 'cycling activates an existing tab through tabs:activate; no new channel' },
   { id: 'tabs:previous', reason: 'cycling backwards is the same renderer path as forwards; no new channel' },
   { id: 'history:open', reason: 'opens a tab at aster://history through tabs:create' },
+  { id: 'skills:open', reason: 'opens the skills page as a tab at aster://skills through tabs:create, or activates the one already there' },
   { id: 'agent:toggle', reason: 'shows or hides a renderer panel; the panel owns its own visibility' },
   { id: 'palette:open', reason: 'the palette is a renderer surface, not an IPC endpoint' },
   { id: 'find:open', reason: 'the find bar is a renderer surface; the search itself runs in the page, not across the bridge' },

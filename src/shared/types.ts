@@ -1,5 +1,6 @@
 import type { EngineInfo } from './engines'
 import type { ExtensionResult, ExtensionState } from './extensions'
+import type { ShellPage } from './pages'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { MarketView } from './skill-market'
 import type { MediaToolsState } from './media'
@@ -243,6 +244,13 @@ export interface TabInfo {
    * 侧栏不需要它来决定画法，但扩展的标签列表需要它把别的配置文件的页面挡在外面。
    */
   profileId?: string
+  /**
+   * 这一页由外壳自己画（见 `shared/pages.ts`），不是一个文档。
+   *
+   * 可选：普通网页标签没有这个字段。主进程在这种标签上不挂视图，renderer 用页面区自己画；
+   * 地址栏和会话恢复仍按 `url` 走，所以对一个用户来说它还是一个普通标签。
+   */
+  shellPage?: ShellPage
 }
 
 export interface TabGroupInfo {

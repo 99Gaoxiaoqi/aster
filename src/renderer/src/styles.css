@@ -931,6 +931,36 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skills-offer-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .skill-schedule-pick { display: flex; gap: 4px; align-items: center; }
 
+/* The skills page, drawn by the shell in a tab's rectangle (`shared/pages.ts`). A page, so it fills that
+   rectangle and scrolls inside it: the tab strip, the address bar and the agent panel keep their places. */
+.skills-page { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--surface-secondary); }
+.skills-page-head { display: flex; align-items: center; gap: 12px; padding: 16px 24px 12px; }
+.skills-page-title { margin: 0; color: var(--ink); font-size: calc(15px * var(--font-scale)); font-weight: 600; }
+.skills-page-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 0; }
+.skills-page-search { max-width: 260px; }
+.skills-page .skills-tabs { padding: 0 24px 8px; }
+.skills-page-body { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; padding: 0 24px 24px; overflow: auto; }
+
+/* Cards, not rows: an icon, a bold name and a two-line description, with the verbs along the bottom. The
+   grid stretches every card in a row to the tallest, so a short description does not make a ragged row. */
+.skills-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.skills-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 16px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--separator); }
+.skills-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.skills-card-icon { flex: none; width: 28px; aspect-ratio: 1; border-radius: var(--radius-md); object-fit: contain; }
+.skills-card-letter { display: flex; align-items: center; justify-content: center; color: var(--ink); background: var(--surface-secondary); font-weight: 600; }
+.skills-card-name { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-card-why { margin: 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-card-desc { display: -webkit-box; margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.45; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.skills-card-age { margin: 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+/* No `color` on purpose: the button inherits ink, and a rule that sets only a wash is not a colour pair
+   the contrast matrix can or should judge. */
+.skills-card-close { margin-left: auto; padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: transparent; font-size: calc(15px * var(--font-scale)); cursor: pointer; }
+.skills-card-close:hover { background: var(--hover); }
+.skills-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.skills-owned { display: flex; flex-direction: column; gap: 8px; }
+.skills-editor-head { display: flex; align-items: center; gap: 8px; }
+.skills-editor-head .skills-path { flex: 1; min-width: 0; }
+
 /* Remembered site permissions: a list of origins, each with the actions it was granted. Rows reuse the
    same spacing rhythm as the adblock list so the settings page reads as one surface. */
 .permissions-view { display: flex; flex-direction: column; gap: 16px; padding: 16px 0; }
