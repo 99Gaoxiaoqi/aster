@@ -265,13 +265,15 @@ test('a refused connection names the code, not just "fetch failed"', async (t) =
       /ECONNREFUSED/,
       `the reason must name the code so a person can act on it; got: ${reason === '' ? '(empty)' : reason}`
     )
-    // The fingerprint that the aggregate branch ran: describeTransportError appends a count only when more
-    // than one distinct reason was collected. Without this, a single-address machine would pass the check
-    // above under a name that claims coverage it does not have.
-    assert.match(
-      reason,
-      /共 \d+ 条不同原因/,
-      `expected the aggregate path (${addresses.length} addresses resolved here); got: ${reason}`
+    // The fingerprint that the aggregate branch ran. `McpServerReport` exposes only `reason: string`, so the
+    // evidence has to be text - but it can still be text that binds to a term rather than to a sentence:
+    // the errno name appears once per address that was refused, so two of them means two addresses reported.
+    // The wording of the summary line belongs to the formatter, and its exact string is asserted in the unit
+    // test above; if someone rewrites it, that unit test must change too, and this one keeps working.
+    const refusals = (reason.match(/ECONNREFUSED/g) ?? []).length
+    assert.ok(
+      refusals >= 2,
+      `expected the aggregate path (${addresses.length} addresses resolved here) to report more than one refusal; got ${refusals} in: ${reason}`
     )
   } finally {
     host.stopAll()
