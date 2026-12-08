@@ -34,12 +34,16 @@ test('queued runs of the same skill go with it, in order', () => {
 })
 
 test('only a completed stop may claim the run stopped', () => {
-  assert.equal(removalStopReason({ status: 'stopped' }), 'skill-removed')
+  assert.equal(removalStopReason({ stopped: true, status: 'stopped' }), 'skill-removed')
   assert.equal(removalStopReason(null), 'skill-removed-requested', 'the 2s ceiling went first')
-  assert.equal(removalStopReason({ status: 'gave-up' }), 'skill-removed-requested', 'tried, never confirmed')
-  assert.equal(removalStopReason({ status: 'stopped' }, true), 'skill-removed-requested', 'a stop that threw')
+  assert.equal(removalStopReason({ stopped: true, status: 'gave-up' }), 'skill-removed-requested', 'tried, never confirmed')
+  assert.equal(removalStopReason({ stopped: true, status: 'stopped' }, true), 'skill-removed-requested', 'a stop that threw')
+})
+
+test('a running turn with nothing in flight stopped cleanly - the window measured that as common', () => {
+  assert.equal(removalStopReason({ stopped: true, status: 'nothing-to-stop' }), 'skill-removed')
 })
 
 test('a plan that disagrees with the status is recorded, not swallowed', () => {
-  assert.equal(removalStopReason({ status: 'nothing-to-stop' }), 'skill-removed-inconsistent')
+  assert.equal(removalStopReason({ stopped: false, status: 'nothing-to-stop' }), 'skill-removed-inconsistent')
 })

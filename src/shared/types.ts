@@ -369,6 +369,11 @@ export interface AgentState {
   /** The skill the running turn is using, when there is one; the page names it when asking to delete. */
   runningSkill?: string
   /**
+   * Why the current or just-finished run was stopped. The run card words this, and the error text keeps its
+   * mouth shut while it is set: "you asked it to stop and it is finishing up" is not a failure.
+   */
+  runStopReason?: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'
+  /**
    * Monotonic per agent process. An RPC answer and a pushed event can describe two moments; the
    * renderer keeps the newer one instead of letting whichever arrived last overwrite it.
    */

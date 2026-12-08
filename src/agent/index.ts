@@ -440,6 +440,14 @@ let abortController: AbortController | null = null
  * of an error message). Cleared by the getter when nothing is running, so a stale value cannot leak.
  */
 let currentRunSkill: string | null = null
+/**
+ * Why the current (or just-finished) run was stopped, when something other than Stop stopped it.
+ *
+ * A field on the run rather than a scan of the transcript for `status === 'stopped'`: at the moment a 2s
+ * ceiling passes, the assistant message is still running, so a scan finds nothing and the reason lands on
+ * whichever message happens to be stopped later - a tool call. The card reads this value, not the messages.
+ */
+let currentRunStopReason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent' | undefined
 
 /** The skill in use right now - null unless a turn is actually running. */
 const runningSkill = (): string | null => (status === 'running' || status === 'starting' ? currentRunSkill : null)
@@ -828,6 +836,7 @@ function wireTextFor(request: PromptRequest): string {
 function startPrompt(request: PromptRequest): void {
   generation++
   currentRunSkill = request.skill ?? null
+  currentRunStopReason = undefined
   const token = generation.toString()
   generationToken = token
   abortController = new AbortController()
@@ -864,6 +873,16 @@ function startPrompt(request: PromptRequest): void {
   emitState()
   void run(token, scope, runStart).catch((error: unknown) => {
     if (token !== generationToken) return
+    // A run stopped because its skill was deleted ends here with the engine's abort message ("This
+    // operation was aborted"). That is not a failure to report: the person asked for the delete, and the
+    // card says so from `runStopReason`. Error text is left for runs that failed on their own.
+    if (currentRunStopReason !== undefined) {
+      status = 'idle'
+      runtimeError = undefined
+      persistChat()
+      emitState()
+      return
+    }
     status = 'error'
     runtimeError = error instanceof Error ? error.message : String(error)
     persistChat()
@@ -1034,7 +1053,13 @@ async function stop(): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-
   let outcome: StopOutcome
   stopping = true
   try {
-    outcome = await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+    outcome =
+      inflight.size === 0
+        ? // Nothing else to wait for, so this turn is stopped here and now. `stopWithin([])` answers
+          // "nothing-to-stop", and saying that about a run that was running is simply false - it was
+          // read, in the window, as "the plan and the status disagree".
+          { status: 'stopped', waitedMs: 0 }
+        : await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
   } finally {
     stopping = false
   }
@@ -2483,6 +2508,10 @@ function updateToolMessage(
 
 /** Give the turns that already stopped a reason, once the outcome of the stop is known. */
 function markStopReason(reason: 'skill-removed' | 'skill-removed-requested' | 'skill-removed-inconsistent'): void {
+  // The card reads `currentRunStopReason` (published in the state); the messages keep a copy for the
+  // archive. Writing only to the messages was the bug: at the ceiling the assistant is still running, so
+  // the copy landed on a tool call and the card saw an error instead.
+  currentRunStopReason = reason
   transcript = transcript.map((message) =>
     message.status === 'stopped' ? { ...message, stopReason: reason } : message
   )
@@ -2510,6 +2539,7 @@ function currentState(): AgentState {
     ...(currentEngine ? { engineName: currentEngine.name } : {}),
     ...(selection?.effort ? { effort: selection.effort } : {}),
     ...(runningSkill() === null ? {} : { runningSkill: runningSkill() as string }),
+    ...(currentRunStopReason === undefined ? {} : { runStopReason: currentRunStopReason }),
     ...(effortAdjusted ? { effortAdjusted: true } : {}),
     engines: structuredClone(engineCatalog),
     queue: summarizeQueue(queue),
