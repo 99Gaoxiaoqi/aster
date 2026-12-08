@@ -280,6 +280,39 @@ test('a refused connection names the code, not just "fetch failed"', async (t) =
   }
 })
 
+test('a single-address refusal prints the code, and never the wrapper', async () => {
+  // Pinned to 127.0.0.1 on purpose: `localhost` resolves to one or two addresses depending on the host, and
+  // this test is about the shape that arrives when there is exactly one. The port is taken by binding and
+  // releasing it, which is the only way to be refused for a reason other than "someone was listening".
+  //
+  // The assertion names the runtime, so a failure says which undici produced the text instead of making the
+  // next reader re-derive it.
+  const { createServer } = await import('node:http')
+  const probe = createServer()
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()))
+  const address = probe.address()
+  const port = typeof address === 'object' && address !== null ? address.port : 0
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+
+  const host = new McpHost()
+  try {
+    const states = await host.sync([
+      { name: 'gone', transport: 'http', command: '', args: [], url: `http://127.0.0.1:${port}/mcp`, timeoutMs: 2000 }
+    ])
+    const reason = states[0]?.reason ?? ''
+    const where = `node ${process.version}`
+    assert.notEqual(states[0]?.status, 'ready', `a closed port must not be ready (${where})`)
+    assert.match(reason, /ECONNREFUSED/, `the reason must name the code (${where}); got: ${reason === '' ? '(empty)' : reason}`)
+    // The point of the fifth commit: what the person reads is the cause's sentence, not the runtime's wrapper.
+    assert.ok(
+      !/fetch failed|AggregateError/.test(reason),
+      `the wrapper must not reach the reader (${where}); got: ${reason}`
+    )
+  } finally {
+    host.stopAll()
+  }
+})
+
 /**
  * The formatter's own shape, without a machine underneath it.
  *
@@ -322,6 +355,37 @@ test('an aggregate transport failure is described line by line, with a count of 
   assert.equal(describeTransportError(new Error('boom')), '连接失败：boom')
 })
 
+test('siblings at the deepest level are all kept, in an order nobody has to remember', () => {
+  // Two different sentences under one AggregateError. Picking the first one makes the output depend on the
+  // order the resolver answered in: measured on this machine, X,Y and Y,X printed different sentences.
+  const x = new Error('bad port')
+  const y = new Error('server said no')
+  const forward = new TypeError('fetch failed', { cause: new AggregateError([x, y], '') })
+  const backward = new TypeError('fetch failed', { cause: new AggregateError([y, x], '') })
+  assert.equal(describeTransportError(forward), '连接失败：bad port / server said no')
+  assert.equal(describeTransportError(backward), describeTransportError(forward))
+})
+
+test('the sentence does not depend on what the runtime calls its wrapper', () => {
+  // The rule this replaced matched the wrapper's own words, so a renamed wrapper would have gone quiet and
+  // the original bug would have come back with every test still green.
+  const wrappers = ['fetch failed', 'fetch error', 'something else entirely']
+  const said = wrappers.map((text) =>
+    describeTransportError(new TypeError(text, { cause: new Error('bad port') }))
+  )
+  for (const one of said) assert.equal(one, '连接失败：bad port')
+})
+
+test('an empty aggregate level still counts as a level', () => {
+  // `new AggregateError([…], '')` carries an empty message, and its children belong one level below it. If the
+  // empty level were dropped, the children of a two-address failure would move up and be mistaken for the
+  // wrapper's own words.
+  const wrapped = new TypeError('fetch failed', {
+    cause: new AggregateError([new Error('bad port')], '')
+  })
+  assert.equal(describeTransportError(wrapped), '连接失败：bad port')
+})
+
 test('a failure with no code still says something a person can act on', () => {
   // undici wraps every transport failure in `fetch failed`, so the outer message is noise; the sentence
   // worth printing is one level in. `bad port` is what a forbidden port produced in a real run on this
@@ -329,9 +393,10 @@ test('a failure with no code still says something a person can act on', () => {
   const wrapped = new TypeError('fetch failed', { cause: new Error('bad port') })
   assert.equal(describeTransportError(wrapped), '连接失败：bad port')
 
-  // A cause with nothing useful in it leaves only the wrapper's own words, which say nothing: better to say
-  // there is no reason than to print "fetch failed" as if it were one.
-  assert.equal(describeTransportError(Object.assign(new TypeError('fetch failed'), { cause: {} })), '连接失败：没有原因')
+  // A cause with nothing in it: there is no deeper sentence to prefer, so the outer text is left exactly as
+  // the runtime wrote it. This is the price of having no literal to recognise a wrapper by - and the reading
+  // that would change the rule is an undici whose wrapper stops being contentless (see the walk's comment).
+  assert.equal(describeTransportError(Object.assign(new TypeError('fetch failed'), { cause: {} })), '连接失败：fetch failed')
 
   // Nothing at all: same answer, not an empty reason.
   assert.equal(describeTransportError(new Error('')), '连接失败：没有原因')
