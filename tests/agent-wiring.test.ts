@@ -15,37 +15,18 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { bodyOf, lineOf } from './support/source-window.js'
+
 const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
+// Newlines are left alone on purpose. The windows below end at `\n}` and `\n`, which a CRLF file still
+// contains, and no assertion here looks at `\r` - so normalising would be a habit rather than a fix, and it
+// would hide the day a boundary starts depending on the newline form.
 const read = (rel: string): string => readFileSync(path.join(ROOT, rel), 'utf8')
-
-/**
- * Everything from a signature to the `}` that closes it on its own line.
- *
- * These assertions used to read a fixed number of characters after the signature, which turns a comment into
- * a verdict: this lane grew `startPrompt` by 77 characters and a wiring test went red on main while the lane
- * read green, five characters short of the cut. A byte budget is also not what any of them meant - they say
- * "this call is inside that function", and nine of the ten windows were already longer than the function.
- */
-const bodyOf = (source: string, signature: string): string => {
-  const at = source.indexOf(signature)
-  assert.ok(at >= 0, `missing signature: ${signature}`)
-  const end = source.indexOf('\n}', at)
-  assert.ok(end > at, `${signature} does not close on a line of its own, so its body cannot be bounded`)
-  return source.slice(at, end + 2)
-}
-
-/** One line, for a declaration whose whole meaning is on it. */
-const lineOf = (source: string, signature: string): string => {
-  const at = source.indexOf(signature)
-  assert.ok(at >= 0, `missing signature: ${signature}`)
-  const end = source.indexOf('\n', at)
-  return source.slice(at, end === -1 ? source.length : end)
-}
 
 test('runOnce refuses image history before it resolves the endpoint or spawns', () => {
   const source = read('src/agent/engines/cli.ts')
-  const runOnce = bodyOf(source, 'const runOnce = async (')
+  const runOnce = bodyOf(source, 'const runOnce = async (', 4_000)
   const refusal = runOnce.indexOf('does not support image input')
   assert.ok(refusal >= 0, 'the CLI runner must name the refusal itself')
   const endpointAt = runOnce.indexOf('toolEndpointFor')
@@ -55,14 +36,14 @@ test('runOnce refuses image history before it resolves the endpoint or spawns', 
 
 test('a run freezes its scope once and every model round reads that scope', () => {
   const source = read('src/agent/index.ts')
-  const start = bodyOf(source, 'function startPrompt(request: PromptRequest): void {')
+  const start = bodyOf(source, 'function startPrompt(request: PromptRequest): void {', 1_000)
   assert.match(start, /turnScope\(selection,\s*chat\?\.id \?\? 'new'\)/, 'the run scope is created at start')
   assert.match(start, /run\(token, scope, runStart\)/, 'the same scope is handed to the run')
 
-  const run = bodyOf(source, 'async function run(token: string, scope: TurnScope | null, runStart: number)')
+  const run = bodyOf(source, 'async function run(token: string, scope: TurnScope | null, runStart: number)', 2_000)
   assert.match(run, /streamCompletion\(token, scope\)/, 'each round gets the frozen scope')
 
-  const round = bodyOf(source, 'async function streamCompletion(token: string, scope: TurnScope | null)')
+  const round = bodyOf(source, 'async function streamCompletion(token: string, scope: TurnScope | null)', 900)
   assert.match(round, /engines\.get\(scope\.engineId\)/, 'the engine comes from the scope')
   assert.match(round, /model: scope\.model/, 'the model comes from the scope')
   assert.doesNotMatch(round, /model: selection\.model/, 'the global selection is not read per round')
@@ -77,35 +58,35 @@ test('cache edits, Undo, skill writes and chat switches all pass the gate', () =
     'async function undoSavedSkill(messageId: string): Promise<AgentState> {',
     'function openChat(id: string): AgentState {'
   ]) {
-    assert.match(bodyOf(source, signature), /exclusiveWorkConflict\(/, `${signature} must consult the gate`)
+    assert.match(bodyOf(source, signature, 200), /exclusiveWorkConflict\(/, `${signature} must consult the gate`)
   }
   assert.match(
-    bodyOf(source, 'async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {'),
+    bodyOf(source, 'async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {', 500),
     /withExclusive\('skill-edit'/
   )
   assert.match(
-    bodyOf(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {'),
+    bodyOf(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000),
     /withExclusive\('skill-undo'/
   )
 })
 
 test('skill save and Undo go through the card planner and the staleness token', () => {
   const source = read('src/agent/index.ts')
-  const write = bodyOf(source, 'async function runSkillWrite(')
+  const write = bodyOf(source, 'async function runSkillWrite(', 2_500)
   assert.match(write, /savedSkillCard\(folder, previous, content\)/, 'the card action comes from the folder')
   assert.match(write, /skillWriteIsCurrent\(token, generationToken\)/, 'a stale write publishes nothing')
-  const undo = bodyOf(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {')
+  const undo = bodyOf(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000)
   assert.match(undo, /planSkillUndo\(/, 'Undo uses the tested plan')
 })
 
 test('the offer writer cannot wait forever', () => {
   const source = read('src/agent/index.ts')
-  const writer = bodyOf(source, 'async function offerWriterTurn(prompt: string)')
+  const writer = bodyOf(source, 'async function offerWriterTurn(prompt: string)', 700)
   assert.match(writer, /withTimeout\(/, 'the background turn is bounded by a deadline')
   assert.match(writer, /OFFER_WRITE_TIMEOUT_MS,/, 'and by the constant, not a literal in the call')
   assert.match(writer, /controller\.abort\(\)/, 'the deadline also frees the provider request')
   assert.doesNotMatch(writer, /new AbortController\(\)\.signal/, 'a signal nobody owns is the wait this fixes')
-  const deadline = lineOf(source, 'const OFFER_WRITE_TIMEOUT_MS =')
+  const deadline = lineOf(source, 'const OFFER_WRITE_TIMEOUT_MS =', 20)
   assert.match(deadline, /60_000/, '60s: past every round that worked, well short of the 90s+ hang')
 })
 
