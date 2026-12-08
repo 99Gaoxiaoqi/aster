@@ -48,33 +48,57 @@ const clamp = (value: number, low: number, high: number): number => Math.max(low
  *
  * `side` says what happened, which is what a test can assert without reproducing pixel arithmetic:
  * moving a button to the bottom of the window must flip the tip above it, not merely move it.
+ *
+ * `null` means "there is no position that satisfies the keep-out", and it is returned only when a
+ * keep-out was given: the caller falls back to a native tooltip rather than drawing half a sentence.
  */
 export const placeTooltip = (
   anchor: TooltipRect,
   size: TooltipSize,
   viewport: TooltipViewport,
+  keepOut: TooltipRect | null = null,
   gap = TOOLTIP_GAP,
   margin = TOOLTIP_MARGIN
-): TooltipPosition => {
+): TooltipPosition | null => {
   const maxLeft = Math.max(margin, viewport.width - size.width - margin)
   const maxTop = Math.max(margin, viewport.height - size.height - margin)
   const centeredLeft = clamp((anchor.left + anchor.right) / 2 - size.width / 2, margin, maxLeft)
   const centeredTop = clamp((anchor.top + anchor.bottom) / 2 - size.height / 2, margin, maxTop)
 
+  /**
+   * A position the tip may not take: inside the page's rectangle it would be painted under the native
+   * view, so the tip has to be somewhere else - the topbar row above a control, or beside it in the
+   * sidebar. `null` keep-out is the old behaviour (clamp to the window), which is what a surface without
+   * a measured page falls back to.
+   */
+  const covered = (left: number, top: number): boolean =>
+    keepOut !== null &&
+    left + size.width > keepOut.left &&
+    left < keepOut.right &&
+    top + size.height > keepOut.top &&
+    top < keepOut.bottom
+
   const below = anchor.bottom + gap
-  if (below + size.height <= viewport.height - margin) return { left: centeredLeft, top: below, side: 'below' }
+  if (below + size.height <= viewport.height - margin && !covered(centeredLeft, below)) {
+    return { left: centeredLeft, top: below, side: 'below' }
+  }
   const above = anchor.top - gap - size.height
-  if (above >= margin) return { left: centeredLeft, top: above, side: 'above' }
+  if (above >= margin && !covered(centeredLeft, above)) return { left: centeredLeft, top: above, side: 'above' }
 
   // Neither above nor below fits: a control at a window's side has room beside it, which is the same
   // rule turned ninety degrees.
   const right = anchor.right + gap
-  if (right + size.width <= viewport.width - margin) return { left: right, top: centeredTop, side: 'right' }
+  if (right + size.width <= viewport.width - margin && !covered(right, centeredTop)) {
+    return { left: right, top: centeredTop, side: 'right' }
+  }
   const left = anchor.left - gap - size.width
-  if (left >= margin) return { left, top: centeredTop, side: 'left' }
+  if (left >= margin && !covered(left, centeredTop)) return { left, top: centeredTop, side: 'left' }
 
-  // Nowhere fits without covering something. Use the side with more room and stay inside the window;
-  // the gap still keeps the shadow off the control where that is possible.
+  // Nowhere fits. With a page to keep off, "nowhere" is a real answer: a tip clamped into what room is
+  // left would be half off the window (unreadable) or under the page view (invisible) - the caller draws
+  // a native tooltip instead, which the browser paints above the page view at any window size. Without a
+  // page rectangle there is only the window, and the side with more room inside it is still the answer.
+  if (keepOut !== null) return null
   const roomBelow = viewport.height - anchor.bottom
   const roomAbove = anchor.top
   if (roomBelow >= roomAbove) return { left: centeredLeft, top: clamp(below, margin, maxTop), side: 'below' }

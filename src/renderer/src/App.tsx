@@ -95,6 +95,13 @@ export default function App() {
   // The page is a native WebContentsView above the DOM, so a modal it does not know about is
   // invisible while the store says it is open.
   const modalOpen = useShell((state) => MODAL_FLAGS.some((flag) => state[flag]))
+  /**
+   * Overlays that are not store flags: the address bar's suggestion list and its offer card. They used
+   * to be invisible for exactly the reason `providerOpen` was - a box in the page's rectangle is under
+   * the native view - and the fix cannot be a flag list, because the state is local to `chrome.tsx`.
+   */
+  const coveringPage = useShell((state) => state.coveringPage > 0)
+  const pageHidden = modalOpen || coveringPage
   // Written out rather than derived from a shared list: the gate in tests/modal-layering.test.ts
   // decides by finding these names in this expression. A list-based form would be tidier and reads
   // as "no modals here" to that check, so it is reverted until the gate reads collections too.
@@ -202,8 +209,8 @@ export default function App() {
    * was not already claiming.
    */
   useEffect(() => {
-    void window.aster.layout.setPageHidden(modalOpen)
-  }, [modalOpen])
+    void window.aster.layout.setPageHidden(pageHidden)
+  }, [pageHidden])
   useEffect(() => {
     const element = pageRef.current
     if (!element) return

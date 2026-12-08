@@ -64,6 +64,16 @@ interface ShellStore {
   splitId: number | null
   setSplitId: (id: number | null) => void
   settingsOpen: boolean
+  /**
+   * How many overlays that are not store flags are covering the page right now.
+   *
+   * The address bar's suggestion list and its offer card live in `chrome.tsx`'s local state, so
+   * `MODAL_FLAGS` - the list built from store flags - cannot name them, and for a release they were
+   * painted under the page view exactly like the palette used to be. A count rather than a boolean
+   * because two of them can be true at once, and the one that closes first must not lift the page.
+   */
+  coveringPage: number
+  coverPage: (add: boolean) => void
   chatListOpen: boolean
   /**
    * The first-run import wizard is on screen. Renderer-local: it is a DOM overlay drawn over the
@@ -228,6 +238,8 @@ export const useShell = create<ShellStore>((set, get) => ({
   skillRunRequest: null,
   splitId: null,
   settingsOpen: false,
+  coveringPage: 0,
+  coverPage: (add) => set((state) => ({ coveringPage: Math.max(0, state.coveringPage + (add ? 1 : -1)) })),
   firstRunOpen: false,
   extensionPromptOpen: false,
   findOpen: false,

@@ -35,6 +35,7 @@ const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && NEW_TAB_PATTERN.test(url)
 import { useMotionLive } from './motion-live'
 import { useExitWhenClosed } from './use-exit-presence'
+import { useCoversPage } from './covering-page'
 import { useTranslate } from './use-i18n'
 import { tabLabel } from './tab-label'
 
@@ -67,7 +68,7 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
   /** Right-click opens the shared tab menu; the row only reports where and which tab. */
   onMenu: (event: React.MouseEvent, tab: TabInfo) => void
   /** Reports where the row is, so the preview can sit next to it. Null when the mouse leaves. */
-  onPeek: (target: { id: number; title: string; url: string; rect: { top: number; right: number; height: number } } | null) => void
+  onPeek: (target: { id: number; title: string; url: string; rect: { top: number; height: number } } | null) => void
   /** Drag wiring. Absent on agent rows, which are not draggable. */
   onDragStart?: () => void
   onDragOver?: (event: React.DragEvent) => void
@@ -119,12 +120,15 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
         // The timer is cleared on leave, so only a rest produces a card.
         const row = event.currentTarget
         peekTimer.current = window.setTimeout(() => {
+            // The card lives in the sidebar column, aligned to this tab's top. It used to be placed
+          // relative to the tab's left edge (`right: viewport - left`), which put a 320px card at
+          // x=-312 - entirely outside the window - because the tabs are inside the 248px sidebar.
           const rect = row.getBoundingClientRect()
           onPeek({
             id: tab.id,
             title: tabLabel(tab, t),
             url: tab.displayUrl,
-            rect: { top: rect.top, right: window.innerWidth - rect.left + 8, height: rect.height }
+            rect: { top: rect.top, height: rect.height }
           })
         }, 400)
       }}
@@ -930,6 +934,11 @@ export function Topbar() {
   const suggestions = useShell((state) => state.suggestions)
   const setSuggestions = useShell((state) => state.setSuggestions)
   const [offerOpen, setOfferOpen] = useState(false)
+  // Both of these are drawn under the address bar, which is inside the page's rectangle: while they are
+  // open the page view steps aside (`page-layers.ts` says why the two that matter are these).
+  const suggestOpen = shouldShowList(address, suggestRows)
+  useCoversPage(suggestOpen)
+  useCoversPage(offerOpen)
   const [offerBusy, setOfferBusy] = useState(false)
   const [offerPick, setOfferPick] = useState<SchedulePick>(NO_SCHEDULE)
   const siteHost = (() => {
@@ -1348,15 +1357,14 @@ export function Topbar() {
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
           </button>
-          {/* A shell page has no document, so reload is grey and says why. The native title is the
-              answer that reaches this row today: the page view paints over `.reason-tip`. #7 clamps
-              that tip into the topbar and deletes this line. */}
+          {/* A shell page has no document, so reload is grey and says why. The sentence is the same
+              key the reason tip uses (`chrome.noReload`): the tip is clamped into the topbar now, so it
+              reaches this row and a second native tooltip would only repeat it. */}
           <button
             aria-label={activeTab?.loading ? t('chrome.stopLoading') : t('chrome.reload')}
             className="nav-button"
             data-disabled-reason={shellDrawnPage ? t('chrome.noReload') : undefined}
             disabled={shellDrawnPage}
-            title={shellDrawnPage ? t('chrome.noReload') : undefined}
             onClick={() => (activeTab?.loading ? void window.aster.tabs.stop(activeId ?? undefined) : void window.aster.tabs.reload(activeId ?? undefined))}
             type="button"
           >
@@ -1398,7 +1406,7 @@ export function Topbar() {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
               <input
                 aria-autocomplete="list"
-                aria-expanded={shouldShowList(address, suggestRows)}
+                aria-expanded={suggestOpen}
                 autoComplete="off"
                 onChange={(event) => setAddress(event.target.value)}
                 onKeyDown={(event) => {
@@ -1524,7 +1532,7 @@ export function Topbar() {
               </div>
             ) : null}
             {siteOpen ? <SitePanel onClose={() => setSiteOpen(false)} trust={siteTrust} /> : null}
-            {shouldShowList(address, suggestRows) ? (
+            {suggestOpen ? (
               <ul className="address-suggest" role="listbox">
                 {suggestRows.map((row, index) => (
                   <li key={row.key}>

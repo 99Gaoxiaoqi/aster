@@ -90,6 +90,9 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
+  'src/renderer/src/page-layers.ts':
+    'the table is read by the gate in tests/page-layers.test.ts, never by src/renderer/src at runtime: each row names the file and the expression that already carries its disposition out, so importing the table into the app would add a dependency that does nothing. It waits on nothing - it is a registry of decisions, like ACTIONS in src/shared/actions.ts, and the day a row needs a shared helper, that helper is what gets imported',
+
   'src/shared/tab-groups.ts':
     'the purpose classifier is finished and tested, and the sidebar stopped calling it when user-defined tab groups landed: a list split by both purpose and an explicit group would move one tab twice, and the user choice must win. The wiring point is src/renderer/src/chrome.tsx if a future surface chooses the purpose view; the module is kept tested rather than deleted because it classifies offline and may serve the new-tab page without a rewrite',
   'src/agent/external-permissions.ts':

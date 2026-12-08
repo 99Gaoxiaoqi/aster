@@ -2004,7 +2004,14 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .peek {
   position: fixed;
   z-index: 40;
-  width: 320px;
+  /* The sidebar column, minus 12px so the card clears the page's rectangle (page left = 256, card
+     right = 8 + 236 = 244) instead of hanging outside the window as it did at 320px wide. */
+  left: 8px;
+  width: calc(var(--sidebar-width) - 12px);
+  /* Last resort for the vertical clamp: if a measurement races a picture arriving, the card still
+     cannot grow past the window. The title stays readable, which is the part that has to survive. */
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
   padding: var(--pad-row);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -2277,7 +2284,14 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .reason-tip {
   position: fixed;
   z-index: 70;
-  max-width: min(260px, calc(100vw - 12px));
+  /* One line by default: the topbar row is 54px, and a two-line tip (50px) cannot fit the 48px left
+     after the margins - a wrap is what pushed this sentence out of the row and onto the fallback. The
+     width limit is the window, so a sentence that fits the screen never needs to wrap; one that does not
+     is ellipsised rather than growing a second line. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(100vw - 16px);
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

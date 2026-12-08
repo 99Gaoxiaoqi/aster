@@ -2,6 +2,7 @@
 import type { ActionId } from '../../shared/actions'
 import { useExitPresence } from './use-exit-presence'
 import { useTranslate } from './use-i18n'
+import { pageRect, type PageRect } from './page-rect'
 import {
   EMPTY_MENU_CONTEXT,
   type MenuContext,
@@ -32,9 +33,20 @@ const MENU_WIDTH = 208
  * Keeps the menu inside the window. A menu opened near the right or bottom edge would otherwise be
  * clipped, and the rows under the cursor are the ones the user aimed at.
  */
-const place = (point: Point, width: number, rows: number, viewport: { width: number; height: number }): Point => {
+export const place = (
+  point: Point,
+  width: number,
+  rows: number,
+  viewport: { width: number; height: number },
+  keepOut: PageRect | null = null
+): Point => {
   const height = rows * 28 + 16
-  const x = Math.max(4, Math.min(point.x, viewport.width - width - 4))
+  // The menu opens in the sidebar column, and 208px fits inside it: the page's left edge is the real
+  // right-hand limit, because a menu that crosses into the page's rectangle is painted under the page
+  // view and the rows near that edge cannot be clicked. The window edge still applies - whichever is
+  // smaller wins.
+  const rightLimit = keepOut === null ? viewport.width - 4 : Math.min(viewport.width - 4, keepOut.left - 4)
+  const x = Math.max(4, Math.min(point.x, rightLimit - width))
   const y = Math.max(4, Math.min(point.y, viewport.height - height - 4))
   return { x, y }
 }
@@ -162,10 +174,14 @@ export function ContextMenu({ items, point, onPick, onClose }: {
 
   if (items.length === 0) return null
 
-  const { x, y } = place(point, MENU_WIDTH, items.length, {
-    width: window.innerWidth,
-    height: window.innerHeight
-  })
+  const keepOut = pageRect()
+  const { x, y } = place(
+    point,
+    MENU_WIDTH,
+    items.length,
+    { width: window.innerWidth, height: window.innerHeight },
+    keepOut
+  )
 
   return (
     <div
