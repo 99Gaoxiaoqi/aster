@@ -1,8 +1,8 @@
 ﻿import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ActionId } from '../../shared/actions'
+import { translated, type ActionId } from '../../shared/actions'
 import { acceleratorText } from '../../shared/accelerator'
 import { useExitPresence } from './use-exit-presence'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
 import { pageRect, type PageRect } from './page-rect'
 import {
   EMPTY_MENU_CONTEXT,
@@ -143,6 +143,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
 
 }): React.JSX.Element | null {
   const t = useTranslate()
+  const language = useLanguage()
   const menuRef = useRef<HTMLDivElement | null>(null)
   // Leaving keeps the menu on screen for the 80ms fade; every close path below asks for the exit
   // instead of unmounting directly, and `animationend` (or the hook's fallback) calls onClose.
@@ -334,7 +335,7 @@ export function ContextMenu({ items, point, onPick, onClose }: {
                 opacity: isEnabled ? 1 : 0.45
               }}
             >
-              <span style={labelStyle}>{item.label}</span>
+              <span style={labelStyle}>{translated(item.label, language)}</span>
               {item.kind === 'action' && item.accelerator !== null ? (
                 <span style={keyStyle}>{acceleratorText(item.accelerator)}</span>
               ) : null}

@@ -47,8 +47,8 @@ test('every accelerator in the table parses, and none of them shares a key', () 
 
 test('two actions written differently but meaning one key are a conflict', () => {
   const report = inspectShortcuts([
-    { id: 'tabs:create', label: 'a', accelerator: 'CmdOrCtrl+T', scope: 'app' },
-    { id: 'tabs:close', label: 'b', accelerator: 'cmdorctrl + t', scope: 'app' },
+    { id: 'tabs:create', label: { zh: 'a', en: 'a' }, accelerator: 'CmdOrCtrl+T', scope: 'app' },
+    { id: 'tabs:close', label: { zh: 'b', en: 'b' }, accelerator: 'cmdorctrl + t', scope: 'app' },
   ]);
   assert.equal(report.conflicts.length, 1, 'case and spacing must not hide a collision');
 });

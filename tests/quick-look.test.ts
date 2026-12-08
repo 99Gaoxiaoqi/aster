@@ -112,7 +112,8 @@ test('the link menu offers the card only when it was opened on a link', () => {
   const withLink = menuItemsFor('link', { ...EMPTY_MENU_CONTEXT, hasTab: true, linkUrl: 'https://a.test/' })
   const row = withLink.find((item) => item.kind === 'quickLook')
   assert.ok(row, 'the link menu has no Quick Look row')
-  assert.equal(row.label, '在速览中打开')
+  // The row's copy is bilingual now; this file pins the Chinese wording the menu has always shown.
+  assert.equal(row.label.zh, '在速览中打开')
   // Without an address there is nothing to look at, and the row is absent rather than enabled and empty.
   const noLink = menuItemsFor('link', { ...EMPTY_MENU_CONTEXT, hasTab: true })
   assert.equal(noLink.some((item) => item.kind === 'quickLook'), false)

@@ -18,7 +18,7 @@
  *    nothing visible reads as a broken app, so we skip the popup instead.
  */
 
-import { type ActionId } from '../shared/actions'
+import { type ActionId, type Bilingual, translated } from '../shared/actions'
 import {
   EMPTY_MENU_CONTEXT,
   type MenuContext,
@@ -69,6 +69,8 @@ export interface ContextMenuDeps {
   readonly openLink?: (url: string) => void
   /** Clipboard writer, injected so this file does not import `electron.clipboard`. */
   readonly writeText: (text: string) => void
+  /** Which language to build the rows in. Read per popup, so a language change needs no re-attach. */
+  readonly language: () => 'zh-CN' | 'en'
   /**
    * Extra context the caller knows (canGoBack, ownership, ...). Merged over the defaults on every
    * popup: a function when the caller's state moves (a tab navigates, an agent takes it over), a
@@ -115,15 +117,22 @@ const ROLE_NAMES: Record<MenuRole, string> = {
  */
 export const templateFor = (
   items: readonly MenuItem[],
-  deps: { run: (id: ActionId) => void; writeText: (text: string) => void; openLink?: () => void }
+  deps: {
+    run: (id: ActionId) => void
+    writeText: (text: string) => void
+    openLink?: () => void
+    /** The language the window is drawn in: a native menu is built from this table, so it is read here. */
+    language: 'zh-CN' | 'en'
+  }
 ): TemplateItem[] => {
+  const text = (label: Bilingual): string => translated(label, deps.language)
   const template: TemplateItem[] = []
 
   for (const item of items) {
     if (item.separated && template.length > 0) template.push({ type: 'separator' })
     if (item.kind === 'action') {
       template.push({
-        label: item.label,
+        label: text(item.label),
         enabled: item.enabled,
         ...(item.accelerator === null ? {} : { accelerator: item.accelerator }),
         click: () => deps.run(item.id)
@@ -131,14 +140,14 @@ export const templateFor = (
       continue
     }
     if (item.kind === 'quickLook') {
-      template.push({ label: item.label, enabled: deps.openLink !== undefined, click: () => deps.openLink?.() })
+      template.push({ label: text(item.label), enabled: deps.openLink !== undefined, click: () => deps.openLink?.() })
       continue
     }
     if (item.kind === 'role') {
-      template.push({ label: item.label, role: ROLE_NAMES[item.role], enabled: item.enabled })
+      template.push({ label: text(item.label), role: ROLE_NAMES[item.role], enabled: item.enabled })
       continue
     }
-    template.push({ label: item.label, click: () => deps.writeText(item.text) })
+    template.push({ label: text(item.label), click: () => deps.writeText(item.text) })
   }
 
   return template
@@ -160,6 +169,7 @@ export const attachContextMenu = (host: ContextMenuHost, deps: ContextMenuDeps):
       templateFor(items, {
         run: (id) => deps.run(id, context),
         writeText: deps.writeText,
+        language: deps.language(),
         ...(deps.openLink === undefined ? {} : { openLink: () => deps.openLink?.(context.linkUrl) })
       })
     ).popup(deps.window === undefined ? {} : { window: deps.window })

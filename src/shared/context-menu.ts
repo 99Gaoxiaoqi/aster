@@ -1,4 +1,4 @@
-﻿import { type ActionId, type AppAction, actionById } from './actions'
+﻿import { type ActionId, type AppAction, type Bilingual, actionById } from './actions'
 
 /**
  * Which action belongs in which context menu, and when it can fire.
@@ -60,7 +60,7 @@ export type MenuItem =
   | {
       readonly kind: 'action'
       readonly id: ActionId
-      readonly label: string
+      readonly label: Bilingual
       readonly accelerator: string | null
       readonly enabled: boolean
       /** Message key explaining a disabled row, null when the action can fire. */
@@ -70,13 +70,13 @@ export type MenuItem =
   | {
       readonly kind: 'role'
       readonly role: MenuRole
-      readonly label: string
+      readonly label: Bilingual
       readonly enabled: boolean
       readonly separated: boolean
     }
   | {
       readonly kind: 'clipboard'
-      readonly label: string
+      readonly label: Bilingual
       readonly text: string
       readonly separated: boolean
     }
@@ -89,28 +89,28 @@ export type MenuItem =
    */
   | {
       readonly kind: 'quickLook'
-      readonly label: string
+      readonly label: Bilingual
       readonly separated: boolean
     }
 
 type LayoutEntry =
   | ActionId
-  | { readonly role: MenuRole; readonly label: string }
-  | { readonly clipboard: string; readonly label: string }
-  | { readonly quickLook: string; readonly label: string }
+  | { readonly role: MenuRole; readonly label: Bilingual }
+  | { readonly clipboard: string; readonly label: Bilingual }
+  | { readonly quickLook: string; readonly label: Bilingual }
 
-const ROLE_LABELS: Record<MenuRole, string> = {
-  undo: '撤销',
-  redo: '重做',
-  cut: '剪切',
-  copy: '复制',
-  paste: '粘贴',
-  selectAll: '全选'
+const ROLE_LABELS: Record<MenuRole, Bilingual> = {
+  undo: { zh: '撤销', en: 'Undo' },
+  redo: { zh: '重做', en: 'Redo' },
+  cut: { zh: '剪切', en: 'Cut' },
+  copy: { zh: '复制', en: 'Copy' },
+  paste: { zh: '粘贴', en: 'Paste' },
+  selectAll: { zh: '全选', en: 'Select all' }
 }
 
 const role = (name: MenuRole): LayoutEntry => ({ role: name, label: ROLE_LABELS[name] })
-const copyText = (label: string): LayoutEntry => ({ clipboard: label, label })
-const openLink = (label: string): LayoutEntry => ({ quickLook: label, label })
+const copyText = (label: Bilingual): LayoutEntry => ({ clipboard: `link`, label })
+const openLink = (label: Bilingual): LayoutEntry => ({ quickLook: `link`, label })
 
 /** Row order, grouped by separators. Written out so "generated" never means "arbitrary order". */
 const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
@@ -128,7 +128,13 @@ const LAYOUT: Record<MenuKind, readonly LayoutEntry[][]> = {
     ['page:print', 'page:viewSource', 'page:devTools'],
     ['history:open', 'settings:open']
   ],
-  link: [[openLink('在速览中打开'), copyText('复制链接地址')], [role('copy')]],
+  link: [
+    [
+      openLink({ zh: '在速览中打开', en: 'Open in Quick Look' }),
+      copyText({ zh: '复制链接地址', en: 'Copy link address' })
+    ],
+    [role('copy')]
+  ],
   selection: [[role('copy'), role('selectAll')], ['page:translateSelection']]
 }
 
@@ -282,7 +288,7 @@ export const menuItemsFor = (kind: MenuKind, context: MenuContext): MenuItem[] =
       // look at, so the row is absent rather than disabled.
       if (context.linkUrl === '') continue
       if ('quickLook' in entry) {
-        items.push({ kind: 'quickLook', label: entry.quickLook, separated })
+        items.push({ kind: 'quickLook', label: entry.label, separated })
         firstInGroup = false
         continue
       }

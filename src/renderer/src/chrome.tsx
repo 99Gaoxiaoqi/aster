@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { resolveOwnership, useShell, type TabAccess, type TabPresence } from './store'
 import { useAction } from './command-palette'
-import { actionById } from '../../shared/actions'
+import { actionById, actionLabel } from '../../shared/actions'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
 import { History, Pin as PinIcon, Settings2, Sparkles, Star } from 'lucide-react'
@@ -36,7 +36,7 @@ const isNewTabUrl = (url: string | undefined): boolean => url !== undefined && N
 import { useMotionLive } from './motion-live'
 import { useExitWhenClosed } from './use-exit-presence'
 import { useCoversPage } from './covering-page'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
 import { tabLabel } from './tab-label'
 
 const PlusIcon = () => (
@@ -929,6 +929,9 @@ export function Topbar() {
   const addressFocusSignal = useShell((state) => state.addressFocusSignal)
   const inputRef = useRef<HTMLInputElement>(null)
   const t = useTranslate()
+  const language = useLanguage()
+  // One lookup for the pin row and its two attributes: it is `tabs:unpin` while the tab is pinned.
+  const pinAction = actionById(activeTab?.pinned === true ? 'tabs:unpin' : 'tabs:pin')
   const [siteTrust, setSiteTrust] = useState<PanelTrust | null>(null)
   const [siteOpen, setSiteOpen] = useState(false)
   const suggestions = useShell((state) => state.suggestions)
@@ -1318,7 +1321,7 @@ export function Topbar() {
         {/* One control, not a strip: pinning is a tab action, so it reuses the action table's
             `tabs:pin` / `tabs:unpin` (the same rows the tab menu and the palette run). */}
         <button
-          aria-label={actionById(activeTab?.pinned === true ? 'tabs:unpin' : 'tabs:pin')?.label}
+          aria-label={pinAction === undefined ? undefined : actionLabel(pinAction, language)}
           aria-pressed={activeTab?.pinned === true}
           className={`nav-button pin-tab${activeTab?.pinned === true ? ' on' : ''}`}
           data-disabled-reason={
@@ -1330,7 +1333,7 @@ export function Topbar() {
           }
           disabled={activeTab === undefined || activeTab.agent === true}
           onClick={() => run(activeTab?.pinned === true ? 'tabs:unpin' : 'tabs:pin')}
-          title={actionById(activeTab?.pinned === true ? 'tabs:unpin' : 'tabs:pin')?.label}
+          title={pinAction === undefined ? undefined : actionLabel(pinAction, language)}
           type="button"
         >
           <PinIcon aria-hidden="true" fill={activeTab?.pinned === true ? 'currentColor' : 'none'} size={15} strokeWidth={1.8} />

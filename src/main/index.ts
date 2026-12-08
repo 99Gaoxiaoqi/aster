@@ -1271,7 +1271,8 @@ function installAppMenu(): void {
           const win = BrowserWindow.getFocusedWindow() ?? mainWindow
           if (win !== null && !win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
         },
-        recording: () => recorder?.handle('state').recording === true
+        recording: () => recorder?.handle('state').recording === true,
+        language: pageLanguage()
       }) as unknown as Electron.MenuItemConstructorOptions[]
     )
   )
@@ -1433,7 +1434,7 @@ function configureBrowser(context: WindowContext): void {
     }
   }
   manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
-  manager.setAgentLanguage(() => pageLanguage())
+  manager.setUiLanguage(() => pageLanguage())
   manager.setAgentRunSource(() => agentRun.view())
   manager.setTranslateHost(pageTranslateHost)
   manager.agentStopSource = () => {
