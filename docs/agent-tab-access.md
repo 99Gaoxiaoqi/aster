@@ -76,14 +76,15 @@ l42-real op close refused               The agent may close only tabs that it op
 
 `TabRecord.owner` 是**当前**谁能访问的归属，会随 takeover/hand-back 改变；`openedBy` 才是不变的来路。
 用户创建/老数据/缺省 owner 一律 `user`；内置会话写自己的 `chat.id`，没有 chat 时用进程唯一的 `agent:<pid>`
-（不是共享的 `agent`）；`external:` caller 目前没有显式授权路径，入口一律拒绝。
+（不是共享的 `agent`）；`external:` caller 只有持有服务端会话 grant 时才进入 `accessFor`，没有 grant 仍一律拒绝。
 
 ```
 内置会话 → 自己的 agent 标签           允许
 内置会话 → 用户的 active 标签           允许读，仅当 `openedBy` 为空（用户自己开的；接管是撤回，不是转移）
 内置会话 → 别的会话的 agent 标签        拒绝
 内置会话 → 用户非 active 标签           拒绝
-外部 caller                            一律拒绝（#39 的显式授权另做）
+外部 caller（无 grant）                 一律拒绝
+外部 caller（有 session grant）         自己开的标签可读写；用户前台 active 标签只可读
 ```
 
 `assertOwned` 放在同一个 choke point，顺序是 `accessibleToCaller → private`：
@@ -161,8 +162,8 @@ l41-real active user true
 l41-real own created chat:A chat:B
 ```
 
-`owner` 字段实际写入了两个会话；A 读自己的标签成功，B 读 A 的标签被拒，外部 caller 被拒，用户 active
-标签仍可读。探针块不留在产品源码里。
+`owner` 字段实际写入了两个会话；A 读自己的标签成功，B 读 A 的标签被拒。这一格是 #41 当时的读数；#39
+之后外部 caller 只有在 live session grant 下才有自己的可及范围，无 grant 仍被拒。探针块不留在产品源码里。
 
 
 > 合并说明重点（给重启后的用户和下一个读者）：

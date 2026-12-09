@@ -12,13 +12,17 @@
 
 import type { TabInfo } from '../shared/types'
 import { REMOTE_TOOL_SPECS, isRemoteWebAddress, remoteRefusal, type RemoteToolSpec } from '../shared/remote'
+import type { ExternalGrant } from './tab-ownership'
 
 /** What a remote session needs from the browser. */
 export interface RemoteBrowser {
   listTabs(): TabInfo[]
   readTab(id?: number, maxChars?: number): Promise<unknown>
   screenshotTab(id?: number): Promise<unknown>
-  openAgentTab(url: string, group?: string, profileId?: string): Promise<TabInfo>
+  accessibleToCaller(caller: string, id: number, grant?: ExternalGrant): boolean
+  ownsTab(caller: string, id: number): boolean
+  releaseOwner?(caller: string): void
+  openAgentTab(url: string, group?: string, profileId?: string, owner?: string): Promise<TabInfo>
   navigateAgentTab(id: number, url: string): Promise<TabInfo>
   closeAgentTab(id: number): Promise<{ closed: boolean }>
 }
@@ -32,6 +36,8 @@ export interface RemoteToolSession {
 export interface RemoteToolsOptions {
   /** The Profile this session may drive, and the only one its tabs come from. */
   profileId: string
+  /** The server-issued `external:<mcp-session-id>` identity, never a client-supplied name. */
+  caller: string
   browser: RemoteBrowser
   /** A line for the audit log: tool name, outcome. Never an argument. */
   log?(event: { tool: string; ok: boolean; reason?: string }): void
@@ -60,10 +66,11 @@ const textArg = (value: unknown, name: string): string => {
 }
 
 export function createRemoteTools(options: RemoteToolsOptions): RemoteToolSession {
-  const { profileId, browser } = options
+  const { profileId, caller, browser } = options
+  const grant: ExternalGrant = { caller, profile: profileId }
   let closed = false
 
-  /** The tab, only if it belongs to this session's Profile and is a web page. */
+  /** The tab, only if it is in this session's Profile, a web page, and in the session grant's reach. */
   const tabInProfile = (tabId: unknown): TabInfo => {
     const id = numberArg(tabId, 'tabId')
     const tab = browser.listTabs().find((candidate) => candidate.id === id)
@@ -76,6 +83,9 @@ export function createRemoteTools(options: RemoteToolsOptions): RemoteToolSessio
     if (tab.url !== '' && !isRemoteWebAddress(tab.url)) {
       throw new Error(`Tab ${id} is not a web page, so it cannot be used over remote access.`)
     }
+    if (!browser.accessibleToCaller(caller, id, grant)) {
+      throw new Error('That tab is not accessible to this remote session.')
+    }
     return tab
   }
 
@@ -87,7 +97,8 @@ export function createRemoteTools(options: RemoteToolsOptions): RemoteToolSessio
           (tab) =>
             tab.private !== true &&
             tab.profileId === profileId &&
-            (tab.url === '' || isRemoteWebAddress(tab.url))
+            (tab.url === '' || isRemoteWebAddress(tab.url)) &&
+            browser.accessibleToCaller(caller, tab.id, grant)
         )
         .map((tab): RemoteTab => ({ id: tab.id, title: tab.title, url: tab.url, agent: tab.agent }))
     }
@@ -103,15 +114,21 @@ export function createRemoteTools(options: RemoteToolsOptions): RemoteToolSessio
     if (name === 'open_tab') {
       const url = textArg(args.url, 'url')
       const group = typeof args.group === 'string' && args.group.trim() !== '' ? args.group.trim() : 'Remote'
-      return browser.openAgentTab(url, group, profileId)
+      return browser.openAgentTab(url, group, profileId, caller)
     }
     if (name === 'navigate_tab') {
-      tabInProfile(args.tabId)
-      return browser.navigateAgentTab(numberArg(args.tabId, 'tabId'), textArg(args.url, 'url'))
+      const tab = tabInProfile(args.tabId)
+      if (!browser.ownsTab(caller, tab.id)) {
+        throw new Error('A remote session can only navigate a tab it opened.')
+      }
+      return browser.navigateAgentTab(tab.id, textArg(args.url, 'url'))
     }
     if (name === 'close_tab') {
-      tabInProfile(args.tabId)
-      return browser.closeAgentTab(numberArg(args.tabId, 'tabId'))
+      const tab = tabInProfile(args.tabId)
+      if (!browser.ownsTab(caller, tab.id)) {
+        throw new Error('A remote session can only close a tab it opened.')
+      }
+      return browser.closeAgentTab(tab.id)
     }
     throw new Error(`${name} isn’t available over remote access.`)
   }

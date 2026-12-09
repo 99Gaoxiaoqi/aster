@@ -99,8 +99,8 @@ import { hasRecentInput, planWindowOpen } from './window-open'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
-import { callerCanAccessTab, decideOpenAgentTab, USER_TAB_OWNER } from './tab-ownership'
-import { reconcileTabOwner } from './tab-reconcile'
+import { accessFor, decideOpenAgentTab, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
+import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
 
 interface TabRecord {
@@ -1841,11 +1841,47 @@ export class BrowserManager {
     return record.agent || id === this.activeId
   }
 
-  /** The owner rule: own tabs, plus the user's active tab for the built-in agent. */
-  accessibleToCaller(caller: string, id: number): boolean {
+  /** The owner rule: own tabs, plus the active tab for the built-in agent or a granted external session. */
+  accessibleToCaller(caller: string, id: number, grant?: ExternalGrant, externalActiveId?: number | null): boolean {
     const record = this.tabs.get(id)
     if (!record) return false
-    return callerCanAccessTab(caller, record.owner, id, this.activeId, record.openedBy)
+    const activeId = grant === undefined ? this.activeId : externalActiveId ?? null
+    return accessFor(
+      caller,
+      {
+        id: record.id,
+        owner: record.owner,
+        ...(record.openedBy === undefined ? {} : { openedBy: record.openedBy }),
+        profileId: record.profileId,
+        private: record.private,
+        url: record.url
+      },
+      activeId,
+      grant
+    )
+  }
+
+  /** Whether this caller is the current owner of a tab (the remote write rule). */
+  ownsTab(caller: string, id: number): boolean {
+    return this.tabs.get(id)?.owner === caller
+  }
+
+  /** A remote session ended: only the tabs this caller owns change; other owners are untouched. */
+  releaseOwner(caller: string): number {
+    const live = new Set(this.liveOwners)
+    live.delete(caller)
+    this.liveOwners = live
+    let changed = 0
+    for (const record of this.tabs.values()) {
+      if (record.owner !== caller) continue
+      if (this.applyReconciled(record, releaseTabOwner(record.owner, record.openedBy, caller))) changed += 1
+    }
+    if (changed > 0) {
+      this.refreshAgentOverlay()
+      this.publish()
+      this.scheduleSave()
+    }
+    return changed
   }
 
   /**
@@ -1860,30 +1896,7 @@ export class BrowserManager {
     this.liveOwners = new Set(live)
     let changed = 0
     for (const record of this.tabs.values()) {
-      const next = reconcileTabOwner(record.owner, record.openedBy, live)
-      if (!next.changed) continue
-      record.owner = next.owner
-      if (next.openedBy === undefined) {
-        delete record.openedBy
-        // `agentOwned` is the hand-back permission, not a cosmetic flag. Without a live opener,
-        // offering hand-back would write a dead owner into a fresh tab.
-        record.agentOwned = false
-        if (next.owner === USER_TAB_OWNER) {
-          record.agent = false
-          record.group = 'Workspace'
-          record.color = USER_TAB_COLOR
-        }
-      }
-      if (next.orphan) {
-        // An orphan is no longer an agent tab: make it a real user tab, not merely a tab whose owner
-        // string changed. The agent flag controls the strip, overlay and context menu; leaving it true
-        // would present a page the user can read as if it were still the agent's workspace.
-        record.agent = false
-        record.agentOwned = false
-        record.group = 'Workspace'
-        record.color = USER_TAB_COLOR
-      }
-      changed += 1
+      if (this.applyReconciled(record, reconcileTabOwner(record.owner, record.openedBy, live))) changed += 1
     }
     if (changed > 0) {
       this.refreshAgentOverlay()
@@ -1891,6 +1904,33 @@ export class BrowserManager {
       this.scheduleSave()
     }
     return changed
+  }
+
+  /** Apply one pure reconciliation result to a record; returns whether it changed anything. */
+  private applyReconciled(record: TabRecord, next: ReconciledOwner): boolean {
+    if (!next.changed) return false
+    record.owner = next.owner
+    if (next.openedBy === undefined) {
+      delete record.openedBy
+      // `agentOwned` is the hand-back permission, not a cosmetic flag. Without a live opener,
+      // offering hand-back would write a dead owner into a fresh tab.
+      record.agentOwned = false
+      if (next.owner === USER_TAB_OWNER) {
+        record.agent = false
+        record.group = 'Workspace'
+        record.color = USER_TAB_COLOR
+      }
+    }
+    if (next.orphan) {
+      // An orphan is no longer an agent tab: make it a real user tab, not merely a tab whose owner
+      // string changed. The agent flag controls the strip, overlay and context menu; leaving it true
+      // would present a page the user can read as if it were still the agent's workspace.
+      record.agent = false
+      record.agentOwned = false
+      record.group = 'Workspace'
+      record.color = USER_TAB_COLOR
+    }
+    return true
   }
 
   /**

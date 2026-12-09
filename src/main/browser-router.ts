@@ -28,6 +28,7 @@ import type {
 } from './browser-manager'
 import type { WindowRegistry } from './window-registry'
 import { ownerForAgent } from './tab-owner'
+import type { ExternalGrant } from './tab-ownership'
 
 /** What the router needs from a window entry. `index.ts` stores the whole context under this shape. */
 export interface BrowserWindowValue {
@@ -53,7 +54,7 @@ export interface AgentBrowser {
   activeTab(): TabInfo | null
   listTabs(): TabInfo[]
   accessibleToAgent(id: number): boolean
-  accessibleToCaller(caller: string, id: number): boolean
+  accessibleToCaller(caller: string, id: number, grant?: ExternalGrant): boolean
   readTab(id?: number, maxChars?: number): Promise<TabReadResult>
   screenshotTab(id?: number): Promise<TabScreenshotResult>
   openAgentTab(url: string, group?: string, profileId?: string, owner?: string): Promise<TabInfo>
@@ -121,8 +122,31 @@ export class BrowserRouter implements AgentBrowser {
     return this.find(id)?.accessibleToAgent(id) ?? false
   }
 
-  accessibleToCaller(caller: string, id: number): boolean {
-    return this.find(id)?.accessibleToCaller(caller, id) ?? false
+  accessibleToCaller(caller: string, id: number, grant?: ExternalGrant): boolean {
+    const browser = this.find(id)
+    if (browser === null) return false
+    return browser.accessibleToCaller(caller, id, grant, grant === undefined ? undefined : this.foregroundActiveId(grant.profile))
+  }
+
+  /**
+   * The Aster window-level foreground active tab for a Profile; never OS focus.
+   *
+   * A different Profile in front returns null on purpose: this is the "user is pointing at this
+   * page" permission, not a search for any window that happens to show the Profile. Do not turn it
+   * into a scan across background windows; that would silently widen the grant.
+   */
+  foregroundActiveId(profileId: string): number | null {
+    const browser = this.front()
+    if (browser === null || browser.currentProfileId() !== profileId) return null
+    return browser.activeTab()?.id ?? null
+  }
+
+  ownsTab(caller: string, id: number): boolean {
+    return this.find(id)?.ownsTab(caller, id) ?? false
+  }
+
+  releaseOwner(caller: string): void {
+    for (const browser of this.regular()) browser.releaseOwner(caller)
   }
 
   traceTab(id: number): TracedTab | null {
@@ -240,3 +264,4 @@ export class BrowserRouter implements AgentBrowser {
     return browser === null ? { ok: false, reason: 'unknown-tab' } : browser.applyPresence(tabId, event)
   }
 }
+

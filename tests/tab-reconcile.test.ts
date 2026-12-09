@@ -12,7 +12,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { reconcileTabOwner } from '../src/main/tab-reconcile.js'
+import { reconcileTabOwner, releaseTabOwner } from '../src/main/tab-reconcile.js'
 import { ownerForAgent, ownerForChat, ownerForExternal } from '../src/main/tab-owner.js'
 
 const live = new Set(['chat-a', 'agent:4242', 'external:live'])
@@ -91,6 +91,25 @@ test('an orphan drops openedBy even when it names a live caller', () => {
   })
 })
 
+test('a session release changes only the caller it names', () => {
+  assert.deepEqual(releaseTabOwner('external:s1', 'external:s1', 'external:s1'), {
+    owner: 'user',
+    orphan: true,
+    changed: true
+  })
+  assert.deepEqual(releaseTabOwner('chat:A', 'chat:A', 'external:s1'), {
+    owner: 'chat:A',
+    openedBy: 'chat:A',
+    orphan: false,
+    changed: false
+  })
+  assert.deepEqual(releaseTabOwner('user', undefined, 'external:s1'), {
+    owner: 'user',
+    orphan: false,
+    changed: false
+  })
+})
+
 test('a live owner with dead provenance keeps its owner and drops the hand-back path', () => {
   assert.deepEqual(reconcileTabOwner('chat-a', 'gone', live), {
     owner: 'chat-a',
@@ -125,6 +144,8 @@ test('startup asks the live agent for identities and reconciles each regular win
   assert.match(manager, /reconcileOwners\(live: ReadonlySet<string>\)/, 'the manager has no reconciliation entry point')
   assert.match(manager, /reconcileTabOwner\(record\.owner, record\.openedBy, live\)/, 'the manager does not use the pure owner rule')
   assert.match(manager, /!this\.liveOwners\.has\(origin\)/, 'hand-back does not verify that openedBy is still live')
+  assert.match(manager, /if \(record\.owner !== caller\) continue/, 'session release scans and clears owners it does not own')
+  assert.match(manager, /releaseTabOwner\(record\.owner, record\.openedBy, caller\)/, 'session release does not use the targeted pure rule')
   assert.match(main, /const next = await agent\?\.chatDelete\(id\)[\s\S]*await reconcileRestoredTabOwners\(\)/, 'chat deletion does not reconcile the tabs it orphaned')
   assert.match(main, /await reconcileRestoredTabOwners\(\)/, 'chat deletion or startup never awaits reconciliation')
   assert.match(main, /remote\?\.liveTabOwners\(\)/, 'the live set does not include live external sessions')

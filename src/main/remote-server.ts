@@ -35,7 +35,7 @@ export const REMOTE_SERVER_PATH = REMOTE_MCP_PATH
 
 /** What the server opens a session with: one Profile's tabs, and the audit sink. */
 export interface RemoteSessionFactory {
-  (client: string): RemoteToolSession
+  (client: string, sessionId: string): RemoteToolSession
 }
 
 export interface RemoteServerOptions {
@@ -285,7 +285,7 @@ export class RemoteServer {
     }
     const sessionId = this.newSessionId()
     const client = clientNameOf(body.params)
-    const session = this.options.open(client)
+    const session = this.options.open(client, sessionId)
     this.sessions.set(sessionId, { session, client })
     res.setHeader('mcp-session-id', sessionId)
     this.options.log(`${client} connected (session ${sessionId.slice(0, 8)})`)

@@ -92,13 +92,13 @@ export const REMOTE_TOOL_SPECS: readonly RemoteToolSpec[] = [
   {
     name: 'list_tabs',
     description:
-      'List the tabs of the Profile this remote session may use. Tabs in other Profiles and private tabs are not listed and cannot be reached.',
+      'List the tabs this remote session may read: tabs it opened in its Profile, plus the user’s current foreground active tab. Other Profiles, private tabs and non-active user tabs are not listed.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
   {
     name: 'read_tab',
     description:
-      'Read the visible text of one tab in this remote session’s Profile. Pass the tab id from list_tabs; omitting it is refused rather than guessing which tab is meant.',
+      'Read the visible text of a tab this remote session may access. Pass the tab id from list_tabs; omitting it is refused rather than guessing which tab is meant.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -111,7 +111,7 @@ export const REMOTE_TOOL_SPECS: readonly RemoteToolSpec[] = [
   },
   {
     name: 'screenshot_tab',
-    description: 'Capture what one tab in this remote session’s Profile currently looks like.',
+    description: 'Capture what one tab this remote session may access currently looks like.',
     inputSchema: {
       type: 'object',
       properties: { tabId: { type: 'number', description: 'Tab id from list_tabs.' } },

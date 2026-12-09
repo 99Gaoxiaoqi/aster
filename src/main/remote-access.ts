@@ -347,7 +347,7 @@ export class RemoteAccess {
           token: () => (this.settings.remoteAccess ? this.host.secrets.token() : null),
           // A browser page is never an agent. Empty by default: only MCP clients reach the port.
           allowedOrigins: () => [],
-          open: (client) => this.openSession(client),
+          open: (client, sessionId) => this.openSession(client, sessionId),
           log: (text) => this.serverLog(text),
           used: () => this.markUsed(false),
           changed: () => this.changed(),
@@ -459,12 +459,14 @@ export class RemoteAccess {
   }
 
   /** A remote session: the chosen Profile's tabs, through the allowlist. */
-  private openSession(client: string): RemoteToolSession {
+  private openSession(client: string, sessionId: string): RemoteToolSession {
     const profileId = this.state().profileId
     if (profileId === null) throw new Error('remote access has no Profile')
     return createRemoteTools({
       profileId,
+      caller: `external:${sessionId}`,
       browser: this.host.browser,
+      onClose: () => this.host.browser.releaseOwner?.(`external:${sessionId}`),
       ...(this.host.activity === undefined ? {} : { activity: this.host.activity }),
       log: ({ tool, ok, reason }) =>
         this.host.audit({

@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { callerCanAccessTab, decideOpenAgentTab } from '../src/main/tab-ownership.js'
+import { accessFor, callerCanAccessTab, decideOpenAgentTab } from '../src/main/tab-ownership.js'
 
 test('a conversation owns its own agent tabs', () => {
   assert.equal(callerCanAccessTab('A', 'A', 4, 2), true)
@@ -32,6 +32,19 @@ test('an external caller is denied even for an active tab', () => {
   assert.equal(callerCanAccessTab('external:codex', 'external:codex', 4, 4), false)
   assert.equal(callerCanAccessTab('external:codex', 'user', 4, 4), false)
 })
+test('an external grant reaches only its own tabs or the foreground user tab', () => {
+  const grant = { caller: 'external:s1', profile: 'p1' }
+  const own = { id: 4, owner: 'external:s1', profileId: 'p1', url: 'https://own.test/' }
+  const user = { id: 5, owner: 'user', profileId: 'p1', url: 'https://user.test/' }
+  assert.equal(accessFor('external:s1', own, null, grant), true)
+  assert.equal(accessFor('external:s2', own, null, grant), false)
+  assert.equal(accessFor('external:s1', user, 5, grant), true)
+  assert.equal(accessFor('external:s1', user, 6, grant), false)
+  assert.equal(accessFor('external:s1', { ...own, profileId: 'p2' }, null, grant), false)
+  assert.equal(accessFor('external:s1', { ...own, private: true, profileId: null }, null, grant), false)
+  assert.equal(accessFor('external:s1', own, null), false, 'no explicit grant is not access')
+})
+
 
 test('the per-task limit counts by owner, not by the caller supplied group name', () => {
   const own = Array.from({ length: 20 }, () => ({ agent: true, owner: 'A' }))
