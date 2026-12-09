@@ -18,6 +18,7 @@ import { undoOrReport } from './undo'
 import { DisabledReasonLayer } from './disabled-reason'
 import { QuitWarning } from './quit-warning'
 import { ellipsizeMiddle } from '../../shared/text-ellipsis'
+import { whenScreenPainted } from './screen-ready'
 
 /** A download's name in a toast: long enough to recognise the file, short enough for one line of the sidebar. */
 const TOAST_NAME_CHARS = 44
@@ -60,6 +61,42 @@ function useApplyAppearance(): void {
   }, [])
 }
 
+/**
+ * Own the one page-hide initiator and the painted-frame gate that opens it.
+ *
+ * The native view must stay visible until a page-replacing surface is opaque, then hide without
+ * another React commit in between. The layout effect arms a double-rAF gate (plus a 100ms timer
+ * fallback) and the gate calls the IPC directly. Closing is different: it applies `false` in the
+ * same commit, before the shell's exit animation. Nothing outside this hook calls setPageHidden.
+ */
+function usePageHidden(screenOpen: boolean, immediateHidden: boolean): void {
+  const applied = useRef<boolean | null>(null)
+  useLayoutEffect(() => {
+    const apply = (hidden: boolean): void => {
+      if (applied.current === hidden) return
+      applied.current = hidden
+      void window.aster.layout.setPageHidden(hidden)
+    }
+    if (!screenOpen) {
+      apply(immediateHidden)
+      return
+    }
+    if (immediateHidden) {
+      apply(true)
+      return
+    }
+    return whenScreenPainted(
+      {
+        requestAnimationFrame: (callback) => window.requestAnimationFrame(callback),
+        cancelAnimationFrame: (handle) => window.cancelAnimationFrame(handle),
+        setTimeout: (callback, delay) => window.setTimeout(callback, delay),
+        clearTimeout: (handle) => window.clearTimeout(handle)
+      },
+      () => apply(true)
+    )
+  }, [screenOpen, immediateHidden])
+}
+
 export default function App() {
   useApplyAppearance()
   const t = useTranslate()
@@ -95,13 +132,19 @@ export default function App() {
   // The page is a native WebContentsView above the DOM, so a modal it does not know about is
   // invisible while the store says it is open.
   const modalOpen = useShell((state) => MODAL_FLAGS.some((flag) => state[flag]))
+  // Settings and the command palette replace the native page rather than floating over it. Their
+  // surfaces are mounted first; the page view is hidden only after `useScreenReady` has given the
+  // surface a painted frame. Other modals and the address bar's covering layers keep the immediate
+  // hide they already had.
+  const screenOpen = useShell((state) => state.settingsOpen || state.paletteOpen)
   /**
    * Overlays that are not store flags: the address bar's suggestion list and its offer card. They used
    * to be invisible for exactly the reason `providerOpen` was - a box in the page's rectangle is under
    * the native view - and the fix cannot be a flag list, because the state is local to `chrome.tsx`.
    */
   const coveringPage = useShell((state) => state.coveringPage > 0)
-  const pageHidden = modalOpen || coveringPage
+  const immediateHidden = coveringPage || (modalOpen && !screenOpen)
+  usePageHidden(screenOpen, immediateHidden)
   // Written out rather than derived from a shared list: the gate in tests/modal-layering.test.ts
   // decides by finding these names in this expression. A list-based form would be tidier and reads
   // as "no modals here" to that check, so it is reverted until the gate reads collections too.
@@ -201,21 +244,6 @@ export default function App() {
     }
   }, [setAgent, setChats, setMaximized, setPermission, setPresence, setSettings, setTabs, t])
 
-  /**
-   * A tab is a native `WebContentsView`, which paints above the window's DOM. A modal drawn over
-   * the page's rectangle is therefore invisible - it opens, and the page is on top of it. Hiding
-   * the view while a modal is open is what makes the palette and the settings surface appear at
-   * all; a modal already means the page cannot be used, so nothing is taken away that the scrim
-   * was not already claiming.
-   *
-   * It has to be a layout effect: a passive one waits for the scheduler to issue another task, and on
-   * this machine that task arrived 236-900ms after the click even though the dialog itself was in the
-   * DOM at 7-26ms. The view is what the person keeps looking at until this call reaches main, so that
-   * wait is spent on the previous page with the dialog painted underneath it.
-   */
-  useLayoutEffect(() => {
-    void window.aster.layout.setPageHidden(pageHidden)
-  }, [pageHidden])
   useEffect(() => {
     const element = pageRef.current
     if (!element) return

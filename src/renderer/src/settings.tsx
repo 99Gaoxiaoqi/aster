@@ -500,9 +500,14 @@ export function SettingsPage(): ReactElement | null {
     if (open) setQuery('')
   }, [open])
 
-  // Done, Escape and the scrim all close through here: the overlay and its card share one 80ms fade,
-  // and the store flag only drops once the animation has reported its end.
+  // Done, Escape and the scrim all clear the owner flag immediately, then keep the DOM for the 80ms
+  // exit. `pageHidden` follows the flag, so the native page returns on the same frame as the close
+  // gesture and covers the fading shell; the exit never leaves an empty rectangle.
   const page = useExitWhenClosed<HTMLDivElement>(open, () => setSettingsOpen(false), 80)
+  const close = (): void => {
+    setSettingsOpen(false)
+    page.requestExit()
+  }
 
   if (!page.mounted) return null
 
@@ -514,7 +519,7 @@ export function SettingsPage(): ReactElement | null {
     <div
       className={`overlay${page.leaving ? ' leaving' : ''}`}
       onAnimationEnd={page.onAnimationEnd}
-      onMouseDown={(event) => event.target === event.currentTarget && page.requestExit()}
+      onMouseDown={(event) => event.target === event.currentTarget && close()}
       role="presentation"
     >
       <div
@@ -528,13 +533,13 @@ export function SettingsPage(): ReactElement | null {
           if (event.key !== 'Escape') return
           event.preventDefault()
           event.stopPropagation()
-          page.requestExit()
+          close()
         }}
         role="dialog"
       >
         <header className="settings-head">
           <h2>{t('settings.title')}</h2>
-          <button className="primary" onClick={() => page.requestExit()} type="button">{t('settings.done')}</button>
+          <button className="primary" onClick={close} type="button">{t('settings.done')}</button>
         </header>
 
         <div className="settings-body">

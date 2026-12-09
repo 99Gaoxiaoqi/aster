@@ -294,3 +294,75 @@ tree        D:/orca/workspaces/aster/lane-composer-main  HEAD=ea29716  git statu
 **一个先证后量的坑**：第一次开窗时 `out/renderer` 还是前一天的旧构建，而 `out/main` 是当天的，
 于是那一窗是「新主进程 + 旧渲染进程」——技能页缺新区域，看起来像功能没上线。
 ⇒ 任何窗口证据的第一句要先说 `out/` 是哪次构建出来的（`grep -c <新 class> out/renderer/assets/index-*.js` 最快）。
+
+## 第七轮：换屏先准备、再藏页面（2026-12-09）
+
+设置与命令面板不是浮在网页上的卡片，而是替换网页的屏。两条规则：任何一帧不留空矩形；
+揭示不能把网页多留半秒。`#36` 先把主进程的同步 `reg query` 拿掉，`#35` 才在它之上复读。
+
+```
+树         D:/orca/workspaces/aster/lane-settings-no-enter · code HEAD 56e7d65 · porcelain 0
+基线       main 4c2caf1（含 #36 782fa9f + docs 05b8068）
+构建       ASTER_REPO_ROOT=D:/work/aster NODE_PATH=D:/work/aster/node_modules
+           node node_modules/electron-vite/bin/electron-vite.js build
+产物       out/renderer/index.html 0a3de324 → assets/index-Ds5Hefjm.js
+           main c6c51f9c · agent 32e9ea78 · preload d6dff490
+           （构建时临时 junction，构建后立即 rmdir；main 的 node_modules 完好）
+诊断       同一 HEAD + 仅 console.log；ASTER_TEST_HOOKS=1，
+           主进程 action 触发，CDP 只做 lifecycle/focus，不挂 --inspect
+产品探针   scratch/probe-l35-opacity.mjs <tree> settings|palette 4 14220/14240
+```
+
+### ⑤ / ⑥：点击到藏页，闸就绪到发出 hide
+
+诊断构建里，主进程 `webContents.send('aster:action','settings:open')`，同一进程连开三次：
+
+| run | action-sent → hide 收到 | action 收到 → 闸就绪 | 闸就绪 → 发出 hide | 发出 → 主进程收到 |
+|---|---:|---:|---:|---:|
+| 1 | 35ms | 34ms | 0ms | 0ms |
+| 2 | 53ms | 52ms | 0ms | 0ms |
+| 3 | 18ms | 16ms | 1ms | 0ms |
+
+⑤ 的三次是 35 / 53 / 18ms；第二次超过 3 帧 3ms，但那 52ms 全在首个不透明帧之前，
+门控只占 0ms。⑥ 是 0 / 0 / 1ms，rAF 回调没有再把 hide 排到下一次 React 调度。
+真指针的冷启动首帧成本仍单记，不和门控混算。
+
+### ②③：空帧与回落（产品构建，四轮独立进程）
+
+设置（`probe-l35-opacity.mjs`，真实点击）：
+
+| run | 首个不透明帧 | 藏页后 product | 空帧（已藏且 <0.9） | 达到 0.98 后回落 | 点“完成” → `setVisible(true)` |
+|---|---:|---:|---:|---|---:|
+| 1 | 47.0ms | 全 1 | 0 | 无 | +8ms |
+| 2 | 34.5ms | 全 1 | 0 | 无 | +28ms |
+| 3 | 49.1ms | 全 1 | 0 | 无 | +10ms |
+| 4 | 49.0ms | 全 1 | 0 | 无 | +45ms |
+
+命令面板（`probe-l35-opacity.mjs`，主进程 action 触发）：
+
+| run | 首个不透明帧 | 藏页后 product | 空帧 | 达到 0.98 后回落 |
+|---|---:|---|---:|---|
+| 1 | 56.2ms | 全 1 | 0 | 无 |
+| 2 | 46.0ms | 全 1 | 0 | 无 |
+| 3 | 63.0ms | 全 1 | 0 | 无 |
+| 4 | 51.4ms | 全 1 | 0 | 无 |
+
+八轮 `emptyFrames = 0`、`drops = []`、`flashFrames = 0`：页先被藏掉的空矩形和
+“先 1 后 0”的闪回都不再出现。设置关闭回到原生页为 +8 / +28 / +10 / +45ms；
+没有空帧，但这四个数不能写成“都 ≤1 帧”。
+
+### 静态门与变异
+
+```
+tests/motion.test.ts        surfaces that replace the native page do not animate in
+                            .palette 加回 motion-fade ⇒ 1 fail
+tests/screen-ready.test.ts  双 rAF / rAF 永不来时的 setTimeout 兜底 / cancel
+tests/modal-layering.test.ts
+                            揭示 hook 从 useLayoutEffect 改回 useEffect ⇒ 1 fail
+                            setPageHidden 挪 passive effect 或 setTimeout(50) ⇒ 各 1 fail
+                            painted gate 回调从 apply(true) 改回 setReady(true) ⇒ 1 fail
+全套件                     2111 tests · 2110 pass · 0 fail · 1 skip @ concurrency 3 · free 3.3 GB
+                           exit 0
+check-tokens               0 violation / 3312 declarations
+tsc node + web             0 / 0
+```

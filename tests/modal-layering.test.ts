@@ -104,71 +104,61 @@ test('the layer fix is actually called, not just computed', () => {
   assert.match(app, /setPageHidden\(/, APP + ' computes modalOpen but never tells the main process to hide the page')
   assert.match(
     app,
-    /setPageHidden\(pageHidden\)/,
+    /setPageHidden\(hidden\)/,
     'the derived value must be what is passed to setPageHidden, or the two drift apart silently'
   )
   // Since #7 the hidden state is not "a modal is open" but "something is over the page": the address
-  // bar's dropdowns live in local state, so the store carries a count of them.
-  assert.match(app, /const pageHidden = modalOpen \|\| coveringPage/, 'both sources feed the one value')
+  // bar's dropdowns live in local state, so the store carries a count of them. Since #35 a settings or
+  // palette screen is prepared first: the page stays visible until that surface has painted.
+  assert.match(app, /const screenOpen = useShell\(\(state\) => state\.settingsOpen \|\| state\.paletteOpen\)/)
+  assert.match(app, /const immediateHidden = coveringPage \|\| \(modalOpen && !screenOpen\)/)
+  assert.match(app, /usePageHidden\(screenOpen, immediateHidden\)/, 'the prepared screen hook must own the hide')
   assert.match(app, /state\.coveringPage > 0/, 'the count comes from the store, not from a second flag list')
 })
 
-/**
- * `setPageHidden` has to run in the commit, not after it.
- *
- * The page is a native view above the DOM, so the settings surface stays invisible until the view is
- * hidden - and the DOM work finishes long before that. Measured on one machine, cold start, one click:
- * the settings page was in the DOM at 7-26ms, while the IPC that hid the view landed at 236-530ms. A
- * passive effect waits for the scheduler's next task; the renderer sat idle in between (no long task,
- * rAF 13ms, setTimeout(0) 15ms) and main answered the same IPC in 0.2-0.6ms. From a layout effect the
- * call lands in the same commit as the paint: 53ms, ahead of the DOM.
- *
- * Source-checked for the reason every gate in this file is: the failure needs a window to see, and
- * moving one hook name back is a one-word edit nobody would question.
- */
-test('the page is hidden in a layout effect, and nothing can defer the call', () => {
+test('page-replacing screens prepare before hiding and return the page before their exit', () => {
   const app = read(APP)
-  // The whole statement is the anchor, not just the call: it is what makes "the effect's first
-  // statement" decidable without parsing. Comments before it are stripped, so explaining it is fine.
-  const statement = 'void window.aster.layout.setPageHidden(pageHidden)'
-  const at = app.indexOf(statement)
-  assert.ok(
-    at > 0,
-    APP +
-      ' no longer contains `' +
-      statement +
-      '`. If the call moved or was rewritten, update this gate deliberately: what it protects is that ' +
-      'the hide reaches main inside the commit, before anything can defer it.'
-  )
+  const hookStart = app.indexOf('function usePageHidden')
+  const hookEnd = app.indexOf('export default function App', hookStart)
+  assert.ok(hookStart > 0 && hookEnd > hookStart, 'usePageHidden moved; this gate cannot find its body')
+  const hook = app.slice(hookStart, hookEnd)
+  assert.match(hook, /useLayoutEffect\(/, 'the reveal gate must arm in the commit, not wait for the scheduler')
+  assert.doesNotMatch(hook, /useEffect\(/, 'a passive effect can defer the double-rAF start by hundreds of ms')
+  assert.match(hook, /\}, \[screenOpen, immediateHidden\]\)/, 'one open transition must arm the gate once')
+  assert.match(hook, /\(\) => apply\(true\)/, 'the painted callback must issue the hide directly, not set React state')
+  assert.doesNotMatch(hook, /setReady|screenReady|useState/, 'the reveal path must not pass through a React state update')
 
-  // The nearest hook opening before the call has to be the one the call sits inside.
+  const settings = read('src/renderer/src/settings.tsx')
+  assert.match(
+    settings,
+    /const close = \(\): void => \{\s*setSettingsOpen\(false\)\s*page\.requestExit\(\)/,
+    'the owner flag must clear before the 80ms exit starts, so the page returns on the close frame'
+  )
+  const palette = read('src/renderer/src/command-palette.tsx')
+  assert.match(
+    palette,
+    /const close = \(\): void => \{\s*setPaletteOpen\(false\)\s*palette\.requestExit\(\)/,
+    'the palette has the same close order'
+  )
+})
+
+/**
+ * One initiator owns `setPageHidden`, and its reveal callback does not go through React state.
+ *
+ * #33 found that a passive effect can defer the hide by hundreds of ms. #35 moved the start earlier
+ * but the first version still did `setReady(true)` inside the rAF callback; that React commit became
+ * the next deferral point. The gate below makes the command-on-the-frame shape explicit: one call
+ * site inside the layout-effect-owned hook, and the callback calls `apply(true)` directly.
+ */
+test('one layout-effect-owned hook issues the page hide directly', () => {
+  const app = read(APP)
+  const calls = [...app.matchAll(/window\.aster\.layout\.setPageHidden\(([^)]*)\)/g)]
+  assert.equal(calls.length, 1, 'setPageHidden must have exactly one initiator in App.tsx')
+
+  const at = app.indexOf(calls[0]?.[0] ?? '')
   const hooks = [...app.slice(0, at).matchAll(/use(Layout)?Effect\(\(\)\s*=>\s*\{/g)]
-  const enclosing = hooks.at(-1)
-  assert.ok(enclosing !== undefined, statement + ' is not inside an effect at all')
+  assert.equal(hooks.at(-1)?.[1], 'Layout', 'the single initiator must live in a layout effect')
 
-  const afterOpener = app.slice((enclosing.index ?? 0) + enclosing[0].length, at)
-  assert.ok(
-    !/\}\s*,\s*\[/.test(afterOpener),
-    statement + ' does not sit inside the nearest effect; the check cannot tell which effect runs it'
-  )
-  assert.equal(
-    enclosing[1],
-    'Layout',
-    'setPageHidden runs in a passive effect: the scheduler can defer it by 236-900ms (measured), and the ' +
-      'native view keeps covering a dialog that is already in the DOM. Use useLayoutEffect so the hide ' +
-      'call lands in the same commit as the paint.'
-  )
-
-  // Naming the right hook is not enough. setTimeout, queueMicrotask, requestAnimationFrame and .then all
-  // keep the hook and defer the call anyway, and the measured 236-900ms is exactly what a deferred call
-  // looks like. So the call has to be the body's first statement: stripping comments must leave nothing
-  // between the opening brace and it.
-  const body = afterOpener.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-  assert.equal(
-    body.trim(),
-    '',
-    'the hide call must be the layout effect\'s first statement, with nothing before it but comments. ' +
-      'A wrapper keeps the effect and still defers the hide past the paint, which is the 236-900ms ' +
-      'this defect was made of.'
-  )
+  assert.doesNotMatch(app, /setReady|screenReady/, 'the reveal path must not reintroduce a React state update')
+  assert.match(app, /return whenScreenPainted\([\s\S]*?\(\) => apply\(true\)/)
 })

@@ -48,7 +48,8 @@ standard every control already uses. The audit is where each change was assigned
 | Hover / focus colour, border, background | colour transition | hover |
 | A pressable row appearing in a list (tab, pin, setting row) | `@starting-style` + transition (4px from the list edge + fade) | transform 150ms, fade 180ms |
 | A block appearing in a transcript or panel (message, card, queue item) | `motion-rise` (6px up + fade) | base |
-| A layer: dialog, Quick Look, agent panel | `motion-pop` / `motion-palette` / `motion-panel` + scrim fade | slow (260); a dialog is base |
+| A layer: dialog, Quick Look, agent panel | `motion-pop` / `motion-panel` | slow (260); a dialog is base |
+| A surface that replaces the native page (settings, command palette) | **no entrance** — paint at full opacity; keep the `.leaving` exit | — |
 | A menu or suggestion hanging from an anchor | `motion-drop` (4px down + fade) | fast |
 | A notice or error line | `motion-fade` | fast |
 | An icon replacing another (favicon over the owner dot) | `motion-fade`, keyed remount | fast |
@@ -61,6 +62,17 @@ standard every control already uses. The audit is where each change was assigned
 Entrances use no `animation-fill-mode`. With `forwards`/`both`, the final `transform: none` keeps
 overriding the `:active` scale on every row and button the animation touched; without it, the
 animation stops existing when it ends.
+
+A surface that replaces the native page is not an arrival over readable content. Settings and the
+command palette are inserted while the page view is still visible; a CSS animation is pending on
+that insertion frame, so the base style paints at opacity 1 for a frame before the keyframes start
+at 0. The user sees the page leave, the surface flash, and only then the fade. These surfaces
+therefore have no entrance and paint at full opacity immediately. The native page is hidden only
+after `screen-ready.ts` has given the surface two painted frames (with a timer fallback for a
+window that delivers none); the gate is armed from a layout effect so the scheduler cannot defer its
+start. On close the owner flag clears first, so the native page returns on the
+same frame and covers the exit; the `80ms` / `120ms` `.leaving` animations remain. Small dialogs
+that float over a still-visible page keep their entrance.
 
 Three surfaces are gated by "what was already on screen", not by what is re-rendered:
 
@@ -146,6 +158,8 @@ Checked by the gate, not by review:
 - `src/renderer/src/message-arrival.ts` — the transcript's history gate.
 - `src/renderer/src/motion-live.ts` — the one-frame gate used by the sidebar and the settings
   dialog; `chrome.tsx` and `settings.tsx` apply it.
+- `src/renderer/src/screen-ready.ts` — the two-painted-frames gate (and timer fallback) that lets a
+  page-replacing surface become opaque before the native page view is hidden.
 - `src/renderer/src/apply-appearance.ts` — `data-theme-switching`, which makes a theme swap instant.
 
 ## Verification
