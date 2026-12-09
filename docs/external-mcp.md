@@ -67,6 +67,7 @@ The external path must not answer "who may touch this tab?" independently from #
 ```ts
 type AccessGrant = { caller: string; profile: string }
 
+foregroundActiveId(profile): number | null
 accessFor(caller, tab, activeId, openedBy, grant?): boolean
 ```
 
@@ -86,12 +87,16 @@ external caller:
        or (tab.owner == user and tab.openedBy is undefined and tab.id == activeId))
 ```
 
+`activeId` in the external branch is not a global "some window's active tab". It is the active tab of the **foreground window for `grant.profile`**, resolved once as `foregroundActiveId(grant.profile)`. BrowserManager keeps one active id per window, so a background window's active tab is not the page the user is pointing at. If there is no foreground manager for that Profile, the user-tab branch is false; it must not fall back to an arbitrary manager's active id.
+
+This is deliberately the opposite of the agent's default target: an agent's missing target may use its own manager's active id for inspection, while the external "user is pointing at this page" permission is focus-scoped. When the foreground window changes, the external readable user tab changes with it.
+
 Notes:
 
-- The external branch deliberately matches the built-in agent's reach: an external caller may read the tab it opened, or the user's current active tab when the user opened it. It may not read a non-active user tab merely because the tab is in the granted Profile. This keeps the external process from being a wider bypass than the in-app agent.
+- The external branch deliberately matches the built-in agent's reach: an external caller may read the tab it opened, or the user's current active tab when the user opened it. It may not read a non-active user tab merely because the tab is in the granted Profile. This keeps the external process from being a wider bypass than the in-app agent. In the external branch, "active" always means the foreground window's active tab for that Profile, never a background window's active tab.
 - The Profile grant is still the authorization surface; it does not widen the readable set. The scope is the same `owner == caller` / active-user-tab predicate that #41 already uses.
 - The second external branch is read-only. `navigate_tab` and `close_tab` on a user tab are refused in the skeleton: the built-in agent's write has `confirm_action` as a human check, while an external caller has no confirmation UI. A read is "look at the page the user is pointing at"; a write would change that page. The external caller may write only a tab it owns (`tab.owner == caller`).
-- `list_tabs` must list only rows that `accessFor` would accept. There must never be a row that is listed but cannot be read, or a row that is readable but omitted. It lists the caller's own tabs plus the current user-opened active tab, and nothing else.
+- `list_tabs` must list only rows that `accessFor` would accept. There must never be a row that is listed but cannot be read, or a row that is readable but omitted. It lists the caller's own tabs plus the current user-opened active tab, using the same `foregroundActiveId(grant.profile)`, and nothing else. With two windows on the same Profile, only the foreground window's active tab is listed; the background window's active tab is not.
 - `callerCanAccessTab()` in `src/main/tab-ownership.ts` remains the only ownership primitive. If it needs a grant parameter, that parameter is passed through rather than wrapped by a second "remote ownership" decision.
 - `TOOL_TAB_ACCESS` stays the browser-tool table. It is not duplicated for external clients. The six `REMOTE_TOOL_SPECS` names must each have a matching row, while `TOOL_TAB_ACCESS` continues to describe the full agent tool surface.
 - `resolveToolTarget()` remains the one target resolver. External `read_tab`, `screenshot_tab`, `navigate_tab` and `close_tab` require an explicit `tabId`; they never read `activeId` as a default.
@@ -183,6 +188,7 @@ These are the readings #39 must produce against a real local server before it ca
 6. **No implicit active tab:** `read_tab` without `tabId` is refused even if a user tab is active. `list_tabs` changes when the active user tab changes, but never exposes a non-active user tab.
 7. **Session identity:** two sessions created with the same key have different `external:` ids; session A's tab is invisible and unreadable to session B.
 8. **User-tab write:** the user-opened active tab is readable; `navigate_tab` and `close_tab` on that same tab are refused. After the user switches to another tab, the old tab is no longer readable and the new active tab is listed instead.
+9. **Foreground window:** with two windows on the same Profile, each with a different active tab, the external caller can read only the foreground window's active tab. Switching focus to the other window changes the readable/listed tab. With no foreground window for that Profile, the user-tab branch is refused rather than falling back to a background manager.
 
 The #49 readings add one more row after its rule is frozen: an ended session's tabs reconcile exactly like deleted-chat and stale-pid owners, in the same fixture, with a live-chat control left alone. The three orphan cells (deleted-chat / stale-pid / ended-session) must be read and compared together; a single green row is not evidence that the shared rule works.
 
