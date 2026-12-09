@@ -454,16 +454,20 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
     active?.scrollIntoView({ block: 'nearest' })
   }, [cursor, results.length])
 
-  // Escape, the scrim and a chosen row are the three ways out; each asks for the exit so the scrim
-  // and the panel fade together instead of disappearing on the key that dismissed them.
+  // Escape, the scrim and a chosen row are the three ways out. Each clears the owner flag first so
+  // the native page returns immediately, then keeps the scrim and panel for their shared fade.
   const palette = useExitWhenClosed<HTMLDivElement>(open, () => setPaletteOpen(false), 120)
+  const close = (): void => {
+    setPaletteOpen(false)
+    palette.requestExit()
+  }
 
   if (!palette.mounted) return null
 
   const choose = (row: (typeof results)[number] | undefined) => {
     // Native Enter/Space on a focused row bypasses the input's keydown guard; leaving owns both.
     if (row === undefined || palette.leaving) return
-    palette.requestExit()
+    close()
     if (row.kind === 'tab') {
       void window.aster.tabs.activate(row.tab.id)
       return
@@ -506,7 +510,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
       // that closes the palette must not also stop the page from loading.
       event.preventDefault()
       event.stopPropagation()
-      palette.requestExit()
+      close()
     }
   }
 
@@ -514,7 +518,7 @@ export function CommandPalette({ onRun }: { onRun: (id: ActionId) => void }) {
     <div
       className={`palette-scrim${palette.leaving ? ' leaving' : ''}`}
       onAnimationEnd={palette.onAnimationEnd}
-      onMouseDown={() => palette.requestExit()}
+      onMouseDown={close}
     >
       <div
         aria-label={t('palette.label')}

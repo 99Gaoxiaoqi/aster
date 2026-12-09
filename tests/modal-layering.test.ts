@@ -108,20 +108,45 @@ test('the layer fix is actually called, not just computed', () => {
     'the derived value must be what is passed to setPageHidden, or the two drift apart silently'
   )
   // Since #7 the hidden state is not "a modal is open" but "something is over the page": the address
-  // bar's dropdowns live in local state, so the store carries a count of them.
-  assert.match(app, /const pageHidden = modalOpen \|\| coveringPage/, 'both sources feed the one value')
+  // bar's dropdowns live in local state, so the store carries a count of them. Since #35 a settings or
+  // palette screen is prepared first: the page stays visible until that surface has painted.
+  assert.match(app, /const screenOpen = useShell\(\(state\) => state\.settingsOpen \|\| state\.paletteOpen\)/)
+  assert.match(app, /const screenReady = useScreenReady\(screenOpen\)/)
+  assert.match(
+    app,
+    /const pageHidden = coveringPage \|\| \(modalOpen && !screenOpen\) \|\| \(screenOpen && screenReady\)/,
+    'the prepared screen must gate the hide, while every other covering layer still hides immediately'
+  )
   assert.match(app, /state\.coveringPage > 0/, 'the count comes from the store, not from a second flag list')
 })
 
+test('page-replacing screens prepare before hiding and return the page before their exit', () => {
+  const app = read(APP)
+  assert.match(app, /return whenScreenPainted\(/, 'the page-replacing screen must use the painted-frame gate with its timer fallback')
+  assert.match(app, /const screenReady = useScreenReady\(screenOpen\)/, 'the gate has to feed the derived hidden state')
+
+  const settings = read('src/renderer/src/settings.tsx')
+  assert.match(
+    settings,
+    /const close = \(\): void => \{\s*setSettingsOpen\(false\)\s*page\.requestExit\(\)/,
+    'the owner flag must clear before the 80ms exit starts, so the page returns on the close frame'
+  )
+  const palette = read('src/renderer/src/command-palette.tsx')
+  assert.match(
+    palette,
+    /const close = \(\): void => \{\s*setPaletteOpen\(false\)\s*palette\.requestExit\(\)/,
+    'the palette has the same close order'
+  )
+})
+
 /**
- * `setPageHidden` has to run in the commit, not after it.
+ * Once `pageHidden` flips, `setPageHidden` has to run in the commit, not after it.
  *
- * The page is a native view above the DOM, so the settings surface stays invisible until the view is
- * hidden - and the DOM work finishes long before that. Measured on one machine, cold start, one click:
- * the settings page was in the DOM at 7-26ms, while the IPC that hid the view landed at 236-530ms. A
- * passive effect waits for the scheduler's next task; the renderer sat idle in between (no long task,
- * rAF 13ms, setTimeout(0) 15ms) and main answered the same IPC in 0.2-0.6ms. From a layout effect the
- * call lands in the same commit as the paint: 53ms, ahead of the DOM.
+ * The page is a native view above the DOM. #33 established that a passive effect can defer the IPC by
+ * 236-900ms, so the call still belongs in a layout effect. #35 added the other half: before the flip,
+ * the settings/palette surface must have painted (`useScreenReady`), so the page stays visible for one
+ * or two frames instead of leaving an empty rectangle. This gate protects the IPC half. The same red
+ * must appear if the call moves to a passive effect or into `setTimeout`.
  *
  * Source-checked for the reason every gate in this file is: the failure needs a window to see, and
  * moving one hook name back is a one-word edit nobody would question.

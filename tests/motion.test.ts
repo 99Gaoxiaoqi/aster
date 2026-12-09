@@ -192,7 +192,6 @@ const CHANGE_TO_TOKEN: ReadonlyArray<{
   { change: 'row fade', selector: '.sidebar-scroll.motion-live .tab', needle: 'opacity var(--motion-base)' },
   { change: 'dialog enter', selector: '.dialog', needle: 'animation: motion-pop var(--motion-base)' },
   { change: 'layer enter', selector: '.agent-panel', needle: 'animation: motion-panel var(--motion-slow)' },
-  { change: 'palette enter', selector: '.palette', needle: 'animation: motion-palette var(--motion-slow)' },
   { change: 'settings row fade', selector: '.motion-live .skills-item', needle: 'opacity var(--motion-base)' },
   { change: 'exit duration', selector: '.toast.leaving', needle: 'transition-duration: var(--motion-fast)' },
   { change: 'exit curve', selector: '.toast.leaving', needle: 'transition-timing-function: var(--motion-ease-in)' },
@@ -209,6 +208,48 @@ test('every kind of change uses the token the contract names for it', () => {
       `${rule.change}: ${rule.selector} does not use ${rule.needle}`
     )
   }
+})
+
+/**
+ * A surface that replaces the native page has no entrance animation.
+ *
+ * Settings and the command palette hide the native page in the same event that inserts their
+ * surface. A CSS animation is pending on the insertion frame and paints the base style (opacity 1)
+ * before its `from` keyframe starts, so the surface flashes fully opaque, drops to 0, then fades in.
+ * The user sees a blank frame where the page used to be. These surfaces must paint at full opacity
+ * immediately; the exit animation is a separate state and stays.
+ */
+test('surfaces that replace the native page do not animate in', () => {
+  const css = readStyles()
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
+  const surfaces = ['.overlay', '.palette-scrim', '.settings-dialog', '.palette']
+  const offenses: string[] = []
+  for (const block of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const declarations = block[2] ?? ''
+    for (const part of (block[1] ?? '').split(',')) {
+      const subject = part.trim().split(/\s+/).pop() ?? ''
+      if (!surfaces.some((surface) => subject.includes(surface))) continue
+      for (const animation of declarations.matchAll(/\banimation\s*:\s*([^;]+)/g)) {
+        if ((animation[1] ?? '').trim() !== 'none') offenses.push(`${part.trim()}: ${animation[0]}`)
+      }
+    }
+  }
+  assert.deepEqual(offenses, [], 'a page-replacing surface would flash its base opacity before the entrance starts')
+
+  for (const surface of surfaces) {
+    assert.ok(
+      declarationsFor(css, `${surface}:not(.leaving)`).some((block) => /animation:\s*none\b/.test(block)),
+      `${surface} needs an explicit no-entrance rule; the generic dialog animation must not reach it`
+    )
+  }
+  assert.ok(
+    declarationsFor(css, '.overlay.leaving').some((block) => block.includes('animation-duration: var(--motion-instant)')),
+    'the settings exit is an 80ms fade and must survive the entrance removal'
+  )
+  assert.ok(
+    declarationsFor(css, '.dialog.leaving').some((block) => block.includes('animation-duration: var(--motion-instant)')),
+    'the settings card shares the overlay exit duration'
+  )
 })
 
 /**

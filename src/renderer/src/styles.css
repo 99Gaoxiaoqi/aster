@@ -2544,7 +2544,6 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 @keyframes motion-rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes motion-drop { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes motion-pop { from { opacity: 0; transform: scale(.97); } }
-@keyframes motion-palette { from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(.985); } }
 @keyframes motion-panel { from { opacity: 0; transform: translateX(8px); } }
 /* The panel leaves the way it came: a short push back toward the edge it is docked to, faster than
    the 260ms entrance so the gesture reads as "put away", not as another arrival. */
@@ -2553,10 +2552,14 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 @keyframes motion-leave { to { opacity: 0; } }
 
 
-/* Layers over the window: the scrim fades, the card it holds settles. */
-.overlay, .palette-scrim { animation: motion-fade var(--motion-base) var(--motion-ease); }
+/* Layers over the window: a card that floats over readable content settles in. A surface that
+   replaces the native page is different: the page is hidden once this surface is opaque, so
+   fading it in would either flash or leave a blank frame. Those surfaces paint at full opacity
+   immediately; only their `.leaving` animation remains. */
 .dialog { animation: motion-pop var(--motion-base) var(--motion-ease); }
-.palette { animation: motion-palette var(--motion-slow) var(--motion-ease); }
+.overlay:not(.leaving), .palette-scrim:not(.leaving), .settings-dialog:not(.leaving), .palette:not(.leaving) {
+  animation: none;
+}
 
 /* Things that hang from an anchor: menus, suggestions, the bookmark confirmation. They come from the
    edge they are attached to, fast, because a menu is used at the speed of the click that opened it. */
