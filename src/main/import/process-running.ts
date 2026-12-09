@@ -5,6 +5,9 @@
  * It is advisory only: every database is read from a snapshot, so a running browser is supported - the
  * flag tells the UI whether a crashed tab's data may be a moment stale, nothing more. A missing or
  * failing `tasklist` answers "not running" rather than blocking an import that would have worked.
+ *
+ * This module runs inside `import-worker`, not the main process. `execFileSync` is therefore allowed
+ * here: it blocks only the worker thread that exists to do this scan, never the main IPC loop.
  */
 import { execFileSync } from 'node:child_process'
 
