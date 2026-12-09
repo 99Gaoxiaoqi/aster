@@ -81,6 +81,10 @@ export const toolbarFileValue = (ids: readonly string[]): { version: number; ids
   ids: [...ids]
 })
 
+/** Two lists of ids in the same order. Used to answer "nothing changed" without writing a file. */
+const sameList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((entry, index) => entry === b[index])
+
 export class ToolbarStore {
   /** Where an unreadable toolbar file was copied, so the loss can be reported rather than discovered. */
   private corruptCopy: string | null = null
@@ -114,9 +118,16 @@ export class ToolbarStore {
     return read.ok === 'missing' ? defaults : read.value
   }
 
-  /** Throws on purpose: see decision 3 at the top of this file. */
-  private write(): void {
-    writeJsonFileAtomic(this.file, toolbarFileValue(this.ids))
+  /**
+   * Throws on purpose: see decision 3 at the top of this file.
+   *
+   * The write happens **before** the in-memory list moves. If it throws, the store still answers with
+   * what is on disk - so a failed save cannot leave this process believing something the next launch
+   * will not have either. The renderer undoes its own draw from the rejected call.
+   */
+  private persist(next: string[]): void {
+    writeJsonFileAtomic(this.file, toolbarFileValue(next))
+    this.ids = next
   }
 
   corruptFile(): string | null {
@@ -131,17 +142,15 @@ export class ToolbarStore {
   /** Add one pin at the end. Unknown, fixed, duplicate and over-the-limit ids leave the list unchanged. */
   pin(id: string): string[] {
     const next = sanitizeToolbarIds([...this.ids, id])
-    if (next.length === this.ids.length && next.every((entry, index) => entry === this.ids[index])) return this.list()
-    this.ids = next
-    this.write()
+    if (sameList(next, this.ids)) return this.list()
+    this.persist(next)
     return this.list()
   }
 
   /** Remove one pin. An id that is not pinned leaves the list unchanged and writes nothing. */
   unpin(id: string): string[] {
     if (!this.ids.includes(id)) return this.list()
-    this.ids = this.ids.filter((entry) => entry !== id)
-    this.write()
+    this.persist(this.ids.filter((entry) => entry !== id))
     return this.list()
   }
 
@@ -154,9 +163,8 @@ export class ToolbarStore {
    */
   reorder(ids: readonly string[]): string[] {
     const next = sanitizeToolbarIds(ids)
-    if (next.length === this.ids.length && next.every((entry, index) => entry === this.ids[index])) return this.list()
-    this.ids = next
-    this.write()
+    if (sameList(next, this.ids)) return this.list()
+    this.persist(next)
     return this.list()
   }
 

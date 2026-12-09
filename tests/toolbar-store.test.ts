@@ -15,7 +15,7 @@
  * it "verified across restarts".
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -151,6 +151,22 @@ test('reorder stores the order it was given, after the same validation', () => {
   const saved = store.reorder(['window:new', 'history:open', 'tabs:create', 'window:new'])
   assert.deepEqual(saved, ['window:new', 'tabs:create'], 'fixed ids and duplicates are dropped by the same rule')
   assert.deepEqual(new ToolbarStore(file).list(), ['window:new', 'tabs:create'])
+})
+
+test('a write that cannot happen throws, and the store keeps answering with what is on disk', () => {
+  // Reachable without a special filesystem: a directory where the file should be makes the atomic
+  // rename fail. The bar's rollback depends on this being an error rather than a quiet success, and on
+  // the store not remembering a list the next launch will not have.
+  const dir = scratchDir()
+  const file = fileIn(dir)
+  mkdirSync(file, { recursive: true })
+  const store = new ToolbarStore(file)
+
+  assert.throws(() => store.pin('tabs:create'), 'a failed write has to reach the caller')
+  assert.deepEqual(store.list(), [...DEFAULT_TOOLBAR_PINS], 'memory did not move ahead of the disk')
+
+  rmSync(file, { recursive: true, force: true })
+  assert.deepEqual(store.pin('tabs:create'), ['settings:open', 'tabs:create'], 'the same call works once the path is usable')
 })
 
 test('the file shape carries a version, so a later change can be told apart from this one', () => {
