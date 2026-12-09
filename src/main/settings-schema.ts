@@ -28,6 +28,7 @@ import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 import { parseWithSchema, type ParsedStore, type Schema } from './store-schema'
 import { parseNewWindowTarget } from '../shared/window-model'
+import { DEFAULT_PROVIDER_BASE_URL, normalizeProviderBaseUrl } from '../shared/provider-endpoint'
 import { sanitizeTranslateSettings } from '../shared/inpage-translate'
 
 /**
@@ -43,7 +44,15 @@ export const SETTINGS_SCHEMA: Schema = {
     kind: 'object',
     default: {},
     nested: {
-      baseUrl: { kind: 'string', default: 'https://api.openai.com/v1' },
+      // Read through the one normalization: a profile written before "the base URL ends at the version
+      // segment" (…/api) is upgraded once here, so its agent and translator keep pointing at the address
+      // that worked. The default is the normalized shape already, and an empty address stays empty.
+      baseUrl: {
+        kind: 'custom',
+        default: DEFAULT_PROVIDER_BASE_URL,
+        parse: (raw: unknown) =>
+          normalizeProviderBaseUrl(typeof raw === 'string' ? raw : DEFAULT_PROVIDER_BASE_URL)
+      },
       apiKey: { kind: 'string', default: '' },
       model: { kind: 'string', default: 'gpt-4.1-mini' },
       protocol: { kind: 'enum', values: ['openai-chat', 'anthropic-messages'], default: 'openai-chat' },

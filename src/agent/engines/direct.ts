@@ -7,6 +7,7 @@
  * the negotiation therefore never hands it one.
  */
 import type { ProviderConfig } from '../../shared/types'
+import { providerEndpoint } from '../../shared/provider-endpoint'
 import { DIRECT_EFFORT_LEVELS, inheritCapabilities, OMITTED_IMAGE_NOTICE, withConfiguredModel } from '../../shared/engines'
 import { discoverProviderModels } from '../model-discovery'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
@@ -212,7 +213,7 @@ const streamOpenAi = async (
     })
   ]
 
-  const response = await fetch(`${provider.baseUrl}/chat/completions`, {
+  const response = await fetch(providerEndpoint(provider.baseUrl, 'openai-chat'), {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -292,7 +293,7 @@ const streamAnthropic = async (
   request: EngineTurnRequest,
   history: readonly StoredWireMessage[]
 ): Promise<{ content: string; toolCalls: PendingToolCall[] }> => {
-  const response = await fetch(`${provider.baseUrl}/v1/messages`, {
+  const response = await fetch(providerEndpoint(provider.baseUrl, 'anthropic-messages'), {
     method: 'POST',
     headers: {
       'content-type': 'application/json',

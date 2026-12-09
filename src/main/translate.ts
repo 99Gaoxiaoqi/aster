@@ -29,6 +29,8 @@ export const MAX_SELECTION_CHARS = 4000
  * a `view-source:` document or a local file - asking those for their text produces an error every
  * time it is asked, and an error logged per page is the log that hides the real one.
  */
+import { providerEndpoint } from '../shared/provider-endpoint'
+
 export const isTranslatablePage = (url: string): boolean => /^https?:\/\//i.test(url.trim())
 
 export type TranslateProtocol = 'openai-chat' | 'anthropic-messages'
@@ -289,10 +291,8 @@ export const translateResult = (protocol: TranslateProtocol, payload: unknown): 
 }
 
 /** Where the request goes, given a base url and a protocol. */
-export const translateEndpoint = (baseUrl: string, protocol: TranslateProtocol): string => {
-  const trimmed = baseUrl.replace(/\/+$/, '')
-  return protocol === 'anthropic-messages' ? `${trimmed}/messages` : `${trimmed}/chat/completions`
-}
+export const translateEndpoint = (baseUrl: string, protocol: TranslateProtocol): string =>
+  providerEndpoint(baseUrl, protocol)
 
 /** The provider facts one request needs. Structural so a test can pass a literal. */
 export interface TranslationProvider {

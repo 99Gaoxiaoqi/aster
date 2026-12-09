@@ -11,6 +11,7 @@
  * page opened twice in a minute must not pay the network twice.
  */
 import { createHash } from 'node:crypto'
+import { providerModelsEndpoint } from '../shared/provider-endpoint'
 import type { ProviderConfig } from '../shared/types'
 import type { DiscoveredModel } from '../shared/engines'
 
@@ -40,8 +41,8 @@ export const forgetDiscoveredModels = (): void => {
   inFlight.clear()
 }
 
-/** `${baseUrl}/models`; the base URL already carries `/v1` in every shipped default. */
-export const modelsEndpoint = (baseUrl: string): string => `${baseUrl.trim().replace(/\/+$/, '')}/models`
+/** `${baseUrl}/models`, with the base URL normalized to the version segment like every other path. */
+export const modelsEndpoint = (baseUrl: string): string => providerModelsEndpoint(baseUrl)
 
 /** The header a provider's list requires. Mirrors the headers the runners send. */
 export const modelsHeaders = (provider: ProviderConfig): Record<string, string> =>

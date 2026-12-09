@@ -216,3 +216,36 @@ test('a fresh profile is unanswered and an upgraded one is not', () => {
   // And there is no way back: a channel that took a boolean would let a renderer un-answer a question.
   assert.equal((fresh.store as unknown as Record<string, unknown>)['unmarkFirstRunDone'], undefined)
 })
+
+test('a base URL saved without a version segment is normalized, not left to break one feature', () => {
+  // The migration, in the shape the owner's profile already has: he typed `/api` to keep the agent
+  // working while the translator was 404ing. After the fix every path hangs off one normalized base,
+  // so the stored value has to become the address both features can use - and it has to be written,
+  // not only shown.
+  const seeded = freshStore(
+    JSON.stringify({
+      provider: {
+        baseUrl: 'https://claude.jlcops.com/api',
+        apiKey: 'k',
+        model: 'm',
+        protocol: 'anthropic-messages',
+        supportsImages: false
+      }
+    })
+  )
+  const read = seeded.store.publicPath() as unknown as { provider: { baseUrl: string } }
+  assert.equal(read.provider.baseUrl, 'https://claude.jlcops.com/api/v1', 'the stored profile is read as the versioned address')
+
+  const saved = freshStore()
+  saved.store.setProvider({
+    baseUrl: 'https://gateway.example/api/',
+    apiKey: 'k',
+    model: 'm',
+    protocol: 'openai-chat',
+    supportsImages: false
+  })
+  const view = saved.store.publicPath() as unknown as { provider: { baseUrl: string } }
+  assert.equal(view.provider.baseUrl, 'https://gateway.example/api/v1', 'a typed address is normalized the same way')
+  const onDisk = readJson(saved.file) as { provider: { baseUrl: string } }
+  assert.equal(onDisk.provider.baseUrl, 'https://gateway.example/api/v1', 'the normalized value is what gets written')
+})
