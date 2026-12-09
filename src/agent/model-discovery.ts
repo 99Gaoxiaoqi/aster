@@ -12,6 +12,7 @@
  */
 import { createHash } from 'node:crypto'
 import { providerModelsEndpoint } from '../shared/provider-endpoint'
+import { providerTransportReady } from '../shared/provider-readiness'
 import type { ProviderConfig } from '../shared/types'
 import type { DiscoveredModel } from '../shared/engines'
 
@@ -114,7 +115,7 @@ export const discoverProviderModels = async (
     fresh?: boolean
   } = {}
 ): Promise<DiscoveredModel[]> => {
-  if (provider.baseUrl.trim() === '' || provider.apiKey.trim() === '') return []
+  if (!providerTransportReady(provider)) return []
   const key = cacheKey(provider)
   const now = options.now?.() ?? Date.now()
   const kept = cache.get(key)

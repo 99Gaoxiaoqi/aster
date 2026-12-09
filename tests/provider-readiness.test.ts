@@ -65,3 +65,27 @@ test('the stores and the agent use the same configured function', () => {
   const hits = sourceFiles(path.join(root, 'src')).filter((file) => readFileSync(file, 'utf8').includes(oldName))
   assert.deepEqual(hits, [], `the old providerReady name survived in: ${hits.join(', ')}`)
 })
+
+test('nobody re-derives provider transport readiness in a private copy', () => {
+  const root = process.env.ASTER_REPO_ROOT ?? ''
+  assert.notEqual(root, '', 'ASTER_REPO_ROOT is required for the scan')
+  const sourceFiles = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name)
+      return entry.isDirectory() ? sourceFiles(full) : /\.(ts|tsx)$/.test(entry.name) ? [full] : []
+    })
+  // A supplement, not the contract: it only sees a blank check of both provider fields written on one
+  // line. The contract is that the three callers ask providerTransportReady; this catches the next
+  // hand-written copy before it becomes a second source.
+  const decision = /(===|!==)\s*''/
+  const offenders = sourceFiles(path.join(root, 'src'))
+    .filter((file) => !file.endsWith(path.join('shared', 'provider-readiness.ts')))
+    .flatMap((file) =>
+      readFileSync(file, 'utf8')
+        .split(/\r?\n/)
+        .map((line, index) => ({ line, index }))
+        .filter(({ line }) => line.includes('apiKey') && line.includes('baseUrl') && line.includes('trim()') && decision.test(line))
+        .map(({ line, index }) => `${path.relative(root, file)}:${index + 1}: ${line.trim()}`)
+    )
+  assert.deepEqual(offenders, [], `provider transport readiness re-derived by hand in: ${offenders.join(' | ')}`)
+})

@@ -18,6 +18,7 @@ import {
   engineCatalog,
   type EngineFacts
 } from '../shared/engines'
+import { providerTransportReady } from '../shared/provider-readiness'
 import type { ProviderConfig } from '../shared/types'
 import type { StoredWireMessage } from './chat-store'
 import type { CliLaunch } from './cli-detect'
@@ -142,7 +143,9 @@ export const buildEngineSet = async (
   }
   const facts: EngineFacts = {
     model: provider.model,
-    hasKey: provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== '',
+    // `hasKey` means "a request can be addressed and authenticated", not "a turn can run": the
+    // catalog adds the model check itself. Ask the one function so this cannot drift from it.
+    hasKey: providerTransportReady(provider),
     supportsImages: provider.supportsImages === true,
     piAvailable: piSupport.available,
     ...(piSupport.problem ? { piProblem: piSupport.problem } : {}),
