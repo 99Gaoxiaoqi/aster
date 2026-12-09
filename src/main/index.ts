@@ -21,7 +21,7 @@ import { attentionCopy } from './agent-notification-copy'
 import { firstSentence } from '../shared/agent-attention'
 import { offerTabIds, type RunTabsOffer } from '../shared/agent-run-tabs'
 import { WindowRegistry } from './window-registry'
-import { appArguments, launchTargets } from './launch-targets'
+import { appArguments, classifyPath, launchTargets } from './launch-targets'
 import { ExtensionManager, MissingFilesError } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
 import { DnrManager } from './extensions/dnr/manager'
@@ -372,6 +372,20 @@ let extensionError: string | null = null
 let installingExtension: { id: string; name: string } | null = null
 /** An install waiting for an answer from the shell, by prompt id. */
 const pendingExtensionPrompts = new Map<string, (allowed: boolean) => void>()
+
+/**
+ * The `isFile` answer the launcher gets: a real file, never a directory.
+ *
+ * `existsSync` answers yes for a directory too, so a second-instance argv that still carried `.` (the
+ * app path) turned into a `file:///…/aster` target and opened a Little Window on Chromium's
+ * "file not found" page. A directory is not a page; ignoring it and saying so is the whole repair on
+ * this side - the argv side is what stops `.` from being there in the first place.
+ */
+const isOpenableFile = (candidate: string): boolean => {
+  const kind = classifyPath(candidate)
+  if (kind === 'directory') console.warn(`[launch] ignoring ${candidate}: a directory is not a page`)
+  return kind === 'file'
+}
 
 const gotSingleInstance = app.requestSingleInstanceLock()
 if (!gotSingleInstance) {
@@ -3872,7 +3886,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 
   // What this launch was asked to open (default browser, "Open with"). Windows and Linux hand it as an
   // argument; the Mac sends open-url, which this build's platforms do not use.
-  for (const url of launchTargets(appArguments(process.argv, process.defaultApp === true), process.cwd(), existsSync)) {
+  for (const url of launchTargets(appArguments(process.argv, process.defaultApp === true), process.cwd(), isOpenableFile)) {
     openFromSystem(url)
   }
 
@@ -5234,7 +5248,7 @@ app.on('second-instance', (_event, argv, workingDirectory) => {
   const targets = launchTargets(
     appArguments(argv, process.defaultApp === true),
     workingDirectory,
-    existsSync
+    isOpenableFile
   )
   for (const url of targets) openFromSystem(url)
   if (targets.length > 0) return
