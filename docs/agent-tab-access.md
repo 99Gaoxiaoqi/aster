@@ -12,7 +12,7 @@ agent 的工具入口只有一处解析目标：`src/main/tool-tab-guard.ts` 的
 
 - `byArg`：有 `tabId` 参数；缺省时走 `activeId`，显式 id 不存在则把 id 交给原操作报“no such tab”。
 - `byDefault`：没有 `tabId` 参数，目标就是 `activeId`。
-- `none`：不作用于既有标签（`open_tab`）；`list_tabs` 不进行，单独返回过滤后的列表。
+- `none`：不作用于既有标签（`open_tab`）；`list_tabs` 也有一行 `none`，它返回的是已把私密行整行移除的列表，不是展示过滤。
 - 无目标文案只说“没有可用的活动标签”，不带任何标签信息。
 - `accessibleToAgent` 对缺省解析出来的 active tab 天然成立；真正有判别力的是显式 id——必须是
   agent 自己的标签或 active 标签。它先于 `private`，因为“不在作用面”比“在作用面但内容不给”更靠底层。

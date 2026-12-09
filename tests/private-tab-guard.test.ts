@@ -140,10 +140,7 @@ test('the execute switch and the access table are the same set', () => {
   assert.ok(executeAt >= 0 && executeEnd > executeAt, 'executeBrowserMethod body was not found')
   const execute = source.slice(executeAt, executeEnd)
   const cases = [...execute.matchAll(/case '([^']+)':/g)].map((match) => match[1])
-  assert.deepEqual(
-    new Set(cases.filter((method) => method !== 'list_tabs')),
-    new Set(Object.keys(TOOL_TAB_ACCESS))
-  )
+  assert.deepEqual(new Set(cases), new Set(Object.keys(TOOL_TAB_ACCESS)))
   assert.doesNotMatch(execute, /args\.tabId|getTab\(|activeId/)
 })
 
