@@ -1,0 +1,60 @@
+/**
+ * @kind behavior
+ *
+ * One provider fact, named twice only when the two names answer different questions.
+ *
+ * The counterexample is the card: base URL and key without a model can address a request for a page
+ * translation, but it cannot start an agent turn. A single `configured` that quietly accepted it
+ * would enable the composer and then fail on send; a single `ready` that required a model would hide
+ * a translation model the person explicitly chose. The names below make that difference visible.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+
+import { providerConfigured, providerTransportReady } from '../src/shared/provider-readiness.js'
+import { translationModels } from '../src/main/translate.js'
+import type { ProviderConfig } from '../src/shared/types.js'
+
+const provider = (patch: Partial<ProviderConfig> = {}): ProviderConfig => ({
+  baseUrl: 'https://provider.example',
+  apiKey: 'secret',
+  model: 'model-a',
+  protocol: 'openai-chat',
+  supportsImages: false,
+  ...patch
+})
+
+test('agent readiness requires the model; transport readiness does not', () => {
+  assert.equal(providerConfigured(provider()), true)
+  assert.equal(providerTransportReady(provider()), true)
+
+  const noModel = provider({ model: '   ' })
+  assert.equal(providerConfigured(noModel), false, 'a model-less provider was called agent-ready')
+  assert.equal(providerTransportReady(noModel), true, 'base URL + key stopped being transport-ready')
+
+  assert.equal(providerConfigured(provider({ apiKey: '' })), false)
+  assert.equal(providerConfigured(provider({ baseUrl: ' ' })), false)
+  assert.equal(providerConfigured(undefined), false)
+})
+
+test('the model-less counterexample has no translation model unless one was chosen', () => {
+  assert.deepEqual(translationModels(undefined, ''), [])
+  assert.deepEqual(translationModels({ engineId: '', model: '' }, ''), [])
+  assert.deepEqual(translationModels({ engineId: 'pi', model: 'translate-a' }, ''), ['translate-a'])
+})
+
+test('the stores and the agent use the same configured function', () => {
+  const root = process.env.ASTER_REPO_ROOT ?? ''
+  assert.notEqual(root, '', 'ASTER_REPO_ROOT is required for the wiring assertion')
+  const settings = readFileSync(path.join(root, 'src/main/settings-store.ts'), 'utf8')
+  const agent = readFileSync(path.join(root, 'src/agent/index.ts'), 'utf8')
+  const main = readFileSync(path.join(root, 'src/main/index.ts'), 'utf8')
+
+  assert.match(settings, /isConfigured\(\): boolean \{\r?\n    return providerConfigured\(this\.data\.provider\)/, 'SettingsStore has a second configured rule')
+  assert.match(agent, /configured: providerConfigured\(provider\)/, 'agent state has a second configured rule')
+  assert.match(main, /providerTransportReady\(provider\)/, 'translation does not name its transport fact')
+  assert.match(main, /providerConfigured\(provider\)/, 'recall does not require the configured model')
+  assert.doesNotMatch(main, /const providerReady\s*=/, 'the old providerReady alias survived')
+})
