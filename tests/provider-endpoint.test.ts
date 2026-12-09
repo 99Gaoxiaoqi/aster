@@ -23,6 +23,7 @@ import test from 'node:test'
 import {
   DEFAULT_PROVIDER_BASE_URL,
   normalizeProviderBaseUrl,
+  providerBaseWasAdjusted,
   providerEndpoint,
   providerModelsEndpoint
 } from '../src/shared/provider-endpoint'
@@ -83,4 +84,21 @@ test('each of the three call sites goes through the shared functions', () => {
   assert.match(direct, /providerEndpoint\(provider\.baseUrl, 'anthropic-messages'\)/)
   assert.match(translate, /providerEndpoint\(baseUrl, protocol\)/)
   assert.match(discovery, /providerModelsEndpoint\(baseUrl\)/)
+})
+
+test('the settings notice fires only when the version was actually added', () => {
+  // An address the app rewrites has to say so; the same address with a trailing slash has not changed.
+  assert.equal(providerBaseWasAdjusted('https://claude.jlcops.com/api'), true)
+  assert.equal(providerBaseWasAdjusted('https://api.openai.com/v1'), false)
+  assert.equal(providerBaseWasAdjusted('https://api.openai.com/v1/'), false)
+  assert.equal(providerBaseWasAdjusted('https://gateway.example/api/v3'), false)
+  assert.equal(providerBaseWasAdjusted(''), false)
+})
+
+test('settings shows the endpoint the app will actually request', () => {
+  const settings = readFileSync(join(root, 'src/renderer/src/provider-settings.tsx'), 'utf8')
+  // The live protocol decides the path: switching OpenAI/Anthropic has to change the line without saving.
+  assert.match(settings, /providerEndpoint\(trimmedBaseUrl, protocol\)/)
+  assert.match(settings, /t\('provider\.resolvedEndpoint'/)
+  assert.match(settings, /providerBaseWasAdjusted\(trimmedBaseUrl\)/)
 })
