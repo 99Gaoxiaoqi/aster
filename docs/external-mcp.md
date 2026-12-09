@@ -23,11 +23,11 @@ external:<mcp-session-id>
 - One MCP session is one caller. Two simultaneous Codex/Claude sessions are two caller ids, even when they use the same key and Profile.
 - The built-in agent keeps its existing owner: `chat:<id>` or `agent:<pid>`. It never uses an `external:` identity.
 
-The id is opaque and must not be logged in full. Audit lines may use a short prefix, as remote session logs already do.
+The id is opaque and must not be logged in full. Audit lines may use a short prefix, as remote session logs already do. It is a bearer credential, not a display identifier: it must be cryptographically random and issued only while creating a session with the current key. Rotating the key ends every session and invalidates every such id.
 
 ## 3. The grant
 
-An external caller has no access until a grant exists. The grant is not a tool call and cannot be requested by the external client.
+An external caller has no access until a live session grant exists. The grant is not a tool call and cannot be requested by the external client.
 
 ### Creation
 
@@ -37,12 +37,11 @@ A grant is created only by the explicit user action that enables Remote Access a
 grant = {
   caller:  external:<session-id>,
   profile: <selected-profile-id>,
-  source:  remote-access,
-  live:    true
+  source:  remote-access
 }
 ```
 
-It is issued when the session is opened, after the key check. It is bound to that Profile for the whole session. Turning Remote Access on is the user grant; localhost alone is not.
+It is issued when the session is opened, after the key check. It is bound to that Profile for the whole session. Turning Remote Access on is the user grant; localhost alone is not. There is no separate `live` boolean: the live session itself is the only source of truth, so revoking a session cannot leave a stale grant looking active.
 
 ### Revocation
 
@@ -66,12 +65,12 @@ The grant is a main-process value attached to the session. The model cannot crea
 The external path must not answer "who may touch this tab?" independently from #41. Define one main-process access function and make every external tool call use it:
 
 ```ts
-type AccessGrant = { caller: string; profile: string; live: boolean }
+type AccessGrant = { caller: string; profile: string }
 
 accessFor(caller, tab, activeId, openedBy, grant?): boolean
 ```
 
-The function has one branch for agent callers and one branch for external callers:
+The function has one branch for agent callers and one branch for external callers. The branches have the same shape; only the source of the caller identity differs:
 
 ```text
 agent caller:
@@ -79,16 +78,20 @@ agent caller:
   or owner == user and tab is active and openedBy is undefined
 
 external caller:
-  grant exists, is live, grant.caller == caller, grant.profile == tab.profile
+  a live session named by grant.caller exists and grant.caller == caller
+  and grant.profile == tab.profile
   and tab.private is not true
-  and tab.url is a web URL
+  and tab.url is an allowed web address
   and (tab.owner == caller
-       or (tab.owner == user and tab.openedBy is undefined))
+       or (tab.owner == user and tab.openedBy is undefined and tab.id == activeId))
 ```
 
 Notes:
 
-- The second external branch is the explicit Profile grant. A user tab in the selected Profile is visible only when the user opened it (`openedBy` absent); an agent tab the user took over keeps its `openedBy` and is therefore withdrawn from the external caller.
+- The external branch deliberately matches the built-in agent's reach: an external caller may read the tab it opened, or the user's current active tab when the user opened it. It may not read a non-active user tab merely because the tab is in the granted Profile. This keeps the external process from being a wider bypass than the in-app agent.
+- The Profile grant is still the authorization surface; it does not widen the readable set. The scope is the same `owner == caller` / active-user-tab predicate that #41 already uses.
+- The second external branch is read-only. `navigate_tab` and `close_tab` on a user tab are refused in the skeleton: the built-in agent's write has `confirm_action` as a human check, while an external caller has no confirmation UI. A read is "look at the page the user is pointing at"; a write would change that page. The external caller may write only a tab it owns (`tab.owner == caller`).
+- `list_tabs` must list only rows that `accessFor` would accept. There must never be a row that is listed but cannot be read, or a row that is readable but omitted. It lists the caller's own tabs plus the current user-opened active tab, and nothing else.
 - `callerCanAccessTab()` in `src/main/tab-ownership.ts` remains the only ownership primitive. If it needs a grant parameter, that parameter is passed through rather than wrapped by a second "remote ownership" decision.
 - `TOOL_TAB_ACCESS` stays the browser-tool table. It is not duplicated for external clients. The six `REMOTE_TOOL_SPECS` names must each have a matching row, while `TOOL_TAB_ACCESS` continues to describe the full agent tool surface.
 - `resolveToolTarget()` remains the one target resolver. External `read_tab`, `screenshot_tab`, `navigate_tab` and `close_tab` require an explicit `tabId`; they never read `activeId` as a default.
@@ -109,8 +112,9 @@ agent    = true
 
 Consequences:
 
-- External caller A can use the tab it opened; caller B cannot, even in the same Profile, because B's grant does not match A's owner and the tab is not an unmodified user tab.
-- If the user takes over A's tab, `owner` becomes `user` and `openedBy` remains A. A loses access, as in #41.
+- External caller A can use the tab it opened, including `navigate_tab`/`close_tab`; caller B cannot read or drive it, even in the same Profile, because B's grant does not match A's owner and the tab is not a user-opened active tab.
+- A user-opened active tab is readable by an external caller, but not writable; switching the active tab immediately withdraws the old one. The external caller never turns an active user tab into an owned tab.
+- If the user takes over A's tab, `owner` becomes `user` and `openedBy` remains A. A loses access, as in #41; the tab does not become readable merely because the user later activates it.
 - A hand-back may restore `owner` to `openedBy` only through the existing user action. The external client cannot hand a tab back to itself.
 - External callers do not get an implicit "last tab" or active-tab pointer. `list_tabs` is the discovery mechanism; every content read names a tab.
 
@@ -132,12 +136,12 @@ The external skeleton has the six tools in `REMOTE_TOOL_SPECS`:
 
 | Tool | External rule |
 |---|---|
-| `list_tabs` | Only the granted Profile, non-private, web pages; no other Profile and no active-tab widening. |
+| `list_tabs` | Only rows that pass `accessFor`: the caller's own tabs plus the current user-opened active tab; no non-active user tabs, other Profiles, private tabs or active-tab widening. |
 | `read_tab` | Explicit `tabId`; `accessFor` must pass; content read only after access. |
 | `screenshot_tab` | Explicit `tabId`; same check before capture. |
 | `open_tab` | Web URLs only; new tab gets the external owner/openedBy above. |
-| `navigate_tab` | Explicit `tabId`; grant plus owner/provenance check; web URL only. |
-| `close_tab` | Explicit `tabId`; grant plus owner/provenance check; no content is read. |
+| `navigate_tab` | Explicit `tabId`; only a tab owned by this caller; user tabs are refused, even when active. |
+| `close_tab` | Explicit `tabId`; only a tab owned by this caller; user tabs are refused, even when active. |
 
 Everything else is denied by the allowlist, including `list_skills`, `read_skill`, `fetch_page`, `confirm_action`, `mcp__*`, JavaScript/site tools, clipboard and filesystem access. The external caller cannot widen the list by naming a tool in its request.
 
@@ -174,11 +178,13 @@ These are the readings #39 must produce against a real local server before it ca
 1. **Connect:** `initialize` returns `serverInfo.name = aster-remote`; a second request without the session id is refused; the key never appears in the response or audit line.
 2. **List:** `tools/list` returns exactly the six `REMOTE_TOOL_SPECS` names; no skills, fetch, confirm, clipboard or filesystem tool appears.
 3. **Open:** `tools/call open_tab` with `https://example.com` creates one tab in the granted Profile and records `owner=openedBy=external:<session>`. The same call with `file:` is refused before a tab is created.
-4. **Read:** the opened tab can be read by its caller with an explicit `tabId`; a second external session cannot read it. The same session cannot read a tab from another Profile or a private tab, and the refusal contains no title/URL.
+4. **Read:** the opened tab can be read by its caller with an explicit `tabId`; a second external session opened with the same key cannot read or drive it. The same session cannot read a non-active user tab, a tab from another Profile or a private tab, and the refusal contains no title/URL. It can read the user's active tab only while that tab remains active.
 5. **Revoke:** New key, Disconnect all, Profile switch, Remote Access off and idle timeout each end the session; the old session id is dead and cannot list or call again.
-6. **No implicit active tab:** `read_tab` without `tabId` is refused even if a user tab is active.
+6. **No implicit active tab:** `read_tab` without `tabId` is refused even if a user tab is active. `list_tabs` changes when the active user tab changes, but never exposes a non-active user tab.
+7. **Session identity:** two sessions created with the same key have different `external:` ids; session A's tab is invisible and unreadable to session B.
+8. **User-tab write:** the user-opened active tab is readable; `navigate_tab` and `close_tab` on that same tab are refused. After the user switches to another tab, the old tab is no longer readable and the new active tab is listed instead.
 
-The #49 readings add one more row after its rule is frozen: an ended session's tabs reconcile exactly like deleted-chat and stale-pid owners, with a live-chat control left alone.
+The #49 readings add one more row after its rule is frozen: an ended session's tabs reconcile exactly like deleted-chat and stale-pid owners, in the same fixture, with a live-chat control left alone. The three orphan cells (deleted-chat / stale-pid / ended-session) must be read and compared together; a single green row is not evidence that the shared rule works.
 
 ## 9. Non-goals
 
