@@ -296,7 +296,13 @@ export const useShell = create<ShellStore>((set, get) => ({
       const incoming = agent.revision
       const current = state.agent.revision
       if (incoming !== undefined && current !== undefined && incoming <= current) return {}
-      return { agent }
+      // A frame that does not describe the engine catalog must not erase one we already know. The crash
+      // relay is exactly that: it carries a status and an error, and the composer's send gate reads the
+      // catalog. Dropping it would tell a person who can run a turn that no engine exists, at the one
+      // moment the screen promises "it will start again on your next prompt".
+      if (agent.engines !== undefined) return { agent }
+      const known = state.agent.engines
+      return { agent: known === undefined ? agent : { ...agent, engines: known } }
     }),
   setSplitId: (splitId) => set({ splitId }),
   setSettings: (settings) => set({ settings }),

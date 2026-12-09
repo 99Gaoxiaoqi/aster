@@ -11,7 +11,7 @@ import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
 import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
-import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
+import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import { coversHost } from '../../shared/skill-file'
 import {
   missingRequiredInputs,
@@ -314,6 +314,9 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const settingsOpen = useShell((state) => state.settingsOpen)
   const storage = typeof localStorage === 'undefined' ? undefined : localStorage
   const chatKey = agent.chatId
+  // A run needs a usable engine, not a configured built-in provider: a CLI on this machine is
+  // ready without any key. `canStartRun` reads the same catalog the model menu shows.
+  const canRun = canStartRun(agent.engines)
   const [sending, runSend] = usePendingAction()
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -701,7 +704,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
    */
   const startRun = (): void => {
     const current = runRef.current
-    if (current === null || current.phase !== 'collecting' || !agent.configured || agent.status === 'running') return
+    if (current === null || current.phase !== 'collecting' || !canRun || agent.status === 'running') return
     const started = reduceSkillRun(current, { type: 'start', startIndex: agent.messages.length })
     if (started.phase !== 'running') return
     applyRun(started)
@@ -762,6 +765,9 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   }
 
   const submit = (): void => {
+    // The send button is only the visible half of the gate; Enter reaches this function directly, so
+    // the check lives here and the four disabled/placeholder branches only keep the screen honest.
+    if (!canRun) return
     if (runRef.current?.phase === 'collecting') {
       startRun()
       return
@@ -831,7 +837,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
     ? t('agent.working')
     : agent.status === 'error'
       ? t('agent.needsAttention')
-      : agent.configured
+      : canRun
         ? t('agent.ready')
         : t('agent.connectModel')
 
@@ -1140,8 +1146,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
           {run !== null ? (
             <SkillRunCard
               disabledReason={
-                !agent.configured
-                  ? t('agent.connectFirst')
+                !canRun
+                  ? t('agent.connectNone')
                   : agent.status === 'running'
                     ? t('runCard.busy')
                     : sending
@@ -1163,7 +1169,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 submit()
               }
             }}
-            placeholder={agent.configured ? t('agent.composer') : t('agent.composerFirst')}
+            placeholder={canRun ? t('agent.composer') : t('agent.composerNoEngine')}
             title={t('agent.hint')}
             value={draft.text}
           />
@@ -1314,8 +1320,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 aria-label={agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}
                 className="send"
                 data-disabled-reason={
-                  !agent.configured
-                    ? t('agent.connectFirst')
+                  !canRun
+                    ? t('agent.connectNone')
                     : run?.phase === 'collecting'
                       ? missingRunInputs.length > 0
                         ? t('agent.skillInputsMissing')
@@ -1325,7 +1331,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                         : undefined
                 }
                 disabled={
-                  !agent.configured ||
+                  !canRun ||
                   sending ||
                   (run?.phase === 'collecting' ? missingRunInputs.length > 0 : !draft.text.trim())
                 }
