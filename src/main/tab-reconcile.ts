@@ -24,9 +24,9 @@ export interface ReconciledOwner {
 /**
  * Turn an owner that can never exist again into the user, and drop its provenance.
  *
- * `live` contains the full owner strings that exist now: `chat:<id>`, the current
- * `agent:<pid>`, and any live `external:<session>`. An owner is live only by exact match. A live
- * owner is left alone; only an orphan is converted. The caller must not pass a prefix or a
+ * `live` contains the full owner strings that exist now: the bare chat ids `browserCall` writes,
+ * the current `agent:<pid>`, and any live `external:<session>`. An owner is live only by exact
+ * match. A live owner is left alone; only an orphan is converted. The caller must not pass a prefix or a
  * heuristically inferred pid.
  */
 export function reconcileTabOwner(

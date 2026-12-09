@@ -1402,13 +1402,14 @@ function openInitial(context: WindowContext, snapshot?: SessionSnapshot | null):
  *
  * This is intentionally after `restore()`: the saved owner is only historical data until the live
  * agent answers with its own chat list and pid. The external set is empty at startup because an MCP
- * session cannot survive the process; a restored `external:` tab is therefore an orphan.
+ * session cannot survive the process; a restored `external:` tab is therefore an orphan, while a
+ * session that is live now is added to the set below.
  */
 async function reconcileRestoredTabOwners(): Promise<void> {
   const host = agent
   if (host === null) return
   const owners = await host.liveTabOwners()
-  const live = new Set(owners)
+  const live = new Set([...owners, ...(remote?.liveTabOwners() ?? [])])
   for (const entry of windows.regular()) entry.value.browser.reconcileOwners(live)
 }
 
