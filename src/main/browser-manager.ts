@@ -2873,6 +2873,15 @@ export class BrowserManager {
 
   private bindTab(record: TabRecord): void {
     const wc = record.view.webContents
+    // An instrument, kept because a real 42-minute window reported 11 did-stop-loading listeners on one
+    // WebContents while a controlled test measured a baseline of 3 and no growth over tab churn. Three is
+    // one binding of this method (refresh + auto-translate) plus one listener a dependency adds. Nothing in
+    // a normal open/close cycle binds twice, so the number that grew is still unexplained - and this line is
+    // what will name the path the next time it happens, instead of leaving another "11 listeners" in a log.
+    const already = wc.listenerCount('did-stop-loading')
+    if (already > 0) {
+      console.warn(`[tabs] tab ${record.id} is being bound onto a page with ${already} did-stop-loading listeners`)
+    }
     // A popup may only be opened in answer to the person. Chromium's own gesture flag is not visible
     // here, so the page's input is timed instead; see `hasRecentInput` for the window and why.
     wc.on('input-event', (_event, input) => {
