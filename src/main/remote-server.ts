@@ -28,6 +28,7 @@ import type { AddressInfo } from 'node:net'
 
 import { REMOTE_MCP_PATH, REMOTE_REFUSED_CODE, remoteRefusal } from '../shared/remote'
 import type { RemoteToolSession } from './remote-tools'
+import { ownerForExternal } from './tab-owner'
 
 /** The path the server answers on. */
 export const REMOTE_SERVER_PATH = REMOTE_MCP_PATH
@@ -147,6 +148,11 @@ export class RemoteServer {
   /** Remote agents connected now. */
   get size(): number {
     return this.sessions.size
+  }
+
+  /** The owners of the sessions that are live in this process. */
+  liveOwners(): string[] {
+    return [...this.sessions.keys()].map((sessionId) => ownerForExternal(sessionId))
   }
 
   /** Listen on 127.0.0.1, on `port` if it is free, else on any free one. */

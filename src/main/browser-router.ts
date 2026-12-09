@@ -27,6 +27,7 @@ import type {
   TracedTab
 } from './browser-manager'
 import type { WindowRegistry } from './window-registry'
+import { ownerForAgent } from './tab-owner'
 
 /** What the router needs from a window entry. `index.ts` stores the whole context under this shape. */
 export interface BrowserWindowValue {
@@ -166,7 +167,7 @@ export class BrowserRouter implements AgentBrowser {
     return browser.screenshotTab(id)
   }
 
-  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = `agent:${process.pid}`): Promise<TabInfo> {
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = ownerForAgent(process.pid)): Promise<TabInfo> {
     const browser = this.front() ?? this.ensureRegular()
     if (browser === null) throw new Error('No regular window is open to hold the tab.')
     return browser.openAgentTab(url, group, profileId, owner)

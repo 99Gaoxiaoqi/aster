@@ -173,6 +173,11 @@ export class RemoteAccess {
     return id !== '' && this.host.profiles.has(id) ? id : null
   }
 
+  /** Owners that must survive a chat deletion: a live remote session is not a chat. */
+  liveTabOwners(): string[] {
+    return this.server?.liveOwners() ?? []
+  }
+
   /** The key, for Settings' Show and Copy (only while remote access is on). */
   token(): string | null {
     return this.settings.remoteAccess ? this.host.secrets.token() : null

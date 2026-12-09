@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
 import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
+import { ownerForAgent } from './tab-owner'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 import type { SearchConfig } from '../shared/search'
@@ -80,7 +81,7 @@ export class AgentHost {
   private restartTimer: NodeJS.Timeout | undefined
   private restartCount = 0
   /** A browser call with no chat still gets an identity unique to this process. */
-  private readonly fallbackOwner = `agent:${process.pid}`
+  private readonly fallbackOwner = ownerForAgent(process.pid)
   /**
    * The profile the current run started in.
    *

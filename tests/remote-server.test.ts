@@ -170,6 +170,7 @@ test('the server: 401 without the key, pages refused, tools narrowed, calls refu
     const serverInfo = init.reply.result as { serverInfo?: { name?: string } }
     assert.equal(serverInfo.serverInfo?.name, 'aster-remote')
     assert.equal(server.size, 1)
+    assert.deepEqual(server.liveOwners(), [`external:${client.sessionId}`], 'a live session is absent from the owner set')
     assert.equal(await client.initialized(), 202)
 
     const listed = await client.request('tools/list')
@@ -203,6 +204,7 @@ test('the server: 401 without the key, pages refused, tools narrowed, calls refu
     // Stop (or a new key, or another Profile): every session ends and its id stops working.
     await server.closeSessions()
     assert.equal(server.size, 0)
+    assert.deepEqual(server.liveOwners(), [], 'a closed session still appeared live')
     assert.equal((await client.request('tools/list')).status, 404)
   } finally {
     await server.close()

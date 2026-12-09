@@ -101,6 +101,7 @@ import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
 import { callerCanAccessTab, decideOpenAgentTab, USER_TAB_OWNER } from './tab-ownership'
 import { reconcileTabOwner } from './tab-reconcile'
+import { ownerForAgent } from './tab-owner'
 
 interface TabRecord {
   id: number
@@ -787,7 +788,7 @@ export class BrowserManager {
     const profileId = isPrivate ? null : profileIdOverride ?? this.currentProfileId()
     const tabSession = privateSession ?? this.profileSession(profileId ?? DEFAULT_PROFILE_ID)
     const group = options.group ?? (agent ? 'Agent work' : 'Workspace')
-    const openedBy = options.openedBy ?? (agent ? (options.owner ?? `agent:${process.pid}`) : undefined)
+    const openedBy = options.openedBy ?? (agent ? (options.owner ?? ownerForAgent(process.pid)) : undefined)
     // A pinned tab has no user group: the fixed strip is its own place, and a group header that counted
     // tabs it does not draw would be a lie in the only number the header carries.
     const pinned = options.pinned === true
@@ -1872,6 +1873,8 @@ export class BrowserManager {
           record.group = 'Workspace'
           record.color = USER_TAB_COLOR
         }
+      } else {
+        record.openedBy = next.openedBy
       }
       if (next.orphan) {
         // An orphan is no longer an agent tab: make it a real user tab, not merely a tab whose owner
@@ -2808,7 +2811,7 @@ export class BrowserManager {
     }
   }
 
-  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = `agent:${process.pid}`): Promise<TabInfo> {
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = ownerForAgent(process.pid)): Promise<TabInfo> {
     const decision = decideOpenAgentTab(
       owner,
       [...this.tabs.values()],
