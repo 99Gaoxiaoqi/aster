@@ -923,8 +923,11 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skills-confirm-actions { display: flex; gap: 4px; }
 
 /* What the agent made for the person: offers above the list, and the notes it keeps about sites.
-   One block per section, outlined by its background rather than a frame round each row. */
-.skills-made, .skills-lessons { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius-md); background: var(--surface-secondary); }
+   One block per section. These used to be outlined by their own background, which was the page's own
+   colour - so what actually showed was the 12px of side padding, pushing their cards 12px right of the
+   section below (the owner saw exactly that: "the two boxes are not aligned"). Vertical padding only:
+   the three sections now share the page's content edge. */
+.skills-made, .skills-lessons { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-radius: var(--radius-md); }
 .skills-made-head { display: flex; flex-direction: column; gap: 4px; }
 .skills-made-title { margin: 0; font-size: calc(13px * var(--font-scale)); font-weight: 600; }
 .skills-offer-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
