@@ -51,6 +51,7 @@ export interface AgentBrowser {
   currentProfileId(): string
   activeTab(): TabInfo | null
   listTabs(): TabInfo[]
+  accessibleToAgent(id: number): boolean
   readTab(id?: number, maxChars?: number): Promise<TabReadResult>
   screenshotTab(id?: number): Promise<TabScreenshotResult>
   openAgentTab(url: string, group?: string, profileId?: string): Promise<TabInfo>
@@ -112,6 +113,10 @@ export class BrowserRouter implements AgentBrowser {
 
   frontTabId(): number | null {
     return this.front()?.frontTabId() ?? null
+  }
+
+  accessibleToAgent(id: number): boolean {
+    return this.find(id)?.accessibleToAgent(id) ?? false
   }
 
   traceTab(id: number): TracedTab | null {

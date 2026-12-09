@@ -1,0 +1,113 @@
+/**
+ * The private-tab rule for every browser tool that resolves a tab.
+ *
+ * The rule lives outside AgentHost so it can be exercised without Electron, and the access table it
+ * reads is the same one the static gate checks against the switch. `byArg` tools resolve an omitted
+ * id to the active tab before the check: "no id" must not be a way around the rule. The resolved id
+ * is returned once and passed to the operation, so the guard cannot inspect A while the call acts
+ * on B.
+ */
+import type { TabInfo } from '../shared/types'
+import { TOOL_TAB_ACCESS, type ToolTabAccess } from './tool-tab-access'
+
+class ToolTargetRefusal extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'private' | 'no-target' | 'access'
+  ) {
+    super(message)
+  }
+}
+
+export class PrivateTabRefusal extends ToolTargetRefusal {
+  constructor() {
+    super('那个标签是隐私标签页，agent 不能操作它。', 'private')
+  }
+}
+
+export function isToolTargetRefusal(error: unknown): error is ToolTargetRefusal {
+  return error instanceof ToolTargetRefusal
+}
+
+export class AccessRefusal extends ToolTargetRefusal {
+  constructor() {
+    super('这个标签不在本会话的 agent 作用范围内。', 'access')
+  }
+}
+
+export class NoTargetTabRefusal extends ToolTargetRefusal {
+  constructor(required: boolean) {
+    super(
+      required
+        ? '这个工具需要一个 tabId；请先用 list_tabs 获取 id。'
+        : '你现在没有可用的活动标签；请先用 list_tabs 获取 tabId，或先打开一个标签。',
+      'no-target'
+    )
+  }
+}
+
+export interface TabTargetBrowser {
+  activeTab(): TabInfo | null
+  listTabs(): TabInfo[]
+  /** Whether the tag is this agent's own tab or the active tab it may read. */
+  accessibleToAgent(id: number): boolean
+}
+
+/**
+ * Resolve exactly one target for a browser tool.
+ *
+ * Order is part of the rule: resolve, refuse a missing target, then refuse a private one. The owner
+ * check (#41) belongs after this function, never before it.
+ */
+export function resolveToolTarget(
+  method: string,
+  args: Record<string, unknown>,
+  browser: TabTargetBrowser
+): number | null {
+  const access = TOOL_TAB_ACCESS[method]
+  if (access === undefined || access.touchesTab === 'none') return null
+  const requested = optionalNumber(args.tabId)
+  const target = targetOf(access, requested, args, browser)
+  if (target === null && requested !== undefined && access.touchesTab === 'byArg') {
+    // An explicit id that is not present is the operation's "no such tab" error, not a second
+    // target guess. The caller still gets the id it named.
+    return requested
+  }
+  if (target === null && allowsUrlWithoutTab(access, requested, args)) return null
+  if (target === null) throw new NoTargetTabRefusal(access.touchesTab === 'byArg' && access.required)
+  // A default-resolved target is the active tab and is necessarily in scope. This check has teeth
+  // only for an explicit id: it must be an agent tab or the active one.
+  if (access.readsContent && !browser.accessibleToAgent(target.id)) throw new AccessRefusal()
+  if (access.readsContent && target.private === true) throw new PrivateTabRefusal()
+  return target.id
+}
+
+function targetOf(
+  access: ToolTabAccess,
+  requested: number | undefined,
+  args: Record<string, unknown>,
+  browser: TabTargetBrowser
+): TabInfo | null {
+  if (access.touchesTab === 'none') return null
+  if (access.touchesTab === 'byDefault') return browser.activeTab()
+  if (requested === undefined) return access.required ? null : browser.activeTab()
+  return browser.listTabs().find((tab) => tab.id === requested) ?? null
+}
+
+function allowsUrlWithoutTab(
+  access: ToolTabAccess,
+  requested: number | undefined,
+  args: Record<string, unknown>
+): boolean {
+  return (
+    access.touchesTab === 'byArg' &&
+    !access.required &&
+    requested === undefined &&
+    typeof args.url === 'string' &&
+    args.url.trim() !== ''
+  )
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) ? value : undefined
+}

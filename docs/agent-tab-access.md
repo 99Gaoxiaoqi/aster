@@ -1,0 +1,71 @@
+# Agent 标签工具的目标解析（#42）
+
+agent 的工具入口只有一处解析目标：`src/main/tool-tab-guard.ts` 的 `resolveToolTarget()`。它读
+`src/main/tool-tab-access.ts` 的 `TOOL_TAB_ACCESS` 表，不再让每个 `case` 自己读 `args.tabId`，也不在
+分支里二次调用 `getTab()` 或读 `activeId`。静态闸拿同一张表比对 `executeBrowserMethod` 的 case 集合。
+
+## 顺序
+
+```
+解析 → 无目标拒绝 → accessibleToAgent → private → owner（#41）
+```
+
+- `byArg`：有 `tabId` 参数；缺省时走 `activeId`，显式 id 不存在则把 id 交给原操作报“no such tab”。
+- `byDefault`：没有 `tabId` 参数，目标就是 `activeId`。
+- `none`：不作用于既有标签（`open_tab`）；`list_tabs` 也有一行 `none`，它返回的是已把私密行整行移除的列表，不是展示过滤。
+- 无目标文案只说“没有可用的活动标签”，不带任何标签信息。
+- `accessibleToAgent` 对缺省解析出来的 active tab 天然成立；真正有判别力的是显式 id——必须是
+  agent 自己的标签或 active 标签。它先于 `private`，因为“不在作用面”比“在作用面但内容不给”更靠底层。
+- `private` 只挂在 `readsContent` 为 true 的行上：`read_tab` / `screenshot_tab` / `list_media` /
+  `download_video` / `media` / `confirm_action`。`navigate_tab` / `close_tab` 不挂 private：它们只能
+  作用于 agent 自己的标签，且关闭/导航不交出页面内容；拒绝关闭 agent 自己的私密标签只会留下孤儿。
+
+## 行为变更
+
+```
+read_tab / screenshot_tab        无变更：缺省一直是 activeId，不看窗口焦点。
+list_media / download_video      行为变更：窗口失焦且不带 tabId 时，过去 frontTabId() 为 null
+media                            而静默不发生；现在解析到 activeId（仍受 private / accessible 判定）。
+                                 没有 activeId 且没有 url 时，改为明确的无目标拒绝。
+confirm_action                   行为变更：显式 tabId 现在也进同一守卫；不带 tabId 时仍按 activeId。
+                                 没有 activeId 但有调用方给出的 url 时保留 url-only 确认路径（不是私密页面的内容）。
+navigate_tab / close_tab         解析统一到 activeId/显式 id；private 不拦，仍由 agent 标签规则限制。
+```
+
+`frontTabId()` 没有被全局替换：它继续表示“用户此刻真正在前台看什么”，供快捷键、粘贴、录制
+一类用户动作使用；只有 agent 工具的缺省解析改走 `activeId`。`BrowserRouter` 的 media 方法仍保留
+自己的缺省签名给其他调用方，但 agent 入口现在总是把解析后的 id 显式传进去。
+
+## 证据
+
+`tests/private-tab-guard.test.ts`（8 条）覆盖：
+
+- 每个 `readsContent` 的 `byArg` 分支：显式私密 id 被拒；
+- 隐式缺省落到 active 私密标签也被拒；
+- 显式其他会话标签在 private 之前被 `AccessRefusal` 拒绝；
+- `navigate_tab` / `close_tab` 对显式私密 id 仍交回原操作（不挂 private）；
+- 无 active tab 的 tab 工具明确拒绝，`confirm_action` 的 url-only 路径保留；
+- `executeBrowserMethod` 的 case 集合 == 表；分支体不再出现 `args.tabId` / `getTab(` / `activeId`；
+- 守卫在 presence/activity 之前，用户侧拒绝步骤不含 tabId/url/title。
+
+变异：删掉 `list_media` 行 ⇒ 结构闸和拒绝测试红；删掉 `accessibleToAgent` 调用 ⇒ 其他会话
+测试红；删掉 `runBrowserMethod` 的预解析调用 ⇒ 顺序测试红；在 presence 旁临时加回 `activeId`
+⇒ 顺序/唯一来源测试红。
+
+## 真窗口读数（诊断构建只加临时启动块）
+
+在隔离 profile 的 regular window 里创建一个 `private: true`、active 的标签，然后从真实 router
+读同一支 `resolveToolTarget`：
+
+```
+l42-real resolve refused list_media      那个标签是隐私标签页，agent 不能操作它。
+l42-real resolve refused confirm_action  那个标签是隐私标签页，agent 不能操作它。
+l42-real resolve allowed navigate_tab    2
+l42-real resolve allowed close_tab       2
+l42-real op navigate refused            navigate_tab can only move an Aster agent tab.
+l42-real op close refused               The agent may close only tabs that it opened.
+```
+
+前两条在确认框/媒体列表产生前就被拒；`navigate`/`close` 不挂 private，但仍被原有的 agent-only
+规则拒绝（不是“全放行”）。四条拒绝文案都没有标题、URL 或媒体名。探针的 Chromium 加载 stderr
+不属于这四条文案。
