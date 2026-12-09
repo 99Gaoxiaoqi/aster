@@ -49,7 +49,8 @@ navigate_tab / close_tab         解析统一到 activeId/显式 id；private �
 - 守卫在 presence/activity 之前，用户侧拒绝步骤不含 tabId/url/title。
 
 变异：删掉 `list_media` 行 ⇒ 结构闸和拒绝测试红；删掉 `accessibleToAgent` 调用 ⇒ 其他会话
-测试红；删掉 `runBrowserMethod` 的预解析调用 ⇒ 顺序测试红。
+测试红；删掉 `runBrowserMethod` 的预解析调用 ⇒ 顺序测试红；在 presence 旁临时加回 `activeId`
+⇒ 顺序/唯一来源测试红。
 
 ## 真窗口读数（诊断构建只加临时启动块）
 
