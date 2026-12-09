@@ -24,7 +24,13 @@ import {
 const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
-const tab = (id: number, privateTab: boolean, agent = false, owner = 'user'): TabInfo & { owner: string } => ({
+const tab = (
+  id: number,
+  privateTab: boolean,
+  agent = false,
+  owner = 'user',
+  openedBy?: string
+): TabInfo & { owner: string; openedBy?: string } => ({
   id,
   title: privateTab ? 'Private title' : 'Public title',
   url: privateTab ? 'https://private.example/secret' : 'https://public.example/',
@@ -34,6 +40,7 @@ const tab = (id: number, privateTab: boolean, agent = false, owner = 'user'): Ta
   canGoForward: false,
   agent,
   owner,
+  ...(openedBy === undefined ? {} : { openedBy }),
   group: 'Workspace',
   color: '#000000',
   crashed: false,
@@ -41,7 +48,7 @@ const tab = (id: number, privateTab: boolean, agent = false, owner = 'user'): Ta
 })
 
 const browser = (
-  tabs: Array<TabInfo & { owner?: string }>,
+  tabs: Array<TabInfo & { owner?: string; openedBy?: string }>,
   active: number | null
 ): {
   activeTab: () => TabInfo | null
@@ -55,7 +62,7 @@ const browser = (
     const entry = tabs.find((candidate) => candidate.id === id)
     if (entry === undefined) return false
     const owner = entry.owner ?? 'user'
-    return owner === caller || (owner === 'user' && id === active)
+    return owner === caller || (owner === 'user' && id === active && entry.openedBy === undefined)
   }
 })
 

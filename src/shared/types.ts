@@ -282,6 +282,8 @@ export interface CreateTabOptions {
   private?: boolean
   /** The caller that created the tab. User-created and legacy tabs default to 'user'. */
   owner?: string
+  /** Who opened the tab; survives a user take-over. */
+  openedBy?: string
 }
 
 export interface AgentToolCall {

@@ -10,15 +10,13 @@
  *
  * Three facts, in the order they happen:
  *   1. the save side writes ownership (`agent`, `group`) rather than leaving a reader to infer it;
- *   2. agent tabs and blank new-tab pages are not saved at all, and the new-tab test is a pattern -
+ *   2. agent tabs are saved with `owner`/`openedBy` and blank new-tab pages still use a pattern -
  *      Chromium stores `aster://newtab` as `aster://newtab/`, so an equality check filters nothing;
- *   3. the restore side reads `url` only, so `agent` and `group` are written and then dropped.
+ *   3. restore passes the whole saved tab through, including ownership and group.
  *
- * (3) is a **known gap, registered here on purpose**. It is not a decision that dropping ownership is
- * right; it is the fact that today it is dropped. Registering it makes the behaviour visible: whoever
- * fixes it has to delete the record, and whoever changes something else nearby is told what breaks.
- * The same rule as `RECORDED_DEVIATIONS` in the contrast matrix: a record that cannot rot is a record
- * nobody is reading.
+ * The old known gap - ownership written and dropped on restore - is gone: sessionState now writes
+ * `owner`/`openedBy` and restore passes them through. The assertions below also keep private tabs out
+ * and keep the blank-page pattern honest.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -59,17 +57,21 @@ test('the session file says who owned each tab instead of leaving it to be infer
     /group\s*:/,
     'sessionState() maps tab records without a `group` field; the saved file then loses which group a tab was in',
   );
+  assert.match(body, /owner\s*:/, 'sessionState() drops the current owner');
+  assert.match(body, /openedBy\s*:/, 'sessionState() drops who opened an agent tab');
 });
 
-test('agent tabs are not saved, and a blank new-tab page is recognised by pattern', () => {
+test('agent tabs are saved with ownership, and a blank new-tab page is recognised by pattern', () => {
   const body = sessionStateBody(read(MANAGER));
   assert.ok(body !== null, MANAGER + ' no longer has a sessionState() method');
 
   assert.match(
     body,
-    /!\s*tab\.agent/,
-    'the saved set no longer excludes agent tabs; agent scratch space would reappear as user tabs after a restart',
+    /!\s*tab\.private/,
+    'private tabs must still be excluded from the saved set',
   );
+  assert.match(body, /agent:\s*tab\.agent/, 'agent ownership is not written into the saved tab');
+  assert.doesNotMatch(body, /!\s*tab\.agent/, 'agent tabs are saved now; an old exclusion would drop their owner');
 
   // The regression this pins: `tab.url !== NEW_TAB_URL` is always true because Chromium stores the
   // trailing slash, so the check silently filtered nothing and blank tabs came back after a restart.

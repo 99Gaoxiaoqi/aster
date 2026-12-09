@@ -21,6 +21,11 @@ test('the user active tab is readable, but an inactive user tab is not', () => {
   assert.equal(callerCanAccessTab('chat:A', 'user', 4, 4), true)
   assert.equal(callerCanAccessTab('chat:A', 'user', 4, 2), false)
   assert.equal(callerCanAccessTab('chat:A', undefined, 4, 4), true, 'legacy owner means user')
+  assert.equal(
+    callerCanAccessTab('chat:A', 'user', 4, 4, 'chat:A'),
+    false,
+    'a tab taken over by the user is no longer readable by the agent that opened it'
+  )
 })
 
 test('an external caller is denied even for an active tab', () => {

@@ -26,9 +26,12 @@ export function callerCanAccessTab(
   caller: string,
   owner: string | undefined,
   tabId: number,
-  activeId: number | null
+  activeId: number | null,
+  openedBy?: string
 ): boolean {
   if (caller.startsWith('external:')) return false
   const actual = owner === undefined || owner === '' ? USER_TAB_OWNER : owner
-  return actual === caller || (actual === USER_TAB_OWNER && tabId === activeId)
+  // The user's active tab is a standing "look at this" gesture only when the user opened it. A tab
+  // the agent opened and the user took over stays readable by the user, never by that agent.
+  return actual === caller || (actual === USER_TAB_OWNER && tabId === activeId && openedBy === undefined)
 }

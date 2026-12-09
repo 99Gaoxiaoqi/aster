@@ -112,3 +112,26 @@ l41-real own created chat:A chat:B
 
 `owner` 字段实际写入了两个会话；A 读自己的标签成功，B 读 A 的标签被拒，外部 caller 被拒，用户 active
 标签仍可读。探针块不留在产品源码里。
+
+
+## 归属变化与重启（#41 复核补）
+
+`owner` 不是只写一次的字段：它是“当前谁能访问”，跟随 `agent`；`openedBy` 是“谁开的”，跟随
+`agentOwned`，survives take-over。
+
+```
+takeOverTab   owner = 'user'      openedBy 保留
+handBackTab   owner = openedBy ?? 'agent'
+SessionTab    owner / openedBy 可选；缺省 owner='user'、openedBy=undefined
+```
+
+用户占用但由 agent 开的 active 标签不再被原会话读取；用户自己开的 active 标签仍可读。真窗口
+save→restore 读数：
+
+```
+create  takeover owner=user      A=false
+create  handback owner=chat:A    A=true    B=true
+saved   owner=chat:A openedBy=chat:A · owner=chat:B openedBy=chat:B
+restore tab 1 owner=chat:A       A access=true
+old     owner=user               no error
+```
