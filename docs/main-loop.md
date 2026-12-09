@@ -18,6 +18,16 @@ held the main loop for ~0.5s on every settings open. The handler now uses
 subprocess or cache. The old registry parser was deleted rather than left as a second, unused answer
 path.
 
+It also fixes an answer that was always `unknown` on this machine: protocol associations live under
+`HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, not
+`...\CurrentVersion\Explorer\UrlAssociations` (the latter is the file-extension root). The probe
+read `ProgId = KazeHTML` and `isDefaultProtocolClient('https') = false`; the old key lookup returned
+`raw = null`. Do not copy the old root into a future parser.
+
+**Positive case unverified here:** this machine's default is Kaze/Edge. We did not change the user's
+system default to manufacture a `true`. When Aster is actually default, `isDefaultProtocolClient`
+should answer yes; verify it after choosing Aster in Windows Default Apps, and record the result then.
+
 ## Reading
 
 Diagnostic build: logging only, no inspector. Settings was opened by a main→renderer
