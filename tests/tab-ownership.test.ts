@@ -6,6 +6,8 @@
  * explicit grant path and are refused here.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
 
 import { callerCanAccessTab, decideOpenAgentTab } from '../src/main/tab-ownership.js'
@@ -33,4 +35,14 @@ test('the per-task limit counts by owner, not by the caller supplied group name'
   assert.equal(decideOpenAgentTab('chat:A', other, 20, 24), 'ok')
   const all = Array.from({ length: 24 }, (_, index) => ({ agent: true, owner: `chat:${index}` }))
   assert.equal(decideOpenAgentTab('chat:new', all, 20, 24), 'total-limit')
+})
+
+test('the agent process sends its chat id as the owner and the host consumes it', () => {
+  const root = process.env.ASTER_REPO_ROOT ?? ''
+  assert.notEqual(root, '')
+  const agent = readFileSync(path.join(root, 'src/agent/index.ts'), 'utf8')
+  const host = readFileSync(path.join(root, 'src/main/agent-host.ts'), 'utf8')
+  assert.match(agent, /owner: chat\?\.id \?\? 'agent'/)
+  assert.match(host, /message\.owner \?\? 'agent'/)
+  assert.match(host, /runBrowserMethod\(message\.id, message\.method, message\.params, message\.owner/)
 })
