@@ -27,6 +27,7 @@ import {
   providerEndpoint,
   providerModelsEndpoint
 } from '../src/shared/provider-endpoint'
+import { piBaseUrl } from '../src/agent/engines/pi'
 
 const root = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
 
@@ -101,4 +102,18 @@ test('settings shows the endpoint the app will actually request', () => {
   assert.match(settings, /providerEndpoint\(trimmedBaseUrl, protocol\)/)
   assert.match(settings, /t\('provider\.resolvedEndpoint'/)
   assert.match(settings, /providerBaseWasAdjusted\(trimmedBaseUrl\)/)
+})
+
+test('the pi runner gets the base shape each SDK appends its own version-prefixed path to', () => {
+  // pi-ai's Anthropic adapter (Anthropic SDK) appends /v1/messages itself; its OpenAI adapter (OpenAI SDK)
+  // appends only /chat/completions to a base that already ends at /v1. One stored base cannot serve both.
+  assert.equal(piBaseUrl({ baseUrl: 'https://host/api/v1', protocol: 'anthropic-messages' }), 'https://host/api')
+  assert.equal(piBaseUrl({ baseUrl: 'https://api.anthropic.com/v1', protocol: 'anthropic-messages' }), 'https://api.anthropic.com')
+  assert.equal(piBaseUrl({ baseUrl: 'https://host/api', protocol: 'anthropic-messages' }), 'https://host/api')
+  assert.equal(piBaseUrl({ baseUrl: 'https://host/api/v1', protocol: 'openai-chat' }), 'https://host/api/v1')
+  assert.equal(piBaseUrl({ baseUrl: 'https://host/api', protocol: 'openai-chat' }), 'https://host/api/v1')
+
+  // Positive control: the model must be built through it, not with the stored base inline.
+  const pi = readFileSync(join(root, 'src/agent/engines/pi.ts'), 'utf8')
+  assert.match(pi, /baseUrl: piBaseUrl\(provider\)/, 'the pi model no longer uses the per-protocol base')
 })
