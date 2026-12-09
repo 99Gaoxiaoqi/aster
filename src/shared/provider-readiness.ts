@@ -3,7 +3,8 @@
  *
  * There are two related facts, and they are deliberately named separately:
  *
- *   providerConfigured      base URL + key + model: an agent turn can be started.
+ *   providerConfigured      base URL + key + model: the built-in direct/pi provider can take a
+ *                           request. CLI engines can be ready without this provider block.
  *   providerTransportReady  base URL + key: a request can be addressed and authenticated, but a
  *                           feature may still have no model to put in it.
  *

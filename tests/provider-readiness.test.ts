@@ -4,12 +4,12 @@
  * One provider fact, named twice only when the two names answer different questions.
  *
  * The counterexample is the card: base URL and key without a model can address a request for a page
- * translation, but it cannot start an agent turn. A single `configured` that quietly accepted it
+ * translation, but it cannot start a built-in provider turn. A single `configured` that quietly accepted it
  * would enable the composer and then fail on send; a single `ready` that required a model would hide
  * a translation model the person explicitly chose. The names below make that difference visible.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
@@ -31,7 +31,7 @@ test('agent readiness requires the model; transport readiness does not', () => {
   assert.equal(providerTransportReady(provider()), true)
 
   const noModel = provider({ model: '   ' })
-  assert.equal(providerConfigured(noModel), false, 'a model-less provider was called agent-ready')
+  assert.equal(providerConfigured(noModel), false, 'a model-less provider was called built-in-ready')
   assert.equal(providerTransportReady(noModel), true, 'base URL + key stopped being transport-ready')
 
   assert.equal(providerConfigured(provider({ apiKey: '' })), false)
@@ -56,5 +56,12 @@ test('the stores and the agent use the same configured function', () => {
   assert.match(agent, /configured: providerConfigured\(provider\)/, 'agent state has a second configured rule')
   assert.match(main, /providerTransportReady\(provider\)/, 'translation does not name its transport fact')
   assert.match(main, /providerConfigured\(provider\)/, 'recall does not require the configured model')
-  assert.doesNotMatch(main, /const providerReady\s*=/, 'the old providerReady alias survived')
+  const sourceFiles = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name)
+      return entry.isDirectory() ? sourceFiles(full) : /\.(ts|tsx)$/.test(entry.name) ? [full] : []
+    })
+  const oldName = 'provider' + 'Ready'
+  const hits = sourceFiles(path.join(root, 'src')).filter((file) => readFileSync(file, 'utf8').includes(oldName))
+  assert.deepEqual(hits, [], `the old providerReady name survived in: ${hits.join(', ')}`)
 })
