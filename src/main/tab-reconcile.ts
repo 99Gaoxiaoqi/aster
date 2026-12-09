@@ -22,12 +22,31 @@ export interface ReconciledOwner {
 }
 
 /**
+ * The targeted form for a session that has just ended: only the caller's own tabs change.
+ *
+ * This deliberately does not look at a live set. A live set answers "which identities exist now";
+ * a session end answers "which tabs this caller owns". Conflating them would make the safety of
+ * other tabs depend on the completeness of a set that is only refreshed at startup and chat delete.
+ * `caller` is an exact owner string, never a prefix or a heuristically inferred pid.
+ */
+export function releaseTabOwner(
+  owner: string,
+  openedBy: string | undefined,
+  caller: string
+): ReconciledOwner {
+  if (owner !== caller) {
+    return openedBy === undefined
+      ? { owner, orphan: false, changed: false }
+      : { owner, openedBy, orphan: false, changed: false }
+  }
+  return reconcileTabOwner(owner, openedBy, new Set())
+}
+
+/**
  * Turn an owner that can never exist again into the user, and drop its provenance.
  *
- * `live` contains the full owner strings that exist now: the bare chat ids `browserCall` writes,
- * the current `agent:<pid>`, and any live `external:<session>`. An owner is live only by exact
- * match. A live owner is left alone; only an orphan is converted. The caller must not pass a prefix or a
- * heuristically inferred pid.
+ * `live` holds full owner strings as they exist now: the bare chat ids `browserCall` writes,
+ * the current `agent:<pid>`, and any live `external:<session>`. Matching is exact.
  */
 export function reconcileTabOwner(
   owner: string,

@@ -12,7 +12,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { reconcileTabOwner } from '../src/main/tab-reconcile.js'
+import { reconcileTabOwner, releaseTabOwner } from '../src/main/tab-reconcile.js'
 import { ownerForAgent, ownerForChat, ownerForExternal } from '../src/main/tab-owner.js'
 
 const live = new Set(['chat-a', 'agent:4242', 'external:live'])
@@ -88,6 +88,25 @@ test('an orphan drops openedBy even when it names a live caller', () => {
     owner: 'user',
     orphan: true,
     changed: true
+  })
+})
+
+test('a session release changes only the caller it names', () => {
+  assert.deepEqual(releaseTabOwner('external:s1', 'external:s1', 'external:s1'), {
+    owner: 'user',
+    orphan: true,
+    changed: true
+  })
+  assert.deepEqual(releaseTabOwner('chat:A', 'chat:A', 'external:s1'), {
+    owner: 'chat:A',
+    openedBy: 'chat:A',
+    orphan: false,
+    changed: false
+  })
+  assert.deepEqual(releaseTabOwner('user', undefined, 'external:s1'), {
+    owner: 'user',
+    orphan: false,
+    changed: false
   })
 })
 

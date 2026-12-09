@@ -128,7 +128,13 @@ export class BrowserRouter implements AgentBrowser {
     return browser.accessibleToCaller(caller, id, grant, grant === undefined ? undefined : this.foregroundActiveId(grant.profile))
   }
 
-  /** The Aster window-level foreground active tab for a Profile; never OS focus. */
+  /**
+   * The Aster window-level foreground active tab for a Profile; never OS focus.
+   *
+   * A different Profile in front returns null on purpose: this is the "user is pointing at this
+   * page" permission, not a search for any window that happens to show the Profile. Do not turn it
+   * into a scan across background windows; that would silently widen the grant.
+   */
   foregroundActiveId(profileId: string): number | null {
     const browser = this.front()
     if (browser === null || browser.currentProfileId() !== profileId) return null
