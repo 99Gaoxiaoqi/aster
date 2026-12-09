@@ -10,6 +10,10 @@
  * lets the catalog say "not available here" instead of failing on the first send.
  */
 import type { ProviderConfig } from '../../shared/types'
+import {
+  normalizeProviderBaseUrl,
+  providerBaseWithoutVersion
+} from '../../shared/provider-endpoint'
 import { PI_EFFORT_LEVELS, inheritCapabilities, withConfiguredModel } from '../../shared/engines'
 import { discoverProviderModels } from '../model-discovery'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
@@ -193,6 +197,19 @@ const finalToolCalls = (message: PiEvent['message']): PendingToolCall[] =>
       : []
   )
 
+/**
+ * The base URL pi-ai's adapters expect.
+ *
+ * Its OpenAI adapter follows the OpenAI SDK, whose default base already ends at `/v1`, and appends only
+ * `/chat/completions`. Its Anthropic adapter follows the Anthropic SDK, whose base has no version and
+ * which appends `/v1/messages` itself. Our stored convention is the OpenAI one, so the Anthropic half
+ * gets the base with the version segment removed; otherwise `/api/v1` became `/api/v1/v1/messages`.
+ */
+export const piBaseUrl = (provider: Pick<ProviderConfig, 'baseUrl' | 'protocol'>): string =>
+  provider.protocol === 'anthropic-messages'
+    ? providerBaseWithoutVersion(provider.baseUrl)
+    : normalizeProviderBaseUrl(provider.baseUrl)
+
 export const createPiEngine = (provider: ProviderConfig): AgentEngine => ({
   id: 'pi',
   listModels: async () => {
@@ -219,7 +236,7 @@ export const createPiEngine = (provider: ProviderConfig): AgentEngine => ({
       name: request.model,
       api: apiId,
       provider: 'aster',
-      baseUrl: provider.baseUrl.replace(/\/+$/, ''),
+      baseUrl: piBaseUrl(provider),
       input: ['text', 'image'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       reasoning: PI_EFFORT_LEVELS.length > 0,

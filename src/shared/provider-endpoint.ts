@@ -66,3 +66,15 @@ export const providerBaseWasAdjusted = (raw: string): boolean => {
   const typed = raw.trim().replace(/\/+$/, '')
   return typed !== '' && normalizeProviderBaseUrl(raw) !== typed
 }
+
+/**
+ * The same address with its version segment removed: `…/api/v1` becomes `…/api`.
+ *
+ * This exists for one consumer, the `pi` runner, and for a reason that is not ours to change: pi-ai's
+ * Anthropic adapter is built on the Anthropic SDK, whose client appends `/v1/messages` to whatever base
+ * it is given, while its OpenAI adapter appends only `/chat/completions` to a base that already ends at
+ * `/v1`. One stored convention cannot match both, so the Anthropic half is handed the base without the
+ * version. Without this, normalizing the store made the default engine ask for `/api/v1/v1/messages`.
+ */
+export const providerBaseWithoutVersion = (raw: string): string =>
+  normalizeProviderBaseUrl(raw).replace(/\/v\d+$/i, '')
