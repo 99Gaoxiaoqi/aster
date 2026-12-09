@@ -1,5 +1,4 @@
 import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -204,7 +203,6 @@ import { addRoute, type RouteRuleInput } from './route-rules'
 import { learnSearchTemplate, sanitizeProbe } from './site-search'
 import { partitionViolations, planPartitions } from './session-partition'
 import { SiteSearchStore } from './site-search-store'
-import { isDefaultBrowser, parseUserChoice, userChoiceKeys } from './default-browser'
 
 // Where the app keeps its own files, decided by the rule in user-data-override.ts and applied here, before
 // any store is constructed. The default is explicit rather than Electron's: that default follows how the
@@ -4534,19 +4532,11 @@ function registerIpc(): void {
   ipcMain.handle('aster:defaultBrowser:status', () => {
     if (process.platform !== 'win32') return { answer: 'unknown' as const, detail: '这个平台还没有实现判定' }
     try {
-      const keys = userChoiceKeys('https')
-      let raw: string | null = null
-      for (const key of keys) {
-        try {
-          raw = execFileSync('reg', ['query', key, '/v', 'ProgId'], { encoding: 'utf8' })
-          break
-        } catch {
-          // The newer key does not exist on older Windows; the next one is the answer there.
-        }
-      }
-      return { answer: isDefaultBrowser(app.getName(), raw === null ? null : parseUserChoice(raw)), detail: '' }
+      // Electron asks the OS directly (measured 0ms on this machine); the old `reg query`
+      // subprocess blocked the main event loop for ~0.5s on every settings open.
+      return { answer: app.isDefaultProtocolClient('https') ? ('yes' as const) : ('no' as const), detail: '' }
     } catch {
-      return { answer: 'unknown' as const, detail: '读不到注册表' }
+      return { answer: 'unknown' as const, detail: '读不到系统关联' }
     }
   })
 

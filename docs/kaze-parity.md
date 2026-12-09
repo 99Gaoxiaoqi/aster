@@ -144,7 +144,7 @@
 | 标签休眠 | `tab-sleep.ts`、`index.ts` 每 60s `suspendIdleTabs` |
 | 广告拦截（自建引擎 + DNR + 订阅） | `adblock*.ts`、`extensions/dnr/*` |
 | 权限卡 / 记住低风险动作 / 导航撤回 | `browser-manager.ts`、`permission-store.ts` |
-| 默认浏览器 / 应用菜单 / 会话恢复 / 窗口状态 | `default-browser.ts`、`app-menu.ts`、`session-partition.ts`、`window-state.ts` |
+| 默认浏览器 / 应用菜单 / 会话恢复 / 窗口状态 | `index.ts`（`aster:defaultBrowser:status`）、`app-menu.ts`、`session-partition.ts`、`window-state.ts` |
 | 首启向导 / 导入条目（书签+历史） | `first-run.tsx`、`import-settings.tsx` |
 | 外部工具 MCP（Aster 作为 MCP client） | `src/agent/mcp*.ts`、`mcp-settings.tsx` |
 
