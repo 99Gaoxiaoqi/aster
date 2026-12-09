@@ -2,9 +2,14 @@
  * @kind behavior
  *
  * A private page makes two promises that are kept in two different places, and both break when a prompt
- * names a private tab. (The product does not send one today: the agent panel is not mounted in a private
- * window - `App.tsx:125`, `:282` - so the private *window* half is a boundary. The private *tab* half,
- * in a regular window, is reachable: `command-palette.tsx:129` calls `tabs.createPrivate()`.)
+ * names a private tab.
+ *
+ * Both are boundaries today, and the difference between them is only how they are reached. A private
+ * window cannot start a run at all - the agent panel is not mounted there (`App.tsx:125`, `:282`) - so
+ * it takes a renderer that builds the prompt itself. A private tab inside a regular window has a panel,
+ * but nothing in the product creates one: the only private entry point is `aster:tabs:newPrivate`, and
+ * that opens a window (`index.ts:4735` -> `openPrivateWindow()`), not a tab. Test reached both halves
+ * through the bridge, which is the point - `activeTabId` is the renderer's number, not ours.
  *
  * 1. Nothing about what was visited is kept. The prompt handler in main filled `request.site` from the
  *    tab's URL, and the agent wrote that into `chats/<id>.json` and fed it to site learning. The fix is
