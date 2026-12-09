@@ -17,10 +17,12 @@
  * An unknown tab answers `undefined` too. Not recording a site is always safe; guessing one from a
  * stale id is not.
  *
- * Deliberately not covered here: `request.references`. A page the person chose to quote does keep its
- * url and title in the transcript (`AgentReference`, agent/index.ts writes it into the turn). That is
- * an explicit hand-off of one page, not a record of what was visited, so it stays - recorded here so
- * it is not later mistaken for a hole in this promise.
+ * Not covered here, and known to leak: `request.references`. `agent/index.ts` writes each reference's
+ * url and title into the turn, and the panel does not only pass the chips the person clicked - a
+ * `useEffect` in `agent-panel.tsx` seeds one for the page the composer was opened on. Test measured a
+ * private tab's url surviving in `chats/*.json` exactly that way after `site` was fixed. Recorded here
+ * because "the site is not written" is not the same claim as "the page is not written", and the second
+ * one is still open (`#52`, message 5d1ad7f1).
  */
 import type { TabInfo } from '../shared/types'
 
