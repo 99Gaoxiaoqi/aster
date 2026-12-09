@@ -115,6 +115,13 @@ l41-real own created chat:A chat:B
 标签仍可读。探针块不留在产品源码里。
 
 
+> 合并说明重点（给重启后的用户和下一个读者）：
+> 1. agent 标签现在会被保存；旧的“scratch space, not saved”已被 #41 判据反转。
+> 2. 用户重启后会看到 agent 标签回来——这是有意行为，不是恢复失败。
+> 3. 孤儿窗格今天会留下：#49 负责对账，两种模式都要修——owner 不在已知 chat 列表，或
+>    owner 形如 `agent:<旧 pid>` 且不等于本进程身份；两者都转 owner='user' 并丢掉 openedBy。
+> 4. `takeOverTab` 是撤回不是转移；用户自己开的 active 标签可读，接管后的 agent 标签不可读。
+
 ## 归属变化与重启（#41 复核补）
 
 `owner` 不是只写一次的字段：它是“当前谁能访问”，跟随 `agent`；`openedBy` 是“谁开的”，跟随
