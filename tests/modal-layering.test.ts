@@ -126,21 +126,30 @@ test('the layer fix is actually called, not just computed', () => {
  * Source-checked for the reason every gate in this file is: the failure needs a window to see, and
  * moving one hook name back is a one-word edit nobody would question.
  */
-test('the page is hidden in a layout effect, so the hide lands in the same commit as the dialog', () => {
+test('the page is hidden in a layout effect, and nothing can defer the call', () => {
   const app = read(APP)
-  const call = 'setPageHidden(pageHidden)'
-  const at = app.indexOf(call)
-  assert.ok(at > 0, APP + ' no longer calls ' + call)
+  // The whole statement is the anchor, not just the call: it is what makes "the effect's first
+  // statement" decidable without parsing. Comments before it are stripped, so explaining it is fine.
+  const statement = 'void window.aster.layout.setPageHidden(pageHidden)'
+  const at = app.indexOf(statement)
+  assert.ok(
+    at > 0,
+    APP +
+      ' no longer contains `' +
+      statement +
+      '`. If the call moved or was rewritten, update this gate deliberately: what it protects is that ' +
+      'the hide reaches main inside the commit, before anything can defer it.'
+  )
 
   // The nearest hook opening before the call has to be the one the call sits inside.
   const hooks = [...app.slice(0, at).matchAll(/use(Layout)?Effect\(\(\)\s*=>\s*\{/g)]
   const enclosing = hooks.at(-1)
-  assert.ok(enclosing !== undefined, call + ' is not inside an effect at all')
+  assert.ok(enclosing !== undefined, statement + ' is not inside an effect at all')
 
-  const between = app.slice((enclosing.index ?? 0) + enclosing[0].length, at)
+  const afterOpener = app.slice((enclosing.index ?? 0) + enclosing[0].length, at)
   assert.ok(
-    !/\}\s*,\s*\[/.test(between),
-    call + ' does not sit inside the nearest effect; the check cannot tell which effect runs it'
+    !/\}\s*,\s*\[/.test(afterOpener),
+    statement + ' does not sit inside the nearest effect; the check cannot tell which effect runs it'
   )
   assert.equal(
     enclosing[1],
@@ -148,5 +157,18 @@ test('the page is hidden in a layout effect, so the hide lands in the same commi
     'setPageHidden runs in a passive effect: the scheduler can defer it by 236-900ms (measured), and the ' +
       'native view keeps covering a dialog that is already in the DOM. Use useLayoutEffect so the hide ' +
       'call lands in the same commit as the paint.'
+  )
+
+  // Naming the right hook is not enough. setTimeout, queueMicrotask, requestAnimationFrame and .then all
+  // keep the hook and defer the call anyway, and the measured 236-900ms is exactly what a deferred call
+  // looks like. So the call has to be the body's first statement: stripping comments must leave nothing
+  // between the opening brace and it.
+  const body = afterOpener.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+  assert.equal(
+    body.trim(),
+    '',
+    'the hide call must be the layout effect\'s first statement, with nothing before it but comments. ' +
+      'A wrapper keeps the effect and still defers the hide past the paint, which is the 236-900ms ' +
+      'this defect was made of.'
   )
 })
