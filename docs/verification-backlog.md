@@ -562,6 +562,32 @@ A 窗改钉子，B 窗不刷新：读只在挂载时做一次。要修得新增�
 **为什么两条都留着而不是删掉**：它们都是"闸存在但产品路径没走到"的形态。
 删掉会让下一个人以为这两条已经被读过；写成"通过"更糟——它会把"分支有单测"冒充成"路径有读数"。
 
+## P. 只有私密窗口时，agent 的标签落在哪（读过）
+
+> 最后验证 **product tree 58aaed1**（Test，2026-12-09）· 结论：**通过**（"私密窗口不产生 agent 私密标签"这句）
+
+```
+按  开一个普通窗口 → 从它的页面 target 里调 `window.aster.tabs.createPrivate()` 开私密窗口
+    → 用 `window.aster.window.close()` 关掉普通窗口（**不是 taskkill**：后者会连带别的状态）
+    → 只剩私密窗口时，让 agent 调一次 open_tab（https://example.com/）
+看  窗口 1 → 2：新开的是**普通**窗口（private=false），agent 标签是它里面的 tab 4
+    （example.com · agent=true · agentOwned=true · group="#45 read"）；私密窗口里原来那个 tab 2 没被动过，仍 private=true
+    read_tab {4} → done，返回 "Example Domain" 正文；screenshot_tab {4} → done，返回 data:image/png;base64,iVBOR…
+没  2026-12-09 夜里在 58aaed1 上读：三件都对得上（窗口 2 个：regular[tab 3, tab 4] / private[tab 2]）
+为什么重要  #45 的 guard（"私密窗口永远收不到 agent 标签"）今天在产品路径上**走不到**：
+    三处调用都经 router，而 router 的 regular() 不含 private ⇒ 它停在"防御不变量"，不是"修了一个用户可见的 bug"
+将来怎么补  若 guard 的入口变了（例如出现绕过 router 的调用），先按上面重读这一格，再判断 guard 是否变得可达
+不要读成  "私密窗口里 agent 不能被调用" —— 它**能**被调用，只是干活落在 agent 自己开的普通窗口里
+```
+
+**读法上的两条坑**（下次读同类格会再遇到）：
+
+```
+1 入口名：`window.aster.tabs.createPrivate()` 才是开私密窗口的入口，`newPrivate` 不存在
+2 判"落在哪个窗口"：页面标签的 target 里**没有** `window.aster`；
+  要枚举 window shell（url 含 `out/renderer/index.html`）再读它的 `window.aster.window.kind()` 与 `tabs.list()`
+```
+
 ## 记录规则
 
 ```
