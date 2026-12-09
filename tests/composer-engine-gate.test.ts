@@ -69,13 +69,35 @@ test('the composer gates ask canStartRun and never agent.configured', () => {
     false,
     'the composer gates read the provider fact again; a CLI-only user will be told they cannot send'
   )
-  // Four readers, three decisions: the send button asks twice (disabled + the reason shown on hover).
+  // Four readers keep the screen honest (run start, send disabled, its disabled reason, the run card);
+  // the fifth is the gate itself inside submit(), because Enter reaches submit without the button.
   const gates = source.match(/!canRun/g) ?? []
-  assert.equal(gates.length, 4, `expected run start, send disabled, its disabled reason and the run card; found ${gates.length}`)
+  assert.equal(gates.length, 5, `expected four display readers plus submit(); found ${gates.length}`)
+  assert.match(
+    source,
+    /if \(!canRun\) return/,
+    'submit() no longer refuses to send without a usable engine, so Enter bypasses a disabled button'
+  )
   assert.match(
     source,
     /placeholder=\{canRun \? t\('agent\.composer'\) : t\('agent\.composerNoEngine'\)\}/,
     'the placeholder no longer names the missing engine instead of a missing model'
   )
   assert.match(source, /t\('agent\.connectNone'\)/, 'the disabled reason lost the copy that names both ways to get an engine')
+})
+
+/**
+ * The crash relay is the case that made this visible: it carries `status` and `error` and no `engines`.
+ * `setAgent` replaces the whole object, so without this rule the catalog disappears for the restart window
+ * and the composer claims there is no engine - while the same screen promises the next prompt restarts it.
+ */
+test('a state frame without a catalog keeps the catalog we already know', () => {
+  const root = process.env.ASTER_REPO_ROOT ?? ''
+  const store = readFileSync(path.join(root, 'src/renderer/src/store.ts'), 'utf8')
+  assert.match(store, /if \(agent\.engines !== undefined\) return \{ agent \}/, 'a frame that does carry a catalog is used as-is')
+  assert.match(
+    store,
+    /return \{ agent: known === undefined \? agent : \{ \.\.\.agent, engines: known \} \}/,
+    'setAgent replaces the agent wholesale again, so a crash frame erases the engine catalog'
+  )
 })

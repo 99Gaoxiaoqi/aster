@@ -765,6 +765,9 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   }
 
   const submit = (): void => {
+    // The send button is only the visible half of the gate; Enter reaches this function directly, so
+    // the check lives here and the four disabled/placeholder branches only keep the screen honest.
+    if (!canRun) return
     if (runRef.current?.phase === 'collecting') {
       startRun()
       return
