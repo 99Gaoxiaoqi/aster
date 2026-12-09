@@ -588,7 +588,7 @@ async function receive(message: MainToAgent): Promise<void> {
       result = listChats()
     } else if (message.method === 'tabOwners') {
       // Read the live chat files, not the open chat only: a restored tab may belong to any conversation.
-      // The same spelling `browserCall` writes: a conversation owner is `chat:<id>`.
+      // Owner vocabulary is defined by ownerForChat/ownerForAgent; this is the live-set side.
       result = [...(chats?.list().map((entry) => ownerForChat(entry.id)) ?? []), ownerForAgent(process.pid)]
     } else if (message.method === 'chatNew') {
       result = newChat()
@@ -1602,6 +1602,7 @@ function browserCall(method: string, args: unknown): Promise<unknown> {
   const id = ++rpcId
   const { promise, resolve, reject } = Promise.withResolvers<unknown>()
   pendingBrowser.set(id, { resolve, reject })
+  // Owner vocabulary is defined by ownerForChat/ownerForAgent; this is the write side.
   post({ type: 'browser', id, method, params: args, owner: chat === null ? ownerForAgent(process.pid) : ownerForChat(chat.id) })
   return promise
 }

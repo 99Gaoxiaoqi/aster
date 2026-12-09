@@ -11,7 +11,6 @@
  */
 
 import { USER_TAB_OWNER } from './tab-ownership'
-import { normalizeTabOwner } from './tab-owner'
 
 export interface ReconciledOwner {
   owner: string
@@ -25,9 +24,9 @@ export interface ReconciledOwner {
 /**
  * Turn an owner that can never exist again into the user, and drop its provenance.
  *
- * `live` contains the full owner strings that exist now: `chat:<id>` (the same spelling
- * `browserCall` writes), the current `agent:<pid>`, and any live `external:<session>`. An owner is
- * live only by exact match. A live owner is left alone; only an orphan is converted. The caller must not pass a prefix or a
+ * `live` contains the full owner strings that exist now: the bare chat ids `browserCall` writes,
+ * the current `agent:<pid>`, and any live `external:<session>`. An owner is live only by exact
+ * match. A live owner is left alone; only an orphan is converted. The caller must not pass a prefix or a
  * heuristically inferred pid.
  */
 export function reconcileTabOwner(
@@ -35,19 +34,16 @@ export function reconcileTabOwner(
   openedBy: string | undefined,
   live: ReadonlySet<string>
 ): ReconciledOwner {
-  const canonicalOwner = normalizeTabOwner(owner, live)
-  const canonicalOpenedBy = openedBy === undefined ? undefined : normalizeTabOwner(openedBy, live)
-  const ownerLive = canonicalOwner === USER_TAB_OWNER || live.has(canonicalOwner)
-  const openedByLive = canonicalOpenedBy === undefined || live.has(canonicalOpenedBy)
-  const canonicalChanged = canonicalOwner !== owner || canonicalOpenedBy !== openedBy
+  const ownerLive = owner === USER_TAB_OWNER || live.has(owner)
+  const openedByLive = openedBy === undefined || live.has(openedBy)
   if (ownerLive && openedByLive) {
-    return canonicalOpenedBy === undefined
-      ? { owner: canonicalOwner, orphan: false, changed: canonicalChanged }
-      : { owner: canonicalOwner, openedBy: canonicalOpenedBy, orphan: false, changed: canonicalChanged }
+    return openedBy === undefined
+      ? { owner, orphan: false, changed: false }
+      : { owner, openedBy, orphan: false, changed: false }
   }
   // A dead owner is converted to user. A live owner with dead provenance keeps its owner but loses
   // openedBy: that provenance is only useful for a hand-back, and a hand-back to a dead caller would
   // create a new orphan at the one write point that can do so.
   if (!ownerLive) return { owner: USER_TAB_OWNER, orphan: true, changed: true }
-  return { owner: canonicalOwner, orphan: false, changed: true }
+  return { owner, orphan: false, changed: true }
 }

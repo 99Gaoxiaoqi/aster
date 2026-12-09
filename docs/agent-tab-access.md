@@ -107,13 +107,14 @@ presence 的事件流是“实际发生的操作”，不是“被请求的操�
 restore() → agent.start() → agent.tabOwners() → browser.reconcileOwners(live) → 下一次 session 保存
 ```
 
-`tabOwners` 从活的 agent 进程回答两件事：当前聊天目录里的 `chat:<id>` 列表（与 `browserCall` 写入同词），以及本进程的
-`agent:<pid>`。外部 MCP 会话不跨进程，所以启动时的 live 集合没有 `external:`；一个恢复出来的
+`tabOwners` 从活的 agent 进程回答两件事：当前聊天目录里的**裸聊天 id**列表（`ownerForChat(chat.id)`，与 `browserCall` 写入同词），以及本进程的 `agent:<pid>`。外部 MCP 会话不跨进程，所以启动时的 live 集合没有 `external:`；一个恢复出来的
 `external:<旧会话>` 必然已经结束。主进程自己的 fallback `agent:<pid>` 不加入 live 集合，避免把
 pid 复用当成“本进程还活着”。
 
-旧版本写入的 `owner` 是裸聊天 id。`reconcileTabOwner` 在比较前用同一个 `normalizeTabOwner` 把仍出现在 live
-聊天目录里的裸 id 规范成 `chat:<id>`，并把规范后的值写回；已删除的聊天仍然因为不在 live 集合里而转成 `user`。
+产品历史写入的聊天 owner 就是裸 id，因此旧 `session.json` 天然与 live 集合同词，不需要迁移；`chat:<id>` 不是这里的词表。
+
+owner 词表以 `ownerForChat` / `ownerForAgent`（以及外部会话的 `ownerForExternal`）为准；
+`src/main/tab-owner.ts` 是唯一构造处，写入侧和 live 集侧都只调用这些函数。
 
 判定在 `src/main/tab-reconcile.ts`，按整对 `(owner, openedBy)` 看：
 

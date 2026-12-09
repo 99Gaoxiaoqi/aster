@@ -13,16 +13,16 @@ import test from 'node:test'
 import { callerCanAccessTab, decideOpenAgentTab } from '../src/main/tab-ownership.js'
 
 test('a conversation owns its own agent tabs', () => {
-  assert.equal(callerCanAccessTab('chat:A', 'chat:A', 4, 2), true)
-  assert.equal(callerCanAccessTab('chat:A', 'chat:B', 4, 2), false)
+  assert.equal(callerCanAccessTab('A', 'A', 4, 2), true)
+  assert.equal(callerCanAccessTab('A', 'B', 4, 2), false)
 })
 
 test('the user active tab is readable, but an inactive user tab is not', () => {
-  assert.equal(callerCanAccessTab('chat:A', 'user', 4, 4), true)
-  assert.equal(callerCanAccessTab('chat:A', 'user', 4, 2), false)
-  assert.equal(callerCanAccessTab('chat:A', undefined, 4, 4), true, 'legacy owner means user')
+  assert.equal(callerCanAccessTab('A', 'user', 4, 4), true)
+  assert.equal(callerCanAccessTab('A', 'user', 4, 2), false)
+  assert.equal(callerCanAccessTab('A', undefined, 4, 4), true, 'legacy owner means user')
   assert.equal(
-    callerCanAccessTab('chat:A', 'user', 4, 4, 'chat:A'),
+    callerCanAccessTab('A', 'user', 4, 4, 'A'),
     false,
     'a tab taken over by the user is no longer readable by the agent that opened it'
   )
@@ -34,12 +34,12 @@ test('an external caller is denied even for an active tab', () => {
 })
 
 test('the per-task limit counts by owner, not by the caller supplied group name', () => {
-  const own = Array.from({ length: 20 }, () => ({ agent: true, owner: 'chat:A' }))
-  assert.equal(decideOpenAgentTab('chat:A', own, 20, 24), 'owner-limit')
-  const other = Array.from({ length: 20 }, () => ({ agent: true, owner: 'chat:B' }))
-  assert.equal(decideOpenAgentTab('chat:A', other, 20, 24), 'ok')
-  const all = Array.from({ length: 24 }, (_, index) => ({ agent: true, owner: `chat:${index}` }))
-  assert.equal(decideOpenAgentTab('chat:new', all, 20, 24), 'total-limit')
+  const own = Array.from({ length: 20 }, () => ({ agent: true, owner: 'A' }))
+  assert.equal(decideOpenAgentTab('A', own, 20, 24), 'owner-limit')
+  const other = Array.from({ length: 20 }, () => ({ agent: true, owner: 'B' }))
+  assert.equal(decideOpenAgentTab('A', other, 20, 24), 'ok')
+  const all = Array.from({ length: 24 }, (_, index) => ({ agent: true, owner: `${index}` }))
+  assert.equal(decideOpenAgentTab('new', all, 20, 24), 'total-limit')
 })
 
 test('the agent process sends its chat id as the owner and the host consumes it', () => {

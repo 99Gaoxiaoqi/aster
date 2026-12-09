@@ -1873,8 +1873,6 @@ export class BrowserManager {
           record.group = 'Workspace'
           record.color = USER_TAB_COLOR
         }
-      } else {
-        record.openedBy = next.openedBy
       }
       if (next.orphan) {
         // An orphan is no longer an agent tab: make it a real user tab, not merely a tab whose owner

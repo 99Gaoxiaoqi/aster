@@ -15,11 +15,11 @@ import test from 'node:test'
 import { reconcileTabOwner } from '../src/main/tab-reconcile.js'
 import { ownerForAgent, ownerForChat, ownerForExternal } from '../src/main/tab-owner.js'
 
-const live = new Set(['chat:chat-a', 'agent:4242', 'external:live'])
+const live = new Set(['chat-a', 'agent:4242', 'external:live'])
 
 test('deleted chat, stale agent pid and ended external session all become user', () => {
   const cases = [
-    { name: 'deleted chat', owner: 'chat:gone', openedBy: 'chat:gone' },
+    { name: 'deleted chat', owner: 'gone', openedBy: 'gone' },
     { name: 'stale agent pid', owner: 'agent:1', openedBy: 'agent:1' },
     { name: 'ended external session', owner: 'external:ended', openedBy: 'external:ended' }
   ]
@@ -33,7 +33,7 @@ test('deleted chat, stale agent pid and ended external session all become user',
 })
 
 test('live chats, the current agent and live external sessions are never cleared', () => {
-  for (const owner of ['chat:chat-a', 'agent:4242', 'external:live']) {
+  for (const owner of ['chat-a', 'agent:4242', 'external:live']) {
     assert.deepEqual(
       reconcileTabOwner(owner, owner, live),
       { owner, openedBy: owner, orphan: false, changed: false },
@@ -47,23 +47,9 @@ test('live chats, the current agent and live external sessions are never cleared
   })
 })
 
-test('a legacy bare chat id is canonicalized only when that chat is live', () => {
-  assert.deepEqual(reconcileTabOwner('chat-a', 'chat-a', live), {
-    owner: 'chat:chat-a',
-    openedBy: 'chat:chat-a',
-    orphan: false,
-    changed: true
-  })
-  assert.deepEqual(reconcileTabOwner('chat-a', 'chat-a', new Set(['chat:other'])), {
-    owner: 'user',
-    orphan: true,
-    changed: true
-  })
-})
-
 test('the write spelling and the live set are the same shared function', () => {
   const chatId = 'chat-a'
-  assert.equal(ownerForChat(chatId), 'chat:chat-a')
+  assert.equal(ownerForChat(chatId), chatId)
   assert.equal(ownerForAgent(4242), 'agent:4242')
   assert.equal(ownerForExternal('live'), 'external:live')
   const live = new Set([ownerForChat(chatId), ownerForAgent(4242), ownerForExternal('live')])
@@ -77,7 +63,7 @@ test('the write spelling and the live set are the same shared function', () => {
   assert.deepEqual(reconcileTabOwner(chatId, undefined, live), {
     owner: ownerForChat(chatId),
     orphan: false,
-    changed: true
+    changed: false
   })
 })
 
@@ -98,7 +84,7 @@ test('owner spellings are only built by the shared module', () => {
 })
 
 test('an orphan drops openedBy even when it names a live caller', () => {
-  assert.deepEqual(reconcileTabOwner('chat:gone', 'chat-a', live), {
+  assert.deepEqual(reconcileTabOwner('gone', 'chat-a', live), {
     owner: 'user',
     orphan: true,
     changed: true
@@ -106,8 +92,8 @@ test('an orphan drops openedBy even when it names a live caller', () => {
 })
 
 test('a live owner with dead provenance keeps its owner and drops the hand-back path', () => {
-  assert.deepEqual(reconcileTabOwner('chat:chat-a', 'chat:gone', live), {
-    owner: 'chat:chat-a',
+  assert.deepEqual(reconcileTabOwner('chat-a', 'gone', live), {
+    owner: 'chat-a',
     orphan: false,
     changed: true
   })
@@ -135,7 +121,7 @@ test('startup asks the live agent for identities and reconciles each regular win
   assert.match(agent, /ownerForAgent\(process\.pid\)/, 'the agent answers with a guessed pid instead of its own process pid')
   assert.doesNotMatch(agent, /`agent:\$\{process\.pid\}`/, 'the agent still concatenates the agent owner prefix')
   assert.match(agent, /ownerForChat\(entry\.id\)/, 'the live chat set does not use the shared chat owner spelling')
-  assert.doesNotMatch(agent, /`chat:\$\{/, 'the live chat set still concatenates the chat owner prefix')
+  assert.doesNotMatch(agent, /map\(\(entry\) => entry\.id\)/, 'the live chat set bypasses the shared owner function')
   assert.match(manager, /reconcileOwners\(live: ReadonlySet<string>\)/, 'the manager has no reconciliation entry point')
   assert.match(manager, /reconcileTabOwner\(record\.owner, record\.openedBy, live\)/, 'the manager does not use the pure owner rule')
   assert.match(manager, /!this\.liveOwners\.has\(origin\)/, 'hand-back does not verify that openedBy is still live')
