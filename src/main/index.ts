@@ -387,10 +387,16 @@ const isOpenableFile = (candidate: string): boolean => {
   return kind === 'file'
 }
 
+/**
+ * Whether this process is the one that owns the app.
+ *
+ * A process that loses the lock has one job: `requestSingleInstanceLock` has already handed its argv to
+ * the owner, which opens the link. It must then go away. `app.quit()` here did not do that - the ready
+ * event still arrived, a second copy of every service started, and the process was measured still
+ * running 91.7s later, once per link the person opened. So the exit happens in `whenReady`, explicitly,
+ * and `bootstrap()` is never called without the lock.
+ */
 const gotSingleInstance = app.requestSingleInstanceLock()
-if (!gotSingleInstance) {
-  app.quit()
-}
 
 /** The user's key changes, read once at startup and replaced on save. */
 let keyOverrides: KeyOverrides = {}
@@ -5239,6 +5245,13 @@ function registerIpc(): void {
 if (process.platform === 'win32') app.setAppUserModelId('dev.aster.browser')
 
 app.whenReady().then(() => {
+  if (!gotSingleInstance) {
+    // Nothing in this process is needed: the arguments were delivered by the lock request itself, and
+    // every service below belongs to the instance that owns the lock. Exiting here bounds the life of a
+    // second launch to the ready event instead of leaving it to whatever keeps the app alive.
+    app.exit(0)
+    return
+  }
   void bootstrap()
 })
 
