@@ -376,13 +376,13 @@ export class AgentHost {
     // This is the only place the main process learns that the agent is touching a particular tab, so it is
     // the only place a per-tab state can honestly start: the agent's own status is per message, and a message
     // is not a tab. While this call runs, that tab is what the agent is doing.
-    const tabId = tabIdOf(params)
-    if (tabId !== null) this.presence?.(tabId, 'task:start')
+    const presenceId = targetId ?? tabIdOf(params)
+    if (presenceId !== null) this.presence?.(presenceId, 'task:start')
     this.activity?.('start', method, params, undefined)
     try {
       const result = await this.executeBrowserMethod(method, args, targetId)
       this.activity?.('end', method, params, result)
-      if (tabId !== null) this.presence?.(tabId, 'task:finish')
+      if (presenceId !== null) this.presence?.(presenceId, 'task:finish')
       this.child?.postMessage({
         type: 'browserResult',
         id,
@@ -392,7 +392,7 @@ export class AgentHost {
       this.activity?.('end', method, params, null)
       // A failed call is `task:fail`, not silence: a tab stuck at running after an error is a page the user
       // cannot tell from one that is still working.
-      if (tabId !== null) this.presence?.(tabId, 'task:fail')
+      if (presenceId !== null) this.presence?.(presenceId, 'task:fail')
       this.child?.postMessage({
         type: 'browserResult',
         id,
