@@ -2,10 +2,12 @@ import { createElement, useEffect, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { ACTIONS, actionById, actionLabel } from '../../shared/actions'
+import { DEFAULT_TOOLBAR_PINS, FIXED_TOOLBAR_ENTRIES, FIXED_TOOLBAR_IDS } from '../../shared/toolbar'
 import type { ActionId } from '../../shared/actions'
 import { ACTION_ICONS } from './action-icons'
 import { useAction } from './command-palette'
 import { useExitWhenClosed } from './use-exit-presence'
+import { useShell } from './store'
 import { useLanguage, useTranslate } from './use-i18n'
 import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, removeToolbarId, withoutFixedIds } from './toolbar-order'
 
@@ -16,39 +18,25 @@ import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, remove
  * `ACTIONS` and nowhere else. A second list of buttons would be the same fact written twice, and the
  * one that goes stale is always the one nobody is looking at.
  *
- * The bridge is optional on purpose: the toolbar channels are added by their owner, and until they
- * land the bar still renders, still pins and still runs actions - it just cannot remember anything
- * across a restart. That degrades in the direction a user can see ("my pin did not survive") rather
- * than silently pretending to save.
+ * What the bar remembers lives in main (`main/toolbar-store.ts`), not in this component: a pin is a fact
+ * about the profile, and `useState` loses it at the next launch - which is the defect this now answers.
+ * The bar still draws what it is given; main decides what is storable, and every call answers with the
+ * list that is now on disk.
  */
 /**
- * The bar's default contents. New-tab is deliberately absent: the list already ends with a
- * "new tab" button and each group header carries a "+", so a third plus in the toolbar read as a
- * duplicate rather than a shortcut.
+ * The default list and the fixed pair are schema, not presentation, so they live in `shared/toolbar.ts`
+ * where main reads the same two facts. `FIXED` stays a name in this file because the JSX below reads
+ * better with it.
  */
-const DEFAULT_PINNED: string[] = ['settings:open']
-
-/**
- * The two buttons that are not pins: they sit at the front of the bar, always, in this order.
- *
- * They are actions - pressing one still goes through the command palette's dispatcher, so the toolbar
- * holds no address of its own - but they are not *pinnable*: they are already on the bar, so listing them
- * in the "+" menu would be an invitation to add a second copy of a button that is right there. That is
- * what `FIXED` does in the two filters below, and why `history:open` also leaves the stored list: profiles
- * written before this change pinned it, and the result was two history icons side by side.
- */
-const FIXED = [
-  { id: 'skills:open', labelKey: 'chrome.skills' },
-  { id: 'history:open', labelKey: 'chrome.history' }
-] as const
-const FIXED_IDS: ReadonlySet<string> = new Set(FIXED.map((entry) => entry.id))
+const FIXED = FIXED_TOOLBAR_ENTRIES
+const FIXED_IDS = FIXED_TOOLBAR_IDS
 
 /** Every action may be pinned; the label is what the button shows and what a screen reader reads. */
 const knownIds = (): Set<string> => new Set(ACTIONS.map((action) => action.id))
 
 export function SidebarToolbar(): ReactElement {
   const run = useAction()
-  const [pinned, setPinned] = useState<string[]>(DEFAULT_PINNED)
+  const [pinned, setPinned] = useState<string[]>(() => [...DEFAULT_TOOLBAR_PINS])
   const [choosing, setChoosing] = useState(false)
   const [dragging, setDragging] = useState<number | null>(null)
   const known = useMemo(knownIds, [])
@@ -63,7 +51,7 @@ export function SidebarToolbar(): ReactElement {
   useEffect(() => {
     let mounted = true
     void window.aster.toolbar
-      ?.list?.()
+      .list()
       .then((ids) => {
         if (!mounted || !Array.isArray(ids)) return
         // A stored list may name actions that no longer exist; normalising here means the bar never
@@ -111,23 +99,44 @@ export function SidebarToolbar(): ReactElement {
     }
   }, [])
 
-  const commit = (next: string[]): void => {
-    setPinned(next)
-    void window.aster.toolbar?.reorder?.(next).catch(() => undefined)
+  // Both are used by `commit` below (the toast text and the button labels), so they are read first.
+  const t = useTranslate()
+  const language = useLanguage()
+
+  /**
+   * Draw the change immediately, then let main decide what is actually stored.
+   *
+   * The optimistic draw is what makes a pin feel instant, but it is a promise: if the write fails, the
+   * bar goes back to the list it had, and a toast says why. Leaving the button up would be the same lie
+   * as the old `useState` - "it looks pinned" while the next launch disagrees.
+   *
+   * The request is built from the id, not from the drawn list, wherever the operation has an id form:
+   * a pin that arrives while another pin is still in flight is answered by main against the file, so
+   * the result cannot depend on which render the click happened to see.
+   */
+  const commit = (draw: string[], request: () => Promise<string[]>): void => {
+    const previous = pinned
+    setPinned(draw)
+    void request()
+      .then((saved) => {
+        setPinned(saved)
+      })
+      .catch(() => {
+        setPinned(previous)
+        useShell.getState().showToast(t('toolbar.saveFailed'))
+      })
   }
 
   const pin = (id: string): void => {
-    commit(addToolbarId(pinned, id, known))
+    commit(addToolbarId(pinned, id, known), () => window.aster.toolbar.pin(id))
     setChoosing(false)
   }
 
   const unpin = (id: string): void => {
-    commit(removeToolbarId(pinned, id))
+    commit(removeToolbarId(pinned, id), () => window.aster.toolbar.unpin(id))
   }
 
   // Actions that could still be added, in the order `ACTIONS` lists them.
-  const t = useTranslate()
-  const language = useLanguage()
   const available = ACTIONS.filter((action) => !pinned.includes(action.id) && !FIXED_IDS.has(action.id))
   const full = pinned.length >= TOOLBAR_LIMIT
   // The add menu's every close path (a pin, the button again, the bar filling up) goes through
@@ -180,7 +189,10 @@ export function SidebarToolbar(): ReactElement {
               event.preventDefault()
               if (dragging === null) return
               const target = pinned.indexOf(id)
-              if (target !== dragging) commit(moveToolbarId(pinned, dragging, target))
+              if (target !== dragging) {
+                const next = moveToolbarId(pinned, dragging, target)
+                commit(next, () => window.aster.toolbar.reorder(next))
+              }
               setDragging(null)
             }}
             onDragEnd={() => setDragging(null)}

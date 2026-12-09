@@ -107,6 +107,15 @@ export interface ReadJsonOptions {
   /** 测试注入用。 */
   ops?: Partial<StoreFileOps>
   /**
+   * 坏文件副本的落点。
+   *
+   * 默认是 `<file>.corrupt-<时间戳>`：每次坏读留一个新的副本，适合"读到坏文件是一次事故"的场景。
+   * 反之，被**每次启动**都重读的文件（工具栏的钉子就是这种）应该传固定名字并把 `keepFirst` 打开：
+   * 否则同一个坏文件会在每次启动时又产出一份副本，副本数随启动次数增长，而内容永远是同一份坏字节。
+   * 已存在时不再写，`backup` 仍指向那份已存在的副本，调用方照样能报出"副本在哪"。
+   */
+  backup?: { path: string; keepFirst: boolean }
+  /**
    * 坏文件的回调。返回值里已经带了 `backup` 和 `reason`，这个回调是给「必须当场发出声音」的调用方
    * （启动时弹一条提示、写进日志），**两种情况都不会静默**。
    */
@@ -221,10 +230,16 @@ const recover = <T>(
   let backup: string | null = null
   if (bytes !== null) {
     try {
-      const target = backupPathFor(file, ops)
-      // 权限跟着原文件：设置文件是 0600 且持有 API key，复制成默认权限的副本就等于自己开了个口子。
-      ops.writeBytes(target, bytes, ops.mode(file) ?? undefined)
-      backup = target
+      const fixed = options.backup
+      const target = fixed === undefined ? backupPathFor(file, ops) : fixed.path
+      if (fixed?.keepFirst === true && ops.exists(target)) {
+        // 已经留过一份了：这一份坏字节没有新信息，再写一次只会让目录里多一个同名兄弟。
+        backup = target
+      } else {
+        // 权限跟着原文件：设置文件是 0600 且持有 API key，复制成默认权限的副本就等于自己开了个口子。
+        ops.writeBytes(target, bytes, ops.mode(file) ?? undefined)
+        backup = target
+      }
     } catch {
       // 副本复制不出来也要继续启动，但 backup=null 会告诉调用方「这次没有副本」——不能假装留住了。
       backup = null

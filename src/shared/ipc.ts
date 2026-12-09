@@ -254,6 +254,13 @@ export interface IpcContract {
   'aster:cpu:watch': (thresholds?: CpuThresholds) => Promise<void>
   'aster:settings:get': () => Promise<PublicSettings>
   'aster:settings:saveProvider': (provider: ProviderConfig) => Promise<PublicSettings>
+  // The sidebar toolbar: which actions are pinned, in display order. Main drops ids this build no
+  // longer knows, the two that are always on the bar, duplicates and anything past the limit, and
+  // answers with the list that was actually saved - so the answer, not the request, is what to draw.
+  'aster:toolbar:list': () => Promise<string[]>
+  'aster:toolbar:pin': (id: string) => Promise<string[]>
+  'aster:toolbar:unpin': (id: string) => Promise<string[]>
+  'aster:toolbar:reorder': (ids: string[]) => Promise<string[]>
   'aster:settings:read': () => Promise<AppearanceSettings>
   'aster:settings:write': (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>
   'aster:settings:language': (language: string) => Promise<string>

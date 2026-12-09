@@ -320,11 +320,12 @@ export interface AsterApi {
   /**
    * Sidebar toolbar: which actions are pinned, in display order.
    *
-   * Optional for the same reason `find` is: the channels are added by their owner and the preload
-   * does not expose them yet. The bar renders and runs actions either way - it just cannot persist
-   * what was pinned, which is a degradation the user can see rather than a silent lie.
+   * Required now that main answers on these channels. It was optional while the channel did not exist,
+   * which made "the bridge is missing" a runtime `undefined` the bar silently degraded on; a type error
+   * is the better place to learn that the two halves disagree. Every call answers with the list that is
+   * now on disk, including anything main refused, so the bar draws the answer rather than the request.
    */
-  toolbar?: {
+  toolbar: {
     list: () => Promise<string[]>
     pin: (id: string) => Promise<string[]>
     unpin: (id: string) => Promise<string[]>

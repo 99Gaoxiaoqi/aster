@@ -324,6 +324,19 @@ const api = {
     }
   },
   /**
+   * The sidebar toolbar's pins, in display order.
+   *
+   * Every call answers with the list that is now on disk. A pin this build does not know, one of the
+   * two fixed buttons, a duplicate and a list past the limit are all dropped by main, so the bar can
+   * draw the answer without re-deciding any of it.
+   */
+  toolbar: {
+    list: () => ipcRenderer.invoke('aster:toolbar:list') as Promise<string[]>,
+    pin: (id: string) => ipcRenderer.invoke('aster:toolbar:pin', id) as Promise<string[]>,
+    unpin: (id: string) => ipcRenderer.invoke('aster:toolbar:unpin', id) as Promise<string[]>,
+    reorder: (ids: string[]) => ipcRenderer.invoke('aster:toolbar:reorder', ids) as Promise<string[]>
+  },
+  /**
    * Zoom steps and resets. The arithmetic stays in main (it is tested there); this surface only
    * says which way, and receives the level that was actually applied.
    */
