@@ -8,8 +8,13 @@
  * list longer than the bar can show - and those are exactly the cases a UI review never reaches.
  */
 
-/** How many buttons the bar can hold. Beyond this they stop being reachable, not just crowded. */
-export const TOOLBAR_LIMIT = 12
+import { TOOLBAR_LIMIT } from '../../shared/toolbar'
+
+/**
+ * How many buttons the bar can hold. Re-exported rather than declared here: the store in main refuses a
+ * list past the same limit, and two constants would let the two halves disagree about "full".
+ */
+export { TOOLBAR_LIMIT }
 
 /**
  * Coerce a stored list into something renderable.

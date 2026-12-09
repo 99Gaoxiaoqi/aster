@@ -25,12 +25,14 @@ const menu = readFileSync(join(root, 'src/main/app-menu.ts'), 'utf8')
 const messages = readFileSync(join(root, 'src/renderer/src/messages.ts'), 'utf8')
 
 test('the fixed end of the sidebar toolbar opens skills, by name and by action', () => {
+  // The fixed pair moved into the shared layer when the pins started being stored: main has to know
+  // which ids are never pins, and the copy that goes stale is the one on the other side of the IPC.
+  const shared = readFileSync(join(root, 'src/shared/toolbar.ts'), 'utf8')
   assert.match(toolbar, /aria-label=\{label\}/, 'the fixed button has no name for a screen reader')
-  assert.match(toolbar, /labelKey: 'chrome\.skills'/, 'the skills button does not use the shared label')
+  assert.match(shared, /labelKey: 'chrome\.skills'/, 'the skills button does not use the shared label')
   assert.match(toolbar, /onClick=\{\(\) => run\(id\)\}/, 'the fixed buttons do not run their action')
-  const fixed = toolbar.slice(toolbar.indexOf('const FIXED ='), toolbar.indexOf('const FIXED_IDS'))
-  const skills = fixed.indexOf("'skills:open'")
-  const history = fixed.indexOf("'history:open'")
+  const skills = shared.indexOf("'skills:open'")
+  const history = shared.indexOf("'history:open'")
   assert.ok(skills >= 0 && history > skills, 'the fixed order is skills then history')
 })
 

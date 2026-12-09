@@ -103,6 +103,7 @@ import { SkillSuggestions } from './skill-suggestions'
 import type { MarketView } from '../shared/skill-market'
 import { parseSkillFile } from '../shared/skill-file'
 import { PermissionStore } from './permission-store'
+import { ToolbarStore } from './toolbar-store'
 import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
@@ -401,6 +402,7 @@ const gotSingleInstance = app.requestSingleInstanceLock()
 /** The user's key changes, read once at startup and replaced on save. */
 let keyOverrides: KeyOverrides = {}
 let zoomStore: ZoomStore | null = null
+let toolbarStore: ToolbarStore | null = null
 let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
 /** Media: per-tab finds, the tools that fetch streams, and the grants that skip a repeated card. */
@@ -3021,6 +3023,7 @@ function recordActivityTrace(event: ActivityTraceEvent): void {
 async function bootstrap(): Promise<void> {
   settings = new SettingsStore()
   zoomStore = new ZoomStore()
+  toolbarStore = new ToolbarStore()
   // Read once, before a window exists: a user's key has to be in place for the first keystroke, not
   // the second launch. A hand-edited file that cannot be parsed falls back to the table's own keys.
   try {
@@ -4920,6 +4923,13 @@ function registerIpc(): void {
     manager.setZoomStore(zoomStore)
     return manager.resetZoom()
   })
+  // The sidebar toolbar's pins: a file of its own, like zoom levels, so a settings write cannot
+  // overwrite layout (and the reverse). Each call returns the list that is now on disk - the bar
+  // draws that, not what it asked for, so a rejected id never appears and then disappears.
+  ipcMain.handle('aster:toolbar:list', () => toolbarStore?.list() ?? [])
+  ipcMain.handle('aster:toolbar:pin', (_event, id: string) => toolbarStore?.pin(id) ?? [])
+  ipcMain.handle('aster:toolbar:unpin', (_event, id: string) => toolbarStore?.unpin(id) ?? [])
+  ipcMain.handle('aster:toolbar:reorder', (_event, ids: string[]) => toolbarStore?.reorder(ids) ?? [])
   ipcMain.handle('aster:settings:read', () => settings?.getAppearance() ?? null)
   ipcMain.handle('aster:settings:write', (_event, patch: Partial<AppearanceSettings>) => settings?.setAppearance(patch) ?? null)
   ipcMain.handle('aster:settings:saveProvider', (_event, provider: ProviderConfig) => {

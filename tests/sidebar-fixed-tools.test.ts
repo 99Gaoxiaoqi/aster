@@ -74,13 +74,31 @@ test('the accelerator goes through the same opener as the button', () => {
 
 test('the buttons that are already on the bar cannot be pinned a second time', () => {
   const toolbar = read('src/renderer/src/sidebar-toolbar.tsx')
-  assert.match(toolbar, /const DEFAULT_PINNED: string\[\] = \['settings:open'\]/, 'history is still a default pin')
+  const shared = read('src/shared/toolbar.ts')
+  // The default list is schema: main falls back to it when the file is missing, so it cannot live in
+  // the component while the store keeps its own copy.
+  assert.match(shared, /DEFAULT_TOOLBAR_PINS: readonly string\[\] = \['settings:open'\]/, 'settings is still the default pin')
+  assert.match(toolbar, /useState<string\[\]>\(\(\) => \[\.\.\.DEFAULT_TOOLBAR_PINS\]\)/, 'the bar starts from the shared defaults')
   assert.match(toolbar, /!FIXED_IDS\.has\(action\.id\)/, 'the "+" menu still offers a fixed button')
   assert.match(toolbar, /withoutFixedIds\(ids, FIXED_IDS\)/, 'a stored pin of history survives')
   // Order on screen: the fixed pair, then the line, then the pins.
   const divider = toolbar.indexOf('toolbar-divider')
   const pins = toolbar.indexOf('{pinned.map(')
   assert.ok(divider > 0 && pins > divider, 'the divider no longer separates the fixed pair from the pins')
+})
+
+test('a toolbar change that main refused is undone in the bar, and the person is told', () => {
+  // The bar draws the change before main answers, so a rejected write has to take that draw back.
+  // Leaving the button up is the defect this card exists for: the pin looks saved and the next launch
+  // disagrees. The toast is the other half - an undo the person cannot see is a silent loss.
+  const toolbar = read('src/renderer/src/sidebar-toolbar.tsx')
+  const at = toolbar.indexOf('.catch(() => {')
+  assert.ok(at > 0, 'the toolbar has no failure path for a refused write')
+  const block = toolbar.slice(at, toolbar.indexOf('})', at) + 2)
+  assert.match(block, /setPinned\(previous\)/, 'the bar keeps the refused list on screen')
+  assert.match(block, /showToast\(t\('toolbar\.saveFailed'\)\)/, 'the failure is silent')
+  const messages = read('src/renderer/src/messages.ts')
+  assert.equal((messages.match(/'toolbar\.saveFailed':/g) ?? []).length, 2, 'one language is missing the message')
 })
 
 test('a fixed button has no "unpin" of its own to offer', () => {
