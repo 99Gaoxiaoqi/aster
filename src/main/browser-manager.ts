@@ -99,6 +99,7 @@ import { hasRecentInput, planWindowOpen } from './window-open'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
+import { callerCanAccessTab, decideOpenAgentTab } from './tab-ownership'
 
 interface TabRecord {
   id: number
@@ -112,6 +113,10 @@ interface TabRecord {
   agent: boolean
   /** Whether the agent opened this tab. Survives a take-over; `agent` is the current owner. */
   agentOwned: boolean
+  /** The session that currently owns this tab; user-created and legacy tabs are 'user'. */
+  owner: string
+  /** The session that opened it; survives a user take-over. */
+  openedBy?: string
   group: string
   color: string
   crashed: boolean
@@ -727,6 +732,8 @@ export class BrowserManager {
       const tab = typeof entry === 'string' ? { url: entry } : entry
       const options: CreateTabOptions = { url: tab.url, active: index === last }
       if (tab.agent !== undefined) options.agent = tab.agent
+      if (tab.owner !== undefined) options.owner = tab.owner
+      if (tab.openedBy !== undefined) options.openedBy = tab.openedBy
       if (tab.group !== undefined) options.group = tab.group
       if (tab.pinned === true) options.pinned = true
       if (tab.groupId !== undefined) options.groupId = tab.groupId
@@ -771,6 +778,7 @@ export class BrowserManager {
     const profileId = isPrivate ? null : profileIdOverride ?? this.currentProfileId()
     const tabSession = privateSession ?? this.profileSession(profileId ?? DEFAULT_PROFILE_ID)
     const group = options.group ?? (agent ? 'Agent work' : 'Workspace')
+    const openedBy = options.openedBy ?? (agent ? (options.owner ?? `agent:${process.pid}`) : undefined)
     // A pinned tab has no user group: the fixed strip is its own place, and a group header that counted
     // tabs it does not draw would be a lie in the only number the header carries.
     const pinned = options.pinned === true
@@ -820,6 +828,8 @@ export class BrowserManager {
       canGoForward: false,
       agent,
       agentOwned: agent,
+      owner: options.owner ?? 'user',
+      ...(openedBy === undefined ? {} : { openedBy }),
       group,
       color: agent ? AGENT_TAB_COLOR : USER_TAB_COLOR,
       crashed: false,
@@ -885,6 +895,8 @@ export class BrowserManager {
         active,
         private: opener.private,
         agent: opener.agent,
+        owner: opener.owner,
+        ...(opener.openedBy === undefined ? {} : { openedBy: opener.openedBy }),
         group: opener.group,
         groupId: opener.groupId,
         ...(contents === undefined ? {} : { webContents: contents })
@@ -1819,6 +1831,13 @@ export class BrowserManager {
     return record.agent || id === this.activeId
   }
 
+  /** The owner rule: own tabs, plus the user's active tab for the built-in agent. */
+  accessibleToCaller(caller: string, id: number): boolean {
+    const record = this.tabs.get(id)
+    if (!record) return false
+    return callerCanAccessTab(caller, record.owner, id, this.activeId, record.openedBy)
+  }
+
   /**
    * Hand an agent tab to the user: it leaves the agent group, so `navigate_tab` and
    * `close_tab` stop reaching it, and it comes to the front so the user can see it.
@@ -2012,6 +2031,7 @@ export class BrowserManager {
     if (!record) throw new Error('The requested tab has closed.')
     if (!record.agent) return this.info(record)
     record.agent = false
+    record.owner = 'user'
     // The state machine is told what happened rather than repaired afterwards: `user:takeover` is the event
     // name the table uses, and a state written directly here would be a sixth state nothing else knows about.
     void this.applyPresence(id, 'user:takeover')
@@ -2037,6 +2057,7 @@ export class BrowserManager {
     }
     if (record.agent) return this.info(record)
     record.agent = true
+    record.owner = record.openedBy ?? `agent:${process.pid}`
     // The same table-driven sync as take-over, in the other direction: without this the tab's presence stays
     // `taken-over` after it belongs to the agent again, and the strip draws a mark for a state nobody is in.
     void this.applyPresence(id, 'user:release')
@@ -2729,20 +2750,24 @@ export class BrowserManager {
     }
   }
 
-  async openAgentTab(url: string, group = 'Agent work', profileId?: string): Promise<TabInfo> {
-    const agentTabs = [...this.tabs.values()].filter((tab) => tab.agent)
-    const groupTabs = agentTabs.filter((tab) => tab.group === group)
-    if (groupTabs.length >= this.agentTabLimit) {
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = `agent:${process.pid}`): Promise<TabInfo> {
+    const decision = decideOpenAgentTab(
+      owner,
+      [...this.tabs.values()],
+      this.agentTabLimit,
+      TOTAL_AGENT_TAB_LIMIT
+    )
+    if (decision === 'owner-limit') {
       throw new Error(
         `${this.agentTabLimit} tabs are already open for this task. Reuse one with navigate_tab, or close finished tabs before opening another.`
       )
     }
-    if (agentTabs.length >= TOTAL_AGENT_TAB_LIMIT) {
+    if (decision === 'total-limit') {
       throw new Error(
         `${TOTAL_AGENT_TAB_LIMIT} agent tabs are already open across Aster. Close tabs you no longer need before opening more.`
       )
     }
-    return this.createTab({ url, active: false, agent: true, group }, profileId ?? this.currentProfileId())
+    return this.createTab({ url, active: false, agent: true, group, owner }, profileId ?? this.currentProfileId())
   }
 
   async navigateAgentTab(id: number, url: string): Promise<TabInfo> {
@@ -2846,22 +2871,24 @@ export class BrowserManager {
   }
 
   sessionState(): SessionSnapshot {
-    // Agent tabs are scratch space and are not saved; `agent` is written explicitly so the file
-    // says who owned each tab instead of leaving the reader to infer it from the filter above.
+    // Agent tabs are saved with their current owner and opener: a tab the agent opened must come back
+    // owned by that conversation, including after a user has taken it over and handed it back.
     // The new-tab test is a pattern, not string equality: Chromium resolves `aster://newtab` to the
     // stored form `aster://newtab/`, so an equality check against the constant never filtered one.
     // A pinned or grouped new-tab page is kept: somebody put it in the fixed strip or a group, and
     // dropping it on restart would silently undo that. Unpinned, ungrouped blank pages are still skipped.
     // Private tabs are not saved. A session file that lists the pages somebody opened privately is the
     // one place where "private" would be a lie that survives a restart.
-    const records = [...this.tabs.values()].filter((tab) => !tab.agent && !tab.private && (!isNewTabUrl(tab.url) || tab.pinned || tab.groupId !== ''))
+    const records = [...this.tabs.values()].filter((tab) => !tab.private && (!isNewTabUrl(tab.url) || tab.pinned || tab.groupId !== ''))
     const activeIndex = Math.max(0, records.findIndex((tab) => tab.id === this.activeId))
     return {
       // A suspended tab is saved at the address it will come back to, not at the about:blank it is
       // sitting on.
       tabs: records.map((tab) => ({
         url: tab.suspendedUrl ?? tab.url,
-        agent: false,
+        agent: tab.agent,
+        owner: tab.owner,
+        ...(tab.openedBy === undefined ? {} : { openedBy: tab.openedBy }),
         group: tab.group,
         pinned: tab.pinned,
         groupId: tab.groupId

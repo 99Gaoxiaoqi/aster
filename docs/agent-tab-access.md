@@ -12,6 +12,8 @@ agent 的工具入口只有一处解析目标：`src/main/tool-tab-guard.ts` 的
 
 - `byArg`：有 `tabId` 参数；缺省时走 `activeId`，显式 id 不存在则把 id 交给原操作报“no such tab”。
 - `byDefault`：没有 `tabId` 参数，目标就是 `activeId`。
+- `urlOnly`：只有 `download_video` / `confirm_action` 在无 active 标签时允许 url-only；`read_tab`
+  多带一个 url 字段不会跳过目标规则。
 - `none`：不作用于既有标签（`open_tab`）；`list_tabs` 也有一行 `none`，它返回的是已把私密行整行移除的列表，不是展示过滤。
 - 无目标文案只说“没有可用的活动标签”，不带任何标签信息。
 - `accessibleToAgent` 对缺省解析出来的 active tab 天然成立；真正有判别力的是显式 id——必须是
@@ -69,3 +71,75 @@ l42-real op close refused               The agent may close only tabs that it op
 前两条在确认框/媒体列表产生前就被拒；`navigate`/`close` 不挂 private，但仍被原有的 agent-only
 规则拒绝（不是“全放行”）。四条拒绝文案都没有标题、URL 或媒体名。探针的 Chromium 加载 stderr
 不属于这四条文案。
+
+## 归属（#41）
+
+`TabRecord.owner` 是**当前**谁能访问的归属，会随 takeover/hand-back 改变；`openedBy` 才是不变的来路。
+用户创建/老数据/缺省 owner 一律 `user`；内置会话写自己的 `chat.id`，没有 chat 时用进程唯一的 `agent:<pid>`
+（不是共享的 `agent`）；`external:` caller 目前没有显式授权路径，入口一律拒绝。
+
+```
+内置会话 → 自己的 agent 标签           允许
+内置会话 → 用户的 active 标签           允许读，仅当 `openedBy` 为空（用户自己开的；接管是撤回，不是转移）
+内置会话 → 别的会话的 agent 标签        拒绝
+内置会话 → 用户非 active 标签           拒绝
+外部 caller                            一律拒绝（#39 的显式授权另做）
+```
+
+`assertOwned` 放在同一个 choke point，顺序是 `accessibleToCaller → private`：
+`accessibleToCaller` 负责“自己的标签 / 用户 active / 外部拒绝”，private 负责“即使能到也不交出内容”。
+`open_tab` 的每任务上限按 `owner` 计数，调用方传的 `group` 只作为显示名；`decideOpenAgentTab()` 是这条
+限额的纯规则，20 个同 owner 标签 ⇒ `owner-limit`，20 个别的 owner ⇒ `ok`。
+
+非目标：per-owner last-target 指针（工具 schema 仍写 “Defaults to the active tab”，本卡不做漂移缺省）；
+agent 请求激活（没有工具入口）。闸 4 是“工具面 + `tool-tab-guard.ts` 里不出现 `activate(` /
+`activateForOwner` / `setActive` / `activeId =`”，负向注入必须红。
+
+presence 的事件流是“实际发生的操作”，不是“被请求的操作”：目标解析失败不发事件，否则统计尝试次数会把
+所有被拒调用算成成功。
+
+
+## 真窗口归属读数（诊断启动块，临时跑后已移除）
+
+regular window 里创建 `owner=chat:A` / `owner=chat:B` 的 agent 标签，再建一个 active 的用户标签：
+
+```
+l41-real A own true
+l41-real B other false
+l41-real external false
+l41-real active user true
+l41-real own created chat:A chat:B
+```
+
+`owner` 字段实际写入了两个会话；A 读自己的标签成功，B 读 A 的标签被拒，外部 caller 被拒，用户 active
+标签仍可读。探针块不留在产品源码里。
+
+
+> 合并说明重点（给重启后的用户和下一个读者）：
+> 1. agent 标签现在会被保存；旧的“scratch space, not saved”已被 #41 判据反转。
+> 2. 用户重启后会看到 agent 标签回来——这是有意行为，不是恢复失败。
+> 3. 孤儿窗格今天会留下：#49 负责对账，两种模式都要修——owner 不在已知 chat 列表，或
+>    owner 形如 `agent:<旧 pid>` 且不等于本进程身份；两者都转 owner='user' 并丢掉 openedBy。
+> 4. `takeOverTab` 是撤回不是转移；用户自己开的 active 标签可读，接管后的 agent 标签不可读。
+
+## 归属变化与重启（#41 复核补）
+
+`owner` 不是只写一次的字段：它是“当前谁能访问”，跟随 `agent`；`openedBy` 是“谁开的”，跟随
+`agentOwned`，survives take-over。
+
+```
+takeOverTab   owner = 'user'      openedBy 保留
+handBackTab   owner = openedBy ?? `agent:${process.pid}`
+SessionTab    owner / openedBy 可选；缺省 owner='user'、openedBy=undefined
+```
+
+用户占用但由 agent 开的 active 标签不再被原会话读取；用户自己开的 active 标签仍可读。真窗口
+save→restore 读数：
+
+```
+create  takeover owner=user      A=false
+create  handback owner=chat:A    A=true    B=true
+saved   owner=chat:A openedBy=chat:A · owner=chat:B openedBy=chat:B
+restore tab 1 owner=chat:A       A access=true
+old     owner=user               no error
+```

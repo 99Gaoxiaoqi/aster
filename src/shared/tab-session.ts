@@ -26,6 +26,10 @@ export interface SessionTab {
   readonly pinned?: boolean
   /** A user group id, or absent/empty for an ungrouped tab. */
   readonly groupId?: string
+  /** Current owner: a conversation id or 'user'. Missing means user for old files. */
+  readonly owner?: string
+  /** Who opened an agent tab; survives take-over. Missing for user tabs and old files. */
+  readonly openedBy?: string
 }
 
 export interface SessionSnapshot {
@@ -54,6 +58,10 @@ const parseTab = (raw: unknown): SessionTab | null => {
   if (record.pinned === true) tab.pinned = true
   const groupId = text(record.groupId)
   if (groupId !== '') tab.groupId = groupId
+  const owner = text(record.owner)
+  if (owner !== '') tab.owner = owner
+  const openedBy = text(record.openedBy)
+  if (openedBy !== '') tab.openedBy = openedBy
   return tab
 }
 
@@ -100,6 +108,8 @@ const serializeSnapshot = (state: SessionSnapshot): SessionSnapshot & { version:
     if (tab.group !== undefined && tab.group !== '') written.group = tab.group
     if (tab.pinned === true) written.pinned = true
     if (tab.groupId !== undefined && tab.groupId !== '') written.groupId = tab.groupId
+    if (tab.owner !== undefined && tab.owner !== '') written.owner = tab.owner
+    if (tab.openedBy !== undefined && tab.openedBy !== '') written.openedBy = tab.openedBy
     return written
   }),
   groups: state.groups.map((group) => ({ ...group })),

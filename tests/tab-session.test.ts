@@ -26,6 +26,25 @@ test('ownership and the agent group label survive the read', () => {
   assert.deepEqual(session.tabs, [{ url: 'https://a.test/', agent: true, group: 'Agent work' }])
 })
 
+test('owner and openedBy survive the write and the read', () => {
+  const written = serializeSession({
+    tabs: [{ url: 'https://a.test/', agent: true, owner: 'chat:A', openedBy: 'chat:A' }],
+    groups: [],
+    activeIndex: 0
+  })
+  assert.deepEqual(written.tabs[0], {
+    url: 'https://a.test/',
+    agent: true,
+    owner: 'chat:A',
+    openedBy: 'chat:A'
+  })
+  assert.deepEqual(parseSession(written).tabs[0], written.tabs[0])
+  assert.deepEqual(parseSession({ tabs: [{ url: 'https://old.test/', agent: true }] }).tabs[0], {
+    url: 'https://old.test/',
+    agent: true
+  })
+})
+
 test('pinned flags and group membership survive when the group is in the file', () => {
   const session = parseSession({
     version: 2,

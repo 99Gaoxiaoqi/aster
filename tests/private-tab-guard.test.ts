@@ -17,13 +17,20 @@ import {
   AccessRefusal,
   NoTargetTabRefusal,
   PrivateTabRefusal,
+  assertCallerAllowed,
   resolveToolTarget
 } from '../src/main/tool-tab-guard.js'
 
 const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
-const tab = (id: number, privateTab: boolean, agent = false): TabInfo => ({
+const tab = (
+  id: number,
+  privateTab: boolean,
+  agent = false,
+  owner = 'user',
+  openedBy?: string
+): TabInfo & { owner: string; openedBy?: string } => ({
   id,
   title: privateTab ? 'Private title' : 'Public title',
   url: privateTab ? 'https://private.example/secret' : 'https://public.example/',
@@ -32,6 +39,8 @@ const tab = (id: number, privateTab: boolean, agent = false): TabInfo => ({
   canGoBack: false,
   canGoForward: false,
   agent,
+  owner,
+  ...(openedBy === undefined ? {} : { openedBy }),
   group: 'Workspace',
   color: '#000000',
   crashed: false,
@@ -39,29 +48,32 @@ const tab = (id: number, privateTab: boolean, agent = false): TabInfo => ({
 })
 
 const browser = (
-  tabs: TabInfo[],
+  tabs: Array<TabInfo & { owner?: string; openedBy?: string }>,
   active: number | null
 ): {
   activeTab: () => TabInfo | null
   listTabs: () => TabInfo[]
-  accessibleToAgent: (id: number) => boolean
+  accessibleToCaller: (caller: string, id: number) => boolean
 } => ({
   activeTab: () => tabs.find((entry) => entry.id === active) ?? null,
   listTabs: () => tabs,
-  accessibleToAgent: (id) => {
+  accessibleToCaller: (caller, id) => {
+    if (caller.startsWith('external:')) return false
     const entry = tabs.find((candidate) => candidate.id === id)
-    return entry !== undefined && (entry.agent || id === active)
+    if (entry === undefined) return false
+    const owner = entry.owner ?? 'user'
+    return owner === caller || (owner === 'user' && id === active && entry.openedBy === undefined)
   }
 })
 
 test('every content-reading browser method refuses a private explicit target', () => {
-  const privateTab = tab(7, true, true)
+  const privateTab = tab(7, true, true, 'chat:A')
   const publicTab = tab(8, false)
   const target = browser([privateTab, publicTab], publicTab.id)
   for (const [method, access] of Object.entries(TOOL_TAB_ACCESS)) {
     if (access.touchesTab === 'none' || !access.readsContent) continue
     assert.throws(
-      () => resolveToolTarget(method, { tabId: privateTab.id }, target),
+      () => resolveToolTarget(method, { tabId: privateTab.id }, target, 'chat:A'),
       (error: unknown) => error instanceof PrivateTabRefusal,
       `${method} accepted a private tab`
     )
@@ -69,13 +81,13 @@ test('every content-reading browser method refuses a private explicit target', (
 })
 
 test('an omitted id resolves to the active private tab before the refusal', () => {
-  const privateTab = tab(7, true)
+  const privateTab = tab(7, true, false, 'user')
   const target = browser([privateTab], privateTab.id)
   for (const [method, access] of Object.entries(TOOL_TAB_ACCESS)) {
     if (access.touchesTab === 'none') continue
     if (access.touchesTab === 'byArg' && access.required) continue
     assert.throws(
-      () => resolveToolTarget(method, {}, target),
+      () => resolveToolTarget(method, {}, target, 'chat:A'),
       (error: unknown) => error instanceof PrivateTabRefusal,
       `${method} treated "no id" as permission to use the active private tab`
     )
@@ -83,15 +95,15 @@ test('an omitted id resolves to the active private tab before the refusal', () =
 })
 
 test('a public target remains usable, and list/open do not resolve a tab', () => {
-  const privateTab = tab(7, true)
+  const privateTab = tab(7, true, false, 'user')
   const publicTab = tab(8, false)
   const target = browser([privateTab, publicTab], publicTab.id)
   for (const [method, access] of Object.entries(TOOL_TAB_ACCESS)) {
     if (access.touchesTab === 'none') continue
-    assert.equal(resolveToolTarget(method, { tabId: publicTab.id }, target), publicTab.id, method)
+    assert.equal(resolveToolTarget(method, { tabId: publicTab.id }, target, 'chat:A'), publicTab.id, method)
   }
-  assert.equal(resolveToolTarget('list_tabs', {}, target), null)
-  assert.equal(resolveToolTarget('open_tab', { url: 'https://new.example' }, target), null)
+  assert.equal(resolveToolTarget('list_tabs', {}, target, 'chat:A'), null)
+  assert.equal(resolveToolTarget('open_tab', { url: 'https://new.example' }, target, 'chat:A'), null)
 })
 
 test('an explicit other-session tab is refused before the private check', () => {
@@ -99,18 +111,41 @@ test('an explicit other-session tab is refused before the private check', () => 
   const activeTab = tab(8, false)
   const target = browser([userTab, activeTab], activeTab.id)
   assert.throws(
-    () => resolveToolTarget('list_media', { tabId: userTab.id }, target),
+    () => resolveToolTarget('list_media', { tabId: userTab.id }, target, 'chat:A'),
     (error: unknown) => error instanceof AccessRefusal
   )
-  assert.equal(resolveToolTarget('navigate_tab', { tabId: userTab.id }, target), userTab.id)
-  assert.equal(resolveToolTarget('close_tab', { tabId: userTab.id }, target), userTab.id)
+  assert.throws(
+    () => resolveToolTarget('navigate_tab', { tabId: userTab.id }, target, 'chat:A'),
+    (error: unknown) => error instanceof AccessRefusal
+  )
+  assert.throws(
+    () => resolveToolTarget('close_tab', { tabId: userTab.id }, target, 'chat:A'),
+    (error: unknown) => error instanceof AccessRefusal
+  )
+  assert.equal(resolveToolTarget('navigate_tab', { tabId: activeTab.id }, target, 'chat:A'), activeTab.id)
+  assert.equal(resolveToolTarget('close_tab', { tabId: activeTab.id }, target, 'chat:A'), activeTab.id)
+})
+
+test('two sessions own their tabs independently, with a positive control', () => {
+  const tabA = tab(21, false, true, 'chat:A')
+  const tabB = tab(22, false, true, 'chat:B')
+  const target = browser([tabA, tabB], null)
+  assert.equal(resolveToolTarget('read_tab', { tabId: tabA.id }, target, 'chat:A'), tabA.id)
+  assert.throws(
+    () => resolveToolTarget('read_tab', { tabId: tabA.id }, target, 'chat:B'),
+    (error: unknown) => error instanceof AccessRefusal
+  )
+  assert.throws(
+    () => resolveToolTarget('read_tab', { tabId: tabA.id }, target, 'external:codex'),
+    (error: unknown) => error instanceof AccessRefusal
+  )
 })
 
 test('the refusal names no private id, title or url', () => {
-  const privateTab = tab(7, true, true)
+  const privateTab = tab(7, true, true, 'chat:A')
   const target = browser([privateTab], privateTab.id)
   assert.throws(
-    () => resolveToolTarget('list_media', {}, target),
+    () => resolveToolTarget('list_media', {}, target, 'chat:A'),
     (error: unknown) => {
       assert.ok(error instanceof PrivateTabRefusal)
       assert.doesNotMatch(error.message, /7|Private title|private\.example/)
@@ -121,16 +156,31 @@ test('the refusal names no private id, title or url', () => {
 
 test('no active tab refuses a tab tool, while confirm_action may keep a supplied url', () => {
   const target = browser([], null)
-  assert.throws(() => resolveToolTarget('read_tab', {}, target), (error: unknown) => error instanceof NoTargetTabRefusal)
+  assert.throws(() => resolveToolTarget('read_tab', {}, target, 'chat:A'), (error: unknown) => error instanceof NoTargetTabRefusal)
   assert.throws(
-    () => resolveToolTarget('navigate_tab', {}, target),
+    () => resolveToolTarget('navigate_tab', {}, target, 'chat:A'),
     (error: unknown) => error instanceof NoTargetTabRefusal
   )
-  assert.equal(resolveToolTarget('confirm_action', { url: 'https://public.example/pay' }, target), null)
+  assert.equal(resolveToolTarget('confirm_action', { url: 'https://public.example/pay' }, target, 'chat:A'), null)
+  assert.equal(resolveToolTarget('download_video', { url: 'https://public.example/video' }, target, 'chat:A'), null)
   assert.throws(
-    () => resolveToolTarget('confirm_action', {}, target),
+    () => resolveToolTarget('read_tab', { url: 'https://public.example/page' }, target, 'chat:A'),
+    (error: unknown) => error instanceof NoTargetTabRefusal,
+    'a stray url must not make a read_tab skip the target rule'
+  )
+  assert.throws(
+    () => resolveToolTarget('confirm_action', {}, target, 'chat:A'),
     (error: unknown) => error instanceof NoTargetTabRefusal
   )
+})
+
+test('an external caller is denied before any tab resolution', () => {
+  const target = browser([], null)
+  assert.throws(
+    () => assertCallerAllowed('external:codex'),
+    (error: unknown) => error instanceof AccessRefusal
+  )
+  assert.doesNotThrow(() => assertCallerAllowed('chat:A'))
 })
 
 test('the execute switch and the access table are the same set', () => {
@@ -150,7 +200,7 @@ test('the guard runs before presence and activity, and the refusal is content-fr
   const executeAt = source.indexOf('  private async executeBrowserMethod(', runAt)
   assert.ok(runAt >= 0 && executeAt > runAt, 'runBrowserMethod body was not found')
   const run = source.slice(runAt, executeAt)
-  const resolveAt = run.indexOf('resolveToolTarget(method, args, this.browser)')
+  const resolveAt = run.indexOf('resolveToolTarget(method, args, this.browser, owner)')
   const presenceAt = run.indexOf("this.presence?.(presenceId, 'task:start')")
   const activityAt = run.indexOf("this.activity?.('start', method, params, undefined)")
   assert.ok(resolveAt >= 0 && presenceAt > resolveAt && activityAt > resolveAt, 'presence/activity ran before the guard')
@@ -162,4 +212,16 @@ test('the guard runs before presence and activity, and the refusal is content-fr
   assert.match(run, /'tab_not_accessible'/)
   assert.match(run, /'no_tab_target'/)
   assert.doesNotMatch(run.slice(resolveAt, presenceAt), /args\.tabId|url|title/)
+})
+
+test('the agent tool surface has no activation path', () => {
+  const host = readFileSync(path.join(ROOT, 'src/main/agent-host.ts'), 'utf8')
+  const executeAt = host.indexOf('private async executeBrowserMethod(')
+  const executeEnd = host.indexOf('  private providerLabel(', executeAt)
+  assert.ok(executeAt >= 0 && executeEnd > executeAt)
+  const execute = host.slice(executeAt, executeEnd)
+  const guard = readFileSync(path.join(ROOT, 'src/main/tool-tab-guard.ts'), 'utf8')
+  const activation = /\b(activate|activateForOwner|setActive)\s*\(|activeId\s*=/
+  assert.doesNotMatch(execute, activation)
+  assert.doesNotMatch(guard, activation)
 })

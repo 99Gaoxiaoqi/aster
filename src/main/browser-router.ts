@@ -52,9 +52,10 @@ export interface AgentBrowser {
   activeTab(): TabInfo | null
   listTabs(): TabInfo[]
   accessibleToAgent(id: number): boolean
+  accessibleToCaller(caller: string, id: number): boolean
   readTab(id?: number, maxChars?: number): Promise<TabReadResult>
   screenshotTab(id?: number): Promise<TabScreenshotResult>
-  openAgentTab(url: string, group?: string, profileId?: string): Promise<TabInfo>
+  openAgentTab(url: string, group?: string, profileId?: string, owner?: string): Promise<TabInfo>
   navigateAgentTab(id: number, url: string): Promise<TabInfo>
   closeAgentTab(id: number): Promise<{ closed: boolean }>
   confirmAction(request: ConfirmActionRequest): Promise<ConfirmActionResult>
@@ -119,6 +120,10 @@ export class BrowserRouter implements AgentBrowser {
     return this.find(id)?.accessibleToAgent(id) ?? false
   }
 
+  accessibleToCaller(caller: string, id: number): boolean {
+    return this.find(id)?.accessibleToCaller(caller, id) ?? false
+  }
+
   traceTab(id: number): TracedTab | null {
     return this.find(id)?.traceTab(id) ?? null
   }
@@ -161,10 +166,10 @@ export class BrowserRouter implements AgentBrowser {
     return browser.screenshotTab(id)
   }
 
-  async openAgentTab(url: string, group = 'Agent work', profileId?: string): Promise<TabInfo> {
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = `agent:${process.pid}`): Promise<TabInfo> {
     const browser = this.front() ?? this.ensureRegular()
     if (browser === null) throw new Error('No regular window is open to hold the tab.')
-    return browser.openAgentTab(url, group, profileId)
+    return browser.openAgentTab(url, group, profileId, owner)
   }
 
   async navigateAgentTab(id: number, url: string): Promise<TabInfo> {

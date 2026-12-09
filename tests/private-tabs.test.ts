@@ -83,5 +83,4 @@ test('a private tab never reaches the session file', () => {
   assert.notStrictEqual(from, -1, 'sessionState is gone; this assertion is pointing at nothing')
   const body = text.slice(from, text.indexOf('\n  }', from))
   assert.match(body, /!tab\.private/, 'private tabs are not excluded from the saved session')
-  assert.match(body, /!tab\.agent/, 'agent tabs are not excluded from the saved session')
 })

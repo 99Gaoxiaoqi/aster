@@ -46,11 +46,15 @@ export class NoTargetTabRefusal extends ToolTargetRefusal {
   }
 }
 
+export function assertCallerAllowed(caller: string): void {
+  if (caller.startsWith('external:')) throw new AccessRefusal()
+}
+
 export interface TabTargetBrowser {
   activeTab(): TabInfo | null
   listTabs(): TabInfo[]
-  /** Whether the tag is this agent's own tab or the active tab it may read. */
-  accessibleToAgent(id: number): boolean
+  /** Whether this caller owns the tab, or it is the user's active tab. External callers are denied here. */
+  accessibleToCaller(caller: string, id: number): boolean
 }
 
 /**
@@ -62,7 +66,8 @@ export interface TabTargetBrowser {
 export function resolveToolTarget(
   method: string,
   args: Record<string, unknown>,
-  browser: TabTargetBrowser
+  browser: TabTargetBrowser,
+  caller: string
 ): number | null {
   const access = TOOL_TAB_ACCESS[method]
   if (access === undefined || access.touchesTab === 'none') return null
@@ -77,7 +82,7 @@ export function resolveToolTarget(
   if (target === null) throw new NoTargetTabRefusal(access.touchesTab === 'byArg' && access.required)
   // A default-resolved target is the active tab and is necessarily in scope. This check has teeth
   // only for an explicit id: it must be an agent tab or the active one.
-  if (access.readsContent && !browser.accessibleToAgent(target.id)) throw new AccessRefusal()
+  if (!browser.accessibleToCaller(caller, target.id)) throw new AccessRefusal()
   if (access.readsContent && target.private === true) throw new PrivateTabRefusal()
   return target.id
 }
@@ -102,6 +107,7 @@ function allowsUrlWithoutTab(
   return (
     access.touchesTab === 'byArg' &&
     !access.required &&
+    access.urlOnly &&
     requested === undefined &&
     typeof args.url === 'string' &&
     args.url.trim() !== ''

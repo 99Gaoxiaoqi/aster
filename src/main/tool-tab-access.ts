@@ -7,22 +7,27 @@
  * tab. A new case without a row is caught by the test, whether or not it touches a tab.
  */
 export type ToolTabAccess =
-  | { readonly touchesTab: 'none'; readonly readsContent: false }
-  | { readonly touchesTab: 'byArg'; readonly required: boolean; readonly readsContent: boolean }
-  | { readonly touchesTab: 'byDefault'; readonly readsContent: boolean }
+  | { readonly touchesTab: 'none'; readonly readsContent: false; readonly urlOnly: false }
+  | {
+      readonly touchesTab: 'byArg'
+      readonly required: boolean
+      readonly readsContent: boolean
+      readonly urlOnly: boolean
+    }
+  | { readonly touchesTab: 'byDefault'; readonly readsContent: boolean; readonly urlOnly: boolean }
 
 export const TOOL_TAB_ACCESS: Readonly<Record<string, ToolTabAccess>> = {
   // Not a display filter: the private rows are absent from the list so their titles cannot leak.
-  list_tabs: { touchesTab: 'none', readsContent: false },
-  read_tab: { touchesTab: 'byArg', required: false, readsContent: true },
-  screenshot_tab: { touchesTab: 'byArg', required: false, readsContent: true },
-  open_tab: { touchesTab: 'none', readsContent: false },
-  navigate_tab: { touchesTab: 'byArg', required: true, readsContent: false },
-  close_tab: { touchesTab: 'byArg', required: true, readsContent: false },
-  list_media: { touchesTab: 'byArg', required: false, readsContent: true },
-  download_video: { touchesTab: 'byArg', required: false, readsContent: true },
-  media: { touchesTab: 'byArg', required: false, readsContent: true },
-  confirm_action: { touchesTab: 'byArg', required: false, readsContent: true }
+  list_tabs: { touchesTab: 'none', readsContent: false, urlOnly: false },
+  read_tab: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false },
+  screenshot_tab: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false },
+  open_tab: { touchesTab: 'none', readsContent: false, urlOnly: false },
+  navigate_tab: { touchesTab: 'byArg', required: true, readsContent: false, urlOnly: false },
+  close_tab: { touchesTab: 'byArg', required: true, readsContent: false, urlOnly: false },
+  list_media: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false },
+  download_video: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: true },
+  media: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false },
+  confirm_action: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: true }
 }
 
 /** A tool that may resolve its target from the active tab when the caller omits `tabId`. */
