@@ -192,6 +192,17 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
 export const usableEngines = (engines: readonly EngineInfo[]): EngineInfo[] =>
   engines.filter((engine) => engine.state === 'ready' && engine.models.length > 0)
 
+/**
+ * Whether a run can start at all.
+ *
+ * The composer used to ask "is the built-in provider configured", which answers a different question: a CLI
+ * engine on this machine is ready without any key, so that gate told a person who could run a turn that they
+ * could not. Ask the catalog instead: it is the one place that knows which runners are usable, and
+ * `configured` for the built-in provider is derived from the same facts.
+ */
+export const canStartRun = (engines: readonly EngineInfo[] | undefined): boolean =>
+  engines !== undefined && usableEngines(engines).length > 0
+
 export const engineById = (engines: readonly EngineInfo[], id: string): EngineInfo | undefined =>
   engines.find((engine) => engine.id === id)
 
