@@ -16,6 +16,7 @@ import {
 } from '../../shared/provider-endpoint'
 import { PI_EFFORT_LEVELS, inheritCapabilities, withConfiguredModel } from '../../shared/engines'
 import { discoverProviderModels } from '../model-discovery'
+import { providerTransportReady } from '../../shared/provider-readiness'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
 import type { StoredWireMessage } from '../chat-store'
 import type { AgentEngine, EngineTurnRequest, EngineTurnResult, PendingToolCall } from '../engine'
@@ -222,7 +223,7 @@ export const createPiEngine = (provider: ProviderConfig): AgentEngine => ({
   },
   completeTurn: async (request: EngineTurnRequest): Promise<EngineTurnResult> => {
     const startedAt = Date.now()
-    if (provider.apiKey.trim() === '' || provider.baseUrl.trim() === '') {
+    if (!providerTransportReady(provider)) {
       throw new Error('Connect a model and key before using the pi runner.')
     }
     const loaded = await loadDefault()
