@@ -53,6 +53,13 @@ export function assertCallerAllowed(caller: string): void {
 export interface TabTargetBrowser {
   activeTab(): TabInfo | null
   listTabs(): TabInfo[]
+  /**
+   * True when the id exists, but only in a window the browser refuses to enumerate.
+   *
+   * It is required rather than optional: a fake that forgot to answer would let the private-window
+   * branch below silently disappear from the test suite.
+   */
+  privateTab(id: number): boolean
   /** Whether this caller owns the tab, or it is the user's active tab. External callers are denied here. */
   accessibleToCaller(caller: string, id: number): boolean
 }
@@ -73,6 +80,13 @@ export function resolveToolTarget(
   if (access === undefined || access.touchesTab === 'none') return null
   const requested = optionalNumber(args.tabId)
   const target = targetOf(access, requested, args, browser)
+  if (target === null && requested !== undefined && browser.privateTab(requested)) {
+    // The id is real, it is just in a window this browser never enumerates - a private window's tab,
+    // which is `private` for the same reason a private tab in a regular window is. It is the same
+    // promise, so it is refused with the same words; "There is no tab 7." would tell the person their
+    // browser is broken when the truth is that the page is private.
+    throw new PrivateTabRefusal()
+  }
   if (target === null && requested !== undefined && access.touchesTab === 'byArg') {
     // An explicit id that is not present is the operation's "no such tab" error, not a second
     // target guess. The caller still gets the id it named.

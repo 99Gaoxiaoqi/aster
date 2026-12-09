@@ -1,0 +1,29 @@
+/**
+ * The site a prompt is filed under: the hostname of the page the person was looking at.
+ *
+ * This is the one place that decides whether that hostname leaves the window. It is written into
+ * `chats/<id>.json` by `persistChat()` and fed to site learning, so a private page that took this
+ * path would keep its name on disk after the window closed - the opposite of what the window
+ * promised. The test is `private`, which is true for every tab of a private window (that window's
+ * manager sets `defaultPrivate`) as well as for a private tab inside a regular one; both promise
+ * the same thing, so both answer the same way here.
+ *
+ * An unknown tab answers `undefined` too. Not recording a site is always safe; guessing one from a
+ * stale id is not.
+ *
+ * Deliberately not covered here: `request.references`. A page the person chose to quote does keep its
+ * url and title in the transcript (`AgentReference`, agent/index.ts writes it into the turn). That is
+ * an explicit hand-off of one page, not a record of what was visited, so it stays - recorded here so
+ * it is not later mistaken for a hole in this promise.
+ */
+import type { TabInfo } from '../shared/types'
+
+/** `undefined` means "record nothing" - not "record an empty site". */
+export function siteOfTab(tab: Pick<TabInfo, 'private'> | undefined, url: string): string | undefined {
+  if (tab === undefined || tab.private === true) return undefined
+  try {
+    return new URL(url).hostname.replace(/^www\./, '') || undefined
+  } catch {
+    return undefined
+  }
+}

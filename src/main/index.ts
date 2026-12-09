@@ -14,6 +14,7 @@ import { writeRefusal } from '../shared/selection-write'
 import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
+import { siteOfTab } from './prompt-site'
 import { AgentRunTracker } from './agent-run'
 import { AgentNotifications } from './agent-notifications'
 import { attentionCopy } from './agent-notification-copy'
@@ -4061,15 +4062,17 @@ function registerIpc(): void {
   ipcMain.handle('aster:agent:prompt', (event, request: PromptRequest) => {
     // The site is filled here, not by the renderer: main knows which page the tab has actually loaded,
     // and the suggestion ledger counts requests per site from the record rather than from the message.
+    // A private page contributes nothing here - `siteOfTab` is where that promise is kept, because this
+    // value is written into the chat file and fed to site learning. The tab comes from the sending
+    // window's own manager and never from `router.listTabs()`: the router flattens regular windows
+    // only, so it would answer "not private" for exactly the tab this is about and the hostname would
+    // quietly go back to being written down.
     let site: string | undefined
     const manager = browserFor(event)
     if (request?.activeTabId != null && manager !== null) {
-      try {
-        const url = manager.webContentsOf(request.activeTabId)?.getURL() ?? ''
-        site = new URL(url).hostname.replace(/^www\./, '') || undefined
-      } catch {
-        site = undefined
-      }
+      const id = request.activeTabId
+      const tab = manager.listTabs().find((entry) => entry.id === id)
+      site = siteOfTab(tab, manager.webContentsOf(id)?.getURL() ?? '')
     }
     const runRequest = site === undefined ? request : { ...request, site }
     return agent?.prompt(runRequest).then((answer) => {

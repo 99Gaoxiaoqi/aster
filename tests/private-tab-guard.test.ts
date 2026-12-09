@@ -49,14 +49,18 @@ const tab = (
 
 const browser = (
   tabs: Array<TabInfo & { owner?: string; openedBy?: string }>,
-  active: number | null
+  active: number | null,
+  /** Ids that live in a private window: real, but never in `tabs`. */
+  hidden: number[] = []
 ): {
   activeTab: () => TabInfo | null
   listTabs: () => TabInfo[]
+  privateTab: (id: number) => boolean
   accessibleToCaller: (caller: string, id: number) => boolean
 } => ({
   activeTab: () => tabs.find((entry) => entry.id === active) ?? null,
   listTabs: () => tabs,
+  privateTab: (id) => hidden.includes(id),
   accessibleToCaller: (caller, id) => {
     if (caller.startsWith('external:')) return false
     const entry = tabs.find((candidate) => candidate.id === id)
@@ -152,6 +156,28 @@ test('the refusal names no private id, title or url', () => {
       return true
     }
   )
+})
+
+test('a private window id is refused as private, not reported as a missing tab', () => {
+  // The id is real and the agent is told it in <active-tab id="20" />, so this is the one path where
+  // "There is no tab 20." is a lie the person can see through: the page is on their screen.
+  const publicTab = tab(8, false)
+  const target = browser([publicTab], publicTab.id, [20])
+  for (const [method, access] of Object.entries(TOOL_TAB_ACCESS)) {
+    if (access.touchesTab !== 'byArg') continue
+    assert.throws(
+      () => resolveToolTarget(method, { tabId: 20 }, target, 'chat:A'),
+      (error: unknown) => {
+        assert.ok(error instanceof PrivateTabRefusal, `${method} did not refuse a private window tab`)
+        assert.doesNotMatch(error.message, /20|no tab/i)
+        return true
+      }
+    )
+  }
+  // The id was not reachable before the change and must not be now: the guard never hands it on.
+  assert.throws(() => resolveToolTarget('read_tab', { tabId: 20 }, target, 'chat:A'), PrivateTabRefusal)
+  // Control: a public tab in the same browser still resolves, or the branch above proves nothing.
+  assert.equal(resolveToolTarget('read_tab', { tabId: publicTab.id }, target, 'chat:A'), publicTab.id)
 })
 
 test('no active tab refuses a tab tool, while confirm_action may keep a supplied url', () => {
