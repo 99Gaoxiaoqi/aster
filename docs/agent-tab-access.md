@@ -50,3 +50,21 @@ navigate_tab / close_tab         解析统一到 activeId/显式 id；private �
 
 变异：删掉 `list_media` 行 ⇒ 结构闸和拒绝测试红；删掉 `accessibleToAgent` 调用 ⇒ 其他会话
 测试红；删掉 `runBrowserMethod` 的预解析调用 ⇒ 顺序测试红。
+
+## 真窗口读数（诊断构建只加临时启动块）
+
+在隔离 profile 的 regular window 里创建一个 `private: true`、active 的标签，然后从真实 router
+读同一支 `resolveToolTarget`：
+
+```
+l42-real resolve refused list_media      那个标签是隐私标签页，agent 不能操作它。
+l42-real resolve refused confirm_action  那个标签是隐私标签页，agent 不能操作它。
+l42-real resolve allowed navigate_tab    2
+l42-real resolve allowed close_tab       2
+l42-real op navigate refused            navigate_tab can only move an Aster agent tab.
+l42-real op close refused               The agent may close only tabs that it opened.
+```
+
+前两条在确认框/媒体列表产生前就被拒；`navigate`/`close` 不挂 private，但仍被原有的 agent-only
+规则拒绝（不是“全放行”）。四条拒绝文案都没有标题、URL 或媒体名。探针的 Chromium 加载 stderr
+不属于这四条文案。
