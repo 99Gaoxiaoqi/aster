@@ -67,6 +67,15 @@ test('the write spelling and the live set are the same shared function', () => {
   })
 })
 
+/**
+ * A supplement, not the contract.
+ *
+ * It matches three literal spellings on one line, so `'chat:' + id` or a new prefix walks past it - and
+ * when the vocabulary function itself is mutated this test stays green, because it excludes
+ * tab-owner.ts. What it buys is a red light for the next hand-written copy at a call site. The
+ * contract is the function-level assertion above: the write side and the live set are the same
+ * function, not two spellings that happen to agree.
+ */
 test('owner spellings are only built by the shared module', () => {
   const root = process.env.ASTER_REPO_ROOT ?? ''
   assert.notEqual(root, '', 'ASTER_REPO_ROOT is required for the vocabulary scan')
