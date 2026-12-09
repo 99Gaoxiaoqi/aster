@@ -3909,8 +3909,6 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     console.warn(`[tabs] owner reconciliation skipped: ${error instanceof Error ? error.message : String(error)}`)
   })
 
-
-
   // What this launch was asked to open (default browser, "Open with"). Windows and Linux hand it as an
   // argument; the Mac sends open-url, which this build's platforms do not use.
   for (const url of launchTargets(appArguments(process.argv, process.defaultApp === true), process.cwd(), isOpenableFile)) {

@@ -486,7 +486,13 @@ export class BrowserManager {
   private behaviourSource: (() => BehaviourSettings) | null = null
   private saveTimer: NodeJS.Timeout | undefined
   private restored = false
-  /** The identities the last reconciliation saw; hand-back must not write a dead one. */
+  /**
+   * The identities the last reconciliation saw; hand-back must not write a dead one.
+   *
+   * Per-manager is safe today because restored tabs are created only in the windows that own them at
+   * startup, and runtime tabs add their owner in `openAgentTab()`. If a future window can inherit
+   * restored tabs, this must become a process-level source rather than a copied set.
+   */
   private liveOwners: ReadonlySet<string> = new Set()
   /** The link-address pill over the page's foot; created with the window, empty until a link is hovered. */
   private readonly linkStatus: LinkStatusView
@@ -1866,8 +1872,6 @@ export class BrowserManager {
           record.group = 'Workspace'
           record.color = USER_TAB_COLOR
         }
-      } else {
-        record.openedBy = next.openedBy
       }
       if (next.orphan) {
         // An orphan is no longer an agent tab: make it a real user tab, not merely a tab whose owner
