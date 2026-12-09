@@ -4070,9 +4070,8 @@ function registerIpc(): void {
     let site: string | undefined
     const manager = browserFor(event)
     if (request?.activeTabId != null && manager !== null) {
-      const id = request.activeTabId
-      const tab = manager.listTabs().find((entry) => entry.id === id)
-      site = siteOfTab(tab, manager.webContentsOf(id)?.getURL() ?? '')
+      const tab = manager.listTabs().find((entry) => entry.id === request.activeTabId)
+      site = siteOfTab(tab)
     }
     const runRequest = site === undefined ? request : { ...request, site }
     return agent?.prompt(runRequest).then((answer) => {

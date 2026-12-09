@@ -85,6 +85,13 @@ export function resolveToolTarget(
     // which is `private` for the same reason a private tab in a regular window is. It is the same
     // promise, so it is refused with the same words; "There is no tab 7." would tell the person their
     // browser is broken when the truth is that the page is private.
+    //
+    // This check deliberately does not look at `readsContent`, unlike the private-tab rule below. The
+    // difference is reach, not content: a private tab inside a regular window is inside the agent's
+    // reach, so navigate and close stay legal and only reading is refused. A private window is not in
+    // the router at all - the agent has no handle on it - so "cannot operate it" is true of close and
+    // navigate too. Do not "align" this with the line below; that would put "There is no tab N." back
+    // on read_tab for exactly the tabs this exists to explain.
     throw new PrivateTabRefusal()
   }
   if (target === null && requested !== undefined && access.touchesTab === 'byArg') {

@@ -8,6 +8,12 @@
  * manager sets `defaultPrivate`) as well as for a private tab inside a regular one; both promise
  * the same thing, so both answer the same way here.
  *
+ * One record, one answer: both the private flag and the hostname come from the same `TabInfo`, so they
+ * cannot disagree. Reading the url separately from `webContentsOf(id).getURL()` would let the tab and
+ * the page it is on be two different moments - "this is not private" from the record and "this is the
+ * new host" from the view. The manager keeps `record.url` current on every navigation, which is the
+ * fact the tab list already shows, so nothing is lost by not asking the view.
+ *
  * An unknown tab answers `undefined` too. Not recording a site is always safe; guessing one from a
  * stale id is not.
  *
@@ -19,10 +25,10 @@
 import type { TabInfo } from '../shared/types'
 
 /** `undefined` means "record nothing" - not "record an empty site". */
-export function siteOfTab(tab: Pick<TabInfo, 'private'> | undefined, url: string): string | undefined {
+export function siteOfTab(tab: Pick<TabInfo, 'private' | 'url'> | undefined): string | undefined {
   if (tab === undefined || tab.private === true) return undefined
   try {
-    return new URL(url).hostname.replace(/^www\./, '') || undefined
+    return new URL(tab.url).hostname.replace(/^www\./, '') || undefined
   } catch {
     return undefined
   }

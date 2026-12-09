@@ -21,26 +21,26 @@ import test from 'node:test'
 
 import { siteOfTab } from '../src/main/prompt-site.js'
 
-const regular = { private: false }
-const privateTab = { private: true }
+const regular = { private: false, url: '' }
+const privateTab = { private: true, url: '' }
 
 test('a private tab records no site at all', () => {
-  assert.equal(siteOfTab(privateTab, 'https://example.com/secret/page'), undefined)
-  assert.equal(siteOfTab(privateTab, 'https://www.example.com/'), undefined)
-  // One field, one branch: a private window's manager sets `defaultPrivate`, so every tab it creates
+  assert.equal(siteOfTab({ private: true, url: 'https://example.com/secret/page' }), undefined)
+  assert.equal(siteOfTab({ private: true, url: 'https://www.example.com/' }), undefined)
+  // One record, one branch: a private window's manager sets `defaultPrivate`, so every tab it creates
   // carries `private` for the same reason a private tab in a regular window does.
 })
 
 test('a regular tab still records its hostname, minus www.', () => {
-  assert.equal(siteOfTab(regular, 'https://www.Example.com/a?b=c'), 'example.com')
-  assert.equal(siteOfTab(regular, 'https://docs.test:8443/x'), 'docs.test')
+  assert.equal(siteOfTab({ private: false, url: 'https://www.Example.com/a?b=c' }), 'example.com')
+  assert.equal(siteOfTab({ private: false, url: 'https://docs.test:8443/x' }), 'docs.test')
 })
 
 test('a tab main cannot identify, or a page with no host, records nothing', () => {
-  assert.equal(siteOfTab(undefined, 'https://example.com/'), undefined)
-  assert.equal(siteOfTab(regular, 'about:blank'), undefined)
-  assert.equal(siteOfTab(regular, ''), undefined)
-  assert.equal(siteOfTab(regular, 'not a url'), undefined)
+  assert.equal(siteOfTab(undefined), undefined)
+  assert.equal(siteOfTab({ private: false, url: 'about:blank' }), undefined)
+  assert.equal(siteOfTab({ private: false, url: '' }), undefined)
+  assert.equal(siteOfTab({ private: false, url: 'not a url' }), undefined)
 })
 
 test('the prompt handler decides the site through siteOfTab, not from the URL alone', () => {
@@ -56,7 +56,9 @@ test('the prompt handler decides the site through siteOfTab, not from the URL al
   // with every test still green. That is why the receiver is named here.
   assert.match(handler, /const manager = browserFor\(event\)/, 'the handler does not use the sending window')
   assert.match(handler, /manager\.listTabs\(\)\.find\(/, 'the handler never asks which tab it is about')
-  assert.match(handler, /siteOfTab\(tab, /, 'the handler computes the site without the private check')
+  // One record, one answer: the url must not be read separately from the private flag.
+  assert.doesNotMatch(handler, /webContentsOf/, 'the handler reads the page from a second source')
+  assert.match(handler, /siteOfTab\(tab\)/, 'the handler computes the site without the private check')
   assert.doesNotMatch(handler, /new URL\(url\)\.hostname/, 'the handler still turns a URL into a site on its own')
 })
 

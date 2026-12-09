@@ -174,6 +174,28 @@ test('a private window id is refused as private, not reported as a missing tab',
       }
     )
   }
+  // Named individually because the rule above is deliberately *not* `readsContent`-gated, and the next
+  // person will otherwise "align" navigate/close with the private-tab rule below:
+  //   private tab in a regular window -> in reach, only reading refused
+  //   private window's tab           -> out of reach, nothing may touch it
+  // The control for the first row is the same browser answering `close_tab`/`navigate_tab` normally.
+  const reachablePrivate = tab(9, true, true, 'chat:A')
+  const inReach = browser([reachablePrivate], null)
+  assert.throws(() => resolveToolTarget('close_tab', { tabId: 20 }, target, 'chat:A'), PrivateTabRefusal)
+  assert.throws(
+    () => resolveToolTarget('navigate_tab', { tabId: 20 }, target, 'chat:A'),
+    PrivateTabRefusal
+  )
+  assert.equal(resolveToolTarget('close_tab', { tabId: reachablePrivate.id }, inReach, 'chat:A'), reachablePrivate.id)
+  assert.equal(
+    resolveToolTarget('navigate_tab', { tabId: reachablePrivate.id }, inReach, 'chat:A'),
+    reachablePrivate.id
+  )
+  assert.throws(
+    () => resolveToolTarget('read_tab', { tabId: reachablePrivate.id }, inReach, 'chat:A'),
+    PrivateTabRefusal,
+    'a private tab in a regular window must still refuse reading'
+  )
   // The id was not reachable before the change and must not be now: the guard never hands it on.
   assert.throws(() => resolveToolTarget('read_tab', { tabId: 20 }, target, 'chat:A'), PrivateTabRefusal)
   // Control: a public tab in the same browser still resolves, or the branch above proves nothing.
