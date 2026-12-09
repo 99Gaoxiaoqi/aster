@@ -412,6 +412,14 @@ export interface AgentState {
   effortAdjusted?: boolean
   /** Every runner, with its models and readiness, for the composer's menu. */
   engines?: EngineInfo[]
+  /**
+   * CLIs that exist but cannot be used, with the reason verbatim.
+   *
+   * The catalog keeps them out of the menu - a row that fails on its first message is worse than no
+   * row - but the composer must be able to say "found it, could not run it" instead of "install a
+   * CLI", which is a different sentence and the wrong advice.
+   */
+  unavailableEngines?: Array<{ id: string; name: string; reason: string; failure?: 'timeout' | 'exit' | 'no-version' }>
   /** Messages waiting behind the running reply, oldest first. */
   queue?: QueuedPrompt[]
   chatId?: string

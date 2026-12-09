@@ -279,6 +279,8 @@ export interface IpcContract {
   'aster:agent:closeRunTabs': (replyId: string) => Promise<{ closed: number; restorable: Array<{ url: string; title: string }> }>
   'aster:agent:keepRunTabs': (replyId: string) => Promise<boolean>
   'aster:agent:state': () => Promise<AgentState>
+  /** Look again for CLI engines now, discarding the cached answer; resolves with the new state. */
+  'aster:agent:refreshEngines': () => Promise<AgentState | null>
   'aster:agent:stop': () => Promise<StopReport | null>
   'aster:agent:stopSubagent': (input: { callId: string; index: number }) => Promise<boolean>
   'aster:agent:switchEngine': (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>
