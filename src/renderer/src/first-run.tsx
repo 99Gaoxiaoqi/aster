@@ -86,21 +86,45 @@ export const FirstRunWizard = (): ReactElement | null => {
     }
   }, [])
 
-  /** Answers the question whether the person finishes or skips: "asked and declined" is still an answer. */
-  const finish = useCallback(async () => {
+  /**
+   * Records the answer, and says whether the store kept it.
+   *
+   * Two callers need different things after this: skipping and finishing hide the wizard, while a finished
+   * import has to keep the card up so the per-category result stays readable. What they share is the write,
+   * and a failed write must leave the wizard up either way - hiding it would lose the answer as well.
+   */
+  const recordAnswer = useCallback(async (): Promise<boolean> => {
     try {
       const stored = await window.aster.firstRun.done()
       if (!stored) {
         setError(t('import.recordFailed'))
-        return
+        return false
       }
+      return true
     } catch {
       // A failed write means the wizard returns next launch. Better than hiding it and losing the answer.
       setError(t('import.recordFailed'))
-      return
+      return false
     }
-    setNeeded(false)
   }, [t])
+
+  /** Answers the question whether the person finishes or skips: "asked and declined" is still an answer. */
+  const finish = useCallback(async () => {
+    if (await recordAnswer()) setNeeded(false)
+  }, [recordAnswer])
+
+  /**
+   * A finished import is an answer. The question was "bring your data over?", and the person did it, so the
+   * flag is written now and the next launch does not ask again - no second press of 开始使用 needed.
+   *
+   * The card deliberately stays up: the run's per-category result is the point of the run, and closing on
+   * success would hide it. 开始使用 only hides the card, and writing the same answer twice costs nothing.
+   * Failure, a refusal and "nothing selected" never reach here: `onImported` fires only for a run that came
+   * back done.
+   */
+  const imported = useCallback(() => {
+    void recordAnswer()
+  }, [recordAnswer])
 
   if (!ready || !needed) return null
 
@@ -127,7 +151,10 @@ export const FirstRunWizard = (): ReactElement | null => {
             <h2 style={{ margin: '0 0 8px', fontSize: 'calc(15px * var(--font-scale))', letterSpacing: '-.02em' }}>{t('import.chooseTitle')}</h2>
             <p style={muted}>{t('import.chooseBody')}</p>
             <div style={{ marginTop: '16px' }}>
-              <ImportPanel finish={{ label: t('import.finish'), onClick: () => void finish() }} />
+              <ImportPanel
+                onImported={imported}
+                finish={{ label: t('import.finish'), onClick: () => void finish() }}
+              />
             </div>
           </>
         ) : null}
