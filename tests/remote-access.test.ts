@@ -57,6 +57,7 @@ interface Harness {
   audit: AuditLog
   tabs: TabInfo[]
   fetchCalls: number
+  released: string[]
 }
 
 const makeHarness = (options: {
@@ -79,12 +80,15 @@ const makeHarness = (options: {
   })
   const audit = new AuditLog(join(dir, 'audit-log.jsonl'), () => options.now ?? 10_000)
   const tabs: TabInfo[] = [tab(1, 'default')]
+  const released: string[] = []
   const browser = {
     listTabs: () => tabs,
     accessibleToCaller: (_caller: string, id: number, grant?: { profile: string }) =>
       tabs.some((entry) => entry.id === id && entry.profileId === grant?.profile),
     ownsTab: (_caller: string, id: number) => tabs.some((entry) => entry.id === id),
-    releaseOwner: () => undefined,
+    releaseOwner: (caller: string) => {
+      released.push(caller)
+    },
     readTab: async (id?: number) => ({ tabId: id, text: `text ${id}` }),
     screenshotTab: async (id?: number) => ({ tabId: id, dataUrl: 'data:image/png;base64,AA==' }),
     openAgentTab: async (url: string, group?: string, profileId?: string) => {
@@ -125,7 +129,7 @@ const makeHarness = (options: {
   }
   // Production starts this once at bootstrap; `turnOn` before it only remembers the request.
   remote.start()
-  return { dir, settings, profiles, remote, audit, tabs, fetchCalls: state.fetchCalls }
+  return { dir, settings, profiles, remote, audit, tabs, fetchCalls: state.fetchCalls, released }
 }
 
 const endpoint = (remote: RemoteAccess): string => {
@@ -158,6 +162,36 @@ test('turning it on makes a Profile and a key, and a remote client drives only t
     assert.ok(audit.some((entry) => entry.event === 'enabled'))
     assert.ok(audit.some((entry) => entry.event === 'tool-call' && entry.detail === 'list_tabs'))
     assert.ok(!JSON.stringify(audit).includes(harness.remote.token() ?? 'no-key'), 'the key reached the audit log')
+  } finally {
+    await harness.remote.close()
+    rmSync(harness.dir, { recursive: true, force: true })
+  }
+})
+
+test('closing one session releases only the caller that ended', async () => {
+  const harness = makeHarness()
+  try {
+    await harness.remote.turnOn('new')
+    const key = harness.remote.token() ?? ''
+    const first = new RemoteMcpClient(endpoint(harness.remote), key)
+    const second = new RemoteMcpClient(endpoint(harness.remote), key)
+    await first.initialize()
+    await second.initialize()
+    assert.ok(first.sessionId !== null && second.sessionId !== null)
+    assert.equal(harness.remote.state().sessions, 2)
+
+    await fetch(endpoint(harness.remote), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${key}`, 'mcp-session-id': first.sessionId ?? '' }
+    })
+    assert.deepEqual(harness.released, [`external:${first.sessionId}`])
+    assert.equal(harness.remote.state().sessions, 1)
+
+    await fetch(endpoint(harness.remote), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${key}`, 'mcp-session-id': second.sessionId ?? '' }
+    })
+    assert.deepEqual(harness.released, [`external:${first.sessionId}`, `external:${second.sessionId}`])
   } finally {
     await harness.remote.close()
     rmSync(harness.dir, { recursive: true, force: true })
