@@ -11,6 +11,7 @@ import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
 import { normalizeSiteInput } from './activity-filter'
 import { normalizeSiteList } from './page-translate-model'
 import { parseNewWindowTarget } from '../shared/window-model'
+import { DEFAULT_PROVIDER_BASE_URL, normalizeProviderBaseUrl } from '../shared/provider-endpoint'
 import { DEFAULT_REMOTE_AUTO_OFF } from '../shared/remote'
 import { sanitizeTranslateSettings } from '../shared/inpage-translate'
 
@@ -20,7 +21,7 @@ export { APPEARANCE_DEFAULTS, BEHAVIOUR_DEFAULTS, FONT_SCALE_MAX, FONT_SCALE_MIN
 import { APPEARANCE_DEFAULTS, BEHAVIOUR_DEFAULTS, sanitizeAppearance } from './settings-rules'
 const DEFAULTS: Settings = {
   provider: {
-    baseUrl: 'https://api.openai.com/v1',
+    baseUrl: DEFAULT_PROVIDER_BASE_URL,
     apiKey: '',
     model: 'gpt-4.1-mini',
     protocol: 'openai-chat',
@@ -226,9 +227,13 @@ export class SettingsStore {
 
   setProvider(provider: ProviderConfig): void {
     const apiKey = provider.apiKey.trim() || this.data.provider.apiKey
+    // Saved through the same normalization the file is read through: a person who types …/api and an
+    // existing profile that already holds …/api both end up at …/api/v1, so the agent and the translator
+    // ask the same endpoint - and it is the one the translator was already reaching successfully.
+    const baseUrl = normalizeProviderBaseUrl(provider.baseUrl)
     const protocol = provider.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat'
     const supportsImages = provider.supportsImages === true
-    this.data = { ...this.data, provider: { ...provider, apiKey, protocol, supportsImages } }
+    this.data = { ...this.data, provider: { ...provider, baseUrl, apiKey, protocol, supportsImages } }
     this.write()
   }
 

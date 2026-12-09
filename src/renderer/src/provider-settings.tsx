@@ -75,6 +75,9 @@ export function ProviderSettings(): ReactElement {
         <span>{t('provider.baseUrl')}</span>
         <input onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" value={baseUrl} />
       </label>
+      {/* One line, because the convention is the fix: the address ends at the version segment, and an
+          address that stops earlier is normalized on save. Two examples cover both shipped providers. */}
+      <p className="hint">{t('provider.baseUrlHint')}</p>
       <label className="field">
         <span>{t('provider.protocol')}</span>
         <select
