@@ -1,6 +1,6 @@
 # External MCP: identity, grant and entry semantics
 
-**Status: proposal for #39. No product code in this lane and no merge.** This document defines the external-caller contract that sits on top of #41. Implementation waits for the #49 ownership-expiry decision and PM review.
+**Status: implementation for #39. Code and this document land together.** This document defines the external-caller contract that sits on top of #41 and #49. The transport is the existing `remote-server.ts`; the implementation adds the session identity, grant, and owner path described here.
 
 ## 1. What already exists
 
@@ -125,17 +125,15 @@ Consequences:
 - A hand-back may restore `owner` to `openedBy` only through the existing user action. The external client cannot hand a tab back to itself.
 - External callers do not get an implicit "last tab" or active-tab pointer. `list_tabs` is the discovery mechanism; every content read names a tab.
 
-### #49 dependency
+### Lifecycle rule (#49)
 
-This proposal deliberately does not decide what happens to `owner=external:<session-id>` after the session ends. #49 must define that as part of the single orphan rule, including how a stale external id becomes a user-owned tab and when `openedBy` is cleared or retained. No implementation may add an ad-hoc conversion before #49 freezes that rule.
-
-The same rule must cover:
+Session end calls `BrowserRouter.releaseOwner(caller)`, which removes the caller from that manager's live set and reuses `reconcileTabOwner`/`reconcileOwners`; it does not write a second owner rule. The same transition covers:
 
 - `owner=chat:<deleted-chat>`;
 - `owner=agent:<stale-pid>`;
 - `owner=external:<ended-session>`.
 
-Until #49 lands, external tabs are a known lifecycle gap, not a reason to keep a grant alive.
+At startup the external set is necessarily empty because an MCP session cannot survive the process; a restored `external:` owner is therefore an orphan. A runtime session end converts its own tabs to user immediately. The invariant is enforced at `handBackTab`, the single hand-back write point, so a dead `openedBy` cannot become a new owner.
 
 ## 6. Tool surface
 
@@ -202,12 +200,12 @@ The #49 readings add one more row after its rule is frozen: an ended session's t
 - No new permissions for clipboard, downloads, local files, skills, `fetch_page`, `confirm_action`, or raw JavaScript.
 - No promise that an external tab survives a session; that is #49.
 
-## 10. Implementation order after review
+## 10. Implementation order
 
-1. Review this document with PM; resolve whether the Profile grant is the only explicit grant or whether a narrower tab picker is required.
-2. Land #49's orphan rule first, including the external stale-session fixture.
-3. Extend the single access primitive with the grant parameter and make `remote-tools` pass the session identity; do not fork the policy.
-4. Add the six-tool wire test and the real local server readings above.
-5. Only then expose a client setup snippet in Settings; the transport is already present.
+1. #49's ownership rule is merged; external stale tabs are part of its same reconciliation.
+2. `RemoteServer` passes the server-issued session id to `RemoteAccess`; the caller is `external:<session-id>`.
+3. `accessFor` is the only access predicate; `remote-tools` passes the Profile grant and requires an explicit `tabId`.
+4. `open_tab` writes `owner/openedBy=caller`; navigate/close require `ownsTab`.
+5. The six-tool wire test exercises initialize, list, open, read, and refusal; no second transport or tool table exists.
 
-No merge is requested by this document. It is a review artifact for #39.
+The implementation keeps the transport, tool allowlist, and target rule in their existing homes; only the caller identity and grant reach the access predicate.

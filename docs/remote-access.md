@@ -20,14 +20,16 @@
 
 | 工具 | 约束 |
 |---|---|
-| `list_tabs` | 只列**选定 Profile** 的标签页；`private` 标签页（profileId 为 null）不出现 |
-| `read_tab` | 必须显式 `tabId`；每次调用重新校验标签属于选定 Profile 且非私密 |
+| `list_tabs` | 只列 `accessFor` 能通过的标签：本会话自己的 agent 标签 + 用户当前前台 active 的用户标签；`private` 和后台用户标签不出现 |
+| `read_tab` | 必须显式 `tabId`；每次调用重新校验 Profile、非私密、网页地址和 `accessFor` |
 | `screenshot_tab` | 同上 |
-| `open_tab` | 只接受 `http:` / `https:` / `about:blank`；新标签落在选定 Profile |
-| `navigate_tab` | 只操作本会话自己的 agent 标签，且属于选定 Profile |
-| `close_tab` | 只关闭本会话自己的 agent 标签，且属于选定 Profile |
+| `open_tab` | 只接受 `http:` / `https:` / `about:blank`；新标签落在选定 Profile，`owner/openedBy=external:<session-id>` |
+| `navigate_tab` | 只操作本会话自己的 agent 标签；用户 active 标签可读但不可写 |
+| `close_tab` | 只关闭本会话自己的 agent 标签；用户 active 标签可读但不可写 |
 
-标签 id 是顺序、可猜的，所以边界不是“列表里没给你看”，而是**每次调用都重新查**（`remote-tools.ts` 的 `tabInProfile`）。
+标签 id 是顺序、可猜的，所以边界不是“列表里没给你看”，而是**每次调用都重新查**（`remote-tools.ts` 的 `tabInProfile` 和 `tab-ownership.ts` 的 `accessFor`）。
+
+一个 MCP 会话的 caller 是服务端签发的 `external:<mcp-session-id>`，不是客户端自报的 client name。grant 由用户在 Settings 里打开 Remote Access 并选定 Profile 产生，绑定该会话和 Profile；换 key、换 Profile、Disconnect all、关闭远程访问、24h 空闲和退出都会结束会话并调用 `releaseOwner`，其标签按 #49 规则转 user。外部 caller 没有 implicit active tab：`read_tab` 必须带 id；只有 Aster 窗口层面的前台窗口里、用户自己开的 active 标签算“用户指着这一页”，不是 OS 应用焦点。
 
 **明确拒绝的**
 

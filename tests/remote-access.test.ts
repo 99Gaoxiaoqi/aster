@@ -81,6 +81,10 @@ const makeHarness = (options: {
   const tabs: TabInfo[] = [tab(1, 'default')]
   const browser = {
     listTabs: () => tabs,
+    accessibleToCaller: (_caller: string, id: number, grant?: { profile: string }) =>
+      tabs.some((entry) => entry.id === id && entry.profileId === grant?.profile),
+    ownsTab: (_caller: string, id: number) => tabs.some((entry) => entry.id === id),
+    releaseOwner: () => undefined,
     readTab: async (id?: number) => ({ tabId: id, text: `text ${id}` }),
     screenshotTab: async (id?: number) => ({ tabId: id, dataUrl: 'data:image/png;base64,AA==' }),
     openAgentTab: async (url: string, group?: string, profileId?: string) => {
@@ -259,6 +263,9 @@ test('24 hours without a request turns it off, on a moved clock', async () => {
       profiles: { has: (id) => id === 'default', create: () => null },
       browser: {
         listTabs: () => [],
+        accessibleToCaller: () => false,
+        ownsTab: () => false,
+        releaseOwner: () => undefined,
         readTab: async () => ({}),
         screenshotTab: async () => ({}),
         openAgentTab: async () => tab(1, 'default'),
@@ -282,6 +289,9 @@ test('24 hours without a request turns it off, on a moved clock', async () => {
       profiles: { has: (id) => id === 'default', create: () => null },
       browser: {
         listTabs: () => [],
+        accessibleToCaller: () => false,
+        ownsTab: () => false,
+        releaseOwner: () => undefined,
         readTab: async () => ({}),
         screenshotTab: async () => ({}),
         openAgentTab: async () => tab(1, 'default'),

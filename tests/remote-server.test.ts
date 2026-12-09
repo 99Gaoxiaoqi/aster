@@ -17,6 +17,7 @@ import test from 'node:test'
 import type { TabInfo } from '../src/shared/types'
 import { REMOTE_REFUSED_CODE } from '../src/shared/remote'
 import { RemoteServer, bearerToken, sameToken, waitAfter } from '../src/main/remote-server'
+import { accessFor, type ExternalGrant } from '../src/main/tab-ownership'
 import { createRemoteTools } from '../src/main/remote-tools'
 import { RemoteMcpClient, replyIsError, replyText } from './fixtures/remote-mcp-client'
 
@@ -42,6 +43,8 @@ const makeBrowser = () => {
   return {
     calls,
     listTabs: () => tabs,
+    accessibleToCaller: (_caller: string, id: number, grant?: { profile: string }) => id === 1 && grant?.profile === 'p1',
+    ownsTab: (_caller: string, id: number) => id === 1,
     readTab: async (id?: number) => {
       calls.push(`read:${id}`)
       return { tabId: id, text: `text ${id}` }
@@ -50,8 +53,8 @@ const makeBrowser = () => {
       calls.push(`shot:${id}`)
       return { tabId: id, dataUrl: 'data:image/png;base64,AA==' }
     },
-    openAgentTab: async (url: string, group?: string, profileId?: string) => {
-      calls.push(`open:${profileId}:${url}:${group}`)
+    openAgentTab: async (url: string, group?: string, profileId?: string, owner?: string) => {
+      calls.push(`open:${profileId}:${url}:${group}:${owner}`)
       return tab(9, profileId ?? null)
     },
     navigateAgentTab: async (id: number, url: string) => {
@@ -90,7 +93,7 @@ test('wrong keys are free a few times, then the wait doubles up to five minutes'
 
 test('a remote session lists only its Profile’s tabs and refuses every other tab', async () => {
   const browser = makeBrowser()
-  const tools = createRemoteTools({ profileId: 'p1', browser })
+  const tools = createRemoteTools({ profileId: 'p1', caller: 'external:test', browser })
   assert.deepEqual(
     tools.listTools().map((spec) => spec.name),
     ['list_tabs', 'read_tab', 'screenshot_tab', 'open_tab', 'navigate_tab', 'close_tab']
@@ -116,7 +119,7 @@ test('a remote session lists only its Profile’s tabs and refuses every other t
   assert.deepEqual(browser.calls, ['read:1'])
 
   await tools.callTool('open_tab', { url: 'https://example.com/a' })
-  assert.deepEqual(browser.calls.at(-1), 'open:p1:https://example.com/a:Remote')
+  assert.deepEqual(browser.calls.at(-1), 'open:p1:https://example.com/a:Remote:external:test')
   await tools.callTool('navigate_tab', { tabId: 1, url: 'https://example.com/b' })
   assert.deepEqual(browser.calls.at(-1), 'nav:1:https://example.com/b')
   await tools.callTool('close_tab', { tabId: 1 })
@@ -127,19 +130,68 @@ test('a remote session lists only its Profile’s tabs and refuses every other t
   await assert.rejects(tools.callTool('open_tab', { url: 'file:///etc/passwd' }), /Only web addresses/)
 })
 
+test('an external session reads its own and the foreground user tab, but writes only its own', async () => {
+  const own = tab(9, 'p1', { agent: true })
+  const user = tab(10, 'p1')
+  const other = tab(11, 'p1')
+  const owners = new Map([
+    [9, 'external:s1'],
+    [10, 'user'],
+    [11, 'external:s2']
+  ])
+  const browser = {
+    listTabs: () => [own, user, other],
+    accessibleToCaller: (caller: string, id: number, grant?: ExternalGrant) => {
+      const entry = [own, user, other].find((candidate) => candidate.id === id)
+      return entry !== undefined
+        ? accessFor(
+            caller,
+            {
+              id,
+              owner: owners.get(id),
+              profileId: entry.profileId,
+              private: entry.private,
+              url: entry.url
+            },
+            id === 10 ? 10 : null,
+            grant
+          )
+        : false
+    },
+    ownsTab: (caller: string, id: number) => owners.get(id) === caller,
+    readTab: async (id?: number) => ({ tabId: id, text: `text ${id}` }),
+    screenshotTab: async (id?: number) => ({ tabId: id, dataUrl: 'data:image/png;base64,AA==' }),
+    openAgentTab: async (url: string, _group?: string, profileId?: string) => tab(12, profileId ?? 'p1', { url }),
+    navigateAgentTab: async (id: number, url: string) => ({ ...(id === 9 ? own : user), url }),
+    closeAgentTab: async () => ({ closed: true })
+  }
+  const tools = createRemoteTools({ profileId: 'p1', caller: 'external:s1', browser })
+  const listed = (await tools.callTool('list_tabs', {})) as Array<{ id: number }>
+  assert.deepEqual(listed.map((entry) => entry.id), [9, 10])
+  await tools.callTool('read_tab', { tabId: 10 })
+  await assert.rejects(tools.callTool('read_tab', { tabId: 11 }), /not accessible/)
+  await tools.callTool('navigate_tab', { tabId: 9, url: 'https://new.test/' })
+  await assert.rejects(tools.callTool('navigate_tab', { tabId: 10, url: 'https://new.test/' }), /only navigate a tab it opened/)
+  await assert.rejects(tools.callTool('close_tab', { tabId: 10 }), /only close a tab it opened/)
+})
+
 test('the server: 401 without the key, pages refused, tools narrowed, calls refused', async () => {
   const key = 'k'.repeat(43)
   const browser = makeBrowser()
   const logs: string[] = []
+  const openedSessions: string[] = []
   const server = new RemoteServer({
     token: () => key,
     allowedOrigins: () => [],
-    open: (client) =>
-      createRemoteTools({
+    open: (_client, sessionId) => {
+      openedSessions.push(sessionId)
+      return createRemoteTools({
         profileId: 'p1',
+        caller: `external:${sessionId}`,
         browser,
         log: ({ tool, ok, reason }) => logs.push(`tool ${tool} ${ok ? 'ok' : 'refused'}${reason === undefined ? '' : `: ${reason}`}`)
-      }),
+      })
+    },
     log: (text) => logs.push(text)
   })
   const port = await server.listen(0)
@@ -170,6 +222,7 @@ test('the server: 401 without the key, pages refused, tools narrowed, calls refu
     const serverInfo = init.reply.result as { serverInfo?: { name?: string } }
     assert.equal(serverInfo.serverInfo?.name, 'aster-remote')
     assert.equal(server.size, 1)
+    assert.match(openedSessions[0] ?? '', /^[0-9a-f-]{36}$/)
     assert.deepEqual(server.liveOwners(), [`external:${client.sessionId}`], 'a live session is absent from the owner set')
     assert.equal(await client.initialized(), 202)
 
@@ -237,3 +290,4 @@ test('a caller that keeps sending wrong keys waits, even with the right key', as
     await server.close()
   }
 })
+

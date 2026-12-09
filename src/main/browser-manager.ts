@@ -99,7 +99,7 @@ import { hasRecentInput, planWindowOpen } from './window-open'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
-import { callerCanAccessTab, decideOpenAgentTab, USER_TAB_OWNER } from './tab-ownership'
+import { accessFor, decideOpenAgentTab, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
 import { reconcileTabOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
 
@@ -1841,11 +1841,36 @@ export class BrowserManager {
     return record.agent || id === this.activeId
   }
 
-  /** The owner rule: own tabs, plus the user's active tab for the built-in agent. */
-  accessibleToCaller(caller: string, id: number): boolean {
+  /** The owner rule: own tabs, plus the active tab for the built-in agent or a granted external session. */
+  accessibleToCaller(caller: string, id: number, grant?: ExternalGrant, externalActiveId?: number | null): boolean {
     const record = this.tabs.get(id)
     if (!record) return false
-    return callerCanAccessTab(caller, record.owner, id, this.activeId, record.openedBy)
+    const activeId = grant === undefined ? this.activeId : externalActiveId ?? null
+    return accessFor(
+      caller,
+      {
+        id: record.id,
+        owner: record.owner,
+        ...(record.openedBy === undefined ? {} : { openedBy: record.openedBy }),
+        profileId: record.profileId,
+        private: record.private,
+        url: record.url
+      },
+      activeId,
+      grant
+    )
+  }
+
+  /** Whether this caller is the current owner of a tab (the remote write rule). */
+  ownsTab(caller: string, id: number): boolean {
+    return this.tabs.get(id)?.owner === caller
+  }
+
+  /** A remote session ended: its tabs become user tabs by the same reconciliation rule. */
+  releaseOwner(caller: string): number {
+    const live = new Set(this.liveOwners)
+    live.delete(caller)
+    return this.reconcileOwners(live)
   }
 
   /**
