@@ -99,7 +99,7 @@ import { hasRecentInput, planWindowOpen } from './window-open'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
-import { accessFor, decideOpenAgentTab, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
+import { accessFor, decideOpenAgentTab, openTabRefusal, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
 import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
 
@@ -2850,6 +2850,10 @@ export class BrowserManager {
   }
 
   async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = ownerForAgent(process.pid)): Promise<TabInfo> {
+    // Unreachable through today's router, kept as an invariant: a private manager must never be asked to
+    // open an agent tab, because no router lookup walks private windows and the tab could not be closed.
+    const refusal = openTabRefusal({ privateMode: this.defaultPrivate })
+    if (refusal !== null) throw new Error(refusal)
     const decision = decideOpenAgentTab(
       owner,
       [...this.tabs.values()],
