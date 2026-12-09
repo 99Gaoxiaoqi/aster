@@ -2,7 +2,6 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
-import { tabIdOf } from './tool-tab'
 import { isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
@@ -376,7 +375,7 @@ export class AgentHost {
     // This is the only place the main process learns that the agent is touching a particular tab, so it is
     // the only place a per-tab state can honestly start: the agent's own status is per message, and a message
     // is not a tab. While this call runs, that tab is what the agent is doing.
-    const presenceId = targetId ?? tabIdOf(params)
+    const presenceId = targetId
     if (presenceId !== null) this.presence?.(presenceId, 'task:start')
     this.activity?.('start', method, params, undefined)
     try {
