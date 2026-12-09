@@ -1397,6 +1397,21 @@ function openInitial(context: WindowContext, snapshot?: SessionSnapshot | null):
   context.browser.createTab(first === '' ? { active: true } : { url: first, active: true })
 }
 
+/**
+ * Reconcile restored tabs after the agent process can name its live chats.
+ *
+ * This is intentionally after `restore()`: the saved owner is only historical data until the live
+ * agent answers with its own chat list and pid. The external set is empty at startup because an MCP
+ * session cannot survive the process; a restored `external:` tab is therefore an orphan.
+ */
+async function reconcileRestoredTabOwners(): Promise<void> {
+  const host = agent
+  if (host === null) return
+  const owners = await host.liveTabOwners()
+  const live = new Set(owners)
+  for (const entry of windows.regular()) entry.value.browser.reconcileOwners(live)
+}
+
 /** Write every regular window's snapshot together; `activeWindow` is where the keyboard was. */
 function writeSessionsNow(): void {
   const regular = windows.regular()
@@ -3890,6 +3905,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
 
   writeRuntimeRecord()
   agent.start()
+  void reconcileRestoredTabOwners().catch((error: unknown) => {
+    console.warn(`[tabs] owner reconciliation skipped: ${error instanceof Error ? error.message : String(error)}`)
+  })
 
   // What this launch was asked to open (default browser, "Open with"). Windows and Linux hand it as an
   // argument; the Mac sends open-url, which this build's platforms do not use.

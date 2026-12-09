@@ -100,6 +100,7 @@ import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
 import { callerCanAccessTab, decideOpenAgentTab } from './tab-ownership'
+import { reconcileTabOwner } from './tab-reconcile'
 
 interface TabRecord {
   id: number
@@ -1836,6 +1837,38 @@ export class BrowserManager {
     const record = this.tabs.get(id)
     if (!record) return false
     return callerCanAccessTab(caller, record.owner, id, this.activeId, record.openedBy)
+  }
+
+  /**
+   * Reconcile restored ownership against the identities that exist in this process.
+   *
+   * This runs after `restore()` because the live chat list and agent pid come from the agent process.
+   * It is deliberately not called with a guessed pid or a chat prefix: a false positive would keep an
+   * orphan, and a false negative would take a live conversation's tab away. The pure decision is in
+   * `tab-reconcile.ts`; this method only applies it to records and republishes what changed.
+   */
+  reconcileOwners(live: ReadonlySet<string>): number {
+    let changed = 0
+    for (const record of this.tabs.values()) {
+      const next = reconcileTabOwner(record.owner, record.openedBy, live)
+      if (!next.orphan) continue
+      record.owner = next.owner
+      delete record.openedBy
+      // An orphan is no longer an agent tab: make it a real user tab, not merely a tab whose owner
+      // string changed. The agent flag controls the strip, overlay and context menu; leaving it true
+      // would present a page the user can read as if it were still the agent's workspace.
+      record.agent = false
+      record.agentOwned = false
+      record.group = 'Workspace'
+      record.color = USER_TAB_COLOR
+      changed += 1
+    }
+    if (changed > 0) {
+      this.refreshAgentOverlay()
+      this.publish()
+      this.scheduleSave()
+    }
+    return changed
   }
 
   /**

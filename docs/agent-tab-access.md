@@ -99,6 +99,35 @@ presence 的事件流是“实际发生的操作”，不是“被请求的操�
 所有被拒调用算成成功。
 
 
+## 孤儿归属对账（#49）
+
+`session.json` 是上一个进程写的，`owner` 只是历史值，不能直接当作当前可访问者。启动流程是：
+
+```
+restore() → agent.start() → agent.tabOwners() → browser.reconcileOwners(live) → 下一次 session 保存
+```
+
+`tabOwners` 从活的 agent 进程回答两件事：当前聊天目录里的 `chat:<id>` 列表，以及本进程的
+`agent:<pid>`。外部 MCP 会话不跨进程，所以启动时的 live 集合没有 `external:`；一个恢复出来的
+`external:<旧会话>` 必然已经结束。主进程自己的 fallback `agent:<pid>` 不加入 live 集合，避免把
+pid 复用当成“本进程还活着”。
+
+判定在 `src/main/tab-reconcile.ts`，只认精确匹配：
+
+```
+owner == 'user'                    保留
+owner ∈ live（chat / 本 agent pid / 活 external）  保留
+其他 owner                          owner='user'，清 openedBy
+```
+
+对账时同时把记录变成真正的用户标签：`agent=false`、`agentOwned=false`，归到 `Workspace` 颜色/组；
+否则会出现“owner 是 user、UI 还画成 agent 标签”的半状态。`openedBy` 在孤儿上无论指向谁都丢弃；活 chat
+的标签不会被清零，这正是防止“对账写成无差别清理”的对照格。
+
+`tests/tab-reconcile.test.ts` 用同一份夹具同时读三格：`chat:gone`、`agent:1`、`external:ended`，
+再读活 chat / 活 agent / 活 external 三个对照格；另有启动 wiring 断言。变异掉
+`void reconcileRestoredTabOwners().catch(...)` 后该测试必须红，负向自证已做。
+
 ## 真窗口归属读数（诊断启动块，临时跑后已移除）
 
 regular window 里创建 `owner=chat:A` / `owner=chat:B` 的 agent 标签，再建一个 active 的用户标签：

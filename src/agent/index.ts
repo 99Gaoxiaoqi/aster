@@ -81,6 +81,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'sendNow'; params: { id: string } }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
   | { type: 'call'; id: number; method: 'chats'; params: undefined }
+  | { type: 'call'; id: number; method: 'tabOwners'; params: undefined }
   | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
   | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
@@ -536,7 +537,9 @@ async function receive(message: MainToAgent): Promise<void> {
   }
 
   try {
-    if (message.method !== 'configure') await configuring?.catch(() => undefined)
+    // `tabOwners` is a startup read, not a model job: `configure` creates the chat store before its
+    // first await, so this answer does not need to wait for provider probing.
+    if (message.method !== 'configure' && message.method !== 'tabOwners') await configuring?.catch(() => undefined)
     let result: unknown
     if (message.method === 'configure') {
       configuring = configure(message.params)
@@ -582,6 +585,9 @@ async function receive(message: MainToAgent): Promise<void> {
       result = currentState()
     } else if (message.method === 'chats') {
       result = listChats()
+    } else if (message.method === 'tabOwners') {
+      // Read the live chat files, not the open chat only: a restored tab may belong to any conversation.
+      result = [...(chats?.list().map((entry) => `chat:${entry.id}`) ?? []), `agent:${process.pid}`]
     } else if (message.method === 'chatNew') {
       result = newChat()
     } else if (message.method === 'chatOpen') {
@@ -670,6 +676,9 @@ function selectForChat(record: ChatRecord): void {
 }
 
 async function configure(input: AgentConfiguration): Promise<void> {
+  // Set this before provider validation: `tabOwners` must answer at startup even when the install
+  // has no provider yet, so restored tabs can be reconciled without inventing a pid or chat list.
+  chats = new ChatStore(input.chatsDirectory)
   const baseUrl = input.provider.baseUrl.trim().replace(/\/+$/, '')
   if (!/^https?:\/\//.test(baseUrl)) throw new Error('Provider base URL must be http(s).')
   if (!input.provider.model.trim()) throw new Error('A model id is required.')
@@ -681,7 +690,6 @@ async function configure(input: AgentConfiguration): Promise<void> {
     supportsImages: input.provider.supportsImages === true
   }
   skillsDirectory = input.skillsDirectory
-  chats = new ChatStore(input.chatsDirectory)
   if (!chat) {
     chat = chats.latest() ?? chats.create()
     chat.messages = chat.messages.map((message) =>
