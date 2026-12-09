@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
 import { tabIdOf } from './tool-tab'
+import { isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 import type { SearchConfig } from '../shared/search'
@@ -344,6 +345,34 @@ export class AgentHost {
   }
 
   private async runBrowserMethod(id: number, method: string, params: unknown): Promise<void> {
+    const args = (params ?? {}) as Record<string, unknown>
+    // Resolve and refuse before presence or activity: a rejected call must not put a private tab's
+    // id, url or title into the dock, and it must not claim the private tab is being driven. The one
+    // resolved id is handed to the operation, so the guard and the call cannot disagree about the tab.
+    let targetId: number | null
+    try {
+      targetId = resolveToolTarget(method, args, this.browser)
+    } catch (error) {
+      if (!isToolTargetRefusal(error)) throw error
+      // The user-visible step is deliberately only the refusal itself. The agent gets the reason;
+      // the dock never receives the rejected tab or any argument that could describe it.
+      this.activity?.(
+        'start',
+        error.kind === 'private'
+          ? 'private_tab_refused'
+          : error.kind === 'access'
+            ? 'tab_not_accessible'
+            : 'no_tab_target',
+        {},
+        undefined
+      )
+      this.child?.postMessage({
+        type: 'browserResult',
+        id,
+        outcome: { ok: false, error: errorMessage(error) }
+      } satisfies MainToAgent)
+      return
+    }
     // This is the only place the main process learns that the agent is touching a particular tab, so it is
     // the only place a per-tab state can honestly start: the agent's own status is per message, and a message
     // is not a tab. While this call runs, that tab is what the agent is doing.
@@ -351,7 +380,7 @@ export class AgentHost {
     if (tabId !== null) this.presence?.(tabId, 'task:start')
     this.activity?.('start', method, params, undefined)
     try {
-      const result = await this.executeBrowserMethod(method, params)
+      const result = await this.executeBrowserMethod(method, args, targetId)
       this.activity?.('end', method, params, result)
       if (tabId !== null) this.presence?.(tabId, 'task:finish')
       this.child?.postMessage({
@@ -372,20 +401,14 @@ export class AgentHost {
     }
   }
 
-  /**
-   * Refuse a tool call aimed at a private tab.
-   *
-   * With no id the tool means "the active tab", and if that is private the answer is the same
-   * refusal - the alternative is that opening a private tab and then asking the agent about
-   * "the page" reads the private one out loud.
-   */
-  private refusePrivate(tabId: number | undefined): void {
-    const target = tabId === undefined ? this.browser.activeTab() : this.browser.listTabs().find((tab) => tab.id === tabId)
-    if (target?.private === true) throw new Error('那个标签是隐私标签页，agent 不能读它。')
-  }
-
-  private async executeBrowserMethod(method: string, params: unknown): Promise<unknown> {
+  private async executeBrowserMethod(
+    method: string,
+    params: unknown,
+    resolvedTarget?: number | null
+  ): Promise<unknown> {
     const args = (params ?? {}) as Record<string, unknown>
+    // Direct callers resolve here; runBrowserMethod passes the one id it already resolved and guarded.
+    const targetId = resolvedTarget === undefined ? resolveToolTarget(method, args, this.browser) : resolvedTarget
     switch (method) {
       case 'list_tabs':
         // Private tabs are not in the list at all: not filtered for display, but absent, because a list
@@ -396,11 +419,9 @@ export class AgentHost {
           .filter((tab) => tab.private !== true)
           .filter((tab) => tab.agent || tab.id === this.browser.activeTab()?.id)
       case 'read_tab':
-        this.refusePrivate(optionalNumber(args.tabId))
-        return this.browser.readTab(optionalNumber(args.tabId), optionalNumber(args.maxChars))
+        return this.browser.readTab(targetId ?? undefined, optionalNumber(args.maxChars))
       case 'screenshot_tab':
-        this.refusePrivate(optionalNumber(args.tabId))
-        return this.browser.screenshotTab(optionalNumber(args.tabId))
+        return this.browser.screenshotTab(targetId ?? undefined)
       case 'open_tab':
         return this.browser.openAgentTab(
           requiredString(args.url),
@@ -408,11 +429,11 @@ export class AgentHost {
           this.runProfile ?? undefined
         )
       case 'navigate_tab':
-        return this.browser.navigateAgentTab(requiredNumber(args.tabId), requiredString(args.url))
+        return this.browser.navigateAgentTab(requiredNumber(targetId), requiredString(args.url))
       case 'close_tab':
-        return this.browser.closeAgentTab(requiredNumber(args.tabId))
+        return this.browser.closeAgentTab(requiredNumber(targetId))
       case 'list_media':
-        return this.browser.mediaList(optionalNumber(args.tabId))
+        return this.browser.mediaList(targetId ?? undefined)
       case 'download_video': {
         const quality =
           args.quality === '1080' || args.quality === '720' || args.quality === '480' || args.quality === 'audio'
@@ -420,7 +441,7 @@ export class AgentHost {
             : 'best'
         const itemId = optionalString(args.itemId)
         const url = optionalString(args.url)
-        return this.browser.mediaDownload(optionalNumber(args.tabId), {
+        return this.browser.mediaDownload(targetId ?? undefined, {
           ...(itemId !== undefined ? { itemId } : {}),
           ...(url !== undefined ? { url } : {}),
           quality
@@ -434,7 +455,7 @@ export class AgentHost {
         if (!Array.isArray(args.args) || !args.args.every((entry) => typeof entry === 'string')) {
           throw new Error('media.args must be an array of strings.')
         }
-        return this.browser.mediaRun(optionalNumber(args.tabId), program, args.args as string[])
+        return this.browser.mediaRun(targetId ?? undefined, program, args.args as string[])
       }
       case 'confirm_action': {
         const detail = optionalString(args.detail)
@@ -449,13 +470,12 @@ export class AgentHost {
         const action = args.action === 'send' || args.action === 'post' || args.action === 'submit' || args.action === 'pay' || args.action === 'delete' || args.action === 'upload'
           ? args.action
           : 'submit'
-        const tabId = optionalNumber(args.tabId)
         const url = optionalString(args.url)
         return this.browser.confirmAction({
           action,
           summary: requiredString(args.summary),
           ...(detail ? { detail } : {}),
-          ...(tabId ? { tabId } : {}),
+          ...(targetId === null ? {} : { tabId: targetId }),
           ...(url ? { url } : {}),
           ...(recipient ? { recipient } : {}),
           ...(message ? { message } : {}),
