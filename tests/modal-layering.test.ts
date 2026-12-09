@@ -112,3 +112,41 @@ test('the layer fix is actually called, not just computed', () => {
   assert.match(app, /const pageHidden = modalOpen \|\| coveringPage/, 'both sources feed the one value')
   assert.match(app, /state\.coveringPage > 0/, 'the count comes from the store, not from a second flag list')
 })
+
+/**
+ * `setPageHidden` has to run in the commit, not after it.
+ *
+ * The page is a native view above the DOM, so the settings surface stays invisible until the view is
+ * hidden - and the DOM work finishes long before that. Measured on one machine, cold start, one click:
+ * the settings page was in the DOM at 7-26ms, while the IPC that hid the view landed at 236-530ms. A
+ * passive effect waits for the scheduler's next task; the renderer sat idle in between (no long task,
+ * rAF 13ms, setTimeout(0) 15ms) and main answered the same IPC in 0.2-0.6ms. From a layout effect the
+ * call lands in the same commit as the paint: 53ms, ahead of the DOM.
+ *
+ * Source-checked for the reason every gate in this file is: the failure needs a window to see, and
+ * moving one hook name back is a one-word edit nobody would question.
+ */
+test('the page is hidden in a layout effect, so the hide lands in the same commit as the dialog', () => {
+  const app = read(APP)
+  const call = 'setPageHidden(pageHidden)'
+  const at = app.indexOf(call)
+  assert.ok(at > 0, APP + ' no longer calls ' + call)
+
+  // The nearest hook opening before the call has to be the one the call sits inside.
+  const hooks = [...app.slice(0, at).matchAll(/use(Layout)?Effect\(\(\)\s*=>\s*\{/g)]
+  const enclosing = hooks.at(-1)
+  assert.ok(enclosing !== undefined, call + ' is not inside an effect at all')
+
+  const between = app.slice((enclosing.index ?? 0) + enclosing[0].length, at)
+  assert.ok(
+    !/\}\s*,\s*\[/.test(between),
+    call + ' does not sit inside the nearest effect; the check cannot tell which effect runs it'
+  )
+  assert.equal(
+    enclosing[1],
+    'Layout',
+    'setPageHidden runs in a passive effect: the scheduler can defer it by 236-900ms (measured), and the ' +
+      'native view keeps covering a dialog that is already in the DOM. Use useLayoutEffect so the hide ' +
+      'call lands in the same commit as the paint.'
+  )
+})

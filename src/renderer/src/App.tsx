@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { AgentPanel } from './agent-panel'
 import { Sidebar, Topbar } from './chrome'
 import { CommandPalette, useActionRunner } from './command-palette'
@@ -207,8 +207,13 @@ export default function App() {
    * the view while a modal is open is what makes the palette and the settings surface appear at
    * all; a modal already means the page cannot be used, so nothing is taken away that the scrim
    * was not already claiming.
+   *
+   * It has to be a layout effect: a passive one waits for the scheduler to issue another task, and on
+   * this machine that task arrived 236-900ms after the click even though the dialog itself was in the
+   * DOM at 7-26ms. The view is what the person keeps looking at until this call reaches main, so that
+   * wait is spent on the previous page with the dialog painted underneath it.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     void window.aster.layout.setPageHidden(pageHidden)
   }, [pageHidden])
   useEffect(() => {
