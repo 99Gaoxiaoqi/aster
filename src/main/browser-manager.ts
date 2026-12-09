@@ -99,7 +99,8 @@ import { hasRecentInput, planWindowOpen } from './window-open'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
-import { callerCanAccessTab, decideOpenAgentTab } from './tab-ownership'
+import { callerCanAccessTab, decideOpenAgentTab, USER_TAB_OWNER } from './tab-ownership'
+import { reconcileTabOwner } from './tab-reconcile'
 
 interface TabRecord {
   id: number
@@ -485,6 +486,14 @@ export class BrowserManager {
   private behaviourSource: (() => BehaviourSettings) | null = null
   private saveTimer: NodeJS.Timeout | undefined
   private restored = false
+  /**
+   * The identities the last reconciliation saw; hand-back must not write a dead one.
+   *
+   * Per-manager is safe today because restored tabs are created only in the windows that own them at
+   * startup, and runtime tabs add their owner in `openAgentTab()`. If a future window can inherit
+   * restored tabs, this must become a process-level source rather than a copied set.
+   */
+  private liveOwners: ReadonlySet<string> = new Set()
   /** The link-address pill over the page's foot; created with the window, empty until a link is hovered. */
   private readonly linkStatus: LinkStatusView
   /**
@@ -1839,6 +1848,51 @@ export class BrowserManager {
   }
 
   /**
+   * Reconcile restored ownership against the identities that exist in this process.
+   *
+   * This runs after `restore()` because the live chat list and agent pid come from the agent process.
+   * It is deliberately not called with a guessed pid or a chat prefix: a false positive would keep an
+   * orphan, and a false negative would take a live conversation's tab away. The pure decision is in
+   * `tab-reconcile.ts`; this method only applies it to records and republishes what changed.
+   */
+  reconcileOwners(live: ReadonlySet<string>): number {
+    this.liveOwners = new Set(live)
+    let changed = 0
+    for (const record of this.tabs.values()) {
+      const next = reconcileTabOwner(record.owner, record.openedBy, live)
+      if (!next.changed) continue
+      record.owner = next.owner
+      if (next.openedBy === undefined) {
+        delete record.openedBy
+        // `agentOwned` is the hand-back permission, not a cosmetic flag. Without a live opener,
+        // offering hand-back would write a dead owner into a fresh tab.
+        record.agentOwned = false
+        if (next.owner === USER_TAB_OWNER) {
+          record.agent = false
+          record.group = 'Workspace'
+          record.color = USER_TAB_COLOR
+        }
+      }
+      if (next.orphan) {
+        // An orphan is no longer an agent tab: make it a real user tab, not merely a tab whose owner
+        // string changed. The agent flag controls the strip, overlay and context menu; leaving it true
+        // would present a page the user can read as if it were still the agent's workspace.
+        record.agent = false
+        record.agentOwned = false
+        record.group = 'Workspace'
+        record.color = USER_TAB_COLOR
+      }
+      changed += 1
+    }
+    if (changed > 0) {
+      this.refreshAgentOverlay()
+      this.publish()
+      this.scheduleSave()
+    }
+    return changed
+  }
+
+  /**
    * Hand an agent tab to the user: it leaves the agent group, so `navigate_tab` and
    * `close_tab` stop reaching it, and it comes to the front so the user can see it.
    * A tab the user already owns is returned unchanged — there is nothing to take over.
@@ -2056,8 +2110,12 @@ export class BrowserManager {
       throw new Error('Only a tab the agent opened can be handed back to it.')
     }
     if (record.agent) return this.info(record)
+    const origin = record.openedBy
+    if (origin === undefined || !this.liveOwners.has(origin)) {
+      throw new Error('The agent that opened this tab is no longer available; it cannot be handed back.')
+    }
     record.agent = true
-    record.owner = record.openedBy ?? `agent:${process.pid}`
+    record.owner = origin
     // The same table-driven sync as take-over, in the other direction: without this the tab's presence stays
     // `taken-over` after it belongs to the agent again, and the strip draws a mark for a state nobody is in.
     void this.applyPresence(id, 'user:release')
@@ -2767,7 +2825,11 @@ export class BrowserManager {
         `${TOTAL_AGENT_TAB_LIMIT} agent tabs are already open across Aster. Close tabs you no longer need before opening more.`
       )
     }
-    return this.createTab({ url, active: false, agent: true, group, owner }, profileId ?? this.currentProfileId())
+    const tab = this.createTab({ url, active: false, agent: true, group, owner }, profileId ?? this.currentProfileId())
+    // A tab opened in this process makes its caller live immediately; hand-back must not wait for
+    // the next chat-list reconciliation to learn about a brand-new conversation.
+    this.liveOwners = new Set([...this.liveOwners, owner])
+    return tab
   }
 
   async navigateAgentTab(id: number, url: string): Promise<TabInfo> {

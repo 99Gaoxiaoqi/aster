@@ -99,6 +99,51 @@ presence 的事件流是“实际发生的操作”，不是“被请求的操�
 所有被拒调用算成成功。
 
 
+## 孤儿归属对账（#49）
+
+`session.json` 是上一个进程写的，`owner` 只是历史值，不能直接当作当前可访问者。启动流程是：
+
+```
+restore() → agent.start() → agent.tabOwners() → browser.reconcileOwners(live) → 下一次 session 保存
+```
+
+`tabOwners` 从活的 agent 进程回答两件事：当前聊天目录里的 `chat:<id>` 列表，以及本进程的
+`agent:<pid>`。外部 MCP 会话不跨进程，所以启动时的 live 集合没有 `external:`；一个恢复出来的
+`external:<旧会话>` 必然已经结束。主进程自己的 fallback `agent:<pid>` 不加入 live 集合，避免把
+pid 复用当成“本进程还活着”。
+
+判定在 `src/main/tab-reconcile.ts`，按整对 `(owner, openedBy)` 看：
+
+```
+owner 与 openedBy 都 live（或 openedBy 为空）  保留
+openedBy 指向死身份，owner 仍 live              保留 owner，丢掉 openedBy（hand-back 不再可达）
+owner 指向死身份                                owner='user'，丢掉 openedBy
+```
+
+对账时只在 owner 孤儿时把记录变成真正的用户标签：`agent=false`、`agentOwned=false`，归到 `Workspace`
+颜色/组；如果只是 `openedBy` 死了而 owner 仍 live，则保留 owner、清 `agentOwned`，不把活标签误转 user。
+`openedBy` 是 hand-back 的唯一来路；`handBackTab()` 现在要求它仍在 `liveOwners` 里，否则拒绝，
+不会把死身份重新写成 owner。新开的 agent 标签把当前 owner 加入 live set，避免新对话要等下一轮对账。
+
+运行时 `chatDelete` 成功后也会重新调用同一个 `liveTabOwners()` + `reconcileOwners()`；不必重启。
+的标签不会被清零，这正是防止“对账写成无差别清理”的对照格。
+
+`tests/tab-reconcile.test.ts` 用同一份夹具同时读三格：`chat:gone`、`agent:1`、`external:ended`，
+再读活 chat / 活 agent / 活 external 三个对照格；另有启动 wiring 断言。变异掉
+`void reconcileRestoredTabOwners().catch(...)` 后该测试必须红，负向自证已做。
+
+真窗口补了两格（诊断块跑完已移除，最终构建已重出）：
+
+```
+启动三格     chat:gone / agent:1 / external:ended 都 agent=false、agentOwned=false、user=true
+运行时删 chat  不重启，原活 chat 的标签立即 agent=false、agentOwned=false、user=true
+还回死来路     owner=user + openedBy=chat:gone 启动后被清 openedBy/agentOwned；点还回被拒绝
+```
+
+运行时删除走的是 `aster:agent:chatDelete` 的同一 IPC：删除成功后重新问 `tabOwners`，复用
+`reconcileOwners`；不是只在启动时扫一次。还回在 `handBackTab()` 里检查 `openedBy` 仍在 live set，
+所以即使有旧的 UI 按钮，也不会把死身份重新写成 owner。
+
 ## 真窗口归属读数（诊断启动块，临时跑后已移除）
 
 regular window 里创建 `owner=chat:A` / `owner=chat:B` 的 agent 标签，再建一个 active 的用户标签：
@@ -129,7 +174,7 @@ l41-real own created chat:A chat:B
 
 ```
 takeOverTab   owner = 'user'      openedBy 保留
-handBackTab   owner = openedBy ?? `agent:${process.pid}`
+handBackTab   owner = openedBy，仅当 openedBy 仍在 live set；否则拒绝
 SessionTab    owner / openedBy 可选；缺省 owner='user'、openedBy=undefined
 ```
 

@@ -42,6 +42,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
   | { type: 'call'; id: number; method: 'chats'; params: undefined }
+  | { type: 'call'; id: number; method: 'tabOwners'; params: undefined }
   | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
   | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
@@ -202,6 +203,17 @@ export class AgentHost {
     return this.call('chats', undefined) as Promise<ChatSummary[]>
   }
 
+  /**
+   * The owner strings that exist in the agent process now: every stored chat and the child pid.
+   * The list comes from the live process, never from a session file or a pid inferred on the main
+   * side. The host's fallback owner is deliberately not added: at startup no fallback call has run
+   * yet, and an old `agent:<main-pid>` must not be revived by pid reuse.
+   */
+  async liveTabOwners(): Promise<string[]> {
+    if (!this.child) this.start()
+    return (await this.call('tabOwners', undefined)) as string[]
+  }
+
   chatNew(): Promise<AgentState> {
     return this.call('chatNew', undefined) as Promise<AgentState>
   }
@@ -300,6 +312,7 @@ export class AgentHost {
       | 'sendNow'
       | 'state'
       | 'chats'
+      | 'tabOwners'
       | 'chatNew'
       | 'chatOpen'
       | 'chatRename'
