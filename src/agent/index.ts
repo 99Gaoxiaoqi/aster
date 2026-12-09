@@ -40,7 +40,7 @@ import {
   type CliHost,
   type ToolFunctionSpec
 } from './engine'
-import { probeCliEngines } from './cli-detect'
+import { forgetCliEngines, probeCliEngines, unusableEngines, type CliLaunch } from './cli-detect'
 import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './engines/cli'
 import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
@@ -84,6 +84,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'state'; params: undefined }
   | { type: 'call'; id: number; method: 'chats'; params: undefined }
   | { type: 'call'; id: number; method: 'tabOwners'; params: undefined }
+  | { type: 'call'; id: number; method: 'refreshEngines'; params: undefined }
   | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
   | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
   | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
@@ -475,6 +476,12 @@ let stateRevision = 0
 /** The runners this process can use. Rebuilt when the provider changes. */
 let engines = new Map<string, AgentEngine>()
 let engineCatalog: EngineInfo[] = []
+/** CLIs that exist but could not answer `--version`; the catalog hides them, the composer names them. */
+let unavailableEngines: NonNullable<AgentState['unavailableEngines']> = []
+/** The last pi probe answer, so a manual re-check does not have to reload the ESM modules. */
+let piSupportKnown: { available: boolean; problem?: string } = { available: false }
+/** How many automatic re-probes the current failure has spent. Reset by any clean look. */
+let cliProbeRetries = 0
 /** Bumped by every configure; a discovery answer from an older provider is dropped. */
 let engineGeneration = 0
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
@@ -587,6 +594,12 @@ async function receive(message: MainToAgent): Promise<void> {
       result = currentState()
     } else if (message.method === 'chats') {
       result = listChats()
+    } else if (message.method === 'refreshEngines') {
+      // The one re-ask entry: a person who just installed a CLI must not wait out a cached answer.
+      forgetCliEngines()
+      cliProbeRetries = 0
+      await refreshEngines(engineGeneration, piSupportKnown, { fresh: true })
+      result = currentState()
     } else if (message.method === 'tabOwners') {
       // Read the live chat files, not the open chat only: a restored tab may belong to any conversation.
       // Owner vocabulary is defined by ownerForChat/ownerForAgent; this is the live-set side.
@@ -726,6 +739,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
       : null
 
   const piSupport = await probePiEngine()
+  piSupportKnown = piSupport
   // A new provider or key is a new question; an answer cached for the previous account must not
   // become this account's model list.
   forgetDiscoveredModels()
@@ -775,12 +789,13 @@ async function configure(input: AgentConfiguration): Promise<void> {
  */
 async function refreshEngines(
   generation: number,
-  piSupport: { available: boolean; problem?: string }
+  piSupport: { available: boolean; problem?: string },
+  options: { fresh?: boolean } = {}
 ): Promise<void> {
   if (!provider) return
   const revisionAtStart = selectionRevision
   const [launches, directModels, piModels] = await Promise.all([
-    cliHost === null ? Promise.resolve([]) : probeCliEngines().catch(() => []),
+    cliHost === null ? Promise.resolve<CliLaunch[]>([]) : probeCliEngines(options).catch(() => []),
     engines.get(DIRECT_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([]),
     engines.get(PI_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([])
   ])
@@ -793,6 +808,20 @@ async function refreshEngines(
   if (piModels.length > 0) discovered.set(PI_ENGINE, piModels)
   engines = rebuilt.engines
   engineCatalog = catalogWithModels(rebuilt.facts, discovered)
+  // A found-but-failed CLI is retried twice on its own (10 s, then 30 s) and then left alone: the
+  // reason goes to the UI so the person can act, and the process stops spawning commands in the dark.
+  const failed = launches.some((launch) => launch.failure !== undefined)
+  if (failed && cliProbeRetries < 2) {
+    const delay = cliProbeRetries === 0 ? 10_000 : 30_000
+    cliProbeRetries += 1
+    setTimeout(() => {
+      if (generation !== engineGeneration) return
+      void refreshEngines(generation, piSupport, { fresh: true })
+    }, delay).unref()
+  } else if (!failed) {
+    cliProbeRetries = 0
+  }
+  unavailableEngines = unusableEngines(launches)
   if (selectionRevision === revisionAtStart && chat !== null) {
     if (status === 'running' || status === 'starting') {
       // The run owns the pair it started with (see `run`); changing the global underneath it would
@@ -2633,6 +2662,7 @@ function currentState(): AgentState {
     ...(currentRunStopReason === undefined ? {} : { runStopReason: currentRunStopReason }),
     ...(effortAdjusted ? { effortAdjusted: true } : {}),
     engines: structuredClone(engineCatalog),
+    ...(unavailableEngines.length === 0 ? {} : { unavailableEngines: structuredClone(unavailableEngines) }),
     queue: summarizeQueue(queue),
     ...(chat ? { chatId: chat.id } : {}),
     ...(chat ? { chatName: chat.name } : {}),

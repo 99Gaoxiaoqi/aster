@@ -4089,6 +4089,8 @@ function registerIpc(): void {
   )
   ipcMain.handle('aster:agent:sendNow', (_event, id: string) => agent?.sendNow(id))
   ipcMain.handle('aster:agent:state', () => agent?.state())
+  // The explicit re-ask for CLI detection: a person who just installed a command must not wait out a cache.
+  ipcMain.handle('aster:agent:refreshEngines', () => agent?.refreshEngines() ?? null)
   ipcMain.handle('aster:mcp:states', () => agent?.mcpStates() ?? { states: [], problem: null })
   ipcMain.handle('aster:mcp:reload', () => agent?.reloadMcp() ?? { states: [], problem: null })
   ipcMain.handle('aster:agent:chats', () => agent?.chats() ?? [])

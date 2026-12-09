@@ -42,6 +42,7 @@ type MainToAgent =
   | { type: 'call'; id: number; method: 'state'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
+  | { type: 'call'; id: number; method: 'refreshEngines'; params: undefined }
   | { type: 'call'; id: number; method: 'chats'; params: undefined }
   | { type: 'call'; id: number; method: 'tabOwners'; params: undefined }
   | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
@@ -210,6 +211,18 @@ export class AgentHost {
    * side. The host's fallback owner is deliberately not added: at startup no fallback call has run
    * yet, and an old `agent:<main-pid>` must not be revived by pid reuse.
    */
+  /**
+   * Ask the agent to look again for CLIs right now.
+   *
+   * The cache exists so the app does not spawn two commands per settings read; it must not also stop a
+   * person who has just installed one from seeing it. The agent forgets the cached look and probes
+   * again, then answers with the new state.
+   */
+  async refreshEngines(): Promise<AgentState> {
+    if (!this.child) this.start()
+    return (await this.call('refreshEngines', undefined)) as AgentState
+  }
+
   async liveTabOwners(): Promise<string[]> {
     if (!this.child) this.start()
     return (await this.call('tabOwners', undefined)) as string[]
@@ -328,7 +341,8 @@ export class AgentHost {
       | 'undoSkill'
       | 'stopSkillRuns'
       | 'mcpStates'
-      | 'mcpReload',
+      | 'mcpReload'
+      | 'refreshEngines',
     params: unknown
   ): Promise<unknown> {
     const child = this.child

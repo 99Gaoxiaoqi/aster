@@ -317,6 +317,9 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   // A run needs a usable engine, not a configured built-in provider: a CLI on this machine is
   // ready without any key. `canStartRun` reads the same catalog the model menu shows.
   const canRun = canStartRun(agent.engines)
+  // A CLI that exists but could not answer is a different fact from "nothing installed": the catalog
+  // hides it (a row failing on its first message is worse than no row), so its reason travels here.
+  const failedCli = agent.unavailableEngines?.find((entry) => entry.failure !== undefined)
   const [sending, runSend] = usePendingAction()
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -1147,7 +1150,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             <SkillRunCard
               disabledReason={
                 !canRun
-                  ? t('agent.connectNone')
+                  ? (failedCli?.reason ?? t('agent.connectNone'))
                   : agent.status === 'running'
                     ? t('runCard.busy')
                     : sending
@@ -1169,7 +1172,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 submit()
               }
             }}
-            placeholder={canRun ? t('agent.composer') : t('agent.composerNoEngine')}
+            placeholder={canRun ? t('agent.composer') : failedCli === undefined ? t('agent.composerNoEngine') : t('agent.composerProbeFailed')}
             title={t('agent.hint')}
             value={draft.text}
           />
@@ -1321,7 +1324,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 className="send"
                 data-disabled-reason={
                   !canRun
-                    ? t('agent.connectNone')
+                    ? (failedCli?.reason ?? t('agent.connectNone'))
                     : run?.phase === 'collecting'
                       ? missingRunInputs.length > 0
                         ? t('agent.skillInputsMissing')

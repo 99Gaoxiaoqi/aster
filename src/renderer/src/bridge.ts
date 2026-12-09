@@ -126,6 +126,8 @@ export interface AsterApi {
     /** Stop the running reply and answer one queued message next. */
     sendNow: (id: string) => Promise<AgentState>
     state: () => Promise<AgentState>
+    /** Look again for CLI engines now; the cached answer is discarded first. */
+    refreshEngines: () => Promise<AgentState | null>
     chats: () => Promise<ChatSummary[]>
     chatNew: () => Promise<AgentState>
     chatOpen: (id: string) => Promise<AgentState>

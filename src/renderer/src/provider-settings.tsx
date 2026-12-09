@@ -34,6 +34,10 @@ export function ProviderSettings(): ReactElement {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
+  const [rechecking, setRechecking] = useState(false)
+  // What the last probe could not use. The reason is shown verbatim: translating it here would make a
+  // second vocabulary for the same fact, and the agent process already worded it for a person.
+  const unavailable = useShell((state) => state.agent.unavailableEngines)
 
   // Seeded from the store, and re-seeded only when the provider actually changes: re-seeding on every
   // store write would overwrite a half-typed address when another section saves a preference.
@@ -131,8 +135,28 @@ export function ProviderSettings(): ReactElement {
       </label>
 
       {error !== null ? <p className="settings-error" role="alert">{error}</p> : null}
+      {unavailable !== undefined && unavailable.length > 0 ? (
+        <p className="settings-hint">
+          {unavailable.map((entry) => `${entry.name}: ${entry.reason}`).join(' · ')}
+        </p>
+      ) : null}
       <div className="provider-actions">
         <SavedNotice at={savedAt} inline text={t('settings.saved')} />
+        <button
+          className="ghost"
+          disabled={rechecking}
+          onClick={() => {
+            setRechecking(true)
+            void window.aster.agent
+              .refreshEngines()
+              .catch(() => null)
+              .finally(() => setRechecking(false))
+          }}
+          title={t('provider.recheckHint')}
+          type="button"
+        >
+          {rechecking ? t('provider.rechecking') : t('provider.recheck')}
+        </button>
         <button className="primary" disabled={saving} onClick={() => void save()} type="button">
           {saving ? t('provider.saving') : t('provider.save')}
         </button>
