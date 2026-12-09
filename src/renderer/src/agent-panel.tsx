@@ -10,7 +10,7 @@ import { readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
-import type { AgentMessage, AgentState } from '../../shared/types'
+import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 import { canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import { coversHost } from '../../shared/skill-file'
 import {
@@ -70,6 +70,21 @@ const MarkdownTableHeader = ({ node: _node, children, ...rest }: MarkdownCellPro
   <th {...rest} {...markdownCellAttributes(children)}>{children}</th>
 )
 
+/**
+ * The half every chat command shares: the answer is the new conversation state, and the list the
+ * conversations dialog draws has to be read again because a rename, a delete or a new chat changes it.
+ *
+ * One copy, used by the dialog's buttons and by the ✎ in the panel's title bar - a second copy is the one
+ * that would drift the day a command starts answering something else.
+ */
+const applyChatChange = (
+  setters: { setAgent: (state: AgentState) => void; setChats: (chats: ChatSummary[]) => void },
+  state: AgentState
+): Promise<void> => {
+  setters.setAgent(state)
+  return window.aster.agent.chats().then(setters.setChats)
+}
+
 function ChatListDialog() {
   const t = useTranslate()
   const open = useShell((state) => state.chatListOpen)
@@ -112,10 +127,7 @@ function ChatListDialog() {
 
   if (!open) return null
 
-  const afterChange = (state: AgentState) => {
-    setAgent(state)
-    return window.aster.agent.chats().then(setChats)
-  }
+  const afterChange = (state: AgentState) => applyChatChange({ setAgent, setChats }, state)
 
   return (
     <div className="overlay">
@@ -293,6 +305,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const agent = useShell((state) => state.agent)
   const runTabs = useShell((state) => state.runTabs)
   const setAgent = useShell((state) => state.setAgent)
+  const setChats = useShell((state) => state.setChats)
   const settings = useShell((state) => state.settings)
   const activeId = useShell((state) => state.activeId)
   const tabs = useShell((state) => state.tabs)
@@ -805,6 +818,15 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const unknownEffort = agent.effort !== undefined && currentModel !== undefined
     && !currentModel.effortLevels.includes(agent.effort)
 
+  // Two reasons, in the order the person would hit them: a run in flight cannot be abandoned by
+  // starting a chat, and an empty conversation has nothing to leave behind.
+  const newChatReason =
+    agent.status === 'running'
+      ? t('agent.switchWhileRunning')
+      : agent.messages.length === 0
+        ? t('agent.newChatEmpty')
+        : undefined
+
   const statusText = agent.status === 'running'
     ? t('agent.working')
     : agent.status === 'error'
@@ -837,6 +859,26 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             ) : null}
           </span>
         </div>
+        {/* One click is a new conversation; the history button beside it is for switching, not for
+            this. Disabled, with the reason in data-disabled-reason, while a run is in flight (the same
+            rule the dialog's New button uses) and on a conversation that has nothing in it yet - a
+            second click there would only make another empty one. */}
+        <button
+          aria-label={t('agent.newChat')}
+          className="icon-button"
+          data-disabled-reason={newChatReason}
+          disabled={newChatReason !== undefined}
+          onClick={() => {
+            void window.aster.agent
+              .chatNew()
+              .then((state) => applyChatChange({ setAgent, setChats }, state))
+              .catch(() => undefined)
+          }}
+          title={t('agent.newChat')}
+          type="button"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
+        </button>
         <button
           aria-label={t('agent.conversations')}
           className="icon-button"
