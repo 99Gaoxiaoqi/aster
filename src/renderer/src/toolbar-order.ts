@@ -52,3 +52,14 @@ export const addToolbarId = (ids: readonly string[], id: string, known: Readonly
 
 /** Remove an id; a list that does not contain it comes back unchanged. */
 export const removeToolbarId = (ids: readonly string[], id: string): string[] => ids.filter((entry) => entry !== id)
+
+/**
+ * Drop the ids that already sit at the front of the bar.
+ *
+ * Those two buttons are not pins - they are on the bar for everyone, in a fixed order - so an id for one
+ * of them in the pinned list is either a stale profile (the history button used to be a default pin) or a
+ * pin the "+" menu should never have offered. Either way it renders a second copy of a button that is
+ * already there, which is how "one action, one button" would quietly become two buttons.
+ */
+export const withoutFixedIds = (ids: readonly string[], fixed: ReadonlySet<string>): string[] =>
+  ids.filter((id) => !fixed.has(id))

@@ -1,5 +1,5 @@
 import type { ActionId } from '../../shared/actions'
-import { Bookmark, Code2, History, Library, Pin, Plus, Search, Settings, type LucideIcon } from 'lucide-react'
+import { Blocks, Bookmark, Code2, History, Library, Pin, Plus, Search, Settings, type LucideIcon } from 'lucide-react'
 
 import { ACTION_ICON_IDS, type ActionIconId } from './action-icon-ids'
 
@@ -16,6 +16,7 @@ import { ACTION_ICON_IDS, type ActionIconId } from './action-icon-ids'
 const ICONS: Record<ActionIconId, LucideIcon> = {
   'tabs:create': Plus,
   'history:open': History,
+  'skills:open': Blocks,
   'settings:open': Settings,
   'tabs:pin': Pin,
   'bookmarks:add': Bookmark,

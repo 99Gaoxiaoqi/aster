@@ -17,6 +17,7 @@ import {
   moveToolbarId,
   normalizeToolbarIds,
   removeToolbarId,
+  withoutFixedIds,
 } from '../src/renderer/src/toolbar-order.js'
 
 const known = new Set(['tabs:create', 'history:open', 'settings:open', 'tabs:close'])
@@ -67,4 +68,12 @@ test('adding respects both the known set and the limit, and is idempotent', () =
 test('removing an id that is not there leaves the list untouched', () => {
   assert.deepEqual(removeToolbarId(['a', 'b'], 'c'), ['a', 'b'])
   assert.deepEqual(removeToolbarId(['a', 'b'], 'a'), ['b'])
+})
+
+test('fixed ids leave the stored list before it is normalised', () => {
+  const fixed = new Set(['skills:open', 'history:open'])
+  assert.deepEqual(withoutFixedIds(['history:open', 'settings:open', 'skills:open'], fixed), ['settings:open'])
+  assert.deepEqual(withoutFixedIds([], fixed), [])
+  // Order and duplicates are still the normaliser's job; this only removes the two fixed ids.
+  assert.deepEqual(withoutFixedIds(['a', 'b', 'a'], fixed), ['a', 'b', 'a'])
 })

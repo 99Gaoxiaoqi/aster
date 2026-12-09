@@ -1,4 +1,4 @@
-import { shellPageUrl } from '../../shared/pages'
+import { openPage } from './page-tabs'
 import { useShell } from './store'
 
 /**
@@ -40,15 +40,5 @@ const focusTab = (id: number): void => {
 }
 
 export const openSkillsPage = (): void => {
-  const state = useShell.getState()
-  const existing = state.tabs.find((tab) => tab.shellPage === 'skills')
-  if (existing !== undefined) {
-    void window.aster.tabs.activate(existing.id)
-    focusTab(existing.id)
-    return
-  }
-  void window.aster.tabs
-    .create({ url: shellPageUrl('skills'), active: true })
-    .then((tab) => focusTab(tab.id))
-    .catch(() => undefined)
+  openPage('skills', focusTab)
 }

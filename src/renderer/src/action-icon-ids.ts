@@ -10,6 +10,7 @@ import type { ActionId } from '../../shared/actions'
 export const ACTION_ICON_IDS = [
   'tabs:create',
   'history:open',
+  'skills:open',
   'settings:open',
   'tabs:pin',
   'bookmarks:add',
