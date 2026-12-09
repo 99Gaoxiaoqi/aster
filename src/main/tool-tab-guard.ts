@@ -107,6 +107,7 @@ function allowsUrlWithoutTab(
   return (
     access.touchesTab === 'byArg' &&
     !access.required &&
+    access.urlOnly &&
     requested === undefined &&
     typeof args.url === 'string' &&
     args.url.trim() !== ''

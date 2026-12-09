@@ -155,6 +155,12 @@ test('no active tab refuses a tab tool, while confirm_action may keep a supplied
     (error: unknown) => error instanceof NoTargetTabRefusal
   )
   assert.equal(resolveToolTarget('confirm_action', { url: 'https://public.example/pay' }, target, 'chat:A'), null)
+  assert.equal(resolveToolTarget('download_video', { url: 'https://public.example/video' }, target, 'chat:A'), null)
+  assert.throws(
+    () => resolveToolTarget('read_tab', { url: 'https://public.example/page' }, target, 'chat:A'),
+    (error: unknown) => error instanceof NoTargetTabRefusal,
+    'a stray url must not make a read_tab skip the target rule'
+  )
   assert.throws(
     () => resolveToolTarget('confirm_action', {}, target, 'chat:A'),
     (error: unknown) => error instanceof NoTargetTabRefusal
