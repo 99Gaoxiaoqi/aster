@@ -2,7 +2,7 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
-import { isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
+import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
 import type { SearchConfig } from '../shared/search'
@@ -69,7 +69,7 @@ type MainToAgent =
 
 type AgentToMain =
   | { type: 'result'; id: number; outcome: RpcOutcome }
-  | { type: 'browser'; id: number; method: string; params: unknown }
+  | { type: 'browser'; id: number; method: string; params: unknown; owner?: string }
   | { type: 'event'; event: { type: 'agent'; state: AgentState } }
 
 export class AgentHost {
@@ -336,21 +336,22 @@ export class AgentHost {
     }
 
     if (message?.type === 'browser') {
-      void this.runBrowserMethod(message.id, message.method, message.params)
+      void this.runBrowserMethod(message.id, message.method, message.params, message.owner ?? 'agent')
       return
     }
 
     if (message?.type === 'event') this.relay(message.event)
   }
 
-  private async runBrowserMethod(id: number, method: string, params: unknown): Promise<void> {
+  private async runBrowserMethod(id: number, method: string, params: unknown, owner: string): Promise<void> {
     const args = (params ?? {}) as Record<string, unknown>
     // Resolve and refuse before presence or activity: a rejected call must not put a private tab's
     // id, url or title into the dock, and it must not claim the private tab is being driven. The one
     // resolved id is handed to the operation, so the guard and the call cannot disagree about the tab.
     let targetId: number | null
     try {
-      targetId = resolveToolTarget(method, args, this.browser)
+      assertCallerAllowed(owner)
+      targetId = resolveToolTarget(method, args, this.browser, owner)
     } catch (error) {
       if (!isToolTargetRefusal(error)) throw error
       // The user-visible step is deliberately only the refusal itself. The agent gets the reason;
@@ -379,7 +380,7 @@ export class AgentHost {
     if (presenceId !== null) this.presence?.(presenceId, 'task:start')
     this.activity?.('start', method, params, undefined)
     try {
-      const result = await this.executeBrowserMethod(method, args, targetId)
+      const result = await this.executeBrowserMethod(method, args, targetId, owner)
       this.activity?.('end', method, params, result)
       if (presenceId !== null) this.presence?.(presenceId, 'task:finish')
       this.child?.postMessage({
@@ -403,11 +404,14 @@ export class AgentHost {
   private async executeBrowserMethod(
     method: string,
     params: unknown,
-    resolvedTarget?: number | null
+    resolvedTarget: number | null | undefined,
+    caller: string
   ): Promise<unknown> {
     const args = (params ?? {}) as Record<string, unknown>
     // Direct callers resolve here; runBrowserMethod passes the one id it already resolved and guarded.
-    const targetId = resolvedTarget === undefined ? resolveToolTarget(method, args, this.browser) : resolvedTarget
+    assertCallerAllowed(caller)
+    const targetId =
+      resolvedTarget === undefined ? resolveToolTarget(method, args, this.browser, caller) : resolvedTarget
     switch (method) {
       case 'list_tabs':
         // Private tabs are not in the list at all: not filtered for display, but absent, because a list
@@ -416,7 +420,7 @@ export class AgentHost {
         return this.browser
           .listTabs()
           .filter((tab) => tab.private !== true)
-          .filter((tab) => tab.agent || tab.id === this.browser.activeTab()?.id)
+          .filter((tab) => this.browser.accessibleToCaller(caller, tab.id))
       case 'read_tab':
         return this.browser.readTab(targetId ?? undefined, optionalNumber(args.maxChars))
       case 'screenshot_tab':
@@ -425,7 +429,8 @@ export class AgentHost {
         return this.browser.openAgentTab(
           requiredString(args.url),
           optionalString(args.group) ?? 'Agent work',
-          this.runProfile ?? undefined
+          this.runProfile ?? undefined,
+          caller
         )
       case 'navigate_tab':
         return this.browser.navigateAgentTab(requiredNumber(targetId), requiredString(args.url))

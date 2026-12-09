@@ -69,3 +69,28 @@ l42-real op close refused               The agent may close only tabs that it op
 前两条在确认框/媒体列表产生前就被拒；`navigate`/`close` 不挂 private，但仍被原有的 agent-only
 规则拒绝（不是“全放行”）。四条拒绝文案都没有标题、URL 或媒体名。探针的 Chromium 加载 stderr
 不属于这四条文案。
+
+## 归属（#41）
+
+`TabRecord.owner` 是服务端写入且不可变的归属：用户创建/老数据/缺省一律 `user`；内置会话创建时写自己的
+session id；`external:` caller 目前没有显式授权路径，入口一律拒绝。
+
+```
+内置会话 → 自己的 agent 标签           允许
+内置会话 → 用户的 active 标签           允许读（用户指着这一页的持续授权；切走即失效）
+内置会话 → 别的会话的 agent 标签        拒绝
+内置会话 → 用户非 active 标签           拒绝
+外部 caller                            一律拒绝（#39 的显式授权另做）
+```
+
+`assertOwned` 放在同一个 choke point，顺序是 `accessibleToCaller → private`：
+`accessibleToCaller` 负责“自己的标签 / 用户 active / 外部拒绝”，private 负责“即使能到也不交出内容”。
+`open_tab` 的每任务上限按 `owner` 计数，调用方传的 `group` 只作为显示名；`decideOpenAgentTab()` 是这条
+限额的纯规则，20 个同 owner 标签 ⇒ `owner-limit`，20 个别的 owner ⇒ `ok`。
+
+非目标：per-owner last-target 指针（工具 schema 仍写 “Defaults to the active tab”，本卡不做漂移缺省）；
+agent 请求激活（没有工具入口）。闸 4 是“工具面 + `tool-tab-guard.ts` 里不出现 `activate(` /
+`activateForOwner` / `setActive` / `activeId =`”，负向注入必须红。
+
+presence 的事件流是“实际发生的操作”，不是“被请求的操作”：目标解析失败不发事件，否则统计尝试次数会把
+所有被拒调用算成成功。

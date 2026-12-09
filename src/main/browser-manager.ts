@@ -99,6 +99,7 @@ import { hasRecentInput, planWindowOpen } from './window-open'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
+import { callerCanAccessTab, decideOpenAgentTab } from './tab-ownership'
 
 interface TabRecord {
   id: number
@@ -112,6 +113,8 @@ interface TabRecord {
   agent: boolean
   /** Whether the agent opened this tab. Survives a take-over; `agent` is the current owner. */
   agentOwned: boolean
+  /** The session that owns this tab; user-created and legacy tabs are 'user'. */
+  owner: string
   group: string
   color: string
   crashed: boolean
@@ -820,6 +823,7 @@ export class BrowserManager {
       canGoForward: false,
       agent,
       agentOwned: agent,
+      owner: options.owner ?? 'user',
       group,
       color: agent ? AGENT_TAB_COLOR : USER_TAB_COLOR,
       crashed: false,
@@ -885,6 +889,7 @@ export class BrowserManager {
         active,
         private: opener.private,
         agent: opener.agent,
+        owner: opener.owner,
         group: opener.group,
         groupId: opener.groupId,
         ...(contents === undefined ? {} : { webContents: contents })
@@ -1819,6 +1824,13 @@ export class BrowserManager {
     return record.agent || id === this.activeId
   }
 
+  /** The owner rule: own tabs, plus the user's active tab for the built-in agent. */
+  accessibleToCaller(caller: string, id: number): boolean {
+    const record = this.tabs.get(id)
+    if (!record) return false
+    return callerCanAccessTab(caller, record.owner, id, this.activeId)
+  }
+
   /**
    * Hand an agent tab to the user: it leaves the agent group, so `navigate_tab` and
    * `close_tab` stop reaching it, and it comes to the front so the user can see it.
@@ -2729,20 +2741,24 @@ export class BrowserManager {
     }
   }
 
-  async openAgentTab(url: string, group = 'Agent work', profileId?: string): Promise<TabInfo> {
-    const agentTabs = [...this.tabs.values()].filter((tab) => tab.agent)
-    const groupTabs = agentTabs.filter((tab) => tab.group === group)
-    if (groupTabs.length >= this.agentTabLimit) {
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = 'agent'): Promise<TabInfo> {
+    const decision = decideOpenAgentTab(
+      owner,
+      [...this.tabs.values()],
+      this.agentTabLimit,
+      TOTAL_AGENT_TAB_LIMIT
+    )
+    if (decision === 'owner-limit') {
       throw new Error(
         `${this.agentTabLimit} tabs are already open for this task. Reuse one with navigate_tab, or close finished tabs before opening another.`
       )
     }
-    if (agentTabs.length >= TOTAL_AGENT_TAB_LIMIT) {
+    if (decision === 'total-limit') {
       throw new Error(
         `${TOTAL_AGENT_TAB_LIMIT} agent tabs are already open across Aster. Close tabs you no longer need before opening more.`
       )
     }
-    return this.createTab({ url, active: false, agent: true, group }, profileId ?? this.currentProfileId())
+    return this.createTab({ url, active: false, agent: true, group, owner }, profileId ?? this.currentProfileId())
   }
 
   async navigateAgentTab(id: number, url: string): Promise<TabInfo> {

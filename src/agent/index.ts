@@ -110,7 +110,7 @@ type MainToAgent =
 
 type AgentToMain =
   | { type: 'result'; id: number; outcome: RpcOutcome }
-  | { type: 'browser'; id: number; method: string; params: unknown }
+  | { type: 'browser'; id: number; method: string; params: unknown; owner?: string }
   | { type: 'event'; event: { type: 'agent'; state: AgentState } }
 
 interface ToolFunction {
@@ -1592,7 +1592,7 @@ function browserCall(method: string, args: unknown): Promise<unknown> {
   const id = ++rpcId
   const { promise, resolve, reject } = Promise.withResolvers<unknown>()
   pendingBrowser.set(id, { resolve, reject })
-  post({ type: 'browser', id, method, params: args })
+  post({ type: 'browser', id, method, params: args, owner: chat?.id ?? 'agent' })
   return promise
 }
 

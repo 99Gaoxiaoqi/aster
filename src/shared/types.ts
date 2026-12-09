@@ -280,6 +280,8 @@ export interface CreateTabOptions {
   groupId?: string
   /** Opens in the in-memory session and is left out of history, activity, downloads and restore. */
   private?: boolean
+  /** The caller that created the tab. User-created and legacy tabs default to 'user'. */
+  owner?: string
 }
 
 export interface AgentToolCall {
