@@ -87,10 +87,29 @@ const parityProblems = (palette: Map<string, string>, copies: Decl[]): string[] 
 };
 
 /**
- * Floors, one per surface, measured on 2026-12-10 and not rounded down to make a count agree.
+ * Floors, one per surface - and the counting convention, because without it these four numbers read as
+ * mysteries the next time somebody refactors.
  *
- * They are separate on purpose: a combined sum would let PAGE_TOKENS cover for an inline block that had
- * lost every colour, which is exactly the failure this file exists to catch.
+ * **What is counted**: `hexDecls` counts *declarations whose value contains a `#xxx` literal* inside a
+ * `:root` (or the dark `@media :root`) block. It is not "hex occurrences in the block" and not "custom
+ * properties declared": PAGE_TOKENS holds 34 token names but 43 `#xxx` declarations across its two
+ * themes, and those two numbers are answers to different questions.
+ *
+ * **What these numbers are**: today's shape, not targets. Four floors, never a sum: a sum would let
+ * PAGE_TOKENS cover for an inline block that had lost every colour, which is the failure this file
+ * exists to catch. Lowering one is allowed when the palette legitimately shrinks - say why in the same
+ * commit, or the next reader cannot tell a design change from a gate loosened to go green.
+ *
+ * **Who guards which kind of loss** (measured, not assumed):
+ *   1. a hex declaration's value drifts        -> the last scan in this file, byte for byte
+ *   2. the count of hex declarations drops     -> the floor below
+ *   3. a token that is still referenced goes   -> the use site (`radius-step`, `font-step` in
+ *                                                 check-tokens): an unresolvable `var()` is judged as
+ *                                                 its own text, which is not a step
+ *   4. a token that nothing references goes    -> nothing, today. That set is empty: all 34 names in
+ *                                                 PAGE_TOKENS are referenced somewhere in `src/`, so a
+ *                                                 gate for it would be permanently green, and a gate that
+ *                                                 can never fail teaches people to ignore gates.
  */
 const INLINE_LIGHT_FLOOR = 8;
 const INLINE_DARK_FLOOR = 14;
@@ -150,6 +169,8 @@ test('the inline pages are found, not remembered', () => {
   // Two kinds of block now, and the difference is the point: one still carries its own `:root` and is
   // compared byte for byte; the history page borrows PAGE_TOKENS instead. Exactly one of each, so a page
   // flipping from one kind to the other shows up here rather than passing quietly.
+  // S1's own positive evidence: it touched the history page and the floors above still read 8 / 14 for
+  // the block that owns a `:root`, i.e. the change did not reach the page it was not about.
   const owning = blocks.filter((block) => !borrowedBlock(block));
   assert.equal(
     owning.length,
