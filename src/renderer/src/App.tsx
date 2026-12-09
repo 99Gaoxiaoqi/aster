@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { AgentPanel } from './agent-panel'
 import { Sidebar, Topbar } from './chrome'
 import { CommandPalette, useActionRunner } from './command-palette'
@@ -62,19 +62,29 @@ function useApplyAppearance(): void {
 }
 
 /**
- * Wait until a page-replacing surface has been painted before hiding the native page.
+ * Own the one page-hide initiator and the painted-frame gate that opens it.
  *
- * `requestAnimationFrame` callbacks run before the frame paints, so one rAF after the surface mounts
- * can still hide the page before the surface reaches the screen. The layout effect arms the gate in
- * the commit, before the first paint; the second rAF therefore follows a frame that already carried
- * the opaque surface. Closing does not wait: `screenOpen` falls immediately and the native page
- * covers the exit.
+ * The native view must stay visible until a page-replacing surface is opaque, then hide without
+ * another React commit in between. The layout effect arms a double-rAF gate (plus a 100ms timer
+ * fallback) and the gate calls the IPC directly. Closing is different: it applies `false` in the
+ * same commit, before the shell's exit animation. Nothing outside this hook calls setPageHidden.
  */
-function useScreenReady(screenOpen: boolean): boolean {
-  const [ready, setReady] = useState(false)
+function usePageHidden(screenOpen: boolean, immediateHidden: boolean): void {
+  const applied = useRef<boolean | null>(null)
   useLayoutEffect(() => {
-    setReady(false)
-    if (!screenOpen) return
+    const apply = (hidden: boolean): void => {
+      if (applied.current === hidden) return
+      applied.current = hidden
+      void window.aster.layout.setPageHidden(hidden)
+    }
+    if (!screenOpen) {
+      apply(immediateHidden)
+      return
+    }
+    if (immediateHidden) {
+      apply(true)
+      return
+    }
     return whenScreenPainted(
       {
         requestAnimationFrame: (callback) => window.requestAnimationFrame(callback),
@@ -82,10 +92,9 @@ function useScreenReady(screenOpen: boolean): boolean {
         setTimeout: (callback, delay) => window.setTimeout(callback, delay),
         clearTimeout: (handle) => window.clearTimeout(handle)
       },
-      () => setReady(true)
+      () => apply(true)
     )
-  }, [screenOpen])
-  return ready
+  }, [screenOpen, immediateHidden])
 }
 
 export default function App() {
@@ -128,14 +137,14 @@ export default function App() {
   // surface a painted frame. Other modals and the address bar's covering layers keep the immediate
   // hide they already had.
   const screenOpen = useShell((state) => state.settingsOpen || state.paletteOpen)
-  const screenReady = useScreenReady(screenOpen)
   /**
    * Overlays that are not store flags: the address bar's suggestion list and its offer card. They used
    * to be invisible for exactly the reason `providerOpen` was - a box in the page's rectangle is under
    * the native view - and the fix cannot be a flag list, because the state is local to `chrome.tsx`.
    */
   const coveringPage = useShell((state) => state.coveringPage > 0)
-  const pageHidden = coveringPage || (modalOpen && !screenOpen) || (screenOpen && screenReady)
+  const immediateHidden = coveringPage || (modalOpen && !screenOpen)
+  usePageHidden(screenOpen, immediateHidden)
   // Written out rather than derived from a shared list: the gate in tests/modal-layering.test.ts
   // decides by finding these names in this expression. A list-based form would be tidier and reads
   // as "no modals here" to that check, so it is reverted until the gate reads collections too.
@@ -235,21 +244,6 @@ export default function App() {
     }
   }, [setAgent, setChats, setMaximized, setPermission, setPresence, setSettings, setTabs, t])
 
-  /**
-   * A tab is a native `WebContentsView`, which paints above the window's DOM. A modal drawn over
-   * the page's rectangle is therefore invisible - it opens, and the page is on top of it. Hiding
-   * the view while a modal is open is what makes the palette and the settings surface appear at
-   * all; a modal already means the page cannot be used, so nothing is taken away that the scrim
-   * was not already claiming.
-   *
-   * Once `pageHidden` flips, it has to be a layout effect: a passive one waits for the scheduler to
-   * issue another task, and on this machine that task arrived 236-900ms after the click even though
-   * the dialog itself was in the DOM at 7-26ms. The extra frame spent with `screenReady` false is
-   * deliberate: the previous page is still visible there, not a blank rectangle.
-   */
-  useLayoutEffect(() => {
-    void window.aster.layout.setPageHidden(pageHidden)
-  }, [pageHidden])
   useEffect(() => {
     const element = pageRef.current
     if (!element) return
