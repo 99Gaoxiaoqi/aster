@@ -569,7 +569,8 @@ A 窗改钉子，B 窗不刷新：读只在挂载时做一次。要修得新增�
 ```
 按  开一个普通窗口 → 从它的页面 target 里调 `window.aster.tabs.createPrivate()` 开私密窗口
     → 用 `window.aster.window.close()` 关掉普通窗口（**不是 taskkill**：后者会连带别的状态）
-    → 只剩私密窗口时，让 agent 调一次 open_tab（https://example.com/）
+    → 只剩私密窗口，这时窗口里**没有面板**（App.tsx:125 / :282 主动不挂）
+    → 从普通窗口的页面 target 里调 bridge（`window.aster.agent.prompt({…TOOL:open_tab…})`）让 agent open_tab（https://example.com/）
 看  窗口 1 → 2：新开的是**普通**窗口（private=false），agent 标签是它里面的 tab 4
     （example.com · agent=true · agentOwned=true · group="#45 read"）；私密窗口里原来那个 tab 2 没被动过，仍 private=true
     read_tab {4} → done，返回 "Example Domain" 正文；screenshot_tab {4} → done，返回 data:image/png;base64,iVBOR…
@@ -577,7 +578,8 @@ A 窗改钉子，B 窗不刷新：读只在挂载时做一次。要修得新增�
 为什么重要  #45 的 guard（"私密窗口永远收不到 agent 标签"）今天在产品路径上**走不到**：
     三处调用都经 router，而 router 的 regular() 不含 private ⇒ 它停在"防御不变量"，不是"修了一个用户可见的 bug"
 将来怎么补  若 guard 的入口变了（例如出现绕过 router 的调用），先按上面重读这一格，再判断 guard 是否变得可达
-不要读成  "私密窗口里 agent 不能被调用" —— 它**能**被调用，只是干活落在 agent 自己开的普通窗口里
+不要读成  "私密窗口里 agent 不能被调用" —— 经 bridge 能调；但面板不存在（App.tsx:125 / :282），
+    所以产品路径上**没有人能从这个窗口发起一轮**，那一次 open_tab 只会是在页面 target 里调 bridge 的人发起的
 ```
 
 **读法上的两条坑**（下次读同类格会再遇到）：
