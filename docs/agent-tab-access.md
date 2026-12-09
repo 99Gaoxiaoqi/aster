@@ -74,12 +74,13 @@ l42-real op close refused               The agent may close only tabs that it op
 
 ## 归属（#41）
 
-`TabRecord.owner` 是服务端写入且不可变的归属：用户创建/老数据/缺省一律 `user`；内置会话创建时写自己的
-session id；`external:` caller 目前没有显式授权路径，入口一律拒绝。
+`TabRecord.owner` 是**当前**谁能访问的归属，会随 takeover/hand-back 改变；`openedBy` 才是不变的来路。
+用户创建/老数据/缺省 owner 一律 `user`；内置会话写自己的 `chat.id`，没有 chat 时用进程唯一的 `agent:<pid>`
+（不是共享的 `agent`）；`external:` caller 目前没有显式授权路径，入口一律拒绝。
 
 ```
 内置会话 → 自己的 agent 标签           允许
-内置会话 → 用户的 active 标签           允许读（用户指着这一页的持续授权；切走即失效）
+内置会话 → 用户的 active 标签           允许读，仅当 `openedBy` 为空（用户自己开的；接管是撤回，不是转移）
 内置会话 → 别的会话的 agent 标签        拒绝
 内置会话 → 用户非 active 标签           拒绝
 外部 caller                            一律拒绝（#39 的显式授权另做）
@@ -121,7 +122,7 @@ l41-real own created chat:A chat:B
 
 ```
 takeOverTab   owner = 'user'      openedBy 保留
-handBackTab   owner = openedBy ?? 'agent'
+handBackTab   owner = openedBy ?? `agent:${process.pid}`
 SessionTab    owner / openedBy 可选；缺省 owner='user'、openedBy=undefined
 ```
 

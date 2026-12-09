@@ -78,6 +78,8 @@ export class AgentHost {
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
   private restartTimer: NodeJS.Timeout | undefined
   private restartCount = 0
+  /** A browser call with no chat still gets an identity unique to this process. */
+  private readonly fallbackOwner = `agent:${process.pid}`
   /**
    * The profile the current run started in.
    *
@@ -336,7 +338,7 @@ export class AgentHost {
     }
 
     if (message?.type === 'browser') {
-      void this.runBrowserMethod(message.id, message.method, message.params, message.owner ?? 'agent')
+      void this.runBrowserMethod(message.id, message.method, message.params, message.owner ?? this.fallbackOwner)
       return
     }
 

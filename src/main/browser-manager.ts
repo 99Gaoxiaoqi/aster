@@ -778,7 +778,7 @@ export class BrowserManager {
     const profileId = isPrivate ? null : profileIdOverride ?? this.currentProfileId()
     const tabSession = privateSession ?? this.profileSession(profileId ?? DEFAULT_PROFILE_ID)
     const group = options.group ?? (agent ? 'Agent work' : 'Workspace')
-    const openedBy = options.openedBy ?? (agent ? (options.owner ?? 'agent') : undefined)
+    const openedBy = options.openedBy ?? (agent ? (options.owner ?? `agent:${process.pid}`) : undefined)
     // A pinned tab has no user group: the fixed strip is its own place, and a group header that counted
     // tabs it does not draw would be a lie in the only number the header carries.
     const pinned = options.pinned === true
@@ -2057,7 +2057,7 @@ export class BrowserManager {
     }
     if (record.agent) return this.info(record)
     record.agent = true
-    record.owner = record.openedBy ?? 'agent'
+    record.owner = record.openedBy ?? `agent:${process.pid}`
     // The same table-driven sync as take-over, in the other direction: without this the tab's presence stays
     // `taken-over` after it belongs to the agent again, and the strip draws a mark for a state nobody is in.
     void this.applyPresence(id, 'user:release')
@@ -2750,7 +2750,7 @@ export class BrowserManager {
     }
   }
 
-  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = 'agent'): Promise<TabInfo> {
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = `agent:${process.pid}`): Promise<TabInfo> {
     const decision = decideOpenAgentTab(
       owner,
       [...this.tabs.values()],

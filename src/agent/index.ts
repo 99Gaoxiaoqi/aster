@@ -1592,7 +1592,7 @@ function browserCall(method: string, args: unknown): Promise<unknown> {
   const id = ++rpcId
   const { promise, resolve, reject } = Promise.withResolvers<unknown>()
   pendingBrowser.set(id, { resolve, reject })
-  post({ type: 'browser', id, method, params: args, owner: chat?.id ?? 'agent' })
+  post({ type: 'browser', id, method, params: args, owner: chat?.id ?? `agent:${process.pid}` })
   return promise
 }
 

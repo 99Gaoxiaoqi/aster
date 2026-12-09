@@ -166,7 +166,7 @@ export class BrowserRouter implements AgentBrowser {
     return browser.screenshotTab(id)
   }
 
-  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = 'agent'): Promise<TabInfo> {
+  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = `agent:${process.pid}`): Promise<TabInfo> {
     const browser = this.front() ?? this.ensureRegular()
     if (browser === null) throw new Error('No regular window is open to hold the tab.')
     return browser.openAgentTab(url, group, profileId, owner)
