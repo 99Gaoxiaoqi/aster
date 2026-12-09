@@ -144,6 +144,8 @@ test('startup asks the live agent for identities and reconciles each regular win
   assert.match(manager, /reconcileOwners\(live: ReadonlySet<string>\)/, 'the manager has no reconciliation entry point')
   assert.match(manager, /reconcileTabOwner\(record\.owner, record\.openedBy, live\)/, 'the manager does not use the pure owner rule')
   assert.match(manager, /!this\.liveOwners\.has\(origin\)/, 'hand-back does not verify that openedBy is still live')
+  assert.match(manager, /if \(record\.owner !== caller\) continue/, 'session release scans and clears owners it does not own')
+  assert.match(manager, /releaseTabOwner\(record\.owner, record\.openedBy, caller\)/, 'session release does not use the targeted pure rule')
   assert.match(main, /const next = await agent\?\.chatDelete\(id\)[\s\S]*await reconcileRestoredTabOwners\(\)/, 'chat deletion does not reconcile the tabs it orphaned')
   assert.match(main, /await reconcileRestoredTabOwners\(\)/, 'chat deletion or startup never awaits reconciliation')
   assert.match(main, /remote\?\.liveTabOwners\(\)/, 'the live set does not include live external sessions')
