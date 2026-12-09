@@ -590,6 +590,37 @@ A 窗改钉子，B 窗不刷新：读只在挂载时做一次。要修得新增�
   要枚举 window shell（url 含 `out/renderer/index.html`）再读它的 `window.aster.window.kind()` 与 `tabs.list()`
 ```
 
+## Q. 私密标签的 reference chip：要两轮才读得到（读过）
+
+> 最后验证 **product tree 46322e1**（Test，2026-12-09）· 结论：**通过**（site 0 处 / 私密页 url 的 reference 0 处 / 控制那颗 chip 仍在）
+
+```
+按  普通窗口先开一个普通页 A，让草稿自己种上 A 的 chip
+    → 用 bridge 造一个私密标签 B（`tabs.create({ url, private: true, active: true })`；renderer 里没有造这种标签的调用点）
+    → **第一轮**：打字 + Enter。这一轮读不到 B —— 切换标签不会重种草稿，chip 还是 A 的
+    → 等这一轮结束、新草稿出现，读 `.composer-context .context-title` 的 title：这时才是 B 的 url
+    → **第二轮**：打字 + Enter
+看  发送前 DOM 里的 chip = 私密页 url；发出去的请求体（假 provider 把 body 落盘）只有 `<active-tab id="N" />`，
+    **没有** `<tab … url="…" />` 那条；`chats/<id>.json` 的 `references[].url` 里没有私密页、`site` 里也没有它的 host，
+    而同一份文件里 A 那颗 chip 仍在
+没  2026-12-09 23:3xZ 在 46322e1 上读：`site` {"127.0.0.1": 2}（一个字没变）· `references` 只有普通页 3 处 ·
+    私密页 url 0 处 · 全文 `localhost` 0 次 · 请求体 `hasTabBlock=false`
+为什么重要  "没漏"有两种：**压根没种** 和 **种了但被丢掉**。只读 chats 分不开这两句；
+    先读 DOM 里的 chip 再读请求体，才能说成"用户眼看着它在、发出去没有"
+将来怎么补  若 chip 的种植时机改了（例如切标签就重种），第一轮就能读到，这一节要按新时序重写
+不要读成  "私密页不会被引用" —— chip 在草稿里**确实出现**（用户看得见）；被丢掉的是发出去的那条请求里的 reference
+```
+
+### Q-1 没有 `tabId` 的 reference（未验）
+
+```
+按  在私密页上手敲/粘贴一条没有 tabId 的引用（或任何让 reference 只剩 url 的路径）
+看  它应当也不进请求、不落盘
+没  2026-12-09 这一轮没有造：面板自动种的那颗永远带 tabId，手敲 url 的路径我一次都没走过
+结论  **未知** —— 主进程只能按 tabId 判断私密，没有 tabId 时它无从判断；这是代码注释里写明的已知残余
+不要读成  "没有这种情况" 或 "已覆盖"
+```
+
 ## 记录规则
 
 ```
