@@ -297,50 +297,68 @@ tree        D:/orca/workspaces/aster/lane-composer-main  HEAD=ea29716  git statu
 
 ## 第七轮：换屏先准备、再藏页面（2026-12-09）
 
-设置与命令面板不是浮在网页上的卡片，而是替换网页的屏。规则只有一条：不留空矩形。
+设置与命令面板不是浮在网页上的卡片，而是替换网页的屏。两条规则：任何一帧不留空矩形；
+揭示不能把网页多留半秒。
 
 ```
-树         D:/orca/workspaces/aster/lane-settings-no-enter · HEAD b3e9cb7 · porcelain 0
+树         D:/orca/workspaces/aster/lane-settings-no-enter · code HEAD eea336f · porcelain 0
 构建       ASTER_REPO_ROOT=D:/work/aster NODE_PATH=D:/work/aster/node_modules
            node node_modules/electron-vite/bin/electron-vite.js build
-产物       out/renderer/index.html 1726f58d → assets/index-hlXJWt5i.js
+产物       out/renderer/index.html 1c94d67a → assets/index-LWs3jjqx.js
+           main f9190c96 · agent e7346e78 · preload d6dff490（与主仓 3264be64 只差相对路径注释）
            （构建时临时 junction，构建后立即 rmdir；main 的 node_modules 完好）
-探针       node scratch/probe-l35-opacity.mjs <tree> settings|palette 3 11800/12000
-           ｜每次全新进程、全新隔离 profile；CDP 真鼠标点 footer 设置按钮
-           ｜有效不透明度 = getComputedStyle('.overlay').opacity × getComputedStyle('.settings-dialog').opacity
-           ｜页面藏/回的“真时刻”来自主进程 WebContentsView.setVisible
+渲染侧探针 scratch/probe-l35-send.mjs <tree> 3 13200
+           ｜无 --inspect、无主进程包装；只读 product、data-* 时间戳和 visibilitychange
+主进程探针 scratch/probe-l35-opacity.mjs <tree> settings|palette 3 13400/13600
+           ｜量空帧与 setVisible(false/true)；它挂 --inspect，⑤ 的发送时刻不用它
 ```
 
-设置（三次）：
+### ⑤：发送时刻（诊断构建 = eea336f + 仅加 data-* 时间戳；无 --inspect）
 
-| run | 首个 ≥0.98 | 点击 → 页面藏 | 空帧（已藏且 <0.9） | 达到 0.98 后回落 | 点“完成” → setVisible(true) |
+| run | 首个 ≥0.98 | `screenReady` 回调 | 发 `setPageHidden(true)` | 藏页后 product | arm 次数 |
 |---|---:|---:|---:|---|---:|
-| 1 | 29.0ms | 645.0ms | 0 | 无 | +6ms |
-| 2 | 28.7ms | 592.7ms | 0 | 无 | +8ms |
-| 3 | 34.4ms | 401.4ms | 0 | 无 | +8ms |
+| 1 | 29.6ms | 31.5ms | 34.1ms | 全 1 | 1 |
+| 2 | 52.1ms | 54.4ms | 57.7ms | 全 1 | — |
+| 3 | 30.2ms | 32.1ms | 35.0ms | 全 1 | — |
+| 复读 | 29.9ms | 32.0ms | 34.9ms | 全 1 | 1 |
 
-命令面板（三次，主进程 `webContents.send('aster:action','palette:open')` 触发）：
+`screenReady → 发 hide` 只差 2.6–3.3ms；`setReady(true)` 的 React 提交不是 400ms 的来源。
+`visibilitychange` 在这四次里都没有触发，不能拿它当藏页时刻。arm 次数一次：`useScreenReady`
+的依赖是 `[screenOpen]`，一次点击只有一次 false→true；进程没有 StrictMode。
 
-| run | 首个 ≥0.98 | 点击/触发 → 页面藏 | 空帧 | 达到 0.98 后回落 |
+同样的代码挂 `--inspect`、在 `proto.setVisible` 上包一层时，`setVisible(false)` 落在
+447.6 / 1212.9 / 391.2ms，空帧仍 0。这说明**这组主进程读数对 ⑤ 无效**，不是产品发送晚；
+不要把 447–1213 当成揭示时间。
+
+### 空帧与关闭
+
+设置（诊断构建 + 主进程探针）：
+
+| run | 首个 ≥0.98 | 点击 → `setVisible(false)` | 空帧（已藏且 <0.9） | 达到 0.98 后回落 | 点“完成” → `setVisible(true)` |
+|---|---:|---:|---:|---|---:|
+| 1 | 28.6ms | 447.6ms（读数作废） | 0 | 无 | +4ms |
+| 2 | 28.9ms | 1212.9ms（读数作废） | 0 | 无 | +4ms |
+| 3 | 29.2ms | 391.2ms（读数作废） | 0 | 无 | +5ms |
+
+命令面板（主进程触发 `webContents.send('aster:action','palette:open')`）：
+
+| run | 首个 ≥0.98 | 触发 → `setVisible(false)` | 空帧 | 达到 0.98 后回落 |
 |---|---:|---:|---:|---|
-| 1 | 50.8ms | 55.8ms | 0 | 无 |
-| 2 | 48.1ms | 53.1ms | 0 | 无 |
-| 3 | 42.9ms | 47.9ms | 0 | 无 |
+| 1 | 48.9ms | 52.9ms | 0 | 无 |
+| 2 | 37.0ms | 41.0ms | 0 | 无 |
+| 3 | 44.5ms | 47.5ms | 0 | 无 |
 
-设置这组“点击 → 页面藏”比命令面板慢，是探针的合成鼠标事件在 main 上留下的一段停顿；
-`product ≥0.98` 的帧始终早于 `setVisible(false)`，且藏页之后没有任何一帧 <0.9。报告的是
-**这条不变量**，不是把 401–645ms 说成“1–2 帧”。关闭方向三次都在同一帧量级回来（6–8ms）。
-
-静态门与变异：
+### 静态门与变异
 
 ```
 tests/motion.test.ts        surfaces that replace the native page do not animate in
-                            .palette 加回 motion-fade ⇒ 1 fail（E_NOT_OK=1）
+                            .palette 加回 motion-fade ⇒ 1 fail
 tests/screen-ready.test.ts  双 rAF / rAF 永不来时的 setTimeout 兜底 / cancel
 tests/modal-layering.test.ts
-                            把 setPageHidden 挪到 passive effect 或 setTimeout(50) ⇒ 各 1 fail
-全套件                     2121 tests · 2120 pass · 0 fail · 1 skip @ concurrency 3 · free 3.8 GB
-                           exit 0（一次 2.3 GB 的早跑在 history-rank worker 上退出 3221226505，未计入）
+                            揭示 hook 从 useLayoutEffect 改回 useEffect ⇒ 1 fail
+                            setPageHidden 挪 passive effect 或 setTimeout(50) ⇒ 各 1 fail
+全套件                     2121 tests · 2120 pass · 0 fail · 1 skip @ concurrency 3 · free 4.6 GB
+                           exit 0（2.3 GB 的早跑在 history-rank worker 上退出 3221226505，未计入）
 check-tokens               0 violation / 3312 declarations
 tsc node + web             0 / 0
 ```

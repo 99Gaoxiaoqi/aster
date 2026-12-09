@@ -69,7 +69,8 @@ that insertion frame, so the base style paints at opacity 1 for a frame before t
 at 0. The user sees the page leave, the surface flash, and only then the fade. These surfaces
 therefore have no entrance and paint at full opacity immediately. The native page is hidden only
 after `screen-ready.ts` has given the surface two painted frames (with a timer fallback for a
-window that delivers none). On close the owner flag clears first, so the native page returns on the
+window that delivers none); the gate is armed from a layout effect so the scheduler cannot defer its
+start. On close the owner flag clears first, so the native page returns on the
 same frame and covers the exit; the `80ms` / `120ms` `.leaving` animations remain. Small dialogs
 that float over a still-visible page keep their entrance.
 
