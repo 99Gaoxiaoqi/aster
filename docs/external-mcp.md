@@ -89,6 +89,8 @@ external caller:
 
 `activeId` in the external branch is not a global "some window's active tab". It is the active tab of the **foreground window for `grant.profile`**, resolved once as `foregroundActiveId(grant.profile)`. BrowserManager keeps one active id per window, so a background window's active tab is not the page the user is pointing at. If there is no foreground manager for that Profile, the user-tab branch is false; it must not fall back to an arbitrary manager's active id.
 
+Foreground here means **Aster's window-level foreground**: the most recently activated Aster window for that Profile. It is not the operating system's application focus. The main use is: the user points at a page, switches to a terminal, and asks Codex/Claude to look at it; Aster is not the OS-focused app at that moment. Do not tighten this to OS focus. If a future design wants "readable only while the user is looking", it needs its own explicit permission UI and its own readings, not a silent change inside `foregroundActiveId`.
+
 This is deliberately the opposite of the agent's default target: an agent's missing target may use its own manager's active id for inspection, while the external "user is pointing at this page" permission is focus-scoped. When the foreground window changes, the external readable user tab changes with it.
 
 Notes:
