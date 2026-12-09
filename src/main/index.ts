@@ -170,6 +170,7 @@ import {
   translateResult,
   type TranslateInto
 } from './translate'
+import { providerConfigured, providerTransportReady } from '../shared/provider-readiness'
 import { pageTranslatePrompt, parseBatchAnswer, siteMatches, siteOfUrl } from './page-translate-model'
 import type { PageTranslateHost } from './browser-manager'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
@@ -2539,10 +2540,6 @@ const esc = (value: string): string =>
  * lives in this process, and a page that could ask a model anything would be a way around the
  * agent's own tool permissions.
  */
-/** A provider is usable when it has an address and a key; the model id is chosen separately. */
-const providerReady = (provider: ProviderConfig | undefined): provider is ProviderConfig =>
-  provider !== undefined && provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== ''
-
 /**
  * One translation request, with the failure turned into a sentence rather than thrown.
  *
@@ -2591,7 +2588,7 @@ async function translateBlockTexts(
 ): Promise<readonly (string | null)[]> {
   const provider = settings?.get().provider
   const copy = pageCopy(pageLanguage()).translate
-  if (!providerReady(provider)) throw new Error(copy.noProvider)
+  if (!providerTransportReady(provider)) throw new Error(copy.noProvider)
   const models = translationModels(settings?.getAgentModels()?.translate, provider.model)
   if (models.length === 0) throw new Error(copy.noProvider)
   let lastError = copy.failed
@@ -2612,7 +2609,10 @@ async function translateBlockTexts(
 const pageTranslateHost: PageTranslateHost = {
   ready: () => {
     const provider = settings?.get().provider
-    return providerReady(provider) && translationModels(settings?.getAgentModels()?.translate, provider.model).length > 0
+    return (
+      providerTransportReady(provider) &&
+      translationModels(settings?.getAgentModels()?.translate, provider.model).length > 0
+    )
   },
   target: () => translateIntoFor(pageLanguage()),
   translate: (texts, into) => translateBlockTexts(texts, into),
@@ -2661,10 +2661,10 @@ async function translatePage(url: URL): Promise<string> {
   }
 
   const provider = settings?.get().provider
-  const models = providerReady(provider)
+  const models = providerTransportReady(provider)
     ? translationModels(settings?.getAgentModels()?.translate, provider.model)
     : []
-  if (!providerReady(provider) || models.length === 0) {
+  if (!providerTransportReady(provider) || models.length === 0) {
     return renderTranslatePage({ state: 'error', reason: copy.noProvider, retryHref, escape: esc, style, lang })
   }
 
@@ -2705,7 +2705,7 @@ async function recallPage(url: URL): Promise<string> {
   let widened = false
 
   const provider = settings?.get().provider
-  if (query !== '' && provider !== undefined && provider.apiKey.trim() !== '' && provider.baseUrl.trim() !== '') {
+  if (query !== '' && providerConfigured(provider)) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), RECALL_TIMEOUT_MS)
     try {

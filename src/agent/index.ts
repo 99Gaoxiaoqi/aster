@@ -16,6 +16,7 @@ import {
 } from '../shared/engines'
 import { negotiateEffort } from '../shared/effort'
 import { ownerForAgent, ownerForChat } from '../main/tab-owner'
+import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
@@ -2622,7 +2623,7 @@ function currentState(): AgentState {
   return {
     status,
     revision: ++stateRevision,
-    configured: Boolean(provider?.baseUrl && provider.model && provider.apiKey),
+    configured: providerConfigured(provider),
     providerLabel: provider ? safeHost(provider.baseUrl) : '',
     model: selection?.model ?? provider?.model ?? '',
     ...(selection ? { engineId: selection.engineId } : {}),

@@ -12,6 +12,7 @@ import { normalizeSiteInput } from './activity-filter'
 import { normalizeSiteList } from './page-translate-model'
 import { parseNewWindowTarget } from '../shared/window-model'
 import { DEFAULT_PROVIDER_BASE_URL, normalizeProviderBaseUrl } from '../shared/provider-endpoint'
+import { providerConfigured } from '../shared/provider-readiness'
 import { DEFAULT_REMOTE_AUTO_OFF } from '../shared/remote'
 import { sanitizeTranslateSettings } from '../shared/inpage-translate'
 
@@ -248,7 +249,7 @@ export class SettingsStore {
   }
 
   isConfigured(): boolean {
-    return Boolean(this.data.provider.baseUrl && this.data.provider.model && this.data.provider.apiKey)
+    return providerConfigured(this.data.provider)
   }
 
   /**
