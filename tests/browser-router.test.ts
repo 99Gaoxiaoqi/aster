@@ -151,6 +151,17 @@ test('an id in a private or Little window is not reachable, even when it is gues
   assert.deepEqual(await router.closeAgentTab(20), { closed: false })
 })
 
+test('privateTab reports a private window id, and only that', () => {
+  const { registry } = registryWith()
+  const router = new BrowserRouter(registry)
+  // This is the fact the tool guard asks for before it says "There is no tab N." A wrong answer here
+  // is silent: the guard simply falls back to the old sentence and the leak stays.
+  assert.equal(router.privateTab(20), true)
+  assert.equal(router.privateTab(1), false, 'a regular tab is not private')
+  assert.equal(router.privateTab(30), false, 'a Little window id keeps the missing-tab wording')
+  assert.equal(router.privateTab(999), false)
+})
+
 test('an explicit id is dispatched to the window that owns it', async () => {
   const { registry, regularB } = registryWith()
   const router = new BrowserRouter(registry)

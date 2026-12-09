@@ -53,6 +53,8 @@ export interface AgentBrowser {
   currentProfileId(): string
   activeTab(): TabInfo | null
   listTabs(): TabInfo[]
+  /** True when the id exists, but only in a private window. A refusal fact, not a grant. */
+  privateTab(id: number): boolean
   accessibleToAgent(id: number): boolean
   accessibleToCaller(caller: string, id: number, grant?: ExternalGrant): boolean
   readTab(id?: number, maxChars?: number): Promise<TabReadResult>
@@ -108,6 +110,28 @@ export class BrowserRouter implements AgentBrowser {
 
   listTabs(): TabInfo[] {
     return this.regular().flatMap((browser) => browser.listTabs())
+  }
+
+  /**
+   * Whether an id belongs to a private window - a fact only, never a way in.
+   *
+   * A prompt that names a private window's tab is answered with "There is no tab N.": true about this
+   * router, false about the browser, and it reads as "your browser broke" to anyone looking at that
+   * page. The tool guard asks this to say why instead.
+   *
+   * Today the product never sends such an id - the agent panel is not mounted in a private window
+   * (`App.tsx:125`, `:282`), so this is a boundary, not a live path. It exists because `activeTabId` is
+   * a number the renderer chose and main does not take that on trust: an injected script, an extension,
+   * or a future panel is enough for the id to be real.
+   *
+   * Enumeration stays regular-only. Widening `listTabs()` or `find()` to answer this would expose the
+   * page and change six boolean probes into throws; this method answers one question and nothing else.
+   * Little windows are deliberately not included: their ids keep the old wording, which is another card.
+   */
+  privateTab(tabId: number): boolean {
+    return this.windows
+      .ofKind('private')
+      .some((entry) => entry.value.browser.listTabs().some((tab) => tab.id === tabId))
   }
 
   activeTab(): TabInfo | null {
