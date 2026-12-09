@@ -4,7 +4,7 @@ import { useAction } from './command-palette'
 import { actionById, actionLabel } from '../../shared/actions'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
-import { History, Pin as PinIcon, Settings2, Sparkles, Star } from 'lucide-react'
+import { Blocks, History, Pin as PinIcon, Settings2, Sparkles, Star } from 'lucide-react'
 import { undoOrReport } from './undo'
 import { Peek, type PeekTarget } from './peek'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
@@ -37,6 +37,7 @@ import { useMotionLive } from './motion-live'
 import { useExitWhenClosed } from './use-exit-presence'
 import { useCoversPage } from './covering-page'
 import { useLanguage, useTranslate } from './use-i18n'
+import { openSkillsPage } from './open-skills-page'
 import { tabLabel } from './tab-label'
 
 const PlusIcon = () => (
@@ -863,6 +864,17 @@ export function Sidebar() {
             type="button"
           >
             <History aria-hidden="true" size={16} strokeWidth={1.8} />
+          </button>
+          {/* The page, not a new tab of our own: openSkillsPage reuses the one already open, which is
+              the rule the command palette and Settings already follow. Three doors, one page. */}
+          <button
+            className="foot-icon"
+            onClick={() => openSkillsPage()}
+            title={t('chrome.skills')}
+            aria-label={t('chrome.skills')}
+            type="button"
+          >
+            <Blocks aria-hidden="true" size={16} strokeWidth={1.8} />
           </button>
           <button className="foot-model" onClick={() => setSettingsOpen(true)} title={t('chrome.agentModel')} type="button">
             {settings?.provider.model || t('chrome.notConnected')}

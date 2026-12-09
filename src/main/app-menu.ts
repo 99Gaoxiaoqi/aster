@@ -62,6 +62,8 @@ export const buildAppMenuTemplate = (deps: AppMenuDeps): AppMenuItem[] => {
       row('skills:record', deps.recording?.() === true
         ? { zh: '停止录制', en: 'Stop recording' }
         : undefined),
+      // The same command the palette and the sidebar button run: one page, one instance.
+      row('skills:open'),
       { type: 'separator' },
       row('tabs:close'),
       { type: 'separator' },
