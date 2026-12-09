@@ -12,6 +12,8 @@
  * generation counter real enough to assert order and loss.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import { enqueueMessage, requeueMessage, type QueueItem } from '../src/agent/message-queue'
@@ -186,4 +188,28 @@ test('a requeued message keeps its arrival position ahead of messages that arriv
     restored.map((entry) => entry.request.text),
     ['first', 'second', 'third']
   )
+})
+
+test('send now for a message that is no longer queued changes nothing and says nothing', async () => {
+  // The harmless race: the message has already been taken (or the queue was cleared) when the second
+  // press arrives. The person's intent is satisfied, so this must resolve as a no-op - not throw, not
+  // touch the queue, not bump the generation, and not stop the run that is answering.
+  const agent = new FakeAgent()
+  agent.runStatus = 'running'
+  const kept = enqueueMessage(agent.items, { text: 'already being answered' })
+  agent.items = kept.items
+  const generationBefore = agent.generationCount
+
+  const state = await sendQueuedNow(agent, 'not-in-the-queue')
+
+  assert.equal(state.status, 'running', 'the running answer was disturbed')
+  assert.equal(agent.runStatus, 'running')
+  assert.deepEqual(agent.items.map((entry) => entry.request.text), ['already being answered'])
+  assert.equal(agent.generationCount, generationBefore, 'the no-op began a stop')
+  assert.deepEqual(agent.started, [], 'the no-op started a run')
+})
+
+test('the no-op path carries no user-facing English assertion', () => {
+  const source = readFileSync(join(process.env.ASTER_REPO_ROOT ?? join(__dirname, '..'), 'src', 'agent', 'send-now.ts'), 'utf8')
+  assert.doesNotMatch(source, /throw new Error\('That message is no longer queued/, 'the English assertion is back on a path that reaches the panel')
 })
