@@ -122,7 +122,13 @@ test('the layer fix is actually called, not just computed', () => {
 
 test('page-replacing screens prepare before hiding and return the page before their exit', () => {
   const app = read(APP)
-  assert.match(app, /return whenScreenPainted\(/, 'the page-replacing screen must use the painted-frame gate with its timer fallback')
+  const hookStart = app.indexOf('function useScreenReady')
+  const hookEnd = app.indexOf('export default function App', hookStart)
+  assert.ok(hookStart > 0 && hookEnd > hookStart, 'useScreenReady moved; this gate cannot find its body')
+  const hook = app.slice(hookStart, hookEnd)
+  assert.match(hook, /useLayoutEffect\(/, 'the reveal gate must arm in the commit, not wait for the scheduler')
+  assert.doesNotMatch(hook, /useEffect\(/, 'a passive effect can defer the double-rAF start by hundreds of ms')
+  assert.match(hook, /\}, \[screenOpen\]\)/, 'one open transition must arm the gate once')
   assert.match(app, /const screenReady = useScreenReady\(screenOpen\)/, 'the gate has to feed the derived hidden state')
 
   const settings = read('src/renderer/src/settings.tsx')

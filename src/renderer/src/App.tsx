@@ -65,13 +65,14 @@ function useApplyAppearance(): void {
  * Wait until a page-replacing surface has been painted before hiding the native page.
  *
  * `requestAnimationFrame` callbacks run before the frame paints, so one rAF after the surface mounts
- * can still hide the page before the surface reaches the screen. The first rAF starts after the
- * effect's paint; the second one therefore follows a frame that already carried the opaque surface.
- * Closing does not wait: `screenOpen` falls immediately and the native page covers the exit.
+ * can still hide the page before the surface reaches the screen. The layout effect arms the gate in
+ * the commit, before the first paint; the second rAF therefore follows a frame that already carried
+ * the opaque surface. Closing does not wait: `screenOpen` falls immediately and the native page
+ * covers the exit.
  */
 function useScreenReady(screenOpen: boolean): boolean {
   const [ready, setReady] = useState(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     setReady(false)
     if (!screenOpen) return
     return whenScreenPainted(
