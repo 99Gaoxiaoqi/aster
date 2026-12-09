@@ -95,3 +95,14 @@ test('a fixed button has no "unpin" of its own to offer', () => {
   // The pins keep theirs.
   assert.match(toolbar, /unpinHint/, 'the pinned buttons lost their unpin hint')
 })
+
+test('reusing an agent tab, and which duplicate wins, are both stated decisions', () => {
+  const tabs = read('src/renderer/src/page-tabs.ts')
+  // The `!tab.agent` guard lived on the footer's history button only; merging the doors dropped it. That
+  // has to read as a decision with its reason (activate does not take over), or the next person calls it a
+  // missing check and adds it back.
+  assert.match(tabs, /takeOverTab/, 'nothing says why an agent tab may be reused')
+  // Two history tabs can both be "the history page"; `find` takes the first, so a `?q=` tab is not
+  // preferred. Accepted rather than sorted - say so, because it is visible behaviour.
+  assert.match(tabs, /creation order/, 'the "first match wins" rule is not written down')
+})

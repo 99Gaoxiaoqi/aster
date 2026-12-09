@@ -39,6 +39,18 @@ export const focusTabButton: FocusTab = (id) => {
 
 export const openPage = (page: PageKey, focus: FocusTab): void => {
   const state = useShell.getState()
+  // `find` takes the first tab in strip order, which is creation order. Two consequences worth stating
+  // rather than discovering later:
+  //
+  // - A tab that belongs to an agent is reused like any other. `activate` only brings a view forward;
+  //   taking a page over is a separate, explicit action (`browser-manager.ts` `takeOverTab`). The footer's
+  //   history button used to guard with `!tab.agent` and the skills button never did - merging the two
+  //   doors dropped the guard as a decision, not by omission. If `activate` ever grows a side effect,
+  //   this is the line to re-judge.
+  // - A history tab opened with `?q=react` is not preferred merely because it was used last: "history"
+  //   may bring the plain tab forward instead. Accepted, not sorted - "the tab you searched last wins" is
+  //   a behaviour nobody asked for, and ranking tabs would add a second rule to a function whose whole job
+  //   is "one page, one tab".
   const existing = state.tabs.find((tab) => pageKeyOf(tab) === page)
   if (existing !== undefined) {
     void window.aster.tabs.activate(existing.id)
