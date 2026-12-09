@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { siteOfTab } from '../src/main/prompt-site.js'
+import { siteOfTab, withoutPrivateReferences, type TabReference } from '../src/main/prompt-site.js'
 
 const regular = { private: false, url: '' }
 const privateTab = { private: true, url: '' }
@@ -46,6 +46,26 @@ test('a tab main cannot identify, or a page with no host, records nothing', () =
   assert.equal(siteOfTab({ private: false, url: 'not a url' }), undefined)
 })
 
+test('a reference chip that names a private tab is dropped whole, not emptied', () => {
+  const auto = { tabId: 2, title: 'local page /private-tab', url: 'http://localhost:8823/private-tab' }
+  const publicChip = { tabId: 3, title: 'public', url: 'http://127.0.0.1:8823/' }
+  const typed: TabReference = { title: 'typed', url: 'https://typed.example/' }
+  const privateIds = new Set([2])
+
+  // The panel seeds `auto` by itself when the composer opens on a page (agent-panel.tsx useEffect), so
+  // "the person chose to quote it" was never true for this case: dropping it is the only answer that
+  // keeps the promise. Emptied fields would still be a record that a page was there.
+  assert.deepEqual(withoutPrivateReferences([auto], privateIds), undefined)
+  assert.deepEqual(withoutPrivateReferences([auto, publicChip], privateIds), [publicChip])
+  // No tabId means a url the person typed, not a page this window is showing: untouched.
+  assert.deepEqual(withoutPrivateReferences([typed], privateIds), [typed])
+  // Nothing to do returns the same array, so the handler can tell "unchanged" from "rewritten".
+  const untouched = [publicChip]
+  assert.equal(withoutPrivateReferences(untouched, privateIds), untouched)
+  assert.equal(withoutPrivateReferences(undefined, privateIds), undefined)
+  assert.deepEqual(withoutPrivateReferences([], privateIds), [])
+})
+
 test('the prompt handler decides the site through siteOfTab, not from the URL alone', () => {
   const root = process.env.ASTER_REPO_ROOT ?? ''
   assert.notEqual(root, '', 'ASTER_REPO_ROOT is required for the wiring assertion')
@@ -57,12 +77,24 @@ test('the prompt handler decides the site through siteOfTab, not from the URL al
   // The sender's own manager: `router.listTabs()` flattens regular windows only, so asking it would
   // answer "no such tab, not private" for exactly the tab this is about, and the leak would return
   // with every test still green. That is why the receiver is named here.
-  assert.match(handler, /const manager = browserFor\(event\)/, 'the handler does not use the sending window')
-  assert.match(handler, /manager\.listTabs\(\)\.find\(/, 'the handler never asks which tab it is about')
+  // Comments are stripped first: this file's own prose names `router.listTabs()` to say "not this one",
+  // so a byte-level assertion would fail on the explanation rather than on the code.
+  const code = handler
+    .split(String.fromCharCode(10))
+    .filter((line) => !line.trim().startsWith('//'))
+    .join(String.fromCharCode(10))
+
+  assert.match(code, /const manager = browserFor\(event\)/, 'the handler does not use the sending window')
+  assert.match(code, /const tabs = manager\?\.listTabs\(\)/, 'the handler never asks which tab it is about')
+  assert.doesNotMatch(code, /router\.listTabs/, 'the handler reads the tab list from the router, which hides private windows')
   // One record, one answer: the url must not be read separately from the private flag.
-  assert.doesNotMatch(handler, /webContentsOf/, 'the handler reads the page from a second source')
-  assert.match(handler, /siteOfTab\(tab\)/, 'the handler computes the site without the private check')
-  assert.doesNotMatch(handler, /new URL\(url\)\.hostname/, 'the handler still turns a URL into a site on its own')
+  assert.doesNotMatch(code, /webContentsOf/, 'the handler reads the page from a second source')
+  // The second half of the same promise, in the same handler: a private page must not survive in the
+  // reference chips either, because the panel seeds one for the page the composer opened on.
+  assert.match(code, /withoutPrivateReferences\(request\?\.references/, 'the handler forwards references unchecked')
+  assert.match(code, /delete runRequest\.references/, 'a dropped reference must leave no field behind')
+  assert.match(code, /siteOfTab\(tab\)/, 'the handler computes the site without the private check')
+  assert.doesNotMatch(code, /new URL\(url\)\.hostname/, 'the handler still turns a URL into a site on its own')
 })
 
 test('the private-window refusal runs before the byArg fallback', () => {

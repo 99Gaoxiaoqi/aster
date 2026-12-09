@@ -14,7 +14,7 @@ import { writeRefusal } from '../shared/selection-write'
 import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
-import { siteOfTab } from './prompt-site'
+import { siteOfTab, withoutPrivateReferences } from './prompt-site'
 import { AgentRunTracker } from './agent-run'
 import { AgentNotifications } from './agent-notifications'
 import { attentionCopy } from './agent-notification-copy'
@@ -4068,13 +4068,19 @@ function registerIpc(): void {
     // only, so it would answer "not private" for exactly the tab this is about and the hostname would
     // quietly go back to being written down. The id itself is the renderer's word: main does not treat
     // it as true just because the panel does not send one today - the same rule as #41 and #49.
-    let site: string | undefined
     const manager = browserFor(event)
-    if (request?.activeTabId != null && manager !== null) {
-      const tab = manager.listTabs().find((entry) => entry.id === request.activeTabId)
-      site = siteOfTab(tab)
-    }
-    const runRequest = site === undefined ? request : { ...request, site }
+    const tabs = manager?.listTabs() ?? []
+    const tab = request?.activeTabId == null ? undefined : tabs.find((entry) => entry.id === request.activeTabId)
+    const site = siteOfTab(tab)
+    // The same promise, counted separately: a reference chip carries a url and a title, and the panel
+    // seeds one for the page the composer was opened on, so a private page would otherwise be written
+    // down by that field after `site` was fixed. Dropped whole - an empty reference is still a record.
+    const privateIds = new Set(tabs.filter((entry) => entry.private === true).map((entry) => entry.id))
+    const references = withoutPrivateReferences(request?.references, privateIds)
+    const runRequest: PromptRequest = { ...request }
+    if (site !== undefined) runRequest.site = site
+    if (references === undefined) delete runRequest.references
+    else runRequest.references = references
     return agent?.prompt(runRequest).then((answer) => {
       if (!answer.queued) {
         setRunTabsOffer(null)

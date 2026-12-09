@@ -17,12 +17,12 @@
  * An unknown tab answers `undefined` too. Not recording a site is always safe; guessing one from a
  * stale id is not.
  *
- * Not covered here, and known to leak: `request.references`. `agent/index.ts` writes each reference's
- * url and title into the turn, and the panel does not only pass the chips the person clicked - a
- * `useEffect` in `agent-panel.tsx` seeds one for the page the composer was opened on. Test measured a
- * private tab's url surviving in `chats/*.json` exactly that way after `site` was fixed. Recorded here
- * because "the site is not written" is not the same claim as "the page is not written", and the second
- * one is still open (`#52`, message 5d1ad7f1).
+ * `request.references` is the second half of the same promise, so it is answered in the same place:
+ * `agent/index.ts` writes each reference's url and title into the turn, and the panel does not only pass
+ * the chips the person clicked - a `useEffect` in `agent-panel.tsx` seeds one for the page the composer
+ * was opened on. Test measured a private tab's url surviving in `chats/*.json` that way after `site` was
+ * already fixed. "The site is not written" and "the page is not written" are two claims; this module now
+ * makes both true.
  */
 import type { TabInfo } from '../shared/types'
 
@@ -34,4 +34,30 @@ export function siteOfTab(tab: Pick<TabInfo, 'private' | 'url'> | undefined): st
   } catch {
     return undefined
   }
+}
+
+/** The part of a reference that can point at a tab. `title` and `url` are what get written down. */
+export interface TabReference {
+  tabId?: number
+  title: string
+  url: string
+}
+
+/**
+ * References that name a private tab are dropped whole, never blanked.
+ *
+ * Dropping rather than emptying is the same decision as `undefined` over `''`: a reference with an
+ * empty url is still a reference, and it still says a page was there. A reference with no `tabId` is
+ * left alone - that is a url the person typed, not a page this window is showing.
+ */
+export function withoutPrivateReferences<T extends { tabId?: number }>(
+  references: T[] | undefined,
+  privateTabIds: ReadonlySet<number>
+): T[] | undefined {
+  if (references === undefined || references.length === 0) return references
+  const kept = references.filter(
+    (reference) => reference.tabId === undefined || !privateTabIds.has(reference.tabId)
+  )
+  if (kept.length === references.length) return references
+  return kept.length === 0 ? undefined : kept
 }
