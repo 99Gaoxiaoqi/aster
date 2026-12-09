@@ -38,7 +38,13 @@ export interface SendNowHost<State> {
 
 export const sendQueuedNow = async <State>(host: SendNowHost<State>, id: string): Promise<State> => {
   const taken = takeMessage(host.queue(), id)
-  if (!taken) throw new Error('That message is no longer queued.')
+  if (!taken) {
+    // Already gone: the message is being answered, or the queue was cleared. The person's intent is
+    // satisfied either way, so this is a no-op - not an error to paint in red. When this threw, the
+    // harmless race showed up as "That message is no longer queued." on a panel that had done nothing
+    // wrong, and the message it was about was on its way to being answered.
+    return host.state()
+  }
   host.setQueue(taken.items)
 
   if (host.status() === 'running' || host.status() === 'starting') {
