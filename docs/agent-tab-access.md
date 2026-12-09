@@ -94,3 +94,19 @@ agent 请求激活（没有工具入口）。闸 4 是“工具面 + `tool-tab-g
 
 presence 的事件流是“实际发生的操作”，不是“被请求的操作”：目标解析失败不发事件，否则统计尝试次数会把
 所有被拒调用算成成功。
+
+
+## 真窗口归属读数（诊断启动块，临时跑后已移除）
+
+regular window 里创建 `owner=chat:A` / `owner=chat:B` 的 agent 标签，再建一个 active 的用户标签：
+
+```
+l41-real A own true
+l41-real B other false
+l41-real external false
+l41-real active user true
+l41-real own created chat:A chat:B
+```
+
+`owner` 字段实际写入了两个会话；A 读自己的标签成功，B 读 A 的标签被拒，外部 caller 被拒，用户 active
+标签仍可读。探针块不留在产品源码里。
