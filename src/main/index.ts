@@ -3909,6 +3909,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     console.warn(`[tabs] owner reconciliation skipped: ${error instanceof Error ? error.message : String(error)}`)
   })
 
+
+
   // What this launch was asked to open (default browser, "Open with"). Windows and Linux hand it as an
   // argument; the Mac sends open-url, which this build's platforms do not use.
   for (const url of launchTargets(appArguments(process.argv, process.defaultApp === true), process.cwd(), isOpenableFile)) {
@@ -4094,11 +4096,19 @@ function registerIpc(): void {
   ipcMain.handle('aster:agent:chatNew', () => agent?.chatNew())
   ipcMain.handle('aster:agent:chatOpen', (_event, id: string) => agent?.chatOpen(id))
   ipcMain.handle('aster:agent:chatRename', (_event, id: string, name: string) => agent?.chatRename(id, name))
-  ipcMain.handle('aster:agent:chatDelete', (_event, id: string) => {
+  ipcMain.handle('aster:agent:chatDelete', async (_event, id: string) => {
     // The folder belongs to the conversation: one delete, one cleanup. Kept synchronous before the
     // agent's answer so a renderer that reloads immediately cannot re-read a half-deleted draft.
     clearDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), id)
-    return agent?.chatDelete(id)
+    const next = await agent?.chatDelete(id)
+    // A chat can die while the process is running. Reusing the startup reconciliation here is the
+    // only extra call needed; without it the deleted conversation's tabs stay unreadable until restart.
+    try {
+      await reconcileRestoredTabOwners()
+    } catch (error) {
+      console.warn(`[tabs] owner reconciliation after chat delete skipped: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return next
   })
   // A branch copies the conversation up to one reply into a new chat; the source keeps its own file.
   ipcMain.handle('aster:agent:chatBranch', (_event, messageId: string, chatId?: string) =>

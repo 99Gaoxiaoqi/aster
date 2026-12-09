@@ -25,7 +25,7 @@ test('deleted chat, stale agent pid and ended external session all become user',
   for (const entry of cases) {
     assert.deepEqual(
       reconcileTabOwner(entry.owner, entry.openedBy, live),
-      { owner: 'user', orphan: true },
+      { owner: 'user', orphan: true, changed: true },
       `${entry.name} was not reconciled to a user-owned tab`
     )
   }
@@ -35,17 +35,35 @@ test('live chats, the current agent and live external sessions are never cleared
   for (const owner of ['chat:A', 'agent:4242', 'external:live']) {
     assert.deepEqual(
       reconcileTabOwner(owner, owner, live),
-      { owner, openedBy: owner, orphan: false },
+      { owner, openedBy: owner, orphan: false, changed: false },
       `${owner} was incorrectly treated as an orphan`
     )
   }
-  assert.deepEqual(reconcileTabOwner('user', undefined, live), { owner: 'user', orphan: false })
+  assert.deepEqual(reconcileTabOwner('user', undefined, live), {
+    owner: 'user',
+    orphan: false,
+    changed: false
+  })
 })
 
 test('an orphan drops openedBy even when it names a live caller', () => {
   assert.deepEqual(reconcileTabOwner('chat:gone', 'chat:A', live), {
     owner: 'user',
-    orphan: true
+    orphan: true,
+    changed: true
+  })
+})
+
+test('a live owner with dead provenance keeps its owner and drops the hand-back path', () => {
+  assert.deepEqual(reconcileTabOwner('chat:A', 'chat:gone', live), {
+    owner: 'chat:A',
+    orphan: false,
+    changed: true
+  })
+  assert.deepEqual(reconcileTabOwner('user', 'external:ended', live), {
+    owner: 'user',
+    orphan: false,
+    changed: true
   })
 })
 
@@ -65,4 +83,7 @@ test('startup asks the live agent for identities and reconciles each regular win
   assert.match(agent, /`agent:\$\{process\.pid\}`/, 'the agent answers with a guessed pid instead of its own process pid')
   assert.match(manager, /reconcileOwners\(live: ReadonlySet<string>\)/, 'the manager has no reconciliation entry point')
   assert.match(manager, /reconcileTabOwner\(record\.owner, record\.openedBy, live\)/, 'the manager does not use the pure owner rule')
+  assert.match(manager, /!this\.liveOwners\.has\(origin\)/, 'hand-back does not verify that openedBy is still live')
+  assert.match(main, /const next = await agent\?\.chatDelete\(id\)[\s\S]*await reconcileRestoredTabOwners\(\)/, 'chat deletion does not reconcile the tabs it orphaned')
+  assert.match(main, /await reconcileRestoredTabOwners\(\)/, 'chat deletion or startup never awaits reconciliation')
 })

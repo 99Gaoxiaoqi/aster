@@ -15,7 +15,10 @@ import { USER_TAB_OWNER } from './tab-ownership'
 export interface ReconciledOwner {
   owner: string
   openedBy?: string
+  /** The owner itself was not live and was changed to user. */
   orphan: boolean
+  /** Either owner or openedBy changed. */
+  changed: boolean
 }
 
 /**
@@ -31,8 +34,16 @@ export function reconcileTabOwner(
   openedBy: string | undefined,
   live: ReadonlySet<string>
 ): ReconciledOwner {
-  if (owner === USER_TAB_OWNER || live.has(owner)) {
-    return openedBy === undefined ? { owner, orphan: false } : { owner, openedBy, orphan: false }
+  const ownerLive = owner === USER_TAB_OWNER || live.has(owner)
+  const openedByLive = openedBy === undefined || live.has(openedBy)
+  if (ownerLive && openedByLive) {
+    return openedBy === undefined
+      ? { owner, orphan: false, changed: false }
+      : { owner, openedBy, orphan: false, changed: false }
   }
-  return { owner: USER_TAB_OWNER, orphan: true }
+  // A dead owner is converted to user. A live owner with dead provenance keeps its owner but loses
+  // openedBy: that provenance is only useful for a hand-back, and a hand-back to a dead caller would
+  // create a new orphan at the one write point that can do so.
+  if (!ownerLive) return { owner: USER_TAB_OWNER, orphan: true, changed: true }
+  return { owner, orphan: false, changed: true }
 }
