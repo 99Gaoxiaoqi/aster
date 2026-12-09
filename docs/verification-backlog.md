@@ -526,6 +526,42 @@ A 窗改钉子，B 窗不刷新：读只在挂载时做一次。要修得新增�
 
 **不要读成**："测过，没空帧"。屏级这格至今**一次都没被拍到**。
 
+## O. 标签归属：#49 之后两条产品路径仍未被读到
+
+> 最后验证 **无** —— 两条都没有人在真窗口里走到过；只说单测覆盖了分支 · 结论：**未知**
+
+### O-1 "交还"到已死的来路
+
+```
+按  先让用户接管一个 agent 标签（这时 agentOwned 仍是 true、openedBy 是那次会话），
+    再让那个会话在**不经过 chatDelete 对账**的情况下消失（例如从外部删掉 chats/<id>.json），
+    然后点侧栏的"交还"（或直调 tabs.handBack）
+看  拒绝文案是 "The agent that opened this tab is no longer available; it cannot be handed back."
+没  2026-12-10 的读数（#49，lane `6aadacf` → main `7d1f20f`）里，两条手写死来路
+    （owner=user + openedBy=chat:gone、以及 agent=true 的同型）都在**第一道闸**就停了：
+    "Only a tab the agent opened can be handed back to it."（agentOwned 已被启动对账清成 false）
+    ⇒ 第二道闸的文案在产品路径上**一次都没出现过**
+将来怎么补  按上面三步造；每一步先读 agentOwned 再继续，否则会把"第一道闸"读成"第二道闸"
+不要读成  "死来路已被拒绝" —— 被拒绝的是"这不是 agent 开的标签"，不是"开它的人已经不在了"
+```
+
+### O-2 本进程 `agent:<pid>` 的活标签（可能根本不可达）
+
+```
+按  在 owner 是 `agent:<本进程 pid>` 的标签存在时正常退出、再启动
+看  它应保持 agentOwned=true（活集里有本进程身份）；对照：`agent:<旧 pid>` 仍然转 user
+没  这一轮只造了 `agent:1` 的孤儿格，没有造"本进程 pid"的活格：pid 启动前不可知，
+    而且今天 `browserCall` 只在 `chat === null` 时才用 `ownerForAgent(process.pid)`，
+    configure 一上来就 `chat = chats.latest() ?? chats.create()` ⇒ 产品路径上可能**永远走不到**这个兜底
+为什么未知  6aadacf 的 A/B 读数里没有这一格；单测里的 `agent:4242` 是手写值，不是本进程
+将来怎么补  若能造：启动 → 无 chat 的调用路径 open_tab → 读 session 记下 pid → 退出 → 重启 → 读 agentOwned；
+            若造不出：把这条改成"兜底路径不可达"，别留着像一条待验的功能
+不要读成  "活 agent:<pid> 已验"
+```
+
+**为什么两条都留着而不是删掉**：它们都是"闸存在但产品路径没走到"的形态。
+删掉会让下一个人以为这两条已经被读过；写成"通过"更糟——它会把"分支有单测"冒充成"路径有读数"。
+
 ## 记录规则
 
 ```
