@@ -13,11 +13,13 @@
  * oversight: its label says "toggle", and a toggle whose state is not visible somewhere is still a
  * different promise from a key labelled "open".
  *
- * Not every `:open` action is a boolean: `history:open` opens a tab, and pressing it twice is supposed to
- * produce two tabs. So the rule asserted here is narrower and exact - **no `:open` branch may negate
- * state** - because that negation is the only way a keystroke's effect becomes a function of its own
- * history. Requiring "sets something to true" was the first draft and it flagged `history:open`
- * incorrectly; the check was too literal, not the code.
+ * Not every `:open` action is a boolean: `history:open` opens a tab, and the rule it follows is
+ * "the tab that already shows it, or a new one" - pressing it twice leaves one history tab, because two
+ * copies of the same page each carry their own search and the second is never what somebody meant. So the
+ * rule asserted here is narrower and exact - **no `:open` branch may negate state** - because that
+ * negation is the only way a keystroke's effect becomes a function of its own history. Requiring "sets
+ * something to true" was the first draft and it flagged `history:open` incorrectly; the check was too
+ * literal, not the code.
  *
  * Read as text rather than executed: the renderer reducer is a switch over action ids, and the property
  * being asserted - "does this branch ever negate the state it sets" - is visible without a DOM.

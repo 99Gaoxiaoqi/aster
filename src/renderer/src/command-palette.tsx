@@ -8,6 +8,7 @@ import { tabsToClose } from './tab-selection'
 import { tabMenuContext } from './context-menu'
 import { useShell } from './store'
 import { openSkillsPage } from './open-skills-page'
+import { openHistoryPage } from './open-history-page'
 import { useExitWhenClosed } from './use-exit-presence'
 import { readableError } from './surface-error'
 import { undoOrReport } from './undo'
@@ -228,7 +229,9 @@ export function useAction(): (id: ActionId, target?: ActionTarget) => void {
         return
 
       case 'history:open':
-        void window.aster.tabs.create({ url: 'aster://history' })
+        // Same page, same single tab as the sidebar button: this branch used to build a new tab per press,
+        // so the accelerator, the File menu and the toolbar could each pile up their own history page.
+        openHistoryPage()
         return
 
       case 'agent:toggle':

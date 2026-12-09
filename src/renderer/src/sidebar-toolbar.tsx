@@ -7,7 +7,7 @@ import { ACTION_ICONS } from './action-icons'
 import { useAction } from './command-palette'
 import { useExitWhenClosed } from './use-exit-presence'
 import { useLanguage, useTranslate } from './use-i18n'
-import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, removeToolbarId } from './toolbar-order'
+import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, removeToolbarId, withoutFixedIds } from './toolbar-order'
 
 /**
  * The sidebar toolbar: a row of buttons that runs existing actions.
@@ -26,7 +26,22 @@ import { TOOLBAR_LIMIT, addToolbarId, moveToolbarId, normalizeToolbarIds, remove
  * "new tab" button and each group header carries a "+", so a third plus in the toolbar read as a
  * duplicate rather than a shortcut.
  */
-const DEFAULT_PINNED: string[] = ['history:open', 'settings:open']
+const DEFAULT_PINNED: string[] = ['settings:open']
+
+/**
+ * The two buttons that are not pins: they sit at the front of the bar, always, in this order.
+ *
+ * They are actions - pressing one still goes through the command palette's dispatcher, so the toolbar
+ * holds no address of its own - but they are not *pinnable*: they are already on the bar, so listing them
+ * in the "+" menu would be an invitation to add a second copy of a button that is right there. That is
+ * what `FIXED` does in the two filters below, and why `history:open` also leaves the stored list: profiles
+ * written before this change pinned it, and the result was two history icons side by side.
+ */
+const FIXED = [
+  { id: 'skills:open', labelKey: 'chrome.skills' },
+  { id: 'history:open', labelKey: 'chrome.history' }
+] as const
+const FIXED_IDS: ReadonlySet<string> = new Set(FIXED.map((entry) => entry.id))
 
 /** Every action may be pinned; the label is what the button shows and what a screen reader reads. */
 const knownIds = (): Set<string> => new Set(ACTIONS.map((action) => action.id))
@@ -52,8 +67,9 @@ export function SidebarToolbar(): ReactElement {
       .then((ids) => {
         if (!mounted || !Array.isArray(ids)) return
         // A stored list may name actions that no longer exist; normalising here means the bar never
-        // renders a button that does nothing.
-        setPinned(normalizeToolbarIds(ids, known))
+        // renders a button that does nothing. Fixed ids are dropped first: older profiles pinned the
+        // history button before it moved to the front of the bar.
+        setPinned(normalizeToolbarIds(withoutFixedIds(ids, FIXED_IDS), known))
       })
       .catch(() => undefined)
     return () => {
@@ -112,7 +128,7 @@ export function SidebarToolbar(): ReactElement {
   // Actions that could still be added, in the order `ACTIONS` lists them.
   const t = useTranslate()
   const language = useLanguage()
-  const available = ACTIONS.filter((action) => !pinned.includes(action.id))
+  const available = ACTIONS.filter((action) => !pinned.includes(action.id) && !FIXED_IDS.has(action.id))
   const full = pinned.length >= TOOLBAR_LIMIT
   // The add menu's every close path (a pin, the button again, the bar filling up) goes through
   // `choosing`; the presence hook keeps the panel mounted for its 80ms fade after that flag drops.
@@ -121,6 +137,31 @@ export function SidebarToolbar(): ReactElement {
 
   return (
     <div className="sidebar-toolbar" role="toolbar" aria-label={t('toolbar.label')}>
+      {FIXED.map(({ id, labelKey }) => {
+        const Icon = ACTION_ICONS[id]
+        const label = t(labelKey)
+        return (
+          <button
+            key={id}
+            type="button"
+            className="icon-button"
+            title={label}
+            aria-label={label}
+            data-fixed-action={id}
+            onClick={() => run(id)}
+          >
+            {Icon === undefined ? (
+              <span className="toolbar-glyph" aria-hidden="true">
+                {label.slice(0, 1)}
+              </span>
+            ) : (
+              <Icon aria-hidden="true" className="toolbar-icon" size={16} strokeWidth={1.5} />
+            )}
+          </button>
+        )
+      })}
+      {/* The line that says "these two are not yours to move": everything after it is a pin. */}
+      <span className="toolbar-divider" aria-hidden="true" />
       {pinned.map((id) => {
         const action = actionById(id as ActionId)
         if (action === undefined) return null
