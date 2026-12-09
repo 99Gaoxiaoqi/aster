@@ -4066,7 +4066,8 @@ function registerIpc(): void {
     // value is written into the chat file and fed to site learning. The tab comes from the sending
     // window's own manager and never from `router.listTabs()`: the router flattens regular windows
     // only, so it would answer "not private" for exactly the tab this is about and the hostname would
-    // quietly go back to being written down.
+    // quietly go back to being written down. The id itself is the renderer's word: main does not treat
+    // it as true just because the panel does not send one today - the same rule as #41 and #49.
     let site: string | undefined
     const manager = browserFor(event)
     if (request?.activeTabId != null && manager !== null) {

@@ -115,9 +115,14 @@ export class BrowserRouter implements AgentBrowser {
   /**
    * Whether an id belongs to a private window - a fact only, never a way in.
    *
-   * The agent is handed a private window's tab id in `<active-tab id="N" />`, so a lookup for that id
-   * fails and the tool says "There is no tab N.": true about this router, false about the product, and
-   * the person is left thinking the browser broke. The tool guard asks this to say why instead.
+   * A prompt that names a private window's tab is answered with "There is no tab N.": true about this
+   * router, false about the browser, and it reads as "your browser broke" to anyone looking at that
+   * page. The tool guard asks this to say why instead.
+   *
+   * Today the product never sends such an id - the agent panel is not mounted in a private window
+   * (`App.tsx:125`, `:282`), so this is a boundary, not a live path. It exists because `activeTabId` is
+   * a number the renderer chose and main does not take that on trust: an injected script, an extension,
+   * or a future panel is enough for the id to be real.
    *
    * Enumeration stays regular-only. Widening `listTabs()` or `find()` to answer this would expose the
    * page and change six boolean probes into throws; this method answers one question and nothing else.
