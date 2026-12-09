@@ -5,6 +5,11 @@ import type { PublicSettings } from './bridge'
 import { readableError } from './surface-error'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
+import {
+  normalizeProviderBaseUrl,
+  providerBaseWasAdjusted,
+  providerEndpoint
+} from '../../shared/provider-endpoint'
 import { SavedNotice, Toggle } from './setting-controls'
 
 /**
@@ -45,6 +50,12 @@ export function ProviderSettings(): ReactElement {
     settings?.provider.supportsImages
   ])
 
+  // What the app will actually request. Shown while typing, because normalization is the one thing
+  // that can change the address after the person stopped looking at it.
+  const trimmedBaseUrl = baseUrl.trim()
+  const resolvedEndpoint = trimmedBaseUrl === '' ? '' : providerEndpoint(trimmedBaseUrl, protocol)
+  const baseAdjusted = providerBaseWasAdjusted(trimmedBaseUrl)
+
   const save = async (): Promise<void> => {
     setSaving(true)
     setError(null)
@@ -78,6 +89,14 @@ export function ProviderSettings(): ReactElement {
       {/* One line, because the convention is the fix: the address ends at the version segment, and an
           address that stops earlier is normalized on save. Two examples cover both shipped providers. */}
       <p className="hint">{t('provider.baseUrlHint')}</p>
+      {resolvedEndpoint === '' ? null : (
+        <p className="hint">
+          {t('provider.resolvedEndpoint', { url: resolvedEndpoint })}
+          {baseAdjusted
+            ? ` ${t('provider.endpointAdjusted', { base: normalizeProviderBaseUrl(trimmedBaseUrl) })}`
+            : ''}
+        </p>
+      )}
       <label className="field">
         <span>{t('provider.protocol')}</span>
         <select

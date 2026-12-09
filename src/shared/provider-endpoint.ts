@@ -54,3 +54,15 @@ export const providerEndpoint = (baseUrl: string, protocol: ProviderProtocol): s
 /** The model-list endpoint: `<base>/models`. Same convention, so it moved here with the others. */
 export const providerModelsEndpoint = (baseUrl: string): string =>
   `${normalizeProviderBaseUrl(baseUrl)}/models`
+
+/**
+ * Whether normalization changed what the person typed.
+ *
+ * The settings page shows the resolved endpoint, and it has to say when it added the version: an
+ * address the app quietly rewrites is an address whose 404 has no visible cause. Trailing slashes are
+ * not "adjusted" - they are the same address, and saying otherwise would make the notice noise.
+ */
+export const providerBaseWasAdjusted = (raw: string): boolean => {
+  const typed = raw.trim().replace(/\/+$/, '')
+  return typed !== '' && normalizeProviderBaseUrl(raw) !== typed
+}
