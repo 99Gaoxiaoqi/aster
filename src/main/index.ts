@@ -2862,47 +2862,7 @@ function historyPage(url: URL): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(copy.title)}</title>
 <style>
-  :root {
-    color-scheme: light;
-    --backboard: #f5f5f5;
-    --surface: #ffffff;
-    --surface-secondary: #f4f4f4;
-    --border: #d6d6d6;
-    --separator: #e0e0e0;
-    --ink: #1a1a1a;
-    --ink-muted: #4a4a4a;
-    --ink-faint: #565656;
-    --accent: #0d6ac4;
-    --accent-ink: #ffffff;
-    --danger: #d32f3f;
-    --danger-text: #a82537;
-    --danger-surface: #fdecee;
-  }
-  /* Dark follows the app: main sets nativeTheme.themeSource from the appearance setting, so a page
-     that asks prefers-color-scheme gets the theme the user picked. Copies the dark values in the
-     renderer's stylesheet; the parity gate checks that the copy is still a copy. */
-  @media (prefers-color-scheme: dark) {
-    :root {
-      color-scheme: dark;
-      --backboard: #0d1420;
-      --surface: #16202e;
-      --surface-secondary: #1b2431;
-      --border: #33404f;
-      --separator: #2b3646;
-      --ink: #ededed;
-      --ink-muted: #b4b4b4;
-      --ink-faint: #9a9a9a;
-      --accent: #4ba3ff;
-      --accent-ink: #08131f;
-      --danger: #ff6b7a;
-      --danger-text: #ffa8b0;
-      --danger-surface: #3a1a20;
-      --danger-ink: #ffd0d4;
-      --radius-sm: 4px;
-      --radius-md: 8px;
-      --radius-lg: 12px;
-    }
-  }
+${PAGE_TOKENS}
   * { box-sizing: border-box; }
   body {
     min-height: 100vh; margin: 0; color: var(--ink); background: var(--backboard);
@@ -2933,7 +2893,7 @@ function historyPage(url: URL): string {
   .items { display: flex; flex-direction: column; gap: 8px; }
   article {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
-    padding: 12px 16px; border-radius: 8px; background: var(--surface);
+    padding: 12px 16px; border-radius: var(--radius-md); background: var(--surface);
   }
   .visit { min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
   .visit .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: var(--radius-sm); }
@@ -2947,7 +2907,7 @@ function historyPage(url: URL): string {
   .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: var(--radius-md);
             transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
-  .empty { margin-top: 32px; padding: 32px; text-align: center; border-radius: 12px; color: var(--ink-faint); }
+  .empty { margin-top: 32px; padding: 32px; text-align: center; border-radius: var(--radius-lg); color: var(--ink-faint); }
   .count { color: var(--ink-faint); font-size: 12px; }
   @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
   /* Motion, the same vocabulary as PAGE_TOKENS: this page's token block predates the shared constant,

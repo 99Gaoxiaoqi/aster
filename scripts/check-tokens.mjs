@@ -485,7 +485,11 @@ export const cssBlocksIn = (source) => [
  */
 export const checkCss = (css, lineOffset = 0, options = {}) => {
   const decls = declarations(css, lineOffset)
-  const tokens = tokenValues(css)
+  // A page may prefix a shared constant instead of declaring its own tokens (PAGE_TOKENS). Those
+  // definitions live in another string, so the caller hands them in; the block's own declarations
+  // are applied afterwards and win, which is what "prefix, then override" means in CSS too.
+  const tokens = new Map(options.tokens ?? [])
+  for (const [name, value] of tokenValues(css)) tokens.set(name, value)
   const fontSteps = options.fontSteps ?? FONT_STEPS
   const violations = []
 
@@ -753,9 +757,16 @@ const main = () => {
       process.exit(2)
     }
     const relativeSource = path.relative(ROOT, source).replaceAll(path.sep, '/')
+    // A page may prefix the shared constant instead of declaring its own tokens; those definitions
+    // live in a different string in the same file, so they are handed to the check here.
+    const shared = text.includes('${PAGE_TOKENS}') ? tokenValues(String(tokenTemplateBlocks(text)[0]?.css ?? '')) : null
     for (const block of cssBlocksIn(text)) {
       inlineBlocks += 1
-      const result = checkCss(block.css, block.line - 1, { fontSteps: PAGE_FONT_STEPS })
+      const borrowed = shared !== null && block.css.trimStart().startsWith('${PAGE_TOKENS}')
+      const result = checkCss(block.css, block.line - 1, {
+        fontSteps: PAGE_FONT_STEPS,
+        ...(borrowed ? { tokens: shared } : {}),
+      })
       inlineScanned += result.scanned
       const name = 'name' in block ? block.name : null
       for (const violation of result.violations) {

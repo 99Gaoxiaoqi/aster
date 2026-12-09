@@ -50,7 +50,12 @@ type Checker = {
   declarations: (css: string, lineOffset?: number) => Declaration[]
   inlineStyleBlocks: (source: string) => Array<{ css: string; line: number }>
   codeColourLiterals: (source: string) => Array<{ line: number; text: string; kind: string }>
-  checkCss: (css: string, lineOffset?: number, options?: { fontSteps?: string[] }) => CheckResult
+  tokenValues: (css: string) => Map<string, string>
+  checkCss: (
+    css: string,
+    lineOffset?: number,
+    options?: { fontSteps?: string[]; tokens?: Map<string, string> },
+  ) => CheckResult
 }
 
 let cached: Checker | null = null
@@ -162,10 +167,19 @@ test('the real main process is scanned, and its inline pages are on the same rul
   const blocks = api.inlineStyleBlocks(source)
   assert.ok(blocks.length >= 2, `expected the new-tab and history pages, found ${blocks.length} block(s)`)
 
+  // A block that opens with the shared constant has no `:root` of its own any more, so its variables
+  // are defined in a different string. Hand those in; the block's own declarations still win.
+  const pageTokens = /const PAGE_TOKENS = `([\s\S]*?)`/.exec(source)?.[1] ?? ''
+  const borrowed = api.tokenValues(pageTokens)
+
   let scanned = 0
   const violations: string[] = []
   for (const block of blocks) {
-    const result = api.checkCss(block.css, block.line - 1, { fontSteps: api.PAGE_FONT_STEPS })
+    const usesShared = block.css.trimStart().startsWith('${PAGE_TOKENS}')
+    const result = api.checkCss(block.css, block.line - 1, {
+      fontSteps: api.PAGE_FONT_STEPS,
+      ...(usesShared ? { tokens: borrowed } : {}),
+    })
     scanned += result.scanned
     for (const violation of result.violations) violations.push(`index.ts:${violation.line} ${violation.property}: ${violation.value}`)
   }
