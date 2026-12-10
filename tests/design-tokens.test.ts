@@ -50,7 +50,14 @@ type Checker = {
   declarations: (css: string, lineOffset?: number) => Declaration[]
   inlineStyleBlocks: (source: string) => Array<{ css: string; line: number }>
   codeColourLiterals: (source: string) => Array<{ line: number; text: string; kind: string }>
-  checkCss: (css: string, lineOffset?: number, options?: { fontSteps?: string[] }) => CheckResult
+  tokenValues: (css: string) => Map<string, string>
+  borrowedTokens: (source: string) => { tokens: Map<string, string> | null; problem: string | null }
+  sharedTokenTemplate: (source: string, name?: string) => string
+  checkCss: (
+    css: string,
+    lineOffset?: number,
+    options?: { fontSteps?: string[]; tokens?: Map<string, string> },
+  ) => CheckResult
 }
 
 let cached: Checker | null = null
@@ -156,16 +163,70 @@ test('inline <style> blocks are found, with line numbers in the source file', as
   assert.equal(violation.line, 3, `expected line 3 of the source, got ${violation.line}`)
 })
 
+test('the shared token extractor takes the named constant, never the first template', async () => {
+  const api = await checker()
+  const real = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
+
+  // 1. Positive: the real file, with the counts the parity floors also use.
+  const css = api.sharedTokenTemplate(real)
+  assert.ok(css.length > 0, 'the real file must yield the constant');
+  const hex = (text: string): number => (text.match(/--[a-z0-9-]+\s*:\s*#[0-9a-fA-F]{3,8}\s*;/g) ?? []).length;
+  const darkAt = css.indexOf('@media (prefers-color-scheme: dark)');
+  assert.ok(darkAt > 0, 'PAGE_TOKENS must still carry a dark block');
+  assert.equal(hex(css.slice(0, darkAt)), 21, 'light hex declarations');
+  assert.equal(hex(css.slice(darkAt)), 22, 'dark hex declarations');
+
+  // 2. Negative: an unknown name is empty, never "the first :root template in the file".
+  assert.equal(api.sharedTokenTemplate(real, 'NOT_A_TOKENS'), '', 'an unknown name must not fall back');
+
+  // 3. Position independence - the input that the old `tokenTemplateBlocks(text)[0]` got wrong. The
+  //    answer is "take the named constant anyway", not "refuse": a page adding its own SHELL_TOKENS
+  //    tomorrow is a legitimate change and must not turn every borrowing page red.
+  const LF = String.fromCharCode(10)
+  const decoy = ['const DECOY = `', ':root { --ink: #000000; }', '`', ''].join(LF) + real
+  assert.equal(api.sharedTokenTemplate(decoy), css, 'a decoy above the constant must not be picked');
+  assert.equal(api.borrowedTokens(decoy).problem, null, 'a second :root template is not a reason to refuse');
+  assert.deepEqual(
+    [...(api.borrowedTokens(decoy).tokens ?? new Map()).keys()].sort(),
+    [...(api.borrowedTokens(real).tokens ?? new Map()).keys()].sort(),
+    'the decoy must not change which table a borrowing page gets',
+  );
+
+  // The shape check: a constant matched by name that is not a :root table is the "right name, wrong
+  // thing" path, and it has to say so instead of seeding an empty palette.
+  const notATable = ['const PAGE_TOKENS = `', 'body { color: red; }', '`'].join(LF)
+  assert.match(
+    api.borrowedTokens(notATable + LF + 'const page = `<style>${PAGE_TOKENS}</style>`').problem ?? '',
+    /not a :root token table/,
+    'a same-named constant that is not a token table must be named',
+  );
+
+  // And the borrowing wrapper: no borrowing means nothing to do; borrowing without the constant is named.
+  assert.deepEqual(api.borrowedTokens('const x = 1;'), { tokens: null, problem: null });
+  const missing = ['const page = `<style>', '${PAGE_TOKENS}', '</style>`'].join(LF)
+  assert.match(api.borrowedTokens(missing).problem ?? '', /declares no/, 'a missing constant must be named');
+  assert.equal(api.borrowedTokens(real).problem, null, 'the real file must borrow cleanly');
+});
+
 test('the real main process is scanned, and its inline pages are on the same rules', async () => {
   const api = await checker()
   const source = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
   const blocks = api.inlineStyleBlocks(source)
   assert.ok(blocks.length >= 2, `expected the new-tab and history pages, found ${blocks.length} block(s)`)
 
+  // A block that opens with the shared constant has no `:root` of its own any more, so its variables
+  // are defined in a different string. Hand those in; the block's own declarations still win.
+  const pageTokens = api.sharedTokenTemplate(source)
+  const borrowed = api.tokenValues(pageTokens)
+
   let scanned = 0
   const violations: string[] = []
   for (const block of blocks) {
-    const result = api.checkCss(block.css, block.line - 1, { fontSteps: api.PAGE_FONT_STEPS })
+    const usesShared = block.css.trimStart().startsWith('${PAGE_TOKENS}')
+    const result = api.checkCss(block.css, block.line - 1, {
+      fontSteps: api.PAGE_FONT_STEPS,
+      ...(usesShared ? { tokens: borrowed } : {}),
+    })
     scanned += result.scanned
     for (const violation of result.violations) violations.push(`index.ts:${violation.line} ${violation.property}: ${violation.value}`)
   }

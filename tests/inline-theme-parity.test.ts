@@ -86,7 +86,79 @@ const parityProblems = (palette: Map<string, string>, copies: Decl[]): string[] 
   return problems;
 };
 
-const SURFACE_FLOOR = 20;
+/**
+ * Floors, one per surface - and the counting convention, because without it these four numbers read as
+ * mysteries the next time somebody refactors.
+ *
+ * **What is counted**: `hexDecls` counts *declarations whose value contains a `#xxx` literal* inside a
+ * `:root` (or the dark `@media :root`) block. It is not "hex occurrences in the block" and not "custom
+ * properties declared": PAGE_TOKENS holds 34 token names but 43 `#xxx` declarations across its two
+ * themes, and those two numbers are answers to different questions.
+ *
+ * **What these numbers are**: today's shape, not targets. Four floors, never a sum: a sum would let
+ * PAGE_TOKENS cover for an inline block that had lost every colour, which is the failure this file
+ * exists to catch. Lowering one is allowed when the palette legitimately shrinks - say why in the same
+ * commit, or the next reader cannot tell a design change from a gate loosened to go green.
+ *
+ * **Who guards which kind of loss** (measured, not assumed):
+ *   1. a hex declaration's value drifts        -> the last scan in this file, byte for byte
+ *   2. the count of hex declarations drops     -> the floor below
+ *   3. a token that is still referenced goes   -> the use site (`radius-step`, `font-step` in
+ *                                                 check-tokens): an unresolvable `var()` is judged as
+ *                                                 its own text, which is not a step
+ *   4. a token that nothing references goes    -> nothing, today. That set is empty: all 34 names in
+ *                                                 PAGE_TOKENS are referenced somewhere in `src/`, so a
+ *                                                 gate for it would be permanently green, and a gate that
+ *                                                 can never fail teaches people to ignore gates.
+ */
+const INLINE_LIGHT_FLOOR = 8;
+const INLINE_DARK_FLOOR = 14;
+const TOKENS_LIGHT_FLOOR = 21;
+const TOKENS_DARK_FLOOR = 22;
+
+/** The shared token constant every generated page prefixes its own CSS with. */
+const pageTokensOf = (source: string): string => {
+  const m = /const PAGE_TOKENS = `([\s\S]*?)`/.exec(source);
+  return m?.[1] ?? '';
+};
+
+/**
+ * Colour that is written down instead of referenced.
+ *
+ * The properties are the ones a page paints with; the rule is not "do not use `background`" - a page must
+ * be allowed to say `background: var(--surface)` - it is "do not name a colour". So a declaration of one
+ * of these properties is a problem unless its value starts with `var(`, and any hex, rgb(), rgba(),
+ * hsl() or hsla() anywhere in the block is a problem on its own.
+ *
+ * What this does **not** prove: that no colour reaches the page by another road. A style attribute
+ * built in TypeScript, a class defined elsewhere, an inline SVG fill set at runtime - none of those
+ * pass through here. It is the evidence that the page no longer owns a palette, not a proof that the
+ * page cannot paint.
+ */
+const darkBlock = (block: string): string | null => {
+  const media = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{([\s\S]*?)\n\s*\}/.exec(block);
+  return media?.[1] ?? null;
+};
+
+/** A block that starts by borrowing the shared constant instead of carrying its own `:root`. */
+const borrowedBlock = (block: string): boolean => block.trimStart().startsWith('${PAGE_TOKENS}');
+
+/** Values that name no colour: they inherit or erase one, so they are not a palette in disguise. */
+const NEUTRAL = new Set(['inherit', 'transparent', 'currentcolor', 'none', 'initial', 'unset', 'revert']);
+
+const PAINT_PROPERTY = /(?:^|[;{\s])(color|background(?:-color)?|border(?:-[a-z]+)?-color|fill|stroke)\s*:\s*([^;}]*(?:;|\}))/g;
+const COLOUR_FUNCTION = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g;
+
+const colourProblems = (css: string): string[] => {
+  const problems: string[] = [];
+  for (const match of css.matchAll(COLOUR_FUNCTION)) problems.push(`names a colour literal: ${match[0]}`);
+  for (const match of css.matchAll(PAINT_PROPERTY)) {
+    const value = (match[2] ?? '').trim();
+    const named = value.replace(/[;}]$/, '').trim().toLowerCase();
+    if (!named.startsWith('var(') && !NEUTRAL.has(named)) problems.push(`${match[1]} is set to ${value.replace(/[;}]$/, '')}`);
+  }
+  return problems;
+};
 
 test('the inline pages are found, not remembered', () => {
   const blocks = inlineBlocks(read(MAIN));
@@ -94,17 +166,50 @@ test('the inline pages are found, not remembered', () => {
   // A regex that stops matching would otherwise report "zero blocks, zero problems, pass".
   assert.equal(blocks.length, 2, `expected 2 inline <style> blocks in ${MAIN}, found ${blocks.length}`);
 
-  for (const [index, block] of blocks.entries()) {
+  // Two kinds of block now, and the difference is the point: one still carries its own `:root` and is
+  // compared byte for byte; the history page borrows PAGE_TOKENS instead. Exactly one of each, so a page
+  // flipping from one kind to the other shows up here rather than passing quietly.
+  // S1's own positive evidence: it touched the history page and the floors above still read 8 / 14 for
+  // the block that owns a `:root`, i.e. the change did not reach the page it was not about.
+  const owning = blocks.filter((block) => !borrowedBlock(block));
+  assert.equal(
+    owning.length,
+    1,
+    `expected exactly 1 inline block with its own :root, found ${owning.length} (borrowed: ${blocks.length - owning.length})`,
+  );
+
+  for (const [index, block] of owning.entries()) {
     assert.ok(
       rootOf(block) !== null,
-      `inline block ${index + 1} in ${MAIN} has no :root - its variables come from somewhere this gate cannot see`,
+      `the copy block ${index + 1} in ${MAIN} has no :root - its variables come from somewhere this gate cannot see`,
     );
   }
 
-  const copies = blocks.flatMap((block) => hexDecls(rootOf(block) ?? ''));
+  // One floor per surface, never a combined one. If the inline copy lost its colours, PAGE_TOKENS alone
+  // would still clear a sum and the sentinel would have stopped watching the thing it was built for.
+  const inlineLight = owning.flatMap((block) => hexDecls(rootOf(block) ?? ''));
+  const inlineDark = owning.flatMap((block) => hexDecls(darkBlock(block) ?? ''));
   assert.ok(
-    copies.length >= SURFACE_FLOOR,
-    `only ${copies.length} colour declarations found across the inline blocks (floor ${SURFACE_FLOOR}) - the declaration regex has probably drifted, not the pages`,
+    inlineLight.length >= INLINE_LIGHT_FLOOR,
+    `only ${inlineLight.length} light colour declarations in the inline copy block (floor ${INLINE_LIGHT_FLOOR}) - the regex has probably drifted, not the page`,
+  );
+  assert.ok(
+    inlineDark.length >= INLINE_DARK_FLOOR,
+    `only ${inlineDark.length} dark colour declarations in the inline copy block (floor ${INLINE_DARK_FLOOR}) - same reading`,
+  );
+
+  const tokens = pageTokensOf(read(MAIN));
+  const darkAt = tokens.indexOf('@media (prefers-color-scheme: dark)');
+  assert.ok(darkAt > 0, 'PAGE_TOKENS no longer carries a dark block');
+  const lightTokens = hexDecls(tokens.slice(0, darkAt));
+  const darkTokens = hexDecls(tokens.slice(darkAt));
+  assert.ok(
+    lightTokens.length >= TOKENS_LIGHT_FLOOR,
+    `PAGE_TOKENS declares only ${lightTokens.length} light colours (floor ${TOKENS_LIGHT_FLOOR}) - it is the palette now, so a shrink here means the regex or the palette moved`,
+  );
+  assert.ok(
+    darkTokens.length >= TOKENS_DARK_FLOOR,
+    `PAGE_TOKENS declares only ${darkTokens.length} dark colours (floor ${TOKENS_DARK_FLOOR}) - same reading`,
   );
 });
 
@@ -116,6 +221,11 @@ test('every inline colour declaration is still a copy of the palette', () => {
   assert.ok(dark.size >= 20, `${STYLES} declares only ${dark.size} dark colour variables - the dark palette is gone`);
 
   const problems = inlineBlocks(read(MAIN)).flatMap((block, index) => {
+    if (borrowedBlock(block)) {
+      // Its palette is PAGE_TOKENS, checked by the scan in the last test; here it must only not carry
+      // colours of its own beside it.
+      return colourProblems(block.replace('${PAGE_TOKENS}', '')).map((problem) => `block ${index + 1}: ${problem}`);
+    }
     const lightProblems = parityProblems(light, hexDecls(rootOf(block) ?? ''));
     const darkMedia = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{([\s\S]*?)\n\s*\}/.exec(block);
     // A static page with no dark block stays white inside a dark app - exactly the fault this file
@@ -134,7 +244,9 @@ test('every inline colour declaration is still a copy of the palette', () => {
 });
 
 test('the inline pages declare the scheme they actually paint', () => {
-  const blocks = inlineBlocks(read(MAIN));
+  const blocks = inlineBlocks(read(MAIN)).filter((block) => !borrowedBlock(block));
+  // The borrowed block inherits the scheme from PAGE_TOKENS; that one has to say `light` instead.
+  assert.match(pageTokensOf(read(MAIN)), /color-scheme\s*:\s*light/, 'PAGE_TOKENS no longer paints light');
   for (const [index, block] of blocks.entries()) {
     const scheme = /color-scheme\s*:\s*([^;}\n]+)/.exec(block);
     assert.ok(scheme !== null, `inline block ${index + 1} in ${MAIN} declares no color-scheme`);
@@ -144,6 +256,38 @@ test('the inline pages declare the scheme they actually paint', () => {
       `inline block ${index + 1} in ${MAIN} paints ${scheme[1].trim()} while the palette is light`,
     );
   }
+});
+
+/**
+ * Not "the page has no `:root`" - it still has one, holding only `--motion-*` (8 declarations), and
+ * `tests/motion.test.ts` currently *requires* that duplicate to exist ("each `--motion-*` appears exactly
+ * twice in index.ts"). This test is about the palette: no colours of its own, and the palette comes from
+ * the shared constant. Deleting that motion block is S1b, and it has to change the motion gate in the
+ * same commit or the suite goes red for the right reason.
+ */
+test('the history page owns no palette: it prefixes PAGE_TOKENS and names no colour', () => {
+  const source = read(MAIN);
+  const start = source.indexOf('function historyPage(url: URL): string {');
+  const end = source.indexOf(String.fromCharCode(10) + 'function ', start + 10);
+  assert.ok(start >= 0 && end > start, 'historyPage was not found');
+  const page = source.slice(start, end);
+
+  // The swap this replaces: "the block is a copy" became "the page uses the one block everybody uses".
+  assert.match(page, /<style>\s*\$\{PAGE_TOKENS\}/, 'the history page does not prefix PAGE_TOKENS');
+
+  const problems = colourProblems(page.replace('${PAGE_TOKENS}', ''));
+  assert.deepEqual(problems, [], 'the history page still names colours of its own: ' + problems.join(' | '));
+
+  // Positive control: the checker must fail on the thing it claims to catch, or the empty list above
+  // means "found nothing" rather than "nothing there".
+  assert.deepEqual(colourProblems('article { border-radius: 12px; color: #ff0000; }'), [
+    'names a colour literal: #ff0000',
+    'color is set to #ff0000',
+  ]);
+  assert.deepEqual(colourProblems('body { color: var(--ink); background: rgba(0, 0, 0, .4); }'), [
+    'names a colour literal: rgba(',
+    'background is set to rgba(0, 0, 0, .4)',
+  ]);
 });
 
 test('the parity matcher fails on the guilty sample and passes the innocent one', () => {

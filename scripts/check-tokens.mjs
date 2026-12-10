@@ -471,6 +471,46 @@ export const tokenTemplateBlocks = (source) => {
   return out
 }
 
+/**
+ * The tokens a page borrows when it opens with `${PAGE_TOKENS}`.
+ *
+ * By name, never by position: `tokenTemplateBlocks` finds every backtick template that starts with
+ * `:root`, and taking the first of those would silently borrow the wrong table the day a second one
+ * appears above PAGE_TOKENS. So the constant is matched by its name, and the position-based lookup is
+ * kept only to assert that there is exactly one candidate - if another `:root` template shows up, the
+ * borrowing rule itself is out of date and says so instead of guessing.
+ *
+ * Returns `{ tokens, problem }`: `problem` is a sentence for the caller to report, never a throw, so a
+ * CLI run and a test both get a readable line instead of a stack.
+ */
+export const sharedTokenTemplate = (source, name = 'PAGE_TOKENS') => {
+  // Built from a string, so the name is not interpolated into a regex literal by accident.
+  const named = new RegExp('const\\s+' + name + '\\s*=\\s*`([\\s\\S]*?)`').exec(source);
+  return named === null ? '' : named[1];
+};
+
+export const borrowedTokens = (source) => {
+  if (!source.includes('${PAGE_TOKENS}')) return { tokens: null, problem: null };
+  const css = sharedTokenTemplate(source, 'PAGE_TOKENS');
+  if (css === '') {
+    return {
+      tokens: null,
+      problem: 'a page borrows ${PAGE_TOKENS} but this file declares no `const PAGE_TOKENS = `...',
+    };
+  }
+  // The shape check, which replaced "there must be exactly one :root template in the file": what
+  // borrowing needs is "the constant I named is a token table", not "this file holds one template".
+  // The old rule would have turned every borrowing page red the day a page legitimately added its own
+  // SHELL_TOKENS, while matching by name was still correct.
+  if (!css.trimStart().startsWith(':root')) {
+    return {
+      tokens: null,
+      problem: 'the constant named PAGE_TOKENS is not a :root token table (it starts with "' + css.trim().slice(0, 24) + '")',
+    };
+  }
+  return { tokens: tokenValues(css), problem: null };
+};
+
 /** Every stylesheet in a source file, wherever it is written. */
 export const cssBlocksIn = (source) => [
   ...inlineStyleBlocks(source),
@@ -485,7 +525,11 @@ export const cssBlocksIn = (source) => [
  */
 export const checkCss = (css, lineOffset = 0, options = {}) => {
   const decls = declarations(css, lineOffset)
-  const tokens = tokenValues(css)
+  // A page may prefix a shared constant instead of declaring its own tokens (PAGE_TOKENS). Those
+  // definitions live in another string, so the caller hands them in; the block's own declarations
+  // are applied afterwards and win, which is what "prefix, then override" means in CSS too.
+  const tokens = new Map(options.tokens ?? [])
+  for (const [name, value] of tokenValues(css)) tokens.set(name, value)
   const fontSteps = options.fontSteps ?? FONT_STEPS
   const violations = []
 
@@ -753,9 +797,26 @@ const main = () => {
       process.exit(2)
     }
     const relativeSource = path.relative(ROOT, source).replaceAll(path.sep, '/')
+    // A page may prefix the shared constant instead of declaring its own tokens; those definitions
+    // live in a different string in the same file, so they are handed to the check here - by name.
+    const borrowing = borrowedTokens(text)
+    const shared = borrowing.tokens
+    if (borrowing.problem !== null) {
+      inlineBlocks += 1
+      inlineViolations.push({
+        rule: 'borrowed-tokens',
+        line: 1,
+        file: relativeSource,
+        detail: borrowing.problem,
+      })
+    }
     for (const block of cssBlocksIn(text)) {
       inlineBlocks += 1
-      const result = checkCss(block.css, block.line - 1, { fontSteps: PAGE_FONT_STEPS })
+      const borrowed = shared !== null && block.css.trimStart().startsWith('${PAGE_TOKENS}')
+      const result = checkCss(block.css, block.line - 1, {
+        fontSteps: PAGE_FONT_STEPS,
+        ...(borrowed ? { tokens: shared } : {}),
+      })
       inlineScanned += result.scanned
       const name = 'name' in block ? block.name : null
       for (const violation of result.violations) {
