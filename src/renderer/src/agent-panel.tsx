@@ -13,7 +13,7 @@ import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
 import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
-import { engineLabel } from './engine-label'
+import { engineLabel, engineShortLabel, modelLabel } from './engine-label'
 import { coversHost } from '../../shared/skill-file'
 import {
   missingRequiredInputs,
@@ -834,9 +834,11 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   // is a data-only change.
   const lastUsedModels = (settings as { engineModels?: Record<string, string> } | null | undefined)?.engineModels
   // The pill names the runner, then the model. The runner is the fact that was invisible before:
-  // "deepseek-v4.1-flash" alone cannot tell you whether it ran in-app or through a CLI.
+  // "deepseek-v4.1-flash" alone cannot tell you whether it ran in-app or through a CLI. The pill uses
+  // the short name (four strings must fit at 100%); the menu keeps the full name.
   const currentEngineLabel = engineLabel(agent.engineId, agent.engineName, t)
-  const currentModelLabel = currentModel?.name ?? (agent.model || settings?.provider.model || '')
+  const currentPillLabel = engineShortLabel(agent.engineId, agent.engineName, t)
+  const currentModelLabel = modelLabel(currentModel, agent.model || settings?.provider.model || '', t)
 
   // Two reasons, in the order the person would hit them: a run in flight cannot be abandoned by
   // starting a chat, and an empty conversation has nothing to leave behind.
@@ -1260,7 +1262,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                     title={`${currentEngineLabel} · ${currentModelLabel}`}
                     type="button"
                   >
-                    <span className="model-name">{currentEngineLabel} · {currentModelLabel}</span>
+                    <span className="model-name">{currentPillLabel} · {currentModelLabel}</span>
                     {agent.effort === undefined ? null : (
                       <span className="model-effort">{unknownEffort ? agent.effort : labelForEffort(agent.effort)}</span>
                     )}
@@ -1272,11 +1274,11 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                       onAnimationEnd={engineMenu.onAnimationEnd}
                       role="menu"
                     >
-                      {(agent.engines ?? []).map((engine) => (
+                      {(agent.engines ?? []).map((engine, index) => (
                         <div className="engine-group" key={engine.id}>
                           <div className="engine-group-head">
                             <strong>{engineLabel(engine.id, engine.name, t)}</strong>
-                            {!canSwitchEngine(agent.status) ? (
+                            {!canSwitchEngine(agent.status) && index === 0 ? (
                               <small className="engine-switch-note">{t('agent.engineSwitchAfterReply')}</small>
                             ) : engine.state === 'ready' ? null : (
                               <small>{engine.state === 'unavailable' ? t('agent.engineUnavailable') : t('agent.engineNeedsConfig')}</small>
@@ -1293,8 +1295,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                                   onClick={() => switchTo(engine.id, model.id)}
                                   type="button"
                                 >
-                                  <span className="engine-model-name">{model.name}</span>
-                                  {model.isDefault ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
+                                  <span className="engine-model-name">{modelLabel(model, model.name, t)}</span>
+                                  {model.isDefault && model.id !== 'default' ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
                                   {lastUsed ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
                                 </button>
                                 {active && model.effortLevels.length > 0 ? (
