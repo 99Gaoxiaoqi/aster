@@ -34,7 +34,6 @@ export function ProviderSettings(): ReactElement {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
-  const [rechecking, setRechecking] = useState(false)
   // What the last probe could not use. The reason is shown verbatim: translating it here would make a
   // second vocabulary for the same fact, and the agent process already worded it for a person.
   const unavailable = useShell((state) => state.agent.unavailableEngines)
@@ -142,21 +141,6 @@ export function ProviderSettings(): ReactElement {
       ) : null}
       <div className="provider-actions">
         <SavedNotice at={savedAt} inline text={t('settings.saved')} />
-        <button
-          className="ghost"
-          disabled={rechecking}
-          onClick={() => {
-            setRechecking(true)
-            void window.aster.agent
-              .refreshEngines()
-              .catch(() => null)
-              .finally(() => setRechecking(false))
-          }}
-          title={t('provider.recheckHint')}
-          type="button"
-        >
-          {rechecking ? t('provider.rechecking') : t('provider.recheck')}
-        </button>
         <button className="primary" disabled={saving} onClick={() => void save()} type="button">
           {saving ? t('provider.saving') : t('provider.save')}
         </button>

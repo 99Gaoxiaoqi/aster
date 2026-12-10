@@ -17,6 +17,7 @@ import { KeybindingSettings } from './keybinding-settings'
 import { DefaultBrowserSettings } from './default-browser-settings'
 import { UpdateSettings } from './update-settings'
 import { McpSettings } from './mcp-settings'
+import { AgentEnginesSettingsView } from './agent-engines-settings'
 import { AgentModelsSettingsView } from './agent-models-settings'
 import { SearchSettings } from './search-settings'
 import { PermissionsView } from './permissions-view'
@@ -397,6 +398,7 @@ const PANES: ReadonlyArray<{
     Pane: () => (
       <>
         <SettingsCard><ProviderSettings /></SettingsCard>
+        <SettingsCard><AgentEnginesSettingsView /></SettingsCard>
         <SettingsCard><AgentModelsSettingsView /></SettingsCard>
         <SettingsCard><SearchSettings /></SettingsCard>
         <SettingsCard><McpSettings /></SettingsCard>

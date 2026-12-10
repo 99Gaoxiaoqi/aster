@@ -1,0 +1,106 @@
+/**
+ * Settings › Agent › Engines: one row per runner, each in exactly one state.
+ *
+ * Four words, and the split between the last two is the point of this file:
+ *
+ *   ready        the engine can run a turn now
+ *   needs-config it exists but has nothing to run (no key/model, or no models listed)
+ *   missing      Aster looked for it and did not find it at all
+ *   unusable     Aster found it and it will not run - the reason is quoted, untouched
+ *
+ * "missing" and "unusable" used to collapse into one sentence ("install a CLI"), which is wrong
+ * advice for somebody who already installed one and needs to know why it failed. The agent words the
+ * reason; this file never rewords it, because two vocabularies for one failure is how a person ends
+ * up reading a sentence the code did not mean.
+ *
+ * The rows are built from the live catalog rather than a hand-written list, except for the CLIs Aster
+ * knows how to look for: one of those that appears in no list was not found, and that is a fact only
+ * the search can supply - the catalog simply has no row for it.
+ */
+import type { EngineInfo } from './engines'
+import { CLAUDE_ENGINE, CODEX_ENGINE } from './engines'
+
+export type EngineSettingsState = 'ready' | 'needs-config' | 'missing' | 'unusable'
+
+export interface EngineSettingsRow {
+  id: string
+  /** The catalog's name, or the id for a CLI that was not found (the renderer maps both to a label). */
+  name: string
+  state: EngineSettingsState
+  /** Why it is not ready, verbatim from the agent. Absent for `ready`, and for `missing` (nothing said anything). */
+  reason?: string
+  /** The installed CLI's version, when the search reported one. */
+  version?: string
+  /** How many models the engine offers. A ready engine offering none cannot start a turn. */
+  models: number
+}
+
+/** A CLI that exists on this machine but could not be used; the agent's own shape. */
+export interface UnusableEngine {
+  id: string
+  name: string
+  reason: string
+  failure?: 'timeout' | 'exit' | 'no-version'
+}
+
+/** The CLIs Aster looks for by name. Absent from every answer means "not found", not "not supported". */
+export const KNOWN_CLI_ENGINES = [CLAUDE_ENGINE, CODEX_ENGINE] as const
+
+export interface EngineSettingsInput {
+  engines?: readonly EngineInfo[] | undefined
+  unavailableEngines?: readonly UnusableEngine[] | undefined
+  knownClis?: readonly string[] | undefined
+}
+
+/**
+ * One row per engine the catalog knows, then the CLIs it could not use, then the ones it never found.
+ *
+ * A `ready` engine with no models is reported as `needs-config`: `usableEngines` already refuses to
+ * start a turn on such an engine, so a section that called it "可以使用" would be telling somebody
+ * about an engine the composer will not use. This is the one place the section refines the catalog,
+ * and it refines it with the catalog's own predicate rather than a second opinion.
+ */
+export const engineSettingsRows = (input: EngineSettingsInput): EngineSettingsRow[] => {
+  const rows: EngineSettingsRow[] = []
+  const seen = new Set<string>()
+  for (const engine of input.engines ?? []) {
+    if (engine.id.trim() === '' || seen.has(engine.id)) continue
+    seen.add(engine.id)
+    rows.push({
+      id: engine.id,
+      name: engine.name,
+      state:
+        engine.state === 'ready'
+          ? engine.models.length > 0
+            ? 'ready'
+            : 'needs-config'
+          : engine.state === 'needs-config'
+            ? 'needs-config'
+            : 'unusable',
+      ...(engine.reason === undefined || engine.reason.trim() === '' ? {} : { reason: engine.reason }),
+      ...(engine.version === undefined ? {} : { version: engine.version }),
+      models: engine.models.length
+    })
+  }
+  for (const entry of input.unavailableEngines ?? []) {
+    if (entry.id.trim() === '' || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    rows.push({
+      id: entry.id,
+      name: entry.name,
+      state: 'unusable',
+      ...(entry.reason.trim() === '' ? {} : { reason: entry.reason }),
+      models: 0
+    })
+  }
+  for (const id of input.knownClis ?? KNOWN_CLI_ENGINES) {
+    if (id.trim() === '' || seen.has(id)) continue
+    seen.add(id)
+    rows.push({ id, name: id, state: 'missing', models: 0 })
+  }
+  return rows
+}
+
+/** Whether any row can start a turn - the section's one sentence about the whole picture. */
+export const anyEngineUsable = (rows: readonly EngineSettingsRow[]): boolean =>
+  rows.some((row) => row.state === 'ready')
