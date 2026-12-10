@@ -61,24 +61,35 @@ test('the stylesheet and shared/motion.ts define the same five durations', () =>
   }
 })
 
-test('the internal pages carry the same five durations as the shell', () => {
-  // history/bookmarks/downloads are their own documents and cannot load styles.css, so their token
-  // blocks repeat the tiers. Two occurrences: PAGE_TOKENS and the history page's block.
+test('the internal pages declare the motion vocabulary once, and the values are the authority', () => {
+  // Was "each duration appears exactly twice: PAGE_TOKENS and the history page". That rule was asking
+  // for the copy: the history page prefixes PAGE_TOKENS now, so a second declaration is pure redundancy
+  // kept alive by a gate. The rule is now "exactly once", over all eight names rather than the five
+  // durations - the two curves and --motion-off were never even required to be copies, which made the old
+  // gate looser than its "twice" suggested for three of the eight.
   const source = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
-  const steps: Array<keyof typeof MOTION_MS> = ['instant', 'fast', 'hover', 'base', 'slow']
-  for (const step of steps) {
-    const values = [...source.matchAll(new RegExp(`--motion-${step}:\\s*(\\d+)ms`, 'g'))].map((match) => match[1])
-    assert.equal(values.length, 2, `expected PAGE_TOKENS and the history page to declare --motion-${step}`)
-    for (const value of values) {
-      assert.equal(value, String(MOTION_MS[step]), `--motion-${step} is ${value}ms in a page but ${MOTION_MS[step]}ms in MOTION_MS`)
-    }
+
+  const durations: Array<keyof typeof MOTION_MS> = ['instant', 'fast', 'hover', 'base', 'slow']
+  for (const step of durations) {
+    const values = [...source.matchAll(new RegExp(`--motion-${step}:\\s*([^;]+);`, 'g'))].map((match) => match[1].trim())
+    assert.equal(values.length, 1, `--motion-${step} must be declared once (PAGE_TOKENS), found ${values.length}`)
+    assert.equal(
+      values[0],
+      `${MOTION_MS[step]}ms`,
+      `--motion-${step} is ${values[0]} but MOTION_MS.${step} is ${MOTION_MS[step]}ms - MOTION_MS is the authority, not styles.css`
+    )
   }
-  assert.equal(
-    [...source.matchAll(/--motion-ease:\s*cubic-bezier\(([^)]+)\)/g)].length,
-    2,
-    'both page token blocks must carry the standard curve'
-  )
-})
+
+  // No JS constant exists for these three, so their authority is the shell's stylesheet - the one place
+  // that decides what the curves are. Stated explicitly rather than compared silently: the durations
+  // above are NOT compared to styles.css, because two copies agreeing on a wrong number is not a check.
+  const shell = readStyles()
+  for (const name of ['--motion-off', '--motion-ease', '--motion-ease-in']) {
+    const values = [...source.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map((match) => match[1].trim())
+    assert.equal(values.length, 1, `${name} must be declared once (PAGE_TOKENS), found ${values.length}`)
+    assert.equal(values[0], tokenValue(shell, name), `${name} in a page is ${values[0]}, the shell says ${tokenValue(shell, name)}`)
+  }
+});
 
 test('the quit fill is exactly as long as the hold it illustrates', () => {
   assert.equal(

@@ -2910,18 +2910,6 @@ ${PAGE_TOKENS}
   .empty { margin-top: 32px; padding: 32px; text-align: center; border-radius: var(--radius-lg); color: var(--ink-faint); }
   .count { color: var(--ink-faint); font-size: 12px; }
   @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
-  /* Motion, the same vocabulary as PAGE_TOKENS: this page's token block predates the shared constant,
-     so the tiers are repeated here and tests/motion.test.ts keeps them equal to MOTION_MS. */
-  :root {
-    --motion-instant: 80ms;
-    --motion-fast:    120ms;
-    --motion-hover:   150ms;
-    --motion-base:    180ms;
-    --motion-slow:    260ms;
-    --motion-off:     1ms;
-    --motion-ease:    cubic-bezier(0.2, 0.8, 0.2, 1);
-    --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
-  }
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
