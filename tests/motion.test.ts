@@ -64,6 +64,12 @@ test('the stylesheet and shared/motion.ts define the same five durations', () =>
 /**
  * Every declaration of `--motion-<name>` under `src/main`, with the file it is in.
  *
+ * Scope: every `.ts` file under `src/main`, recursively - not "all of src/main". Today the two are the
+ * same set (there is no `.html` or `.mjs` in that directory), but they are different promises. If a
+ * stylesheet ever arrives as a `.html` template or an `.mjs` string in this directory, the gate has to
+ * widen with it, and a gate whose scope is unstated is the one nobody widens. (Written without the
+ * glob because a `*` and a `/` inside a block comment close it, which is how this note first landed.)
+ *
  * Scanning only `index.ts` and scanning the directory look identical in the output when everyone
  * behaves: a page file that quietly declared its own `--motion-fast` would be invisible to the first
  * form and red on the second. The gate has to say which question it asked.
