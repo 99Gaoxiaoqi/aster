@@ -94,10 +94,12 @@ test('a second scale declaration, or a stale anchor, is refused instead of silen
   assert.notDeepEqual(scaleAnchorProblems(drifted), [], 'a drifted anchor must be reported');
   assert.throws(() => applyFontScale(drifted, 1.2), /anchor/);
 
-  // The dark-only shape: a value that exists only where dark mode applies.
+  // The dark-only shape: a value that exists only where dark mode applies. The line ending is `\r?\n`
+  // because the working tree is CRLF, and a silent no-op here would make the check pass by doing nothing.
   const inDarkOnly = tokens
-    .replace('--font-scale: 1;\n', '')
-    .replace('@media (prefers-color-scheme: dark) {\n    :root {', '@media (prefers-color-scheme: dark) {\n    :root {\n      --font-scale: 1;');
+    .replace(/--font-scale: 1;\r?\n/, '')
+    .replace(/(@media \(prefers-color-scheme: dark\) \{\r?\n\s*:root \{)/, '$1\n      --font-scale: 1;');
+  assert.notEqual(inDarkOnly, tokens, 'the fixture did not change the table');
   assert.match(scaleAnchorProblems(inDarkOnly).join(' | '), /after the dark block/);
 });
 
