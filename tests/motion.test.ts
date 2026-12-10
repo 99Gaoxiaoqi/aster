@@ -80,9 +80,12 @@ test('the internal pages declare the motion vocabulary once, and the values are 
     )
   }
 
-  // No JS constant exists for these three, so their authority is the shell's stylesheet - the one place
-  // that decides what the curves are. Stated explicitly rather than compared silently: the durations
-  // above are NOT compared to styles.css, because two copies agreeing on a wrong number is not a check.
+  // No JS constant exists for these three, so their authority is the shell's stylesheet. That makes this
+  // line **weaker than the one above, and it says so**: it compares a copy to a copy, so if styles.css
+  // itself writes the wrong curve, both sides agree and this passes - only the five durations have a
+  // single authority (`MOTION_MS`) to be right or wrong against. The day these three get a JS constant,
+  // this line should compare to that instead; inventing MOTION_EASE/MOTION_OFF here would be a change to
+  // shared's authority surface, which is a different commit.
   const shell = readStyles()
   for (const name of ['--motion-off', '--motion-ease', '--motion-ease-in']) {
     const values = [...source.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map((match) => match[1].trim())
