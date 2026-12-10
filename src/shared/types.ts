@@ -56,6 +56,17 @@ export interface Settings {
   proxy: ProxySettings
   /** Which engine/model does work that is not the visible conversation. Empty means follow it. */
   agentModels: AgentModelsSettings
+  /**
+   * The model each engine was last used with, by engine id.
+   *
+   * Only the composer's menu reads it (the "last used" tag); it is **not** how a conversation remembers
+   * its runner - that is `chat.engineId + chat.model`, and mixing the two would let a menu tag
+   * decide which model a reopened chat runs. A missing engine has simply never been used.
+   *
+   * `{}` is the one empty value: an install that never switched has never had a last-used pair, and
+   * `undefined` would make "never chosen" and "chosen and cleared" look the same on disk.
+   */
+  engineModels: EngineModelMap
   /** Whether a run teaches the notes a site's skill carries. On unless Settings turns it off. */
   siteLearning: boolean
   /**
@@ -105,6 +116,9 @@ export interface AgentModelChoice {
   engineId: string
   model: string
 }
+
+/** Engine id to the model id last used on it. Both sides are non-empty, trimmed ids. */
+export type EngineModelMap = Record<string, string>
 
 export interface AgentModelsSettings {
   /** Work an agent delegates to a sub-agent. */

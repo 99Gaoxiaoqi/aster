@@ -62,6 +62,7 @@ import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
+import { rememberEngineSwitch } from './engine-models'
 import { SearchStore } from './search-store'
 import { isSearchProvider, type SearchProviderId } from '../shared/search'
 import { BEHAVIOUR_DEFAULTS } from './settings-rules'
@@ -4022,9 +4023,36 @@ function registerIpc(): void {
   ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; index: number }) =>
     agent?.stopSubagent(input) ?? false
   )
-  ipcMain.handle('aster:agent:switchEngine', (_event, input: { engineId: string; model: string; effort?: string | null }) =>
-    agent?.switchEngine(input)
-  )
+  /**
+   * Switching the runner, and remembering the pair that took.
+   *
+   * The record is written **after** the switch answers, never on the click, and what it records is the
+   * engine and model in the returned state - where the switch landed. `rememberEngineSwitch` carries
+   * the reasoning; it lives outside this file so the refused-switch case can be tested without an
+   * Electron runtime.
+   */
+  ipcMain.handle('aster:agent:switchEngine', async (_event, input: { engineId: string; model: string; effort?: string | null }) => {
+    // Captured here: the module-level store is a `let`, and a closure that read it later would not be
+    // the one this switch started with.
+    const store = settings
+    return rememberEngineSwitch({
+      // No agent process yet (a window that opened before the first prompt) is a switch with nothing
+      // to do, not an error the click has to report.
+      run: () => agent?.switchEngine(input) ?? Promise.resolve(undefined),
+      models:
+        store === null
+          ? null
+          : {
+              current: () => store.getEngineModels(),
+              record: (engineId, model) => store.setEngineModel(engineId, model)
+            },
+      // The composer reads settings from this push. Without it the tag would be right on disk and
+      // stale on screen until the next window, on a switch that has just finished.
+      publish: () => {
+        if (store) broadcast({ type: 'settings', settings: store.publicPath() })
+      }
+    })
+  })
   ipcMain.handle('aster:agent:sendNow', (_event, id: string) => agent?.sendNow(id))
   ipcMain.handle('aster:agent:state', () => agent?.state())
   // The explicit re-ask for CLI detection: a person who just installed a command must not wait out a cache.

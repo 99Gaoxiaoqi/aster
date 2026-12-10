@@ -5,9 +5,18 @@ import { describeReport } from './store-schema'
 import { parseLayout } from './session-partition'
 import type { StoreFileOps } from './store-file'
 import { join } from 'node:path'
-import type { AgentModelsSettings, AppearanceSettings, BehaviourSettings, ProviderConfig, ProxySettings, Settings } from '../shared/types'
+import type {
+  AgentModelsSettings,
+  AppearanceSettings,
+  BehaviourSettings,
+  EngineModelMap,
+  ProviderConfig,
+  ProxySettings,
+  Settings
+} from '../shared/types'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
+import { DEFAULT_ENGINE_MODELS, withEngineModel } from './engine-models'
 import { normalizeSiteInput } from './activity-filter'
 import { normalizeSiteList } from './page-translate-model'
 import { parseNewWindowTarget } from '../shared/window-model'
@@ -38,6 +47,7 @@ const DEFAULTS: Settings = {
   behaviour: BEHAVIOUR_DEFAULTS,
   proxy: PROXY_DEFAULTS,
   agentModels: DEFAULT_AGENT_MODELS,
+  engineModels: DEFAULT_ENGINE_MODELS,
   siteLearning: true,
   skillsMarketUrl: '',
   hiddenSelectionSites: [],
@@ -170,6 +180,18 @@ export class SettingsStore {
     this.data = { ...this.data, agentModels: sanitizeAgentModels({ ...this.data.agentModels, ...patch }) }
     this.write()
     return this.getAgentModels()
+  }
+
+  /** The model each engine was last used with; the composer menu's last-used tag is its only reader. */
+  getEngineModels(): EngineModelMap {
+    return { ...this.data.engineModels }
+  }
+
+  /** Records one switch that succeeded. Every other engine's entry stays as it was. */
+  setEngineModel(engineId: string, model: string): EngineModelMap {
+    this.data = { ...this.data, engineModels: withEngineModel(this.data.engineModels, engineId, model) }
+    this.write()
+    return this.getEngineModels()
   }
 
   /** Whether a finished run teaches the notes its sites' skills carry. */

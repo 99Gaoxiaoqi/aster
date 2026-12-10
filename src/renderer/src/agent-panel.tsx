@@ -829,10 +829,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const unknownEffort = agent.effort !== undefined && currentModel !== undefined
     && !currentModel.effortLevels.includes(agent.effort)
 
-  // `settings.engineModels` arrives with #54b (the data card). Reading it through this alias keeps
-  // the「上次」render path in place now: until the field exists the tag simply never shows, and #54b
-  // is a data-only change.
-  const lastUsedModels = (settings as { engineModels?: Record<string, string> } | null | undefined)?.engineModels
+  // The model each engine was last used on, written by main after a switch that succeeded.
+  const lastUsedModels = settings?.engineModels
   // The pill names the runner, then the model. The runner is the fact that was invisible before:
   // "deepseek-v4.1-flash" alone cannot tell you whether it ran in-app or through a CLI. The pill uses
   // the short name (four strings must fit at 100%); the menu keeps the full name.
@@ -1287,7 +1285,12 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                           </div>
                           {engine.models.map((model) => {
                             const active = agent.engineId === engine.id && agent.model === model.id
-                            const lastUsed = lastUsedModels?.[engine.id] === model.id
+                            // One tag per row, at most. On the engine's own default model "last used" carries
+                            // nothing a click would act on: the row already says 「默认」, and the answer to
+                            // "where will I land if I come back here" is that same row. It is on the
+                            // non-default rows that 「上次」 changes which one a person picks.
+                            const isDefaultModel = model.isDefault === true && model.id !== 'default'
+                            const lastUsed = lastUsedModels?.[engine.id] === model.id && !isDefaultModel
                             return (
                               <div key={model.id}>
                                 <button
@@ -1297,7 +1300,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                                   type="button"
                                 >
                                   <span className="engine-model-name">{modelLabel(model, model.name, t)}</span>
-                                  {model.isDefault && model.id !== 'default' ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
+                                  {isDefaultModel ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
                                   {lastUsed ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
                                 </button>
                                 {active && model.effortLevels.length > 0 ? (
