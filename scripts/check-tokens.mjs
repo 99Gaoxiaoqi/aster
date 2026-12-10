@@ -42,12 +42,32 @@ export const FONT_STEPS = ['12px', '13px', '15px']
  * Internal pages (new tab, history, bookmarks) are whole documents with their own headings:
  * 22 and 32 are display sizes, not UI steps. They are still gated - as a separate list, so a
  * fourth UI step cannot arrive by borrowing a page's title size.
- *
- * 16 is the body size the pages inherit (the UA default, since no `body` rule declares one). It is
- * registered because #46 needed the empty state to say "the size I already had" in order to scale it:
- * a `calc` needs an explicit base, and inventing 15 or 17 there would have changed the 1x rendering.
  */
-export const PAGE_FONT_STEPS = ['12px', '13px', '14px', '16px', '22px', '32px']
+export const PAGE_FONT_STEPS = ['12px', '13px', '14px', '22px', '32px']
+
+/**
+ * The bases a page font-size may be multiplied by `--font-scale`, and nothing else.
+ *
+ * Two tables, each answering one question. `PAGE_FONT_STEPS` is "what a page may declare as its size";
+ * this one is "what may sit under the multiplier". They are separate because the numbers differ: 11
+ * (activity's `.badge`) and 15 (reader's `article p` / `article h3` and translate's `.source`) are real
+ * bases that were never steps.
+ *
+ * The values are today's actual set, not a principle: 78 declarations across `src/main` use exactly
+ * these eight (11×1 · 12×29 · 13×29 · 14×6 · 15×3 · 16×5 · 22×3 · 32×2). A new base therefore has to be
+ * added here - a person's deliberate act, rather than a permissive rule that would let `17px` appear
+ * without anything going red.
+ *
+ * 16 is registered here and **not** in PAGE_FONT_STEPS: the empty state needed to state the 16px it
+ * already inherited (the UA default - no `body` rule declares one) in order to scale it, so 16 may be a
+ * base but may not become a fifth step. `tests/page-font-form.test.ts` enforces both tables over all of
+ * `src/main`; `check-tokens` uses them for the inline blocks it scans.
+ *
+ * Scope: these two tables cover `Npx` and `calc(Npx * var(--font-scale))`. As of #46 every font-size in
+ * `src/main` is one of those (79 = 78 + 1 exempt overlay literal); `clamp()`, `em`, `rem`, `%` and
+ * `var(--x)` are outside this gate, which is why the form check exists rather than only the two tables.
+ */
+export const PAGE_SCALE_BASES = ['11px', '12px', '13px', '14px', '15px', '16px', '22px', '32px']
 
 /** The four steps the corner scale may use (pills and circles are shapes, not steps). */
 export const RADIUS_STEPS = ['4px', '8px', '12px', '20px']
@@ -546,6 +566,9 @@ export const checkCss = (css, lineOffset = 0, options = {}) => {
   const tokens = new Map(options.tokens ?? [])
   for (const [name, value] of tokenValues(css)) tokens.set(name, value)
   const fontSteps = options.fontSteps ?? FONT_STEPS
+  // Bases that are legal only inside `calc(<base> * var(--font-scale))`; a bare literal is still judged
+  // against `fontSteps`, so registering one here does not open a new step.
+  const scaleBases = options.scaleBases ?? []
   const violations = []
 
   /** Push one violation for a value that resolved to nothing, or return its value. */
@@ -631,14 +654,14 @@ export const checkCss = (css, lineOffset = 0, options = {}) => {
               value: decl.value,
               detail: `font-size is scaled by ${FONT_SCALE_TOKEN}, which nothing defines`,
             })
-          } else if (!fontSteps.includes(scaled)) {
+          } else if (!fontSteps.includes(scaled) && !scaleBases.includes(scaled)) {
             violations.push({
               rule: 'font-step',
               line: decl.line,
               selector: decl.selector,
               property: decl.property,
               value: decl.value,
-              detail: `scaled font-size ${scaled} is not one of ${fontSteps.join(" / ")}; scale a step, do not invent one`,
+              detail: `scaled font-size ${scaled} is not one of ${fontSteps.join(" / ")}${scaleBases.length > 0 ? ' (or a registered scale base: ' + scaleBases.join(' / ') + ')' : ''}; scale a step, do not invent one`,
             })
           }
           continue
@@ -837,6 +860,7 @@ const main = () => {
         shared !== null && (isBorrowedCss(block.css) || relativeSource !== 'src/main/index.ts')
       const result = checkCss(block.css, block.line - 1, {
         fontSteps: PAGE_FONT_STEPS,
+        scaleBases: PAGE_SCALE_BASES,
         ...(borrowed ? { tokens: shared } : {}),
       })
       inlineScanned += result.scanned
