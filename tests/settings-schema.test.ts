@@ -68,6 +68,7 @@ const COMPLETE: Settings = {
     background: { engineId: 'pi', model: 'gpt-4.1-mini' },
     translate: { engineId: '', model: '' }
   },
+  engineModels: { pi: 'gpt-4.1-mini', 'claude-code': 'sonnet' },
   siteLearning: true,
   skillsMarketUrl: 'https://example.com/skills/index.json',
   hiddenSelectionSites: ['news.example.com'],
