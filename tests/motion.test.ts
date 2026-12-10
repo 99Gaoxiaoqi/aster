@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -61,22 +61,48 @@ test('the stylesheet and shared/motion.ts define the same five durations', () =>
   }
 })
 
+/**
+ * Every declaration of `--motion-<name>` under `src/main`, with the file it is in.
+ *
+ * Scanning only `index.ts` and scanning the directory look identical in the output when everyone
+ * behaves: a page file that quietly declared its own `--motion-fast` would be invisible to the first
+ * form and red on the second. The gate has to say which question it asked.
+ */
+const motionDeclarations = (name: string): Array<{ file: string; value: string }> => {
+  const out: Array<{ file: string; value: string }> = []
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`
+      if (entry.isDirectory()) {
+        walk(rel)
+        continue
+      }
+      if (!entry.name.endsWith('.ts')) continue
+      const text = readFileSync(path.join(REPO_ROOT, rel), 'utf8')
+      for (const match of text.matchAll(new RegExp(`${name}\\s*:\\s*([^;]+);`, 'g'))) {
+        out.push({ file: rel, value: match[1].trim() })
+      }
+    }
+  }
+  walk('src/main')
+  return out
+}
+
 test('the internal pages declare the motion vocabulary once, and the values are the authority', () => {
   // Was "each duration appears exactly twice: PAGE_TOKENS and the history page". That rule was asking
   // for the copy: the history page prefixes PAGE_TOKENS now, so a second declaration is pure redundancy
   // kept alive by a gate. The rule is now "exactly once", over all eight names rather than the five
   // durations - the two curves and --motion-off were never even required to be copies, which made the old
   // gate looser than its "twice" suggested for three of the eight.
-  const source = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
-
   const durations: Array<keyof typeof MOTION_MS> = ['instant', 'fast', 'hover', 'base', 'slow']
   for (const step of durations) {
-    const values = [...source.matchAll(new RegExp(`--motion-${step}:\\s*([^;]+);`, 'g'))].map((match) => match[1].trim())
-    assert.equal(values.length, 1, `--motion-${step} must be declared once (PAGE_TOKENS), found ${values.length}`)
+    const found = motionDeclarations(`--motion-${step}`)
+    assert.equal(found.length, 1, `--motion-${step} must be declared once under src/main, found ${found.length}`)
+    assert.equal(found[0].file, 'src/main/index.ts', `--motion-${step} is declared in ${found[0].file}; the vocabulary lives in PAGE_TOKENS only`)
     assert.equal(
-      values[0],
+      found[0].value,
       `${MOTION_MS[step]}ms`,
-      `--motion-${step} is ${values[0]} but MOTION_MS.${step} is ${MOTION_MS[step]}ms - MOTION_MS is the authority, not styles.css`
+      `--motion-${step} is ${found[0].value} but MOTION_MS.${step} is ${MOTION_MS[step]}ms - MOTION_MS is the authority, not styles.css`
     )
   }
 
@@ -88,9 +114,10 @@ test('the internal pages declare the motion vocabulary once, and the values are 
   // shared's authority surface, which is a different commit.
   const shell = readStyles()
   for (const name of ['--motion-off', '--motion-ease', '--motion-ease-in']) {
-    const values = [...source.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map((match) => match[1].trim())
-    assert.equal(values.length, 1, `${name} must be declared once (PAGE_TOKENS), found ${values.length}`)
-    assert.equal(values[0], tokenValue(shell, name), `${name} in a page is ${values[0]}, the shell says ${tokenValue(shell, name)}`)
+    const found = motionDeclarations(name)
+    assert.equal(found.length, 1, `${name} must be declared once under src/main, found ${found.length}`)
+    assert.equal(found[0].file, 'src/main/index.ts', `${name} is declared in ${found[0].file}; the vocabulary lives in PAGE_TOKENS only`)
+    assert.equal(found[0].value, tokenValue(shell, name), `${name} in a page is ${found[0].value}, the shell says ${tokenValue(shell, name)}`)
   }
 });
 
