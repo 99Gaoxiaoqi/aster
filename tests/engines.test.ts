@@ -349,7 +349,7 @@ test('the provider declaration for the configured model is merged, not skipped',
     []
   )
   assert.deepEqual(merged, [
-    { id: 'gpt-6.1-sol', name: 'Sol from provider', effortLevels: ['low', 'high'], defaultEffort: 'high' },
+    { id: 'gpt-6.1-sol', name: 'Sol from provider', effortLevels: ['low', 'high'], defaultEffort: 'high', isDefault: true },
     { id: 'gpt-6.1-terra', name: 'Terra', effortLevels: ['low'] }
   ])
 })
