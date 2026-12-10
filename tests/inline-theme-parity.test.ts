@@ -111,8 +111,6 @@ const parityProblems = (palette: Map<string, string>, copies: Decl[]): string[] 
  *                                                 gate for it would be permanently green, and a gate that
  *                                                 can never fail teaches people to ignore gates.
  */
-const INLINE_LIGHT_FLOOR = 8;
-const INLINE_DARK_FLOOR = 14;
 const TOKENS_LIGHT_FLOOR = 21;
 const TOKENS_DARK_FLOOR = 22;
 
@@ -140,8 +138,16 @@ const darkBlock = (block: string): string | null => {
   return media?.[1] ?? null;
 };
 
-/** A block that starts by borrowing the shared constant instead of carrying its own `:root`. */
-const borrowedBlock = (block: string): boolean => block.trimStart().startsWith('${PAGE_TOKENS}');
+/**
+ * A block that starts by borrowing the shared table instead of carrying its own `:root`.
+ *
+ * Two prefixes are legitimate: `$ {PAGE_TOKENS}` (no scale) and `$ {pageTokens(scale)}` (#46 S2b). The
+ * second is the only one a generated page may use now - it is the one that applies the user's setting -
+ * but the check below accepts both so a red here means "this block owns its palette", not "the prefix
+ * spelling moved".
+ */
+const BORROW_PREFIX = /^\s*\$\{(?:PAGE_TOKENS|pageTokens\()/;
+const borrowedBlock = (block: string): boolean => BORROW_PREFIX.test(block);
 
 /** Values that name no colour: they inherit or erase one, so they are not a palette in disguise. */
 const NEUTRAL = new Set(['inherit', 'transparent', 'currentcolor', 'none', 'initial', 'unset', 'revert']);
@@ -166,37 +172,24 @@ test('the inline pages are found, not remembered', () => {
   // A regex that stops matching would otherwise report "zero blocks, zero problems, pass".
   assert.equal(blocks.length, 2, `expected 2 inline <style> blocks in ${MAIN}, found ${blocks.length}`);
 
-  // Two kinds of block now, and the difference is the point: one still carries its own `:root` and is
-  // compared byte for byte; the history page borrows PAGE_TOKENS instead. Exactly one of each, so a page
-  // flipping from one kind to the other shows up here rather than passing quietly.
-  // S1's own positive evidence: it touched the history page and the floors above still read 8 / 14 for
-  // the block that owns a `:root`, i.e. the change did not reach the page it was not about.
+  // There is no "owning" kind left. S1 moved the history page onto the shared constant, and #46 S2b moved
+  // the unknown-address page, which was the last block carrying its own palette. The old "exactly one of
+  // each" check had nothing left to count, so it is replaced by what it was protecting: **no block may
+  // go back to owning a palette**. A page that flips back shows up here instead of passing quietly.
   const owning = blocks.filter((block) => !borrowedBlock(block));
-  assert.equal(
-    owning.length,
-    1,
-    `expected exactly 1 inline block with its own :root, found ${owning.length} (borrowed: ${blocks.length - owning.length})`,
+  assert.deepEqual(
+    owning.map((block) => block.trimStart().slice(0, 60)),
+    [],
+    `every inline <style> block in ${MAIN} must open with pageTokens(...); these do not`,
   );
 
-  for (const [index, block] of owning.entries()) {
-    assert.ok(
-      rootOf(block) !== null,
-      `the copy block ${index + 1} in ${MAIN} has no :root - its variables come from somewhere this gate cannot see`,
+  for (const [index, block] of blocks.entries()) {
+    assert.equal(
+      rootOf(block),
+      null,
+      `inline block ${index + 1} in ${MAIN} declares its own :root - its palette is PAGE_TOKENS now, and a copy here is the drift this gate exists for`,
     );
   }
-
-  // One floor per surface, never a combined one. If the inline copy lost its colours, PAGE_TOKENS alone
-  // would still clear a sum and the sentinel would have stopped watching the thing it was built for.
-  const inlineLight = owning.flatMap((block) => hexDecls(rootOf(block) ?? ''));
-  const inlineDark = owning.flatMap((block) => hexDecls(darkBlock(block) ?? ''));
-  assert.ok(
-    inlineLight.length >= INLINE_LIGHT_FLOOR,
-    `only ${inlineLight.length} light colour declarations in the inline copy block (floor ${INLINE_LIGHT_FLOOR}) - the regex has probably drifted, not the page`,
-  );
-  assert.ok(
-    inlineDark.length >= INLINE_DARK_FLOOR,
-    `only ${inlineDark.length} dark colour declarations in the inline copy block (floor ${INLINE_DARK_FLOOR}) - same reading`,
-  );
 
   const tokens = pageTokensOf(read(MAIN));
   const darkAt = tokens.indexOf('@media (prefers-color-scheme: dark)');
@@ -224,7 +217,7 @@ test('every inline colour declaration is still a copy of the palette', () => {
     if (borrowedBlock(block)) {
       // Its palette is PAGE_TOKENS, checked by the scan in the last test; here it must only not carry
       // colours of its own beside it.
-      return colourProblems(block.replace('${PAGE_TOKENS}', '')).map((problem) => `block ${index + 1}: ${problem}`);
+      return colourProblems(block.replace(BORROW_PREFIX, '')).map((problem) => `block ${index + 1}: ${problem}`);
     }
     const lightProblems = parityProblems(light, hexDecls(rootOf(block) ?? ''));
     const darkMedia = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{([\s\S]*?)\n\s*\}/.exec(block);
@@ -259,23 +252,20 @@ test('the inline pages declare the scheme they actually paint', () => {
 });
 
 /**
- * The page has no `:root` of its own at all now: S1 replaced the palette copy with `${PAGE_TOKENS}`, and
- * S1b deleted the motion `:root` that used to sit beside it (its eight declarations were pure duplicates,
- * and `tests/motion.test.ts` now requires each name to be declared exactly once). This test is about the
- * palette - no colours of the page's own, and the palette coming from the shared constant.
+ * What used to be the history page's rule is now every inline page's rule: no colours of its own, and the
+ * palette coming from the shared constant. The history page got here in S1 (`$ {PAGE_TOKENS}`), the
+ * unknown-address page in #46 S2b (`$ {pageTokens(...)}`); the scope is "pages that participate in
+ * scaling", which is both of them, not overlays (they have no `<style>` block in this file).
  */
-test('the history page owns no palette: it prefixes PAGE_TOKENS and names no colour', () => {
-  const source = read(MAIN);
-  const start = source.indexOf('function historyPage(url: URL): string {');
-  const end = source.indexOf(String.fromCharCode(10) + 'function ', start + 10);
-  assert.ok(start >= 0 && end > start, 'historyPage was not found');
-  const page = source.slice(start, end);
+test('the inline pages own no palette: each prefixes pageTokens and names no colour', () => {
+  const blocks = inlineBlocks(read(MAIN));
+  assert.equal(blocks.length, 2, `expected 2 inline <style> blocks in ${MAIN}, found ${blocks.length}`);
 
-  // The swap this replaces: "the block is a copy" became "the page uses the one block everybody uses".
-  assert.match(page, /<style>\s*\$\{PAGE_TOKENS\}/, 'the history page does not prefix PAGE_TOKENS');
-
-  const problems = colourProblems(page.replace('${PAGE_TOKENS}', ''));
-  assert.deepEqual(problems, [], 'the history page still names colours of its own: ' + problems.join(' | '));
+  for (const [index, block] of blocks.entries()) {
+    assert.ok(borrowedBlock(block), `inline block ${index + 1} does not prefix the shared token table`);
+    const problems = colourProblems(block.replace(BORROW_PREFIX, ''));
+    assert.deepEqual(problems, [], `inline block ${index + 1} still names colours of its own: ` + problems.join(' | '));
+  }
 
   // Positive control: the checker must fail on the thing it claims to catch, or the empty list above
   // means "found nothing" rather than "nothing there".
@@ -287,6 +277,38 @@ test('the history page owns no palette: it prefixes PAGE_TOKENS and names no col
     'names a colour literal: rgba(',
     'background is set to rgba(0, 0, 0, .4)',
   ]);
+});
+
+/** The token names the shared table declares - the set a page must not re-declare. */
+const tokenNamesOf = (tokens: string): Set<string> =>
+  new Set([...tokens.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((match) => match[1] ?? ''));
+
+/**
+ * A page re-declaring a token the shared table owns is the drift this gate exists for, even when its
+ * value happens to match today: the copy is what goes stale on the next palette change. The scan is by
+ * name and not by selector, because `--ink: ...` under `.something` is still a page-owned copy.
+ *
+ * The rule is not "no custom properties at all": a page may declare its own local variables
+ * (`--row-gap: 8px`), and #46's scale reaches the page as a declaration in the shared table, not here.
+ */
+test('an inline page does not re-declare a token the shared table owns', () => {
+  const tokens = tokenNamesOf(pageTokensOf(read(MAIN)));
+  assert.ok(tokens.has('--ink') && tokens.has('--font-scale'), 'the token name set did not parse');
+
+  const problems: string[] = [];
+  for (const [index, block] of inlineBlocks(read(MAIN)).entries()) {
+    const body = block.replace(BORROW_PREFIX, '');
+    for (const match of body.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
+      if (tokens.has(match[1] ?? '')) problems.push(`block ${index + 1} re-declares ${match[1]}`);
+    }
+  }
+  assert.deepEqual(problems, [], 'these declarations belong in PAGE_TOKENS, not in the page:\n  ' + problems.join('\n  '));
+
+  // Positive control: the matcher must see a planted copy, or the empty list means "found nothing".
+  assert.deepEqual(
+    [...'--ink: #fff; --row-gap: 8px;'.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((match) => match[1]).filter((name) => tokens.has(name ?? '')),
+    ['--ink'],
+  );
 });
 
 test('the parity matcher fails on the guilty sample and passes the innocent one', () => {

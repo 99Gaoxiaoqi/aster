@@ -110,20 +110,20 @@ export const renderTranslatePage = ({
 
 /** Page rules, using only variables the caller defined. */
 export const TRANSLATE_CSS = `
-  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
-  .hint { margin: 0 0 18px; color: var(--ink-faint); font-size: 12px; }
-  .note { margin: 0 0 14px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--accent-wash); border-radius: var(--radius-sm); color: var(--ink-muted); font-size: 13px; }
+  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); }
+  .hint { margin: 0 0 18px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+  .note { margin: 0 0 14px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--accent-wash); border-radius: var(--radius-sm); color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); }
   section { margin-top: 18px; }
-  h2 { margin: 0 0 8px; font-size: 13px; color: var(--ink-muted); font-weight: 600; }
+  h2 { margin: 0 0 8px; font-size: calc(13px * var(--font-scale)); color: var(--ink-muted); font-weight: 600; }
   .translated, .original {
     margin: 0; padding: 14px 16px; border: 1px solid var(--separator); border-radius: var(--radius-md);
-    background: var(--surface); font-size: 15px; line-height: 1.7;
+    background: var(--surface); font-size: calc(15px * var(--font-scale)); line-height: 1.7;
   }
-  .source .original { color: var(--ink-muted); font-size: 13px; }
-  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--ink-faint); }
+  .source .original { color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); }
+  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
   .retry {
     display: inline-block; margin-top: 14px; padding: 8px 16px; border-radius: var(--radius-md); border: 1px solid var(--border);
-    background: var(--control-rest); color: var(--ink); font-size: 13px; text-decoration: none;
+    background: var(--control-rest); color: var(--ink); font-size: calc(13px * var(--font-scale)); text-decoration: none;
   }
   .retry:hover { background: var(--control-hover); border-color: var(--border-strong); }
 `

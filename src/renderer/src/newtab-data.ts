@@ -15,6 +15,7 @@ export interface InjectedNewtabData {
   closed?: Array<{ url?: unknown; title?: unknown }>
   frequent?: Array<{ url?: unknown; title?: unknown; visitCount?: unknown }>
   language?: unknown
+  fontScale?: unknown
 }
 
 const asEntries = (value: unknown): NewtabEntry[] => {
@@ -60,4 +61,16 @@ export const readInjectedData = (value: unknown): NewtabInput => {
 export const readInjectedLanguage = (value: unknown): 'system' | 'zh-CN' | 'en' => {
   const language = value !== null && typeof value === 'object' ? (value as InjectedNewtabData).language : undefined
   return language === 'zh-CN' || language === 'en' ? language : 'system'
+}
+
+/**
+ * The appearance scale the page should paint at, when the blob carries a usable one.
+ *
+ * `null` means "not provided": an older blob, or one a malformed payload produced. The page then keeps the
+ * stylesheet's fallback of 1 rather than setting a value it cannot trust - the same rule as every other
+ * field here, because the new-tab page must always draw.
+ */
+export const readInjectedFontScale = (value: unknown): number | null => {
+  const scale = value !== null && typeof value === 'object' ? (value as InjectedNewtabData).fontScale : undefined
+  return typeof scale === 'number' && Number.isFinite(scale) ? scale : null
 }

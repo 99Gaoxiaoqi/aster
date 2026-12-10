@@ -45,6 +45,30 @@ export const FONT_STEPS = ['12px', '13px', '15px']
  */
 export const PAGE_FONT_STEPS = ['12px', '13px', '14px', '22px', '32px']
 
+/**
+ * The bases a page font-size may be multiplied by `--font-scale`, and nothing else.
+ *
+ * Two tables, each answering one question. `PAGE_FONT_STEPS` is "what a page may declare as its size";
+ * this one is "what may sit under the multiplier". They are separate because the numbers differ: 11
+ * (activity's `.badge`) and 15 (reader's `article p` / `article h3` and translate's `.source`) are real
+ * bases that were never steps.
+ *
+ * The values are today's actual set, not a principle: 78 declarations across `src/main` use exactly
+ * these eight (11×1 · 12×29 · 13×29 · 14×6 · 15×3 · 16×5 · 22×3 · 32×2). A new base therefore has to be
+ * added here - a person's deliberate act, rather than a permissive rule that would let `17px` appear
+ * without anything going red.
+ *
+ * 16 is registered here and **not** in PAGE_FONT_STEPS: the empty state needed to state the 16px it
+ * already inherited (the UA default - no `body` rule declares one) in order to scale it, so 16 may be a
+ * base but may not become a fifth step. `tests/page-font-form.test.ts` enforces both tables over all of
+ * `src/main`; `check-tokens` uses them for the inline blocks it scans.
+ *
+ * Scope: these two tables cover `Npx` and `calc(Npx * var(--font-scale))`. As of #46 every font-size in
+ * `src/main` is one of those (79 = 78 + 1 exempt overlay literal); `clamp()`, `em`, `rem`, `%` and
+ * `var(--x)` are outside this gate, which is why the form check exists rather than only the two tables.
+ */
+export const PAGE_SCALE_BASES = ['11px', '12px', '13px', '14px', '15px', '16px', '22px', '32px']
+
 /** The four steps the corner scale may use (pills and circles are shapes, not steps). */
 export const RADIUS_STEPS = ['4px', '8px', '12px', '20px']
 
@@ -489,13 +513,24 @@ export const sharedTokenTemplate = (source, name = 'PAGE_TOKENS') => {
   return named === null ? '' : named[1];
 };
 
+/**
+ * The forms a page borrows the shared table with.
+ *
+ * `$ {PAGE_TOKENS}` was the only one until #46: the scale now has to reach the block, so pages open with
+ * `$ {pageTokens(pageFontScale())}` and the constant is only read by that function. Both forms mean "the
+ * rest of my variables come from PAGE_TOKENS", and a page that uses neither declares its own.
+ */
+const BORROW_MARKERS = ['${PAGE_TOKENS}', '${pageTokens('];
+
+export const isBorrowedCss = (css) => /^\s*\$\{(?:PAGE_TOKENS|pageTokens\()/.test(css);
+
 export const borrowedTokens = (source) => {
-  if (!source.includes('${PAGE_TOKENS}')) return { tokens: null, problem: null };
+  if (!BORROW_MARKERS.some((marker) => source.includes(marker))) return { tokens: null, problem: null };
   const css = sharedTokenTemplate(source, 'PAGE_TOKENS');
   if (css === '') {
     return {
       tokens: null,
-      problem: 'a page borrows ${PAGE_TOKENS} but this file declares no `const PAGE_TOKENS = `...',
+      problem: 'a page borrows PAGE_TOKENS but this file declares no `const PAGE_TOKENS = `...',
     };
   }
   // The shape check, which replaced "there must be exactly one :root template in the file": what
@@ -531,6 +566,9 @@ export const checkCss = (css, lineOffset = 0, options = {}) => {
   const tokens = new Map(options.tokens ?? [])
   for (const [name, value] of tokenValues(css)) tokens.set(name, value)
   const fontSteps = options.fontSteps ?? FONT_STEPS
+  // Bases that are legal only inside `calc(<base> * var(--font-scale))`; a bare literal is still judged
+  // against `fontSteps`, so registering one here does not open a new step.
+  const scaleBases = options.scaleBases ?? []
   const violations = []
 
   /** Push one violation for a value that resolved to nothing, or return its value. */
@@ -616,14 +654,14 @@ export const checkCss = (css, lineOffset = 0, options = {}) => {
               value: decl.value,
               detail: `font-size is scaled by ${FONT_SCALE_TOKEN}, which nothing defines`,
             })
-          } else if (!fontSteps.includes(scaled)) {
+          } else if (!fontSteps.includes(scaled) && !scaleBases.includes(scaled)) {
             violations.push({
               rule: 'font-step',
               line: decl.line,
               selector: decl.selector,
               property: decl.property,
               value: decl.value,
-              detail: `scaled font-size ${scaled} is not one of ${fontSteps.join(" / ")}; scale a step, do not invent one`,
+              detail: `scaled font-size ${scaled} is not one of ${fontSteps.join(" / ")}${scaleBases.length > 0 ? ' (or a registered scale base: ' + scaleBases.join(' / ') + ')' : ''}; scale a step, do not invent one`,
             })
           }
           continue
@@ -785,6 +823,12 @@ const main = () => {
   const inlineSources = ['src/main/index.ts', 'src/main/bookmarks-page.ts']
     .map((entry) => path.join(ROOT, entry))
     .filter((candidate) => existsSync(candidate))
+  // A page module holds only half its stylesheet: `index.ts` prefixes PAGE_TOKENS when it renders it
+  // (that is what `bookmarks-route-contract` checks). So a page module's CSS block borrows the table
+  // even though the `$ {pageTokens(...)}` prefix lives in another file - without this, every scaled
+  // font-size in bookmarks-page.ts reads as "--font-scale, which nothing defines".
+  const tokenSource = inlineSources.find((candidate) => path.basename(candidate) === 'index.ts')
+  const sharedTable = tokenSource === undefined ? null : borrowedTokens(readFileSync(tokenSource, 'utf8')).tokens
   const inlineViolations = []
   let inlineBlocks = 0
   let inlineScanned = 0
@@ -800,7 +844,7 @@ const main = () => {
     // A page may prefix the shared constant instead of declaring its own tokens; those definitions
     // live in a different string in the same file, so they are handed to the check here - by name.
     const borrowing = borrowedTokens(text)
-    const shared = borrowing.tokens
+    const shared = borrowing.tokens ?? (relativeSource === 'src/main/index.ts' ? null : sharedTable)
     if (borrowing.problem !== null) {
       inlineBlocks += 1
       inlineViolations.push({
@@ -812,9 +856,11 @@ const main = () => {
     }
     for (const block of cssBlocksIn(text)) {
       inlineBlocks += 1
-      const borrowed = shared !== null && block.css.trimStart().startsWith('${PAGE_TOKENS}')
+      const borrowed =
+        shared !== null && (isBorrowedCss(block.css) || relativeSource !== 'src/main/index.ts')
       const result = checkCss(block.css, block.line - 1, {
         fontSteps: PAGE_FONT_STEPS,
+        scaleBases: PAGE_SCALE_BASES,
         ...(borrowed ? { tokens: shared } : {}),
       })
       inlineScanned += result.scanned

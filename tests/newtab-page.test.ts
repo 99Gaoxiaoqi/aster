@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { readInjectedData } from '../src/renderer/src/newtab-data.js'
+import { readInjectedData, readInjectedFontScale } from '../src/renderer/src/newtab-data.js'
 
 test('a well-formed blob becomes the model input', () => {
   const data = readInjectedData({
@@ -38,4 +38,21 @@ test('a count that is not a finite number cannot reach the model as NaN', () => 
   const data = readInjectedData({ frequent: [{ url: 'https://f.example', visitCount: Number.POSITIVE_INFINITY }] })
   assert.equal(data.frequent[0]?.visitCount, 0)
   assert.ok(Number.isFinite(data.frequent[0]?.visitCount))
+})
+
+test('the appearance scale arrives with the blob, and an unusable one is refused', () => {
+  // #46: the page imports the shell's stylesheet, whose fallback is 1 - the scale has to come through the
+  // blob, because the new-tab document has no preload and cannot read settings itself.
+  assert.equal(readInjectedFontScale({ fontScale: 1.2 }), 1.2)
+  assert.equal(readInjectedFontScale({ fontScale: 0.8 }), 0.8)
+  assert.equal(readInjectedFontScale({ fontScale: 1 }), 1)
+
+  // Everything else keeps the stylesheet fallback. A string here is the shape a JSON blob produces when
+  // the field is written by hand, and NaN survives JSON as null, so both have to be refused by type.
+  assert.equal(readInjectedFontScale({}), null)
+  assert.equal(readInjectedFontScale({ fontScale: '1.2' }), null)
+  assert.equal(readInjectedFontScale({ fontScale: null }), null)
+  assert.equal(readInjectedFontScale({ fontScale: Number.NaN }), null)
+  assert.equal(readInjectedFontScale(undefined), null)
+  assert.equal(readInjectedFontScale(null), null)
 })

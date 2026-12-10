@@ -93,6 +93,14 @@ test('the style the route passes defines the variables the page uses', () => {
     const at = route.search(new RegExp('const\\s+' + name + '\\s*='));
     if (at !== -1) haystack += ' ' + route.slice(at, at + 4000);
   }
+  // #46 S2b: the style expression names `pageTokens(...)`, not the constant, so the token table is one
+  // call away. Follow that call explicitly - the function is camelCase, so a scan that only resolves
+  // uppercase names in the expression would read BOOKMARKS_CSS as declaring nothing.
+  if (/pageTokens\(/.test(styleExpr)) {
+    const at = route.search(/const\s+PAGE_TOKENS\s*=/);
+    const end = at === -1 ? -1 : route.indexOf(String.fromCharCode(10) + '`', at);
+    if (at !== -1 && end > at) haystack += ' ' + route.slice(at, end + 2);
+  }
 
   const undefinedVars = [...used].filter((name) => !new RegExp(name + '\\s*:').test(haystack)).sort();
   assert.deepEqual(

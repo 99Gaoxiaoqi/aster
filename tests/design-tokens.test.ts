@@ -45,6 +45,7 @@ const readStyles = (): string => readFileSync(STYLES, 'utf8')
 type Checker = {
   FONT_STEPS: string[]
   PAGE_FONT_STEPS: string[]
+  PAGE_SCALE_BASES: string[]
   RADIUS_STEPS: string[]
   PILL_SELECTORS: string[]
   declarations: (css: string, lineOffset?: number) => Declaration[]
@@ -52,11 +53,12 @@ type Checker = {
   codeColourLiterals: (source: string) => Array<{ line: number; text: string; kind: string }>
   tokenValues: (css: string) => Map<string, string>
   borrowedTokens: (source: string) => { tokens: Map<string, string> | null; problem: string | null }
+  isBorrowedCss: (css: string) => boolean
   sharedTokenTemplate: (source: string, name?: string) => string
   checkCss: (
     css: string,
     lineOffset?: number,
-    options?: { fontSteps?: string[]; tokens?: Map<string, string> },
+    options?: { fontSteps?: string[]; scaleBases?: string[]; tokens?: Map<string, string> },
   ) => CheckResult
 }
 
@@ -222,9 +224,10 @@ test('the real main process is scanned, and its inline pages are on the same rul
   let scanned = 0
   const violations: string[] = []
   for (const block of blocks) {
-    const usesShared = block.css.trimStart().startsWith('${PAGE_TOKENS}')
+    const usesShared = api.isBorrowedCss(block.css)
     const result = api.checkCss(block.css, block.line - 1, {
       fontSteps: api.PAGE_FONT_STEPS,
+      scaleBases: api.PAGE_SCALE_BASES,
       ...(usesShared ? { tokens: borrowed } : {}),
     })
     scanned += result.scanned
@@ -328,6 +331,16 @@ test('the shell type scale is three steps, every one of them scaled', async () =
   const api = await checker()
   assert.deepEqual(api.FONT_STEPS, ['12px', '13px', '15px'], 'the shell type scale changed')
   assert.deepEqual(api.PAGE_FONT_STEPS, ['12px', '13px', '14px', '22px', '32px'], 'the internal pages keep their display steps')
+  // #46 added 16 as a **scaling base only**: the empty state had to state the 16px it already inherited in
+  // order to scale it. It is deliberately not a step, so a bare `font-size: 16px` still fails - otherwise
+  // the fifth step could arrive by borrowing the one rule that needed a multiplier.
+  // Two tables on purpose: 11 and 15 are real calc bases that were never steps, and 16 is the inherited
+  // body size the empty state had to state in order to scale it.
+  assert.deepEqual(
+    api.PAGE_SCALE_BASES,
+    ['11px', '12px', '13px', '14px', '15px', '16px', '22px', '32px'],
+    'the page scale bases changed',
+  )
 
   const sizes = api
     .declarations(readStyles())
@@ -358,3 +371,19 @@ test('every shadow names one of the two depth tokens', async () => {
   const violations = api.checkCss(readStyles()).violations.filter((violation) => violation.rule === 'shadow-token')
   assert.deepEqual(violations.map((violation) => `${violation.selector} { ${violation.value} }`), [])
 })
+
+test('16 is a scaling base, not a page step: a bare 16px still fails', async () => {
+  const api = await checker();
+  const tokens = new Map([['--font-scale', '1']]);
+  const options = { fontSteps: api.PAGE_FONT_STEPS, scaleBases: api.PAGE_SCALE_BASES, tokens };
+
+  // The shape #46 needed: the empty state states the 16px it already inherited, and multiplies it.
+  const scaled = api.checkCss('.empty { font-size: calc(16px * var(--font-scale)); }', 0, options);
+  assert.deepEqual(scaled.violations, [], 'a registered base must be allowed inside the multiplier');
+
+  // The same number without the multiplier is a new step, and must stay refused - this is the whole
+  // difference between "16 may be a base" and "16 is a legal size".
+  const bare = api.checkCss('.empty { font-size: 16px; }', 0, options);
+  assert.equal(bare.violations.length, 1, 'a bare 16px must be reported');
+  assert.equal(bare.violations[0].rule, 'font-step');
+});

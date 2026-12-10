@@ -211,7 +211,10 @@ test('the page css reads only variables the app defines', () => {
     '--danger-surface',
     // The shared page block now carries the motion vocabulary too; the row hover uses these.
     '--motion-hover',
-    '--motion-ease'
+    '--motion-ease',
+    // #46: the type scale. The page's font sizes are `calc(Npx * var(--font-scale))`, so this name has
+    // to be in the shared block; it is declared there (`--font-scale: 1`) and replaced per render.
+    '--font-scale'
   ])
   const unknown = [...used].filter((name) => !known.has(name))
   assert.deepEqual(unknown, [], 'these variables are not in the shared token block: ' + unknown.join(', '))

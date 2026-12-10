@@ -23,7 +23,12 @@ interface Violation {
 interface Checker {
   PAGE_FONT_STEPS: string[];
   exportedCssBlocks: (source: string) => CssBlock[];
-  checkCss: (css: string, lineOffset?: number, options?: { fontSteps?: string[] }) => { violations: Violation[] };
+  borrowedTokens: (source: string) => { tokens: Map<string, string> | null; problem: string | null };
+  checkCss: (
+    css: string,
+    lineOffset?: number,
+    options?: { fontSteps?: string[]; tokens?: Map<string, string> },
+  ) => { violations: Violation[] };
 }
 
 let cached: Checker | null = null;
@@ -67,8 +72,16 @@ test('the real bookmarks stylesheet is on the scan surface and is clean today', 
     blocks.some((block) => block.name === 'BOOKMARKS_CSS'),
     'the constant the page actually renders with was not among the blocks',
   );
+  // The page module is only half the stylesheet: `index.ts` prefixes PAGE_TOKENS when it renders this
+  // CSS, and since #46 its font sizes read `var(--font-scale)`, which lives there. Hand the shared table
+  // in, or this check reports every scaled font-size as "nothing defines it".
+  const shared = api.borrowedTokens(readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8'));
+  assert.equal(shared.problem, null, shared.problem ?? '');
   const violations = blocks.flatMap((block) =>
-    api.checkCss(block.css, block.line - 1, { fontSteps: api.PAGE_FONT_STEPS }).violations,
+    api.checkCss(block.css, block.line - 1, {
+      fontSteps: api.PAGE_FONT_STEPS,
+      ...(shared.tokens === null ? {} : { tokens: shared.tokens }),
+    }).violations,
   );
   assert.deepEqual(violations, [], `bookmarks CSS has colour literals: ${JSON.stringify(violations)}`);
 });

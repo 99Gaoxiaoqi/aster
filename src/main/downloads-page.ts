@@ -159,7 +159,7 @@ export const renderDownloadsPage = ({
  * `styles.css`, and a third copy of the palette is the cheapest way to break it.
  */
 export const DOWNLOADS_CSS = `
-  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
+  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); }
   .items { display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; list-style: none; }
   .row {
     display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 12px;
@@ -167,23 +167,23 @@ export const DOWNLOADS_CSS = `
     transition: background-color var(--motion-hover) var(--motion-ease);
   }
   .row:hover { background: var(--surface-secondary); }
-  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
-  .size, .state, .when { color: var(--ink-faint); font-size: 12px; white-space: nowrap; }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); font-weight: 600; }
+  .size, .state, .when { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); white-space: nowrap; }
   .actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
   .row[data-state='failed'] .state { color: var(--danger-text); }
-  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px;
+  .remove { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); text-decoration: none; padding: 4px 8px; border-radius: 6px;
             transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
-  .quiet { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  .quiet { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); text-decoration: none; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
            transition: color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease); }
   .quiet:hover { color: var(--ink); }
-  .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface);
+  .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: calc(12px * var(--font-scale)); text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface);
             transition: border-color var(--motion-hover) var(--motion-ease); }
   .danger:hover { border-color: var(--danger-text); }
   .found { margin: 0 0 24px; }
-  .found h2 { margin: 0 0 8px; color: var(--ink-muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .found h2 { margin: 0 0 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
   .media-found { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface); }
   .media-found-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
+  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
   @media (max-width: 620px) { .row { grid-template-columns: 1fr; } }
 `

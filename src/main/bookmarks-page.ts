@@ -112,12 +112,12 @@ export const renderBookmarksPage = ({ bookmarks, notice, query = '', escape, sty
 export const BOOKMARKS_CSS = `
   .search { display: flex; gap: 8px; margin: 0 0 12px; }
   .search input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--border);
-                  border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; }
+                  border-radius: 8px; background: var(--surface); color: var(--ink); font-size: calc(13px * var(--font-scale)); }
   .search button { height: 34px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px;
-                   background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer;
+                   background: var(--surface); color: var(--ink); font-size: calc(13px * var(--font-scale)); cursor: pointer;
                    transition: background-color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease); }
   .search button:hover { background: var(--surface-secondary); }
-  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
+  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); }
   .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border);
          border-radius: 8px; background: var(--surface);
@@ -127,13 +127,13 @@ export const BOOKMARKS_CSS = `
                column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
   .row .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: 4px; }
   .row .favicon.empty { background: var(--surface-secondary); }
-  .row .open strong { grid-column: 2; font-size: 14px; font-weight: 600; overflow: hidden;
+  .row .open strong { grid-column: 2; font-size: calc(14px * var(--font-scale)); font-weight: 600; overflow: hidden;
                       text-overflow: ellipsis; white-space: nowrap; }
-  .row .open strong .suspect { color: var(--ink-faint); font-size: 12px; font-weight: 400; }
-  .row .open span { grid-column: 2; color: var(--ink-faint); font-size: 12px; overflow: hidden;
+  .row .open strong .suspect { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); font-weight: 400; }
+  .row .open span { grid-column: 2; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); overflow: hidden;
                     text-overflow: ellipsis; white-space: nowrap; }
-  .row .remove { color: var(--danger-text); font-size: 12px; text-decoration: none; padding: 2px 6px; border-radius: 8px;
+  .row .remove { color: var(--danger-text); font-size: calc(12px * var(--font-scale)); text-decoration: none; padding: 2px 6px; border-radius: 8px;
                  transition: background-color var(--motion-hover) var(--motion-ease); }
   .row .remove:hover { background: var(--danger-surface); }
-  .empty { color: var(--ink-muted); font-size: 14px; }
+  .empty { color: var(--ink-muted); font-size: calc(14px * var(--font-scale)); }
 `

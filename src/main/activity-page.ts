@@ -424,43 +424,43 @@ export const renderActivityPage = ({
 
 /** Page rules, using only variables the caller defined. */
 export const ACTIVITY_CSS = `
-  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: 13px; }
-  .hint { margin: 0; color: var(--ink-faint); font-size: 12px; }
+  .summary { margin: 0 0 18px; color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); }
+  .hint { margin: 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
   .tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 14px; }
-  .tab { color: var(--ink-muted); text-decoration: none; border: 1px solid transparent; border-radius: var(--radius-sm); padding: 3px 8px; font-size: 13px; }
+  .tab { color: var(--ink-muted); text-decoration: none; border: 1px solid transparent; border-radius: var(--radius-sm); padding: 3px 8px; font-size: calc(13px * var(--font-scale)); }
   .tab[data-on='yes'] { color: var(--ink); border-color: var(--accent); background: var(--surface); }
-  .notice { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--danger-line); border-radius: var(--radius-sm); background: var(--danger-surface); color: var(--danger-text); font-size: 13px; }
+  .notice { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--danger-line); border-radius: var(--radius-sm); background: var(--danger-surface); color: var(--danger-text); font-size: calc(13px * var(--font-scale)); }
   .notice.quiet-notice { border-color: var(--separator); background: var(--surface); color: var(--ink-muted); }
   .notice-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
-  .notice a, .quiet { color: var(--accent); text-decoration: none; font-size: 12px; }
+  .notice a, .quiet { color: var(--accent); text-decoration: none; font-size: calc(12px * var(--font-scale)); }
   section { margin-top: 18px; }
-  h2 { margin: 0 0 8px; font-size: 13px; color: var(--ink-muted); font-weight: 600; }
+  h2 { margin: 0 0 8px; font-size: calc(13px * var(--font-scale)); color: var(--ink-muted); font-weight: 600; }
   .items { display: flex; flex-direction: column; gap: 4px; padding: 0; margin: 0; list-style: none; }
   .cards { display: flex; flex-direction: column; gap: 8px; padding: 0; margin: 0; list-style: none; }
   .card { padding: 10px 12px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); }
   .card.pending { border-style: dashed; }
   .card[data-status='ongoing'] { border-color: var(--accent); }
-  .goal { font-size: 14px; color: var(--ink); }
-  .badge { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--surface-raised); border-radius: 4px; color: var(--ink-faint); font-size: 11px; vertical-align: 1px; }
-  .summary-text { margin: 6px 0 0; color: var(--ink-muted); font-size: 13px; line-height: 1.5; }
-  .meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px; color: var(--ink-faint); font-size: 12px; }
-  .pages { margin: 6px 0 0; padding-left: 18px; color: var(--ink-faint); font-size: 12px; }
+  .goal { font-size: calc(14px * var(--font-scale)); color: var(--ink); }
+  .badge { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--surface-raised); border-radius: 4px; color: var(--ink-faint); font-size: calc(11px * var(--font-scale)); vertical-align: 1px; }
+  .summary-text { margin: 6px 0 0; color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); line-height: 1.5; }
+  .meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+  .pages { margin: 6px 0 0; padding-left: 18px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
   .pages a { color: var(--ink-muted); text-decoration: none; }
   .row {
     display: grid; grid-template-columns: 48px 44px minmax(0, 1fr) 20px; align-items: center; gap: 10px;
     padding: 6px 12px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface);
   }
   .row[data-ok='no'] { border-color: var(--danger-line); background: var(--danger-surface); }
-  .when, .kind { color: var(--ink-faint); font-size: 12px; }
+  .when, .kind { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
   /* Chips reuse the token layer: no new colours, no new spacing scale. */
   .filters { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0 0 8px; }
-  .chip { color: var(--ink-muted); text-decoration: none; border: 1px solid var(--surface-raised); border-radius: 4px; padding: 2px 6px; font-size: 13px; }
+  .chip { color: var(--ink-muted); text-decoration: none; border: 1px solid var(--surface-raised); border-radius: 4px; padding: 2px 6px; font-size: calc(13px * var(--font-scale)); }
   .chip[data-on='yes'] { color: var(--ink); border-color: var(--accent); }
-  .query { background: transparent; border: 1px solid var(--surface-raised); border-radius: 4px; color: var(--ink); font-size: 13px; padding: 2px 6px; }
-  .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-  .mark { color: var(--ink-faint); font-size: 12px; text-align: center; }
+  .query { background: transparent; border: 1px solid var(--surface-raised); border-radius: 4px; color: var(--ink); font-size: calc(13px * var(--font-scale)); padding: 2px 6px; }
+  .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); }
+  .mark { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); text-align: center; }
   .row[data-ok='no'] .mark { color: var(--danger-text); }
-  .detail { grid-column: 3 / -1; color: var(--ink-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: var(--radius-sm); font-size: 12px; text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
-  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--ink-faint); }
+  .detail { grid-column: 3 / -1; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: var(--radius-sm); font-size: calc(12px * var(--font-scale)); text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
+  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
 `
