@@ -7,6 +7,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path'
 import { placeSelectionBar, selectionBarSize } from '../shared/selection-bar-model'
 import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
 import { historySummary } from './history-summary'
+import { applyFontScale, assertFontScaleAnchor } from './page-tokens'
 import { UndoSnapshot } from './undo-snapshot'
 import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
 import { selectionCopy } from '../shared/selection-copy'
@@ -2355,42 +2356,7 @@ function unknownInternalPage(url: URL): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(copy.title)}</title>
 <style>
-  :root {
-    color-scheme: light;
-    --backboard: #f5f5f5;
-    --surface: #ffffff;
-    --border: #d6d6d6;
-    --ink: #1a1a1a;
-    --ink-muted: #4a4a4a;
-    --ink-faint: #565656;
-    --accent: #0d6ac4;
-    --accent-ink: #ffffff;
-  }
-  /* Dark follows the app: main sets nativeTheme.themeSource from the appearance setting, so a page
-     that asks prefers-color-scheme gets the theme the user picked. Copies the dark values in the
-     renderer's stylesheet; the parity gate checks that the copy is still a copy. */
-  @media (prefers-color-scheme: dark) {
-    :root {
-      color-scheme: dark;
-      --backboard: #0d1420;
-      --surface: #16202e;
-      --surface-secondary: #1b2431;
-      --border: #33404f;
-      --separator: #2b3646;
-      --ink: #ededed;
-      --ink-muted: #b4b4b4;
-      --ink-faint: #9a9a9a;
-      --accent: #4ba3ff;
-      --accent-ink: #08131f;
-      --danger: #ff6b7a;
-      --danger-text: #ffa8b0;
-      --danger-surface: #3a1a20;
-      --danger-ink: #ffd0d4;
-      --radius-sm: 4px;
-      --radius-md: 8px;
-      --radius-lg: 12px;
-    }
-  }
+${pageTokens(pageFontScale())}
   * { box-sizing: border-box; }
   body {
     min-height: 100vh; margin: 0; display: grid; place-items: center;
@@ -2398,13 +2364,13 @@ function unknownInternalPage(url: URL): string {
     color: var(--ink); background: var(--backboard);
   }
   main { width: min(680px, calc(100vw - 64px)); text-align: center; }
-  mark { font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-faint); }
-  h1 { margin: 14px 0 20px; font-size: 22px; line-height: 1.2; letter-spacing: -.02em; font-weight: 700; }
+  mark { font-size: calc(12px * var(--font-scale)); font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-faint); }
+  h1 { margin: 14px 0 20px; font-size: calc(22px * var(--font-scale)); line-height: 1.2; letter-spacing: -.02em; font-weight: 700; }
   .target { margin: 0 0 22px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
-            background: var(--surface); color: var(--ink-muted); font-size: 13px; overflow-wrap: anywhere; }
+            background: var(--surface); color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); overflow-wrap: anywhere; }
   .actions { display: flex; justify-content: center; gap: 10px; margin: 0; }
   .actions a { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border: 1px solid var(--border);
-               border-radius: var(--radius-md); color: var(--ink); background: var(--surface); font-size: 13px; text-decoration: none; }
+               border-radius: var(--radius-md); color: var(--ink); background: var(--surface); font-size: calc(13px * var(--font-scale)); text-decoration: none; }
   .actions a:hover { border-color: var(--accent); color: var(--accent); }
 </style>
 </head>
@@ -2434,10 +2400,10 @@ function escapeHtml(value: string): string {
 /**
  * The palette block the inline pages share.
  *
- * Extracted so the bookmarks page can borrow it instead of carrying a third copy of the colours:
- * `inline-theme-parity` checks the blocks that exist, and the cheapest way to break it is to add
- * another copy nobody remembers to update. The history page still spells its own block out - it
- * predates this constant, and moving it is a change to a page that works, not to this one.
+ * Every generated page prefixes this table - the history page joined in S1, the unknown-address page in
+ * S2b - so a page carrying its own `:root` is the drift `inline-theme-parity` reports. The one
+ * declaration here that is not a colour is `--font-scale`: the pages are separate documents and cannot
+ * see the renderer's value, so `pageTokens(scale)` substitutes this line at render time.
  */
 const PAGE_TOKENS = `
   :root {
@@ -2527,6 +2493,18 @@ const PAGE_TOKENS = `
     }
   }
 `
+
+/**
+ * The scale a generated page should be rendered at.
+ *
+ * Read per render: a page is a separate document, so the renderer's `--font-scale` cannot reach it;
+ * navigating to the page again after a settings change picks up the new value without a restart.
+ */
+const pageFontScale = (): number => settings?.getAppearance().fontScale ?? 1
+
+// Runs at import: an anchor that no longer matches must fail the main process, not the first page.
+assertFontScaleAnchor(PAGE_TOKENS)
+const pageTokens = (scale: number): string => applyFontScale(PAGE_TOKENS, scale)
 
 const esc = (value: string): string =>
   value.replace(/[&<>"']/g, (char) => {
@@ -2626,7 +2604,7 @@ async function translatePage(url: URL): Promise<string> {
   const lang = pageLanguage()
   const copy = pageCopy(lang).translate
   const into = translateIntoFor(lang)
-  const style = PAGE_TOKENS + TRANSLATE_CSS
+  const style = pageTokens(pageFontScale()) + TRANSLATE_CSS
   const text = url.searchParams.get('text') ?? ''
   const state = url.searchParams.get('state') ?? ''
   const retryHref = `aster://translate?state=pending&text=${encodeURIComponent(text)}`
@@ -2747,7 +2725,7 @@ async function recallPage(url: URL): Promise<string> {
     visits,
     widened,
     escape: esc,
-    style: PAGE_TOKENS + RECALL_CSS,
+    style: pageTokens(pageFontScale()) + RECALL_CSS,
     lang: pageLanguage()
   })
 }
@@ -2862,7 +2840,7 @@ function historyPage(url: URL): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(copy.title)}</title>
 <style>
-${PAGE_TOKENS}
+${pageTokens(pageFontScale())}
   * { box-sizing: border-box; }
   body {
     min-height: 100vh; margin: 0; color: var(--ink); background: var(--backboard);
@@ -2870,26 +2848,26 @@ ${PAGE_TOKENS}
   }
   header, main { width: min(900px, calc(100% - 52px)); margin: auto; }
   header { padding: 32px 0 16px; }
-  h1 { margin: 0 0 18px; font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 600; }
+  h1 { margin: 0 0 18px; font-size: calc(32px * var(--font-scale)); line-height: 1.15; letter-spacing: -.02em; font-weight: 600; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   form.search { flex: 1; min-width: 220px; display: flex; height: 36px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-  form.search input { flex: 1; min-width: 0; border: 0; padding: 0 12px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 13px; }
-  form.search button { border: 0; padding: 0 14px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; cursor: pointer; }
-  .danger, .quiet { height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: var(--radius-md); font-size: 12px; text-decoration: none;
+  form.search input { flex: 1; min-width: 0; border: 0; padding: 0 12px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: calc(13px * var(--font-scale)); }
+  form.search button { border: 0; padding: 0 14px; background: var(--accent); color: var(--accent-ink); font-size: calc(13px * var(--font-scale)); font-weight: 600; cursor: pointer; }
+  .danger, .quiet { height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: var(--radius-md); font-size: calc(12px * var(--font-scale)); text-decoration: none;
                     transition: color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease); }
   .danger { border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
   .danger:hover { border-color: var(--danger-text); }
   .quiet { border: 1px solid var(--border); color: var(--ink-muted); background: var(--surface); }
   .quiet:hover { color: var(--ink); }
-  .notice { margin: 10px 0 0; color: var(--ink-muted); font-size: 12px; }
+  .notice { margin: 10px 0 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
   .confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: min(900px, calc(100% - 52px));
              margin: 12px auto 0; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px;
-             background: var(--danger-surface); color: var(--danger-text); font-size: 13px; }
-  .confirm a { padding: 2px 8px; border-radius: var(--radius-md); text-decoration: none; font-size: 12px; }
+             background: var(--danger-surface); color: var(--danger-text); font-size: calc(13px * var(--font-scale)); }
+  .confirm a { padding: 2px 8px; border-radius: var(--radius-md); text-decoration: none; font-size: calc(12px * var(--font-scale)); }
   .confirm a:hover { background: var(--surface-secondary); }
   main { padding-bottom: 34px; }
   section { margin-top: 18px; }
-  h2 { margin: 0 0 8px; font-size: 13px; color: var(--ink-muted); font-weight: 600; }
+  h2 { margin: 0 0 8px; font-size: calc(13px * var(--font-scale)); color: var(--ink-muted); font-weight: 600; }
   .items { display: flex; flex-direction: column; gap: 8px; }
   article {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
@@ -2898,17 +2876,17 @@ ${PAGE_TOKENS}
   .visit { min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
   .visit .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: var(--radius-sm); }
   .visit .favicon.empty { background: var(--surface-secondary); }
-  .visit strong { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600;
+  .visit strong { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); font-weight: 600;
                   transition: color var(--motion-hover) var(--motion-ease); }
-  .visit span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); font-size: 12px; }
+  .visit span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
   .visit:hover strong { color: var(--accent); }
   .visit-side { display: flex; align-items: center; gap: 8px; }
-  time { color: var(--ink-faint); font-size: 12px; }
-  .remove { color: var(--ink-muted); font-size: 12px; text-decoration: none; padding: 4px 8px; border-radius: var(--radius-md);
+  time { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+  .remove { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); text-decoration: none; padding: 4px 8px; border-radius: var(--radius-md);
             transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
   .empty { margin-top: 32px; padding: 32px; text-align: center; border-radius: var(--radius-lg); color: var(--ink-faint); }
-  .count { color: var(--ink-faint); font-size: 12px; }
+  .count { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
   @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
   @media (prefers-reduced-motion: reduce) {
     *,
@@ -3258,7 +3236,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         description: url.searchParams.get('desc') ?? '',
         escape: escapeHtml,
         lang: pageLanguage(),
-        style: PAGE_TOKENS + ERROR_CSS
+        style: pageTokens(pageFontScale()) + ERROR_CSS
       })
       return new Response(html, {
         headers: {
@@ -3324,7 +3302,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
             }
             return map[char] ?? char
           }),
-        style: PAGE_TOKENS + BOOKMARKS_CSS,
+        style: pageTokens(pageFontScale()) + BOOKMARKS_CSS,
         lang: pageLanguage(),
         iconFor: (url) => favicons?.urlFor(url) ?? null
       })
@@ -3345,9 +3323,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
         article === undefined
           ? renderReaderNotice(
               reason ?? '这篇文章的内容已经被回收了：重新打开一次阅读模式即可。',
-              PAGE_TOKENS + READER_CSS
+              pageTokens(pageFontScale()) + READER_CSS
             )
-          : renderReaderPage(article, PAGE_TOKENS + READER_CSS)
+          : renderReaderPage(article, pageTokens(pageFontScale()) + READER_CSS)
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
     }
     if (url.hostname === 'translate' || url.pathname === '/translate') {
@@ -3425,7 +3403,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
             return map[char] ?? char
           }),
-        style: PAGE_TOKENS + ACTIVITY_CSS,
+        style: pageTokens(pageFontScale()) + ACTIVITY_CSS,
         lang
       })
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
@@ -3507,7 +3485,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
             const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
             return map[char] ?? char
           }),
-        style: PAGE_TOKENS + DOWNLOADS_CSS,
+        style: pageTokens(pageFontScale()) + DOWNLOADS_CSS,
         lang: pageLanguage()
       })
       return new Response(html, {

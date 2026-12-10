@@ -489,13 +489,24 @@ export const sharedTokenTemplate = (source, name = 'PAGE_TOKENS') => {
   return named === null ? '' : named[1];
 };
 
+/**
+ * The forms a page borrows the shared table with.
+ *
+ * `$ {PAGE_TOKENS}` was the only one until #46: the scale now has to reach the block, so pages open with
+ * `$ {pageTokens(pageFontScale())}` and the constant is only read by that function. Both forms mean "the
+ * rest of my variables come from PAGE_TOKENS", and a page that uses neither declares its own.
+ */
+const BORROW_MARKERS = ['${PAGE_TOKENS}', '${pageTokens('];
+
+export const isBorrowedCss = (css) => /^\s*\$\{(?:PAGE_TOKENS|pageTokens\()/.test(css);
+
 export const borrowedTokens = (source) => {
-  if (!source.includes('${PAGE_TOKENS}')) return { tokens: null, problem: null };
+  if (!BORROW_MARKERS.some((marker) => source.includes(marker))) return { tokens: null, problem: null };
   const css = sharedTokenTemplate(source, 'PAGE_TOKENS');
   if (css === '') {
     return {
       tokens: null,
-      problem: 'a page borrows ${PAGE_TOKENS} but this file declares no `const PAGE_TOKENS = `...',
+      problem: 'a page borrows PAGE_TOKENS but this file declares no `const PAGE_TOKENS = `...',
     };
   }
   // The shape check, which replaced "there must be exactly one :root template in the file": what
@@ -785,6 +796,12 @@ const main = () => {
   const inlineSources = ['src/main/index.ts', 'src/main/bookmarks-page.ts']
     .map((entry) => path.join(ROOT, entry))
     .filter((candidate) => existsSync(candidate))
+  // A page module holds only half its stylesheet: `index.ts` prefixes PAGE_TOKENS when it renders it
+  // (that is what `bookmarks-route-contract` checks). So a page module's CSS block borrows the table
+  // even though the `$ {pageTokens(...)}` prefix lives in another file - without this, every scaled
+  // font-size in bookmarks-page.ts reads as "--font-scale, which nothing defines".
+  const tokenSource = inlineSources.find((candidate) => path.basename(candidate) === 'index.ts')
+  const sharedTable = tokenSource === undefined ? null : borrowedTokens(readFileSync(tokenSource, 'utf8')).tokens
   const inlineViolations = []
   let inlineBlocks = 0
   let inlineScanned = 0
@@ -800,7 +817,7 @@ const main = () => {
     // A page may prefix the shared constant instead of declaring its own tokens; those definitions
     // live in a different string in the same file, so they are handed to the check here - by name.
     const borrowing = borrowedTokens(text)
-    const shared = borrowing.tokens
+    const shared = borrowing.tokens ?? (relativeSource === 'src/main/index.ts' ? null : sharedTable)
     if (borrowing.problem !== null) {
       inlineBlocks += 1
       inlineViolations.push({
@@ -812,7 +829,8 @@ const main = () => {
     }
     for (const block of cssBlocksIn(text)) {
       inlineBlocks += 1
-      const borrowed = shared !== null && block.css.trimStart().startsWith('${PAGE_TOKENS}')
+      const borrowed =
+        shared !== null && (isBorrowedCss(block.css) || relativeSource !== 'src/main/index.ts')
       const result = checkCss(block.css, block.line - 1, {
         fontSteps: PAGE_FONT_STEPS,
         ...(borrowed ? { tokens: shared } : {}),

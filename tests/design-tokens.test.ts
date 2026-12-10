@@ -52,6 +52,7 @@ type Checker = {
   codeColourLiterals: (source: string) => Array<{ line: number; text: string; kind: string }>
   tokenValues: (css: string) => Map<string, string>
   borrowedTokens: (source: string) => { tokens: Map<string, string> | null; problem: string | null }
+  isBorrowedCss: (css: string) => boolean
   sharedTokenTemplate: (source: string, name?: string) => string
   checkCss: (
     css: string,
@@ -222,7 +223,7 @@ test('the real main process is scanned, and its inline pages are on the same rul
   let scanned = 0
   const violations: string[] = []
   for (const block of blocks) {
-    const usesShared = block.css.trimStart().startsWith('${PAGE_TOKENS}')
+    const usesShared = api.isBorrowedCss(block.css)
     const result = api.checkCss(block.css, block.line - 1, {
       fontSteps: api.PAGE_FONT_STEPS,
       ...(usesShared ? { tokens: borrowed } : {}),
