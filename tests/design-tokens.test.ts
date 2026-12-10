@@ -51,6 +51,7 @@ type Checker = {
   inlineStyleBlocks: (source: string) => Array<{ css: string; line: number }>
   codeColourLiterals: (source: string) => Array<{ line: number; text: string; kind: string }>
   tokenValues: (css: string) => Map<string, string>
+  borrowedTokens: (source: string) => { tokens: Map<string, string> | null; problem: string | null }
   checkCss: (
     css: string,
     lineOffset?: number,
@@ -160,6 +161,29 @@ test('inline <style> blocks are found, with line numbers in the source file', as
   assert.equal(violation.rule, 'colour-literal')
   assert.equal(violation.line, 3, `expected line 3 of the source, got ${violation.line}`)
 })
+
+test('borrowed tokens are matched by name, and borrowing refuses to guess', async () => {
+  const api = await checker()
+  const real = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
+  const ok = api.borrowedTokens(real)
+  assert.equal(ok.problem, null, 'the real file must borrow cleanly')
+  assert.ok((ok.tokens?.size ?? 0) >= 30, `expected the shared token table, got ${ok.tokens?.size ?? 0}`);
+
+  // No borrowing, no problem: the helper must not invent work for a file that does not use it.
+  assert.deepEqual(api.borrowedTokens('const x = 1;'), { tokens: null, problem: null });
+
+  // The failure this replaced: a second `:root` template above the constant. Position would have taken
+  // the decoy and stayed green, so the rule has to refuse instead of guessing.
+  const LF = String.fromCharCode(10)
+  const decoy = ['const DECOY = `', ':root { --ink: #000000; }', '`', ''].join(LF) + real
+  const ambiguous = api.borrowedTokens(decoy);
+  assert.equal(ambiguous.tokens, null, 'borrowing must not pick a table when it cannot tell which one is meant');
+  assert.match(ambiguous.problem ?? '', /2 `:root` template/, 'the refusal must say how many templates it found');
+
+  // Borrowing with the constant missing is the other silent path: a page asks for tokens that are not here.
+  const missing = ['const page = `<style>', '${PAGE_TOKENS}', '</style>`'].join(LF)
+  assert.match(api.borrowedTokens(missing).problem ?? '', /declares no/, 'a missing constant must be named');
+});
 
 test('the real main process is scanned, and its inline pages are on the same rules', async () => {
   const api = await checker()

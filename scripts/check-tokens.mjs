@@ -471,6 +471,40 @@ export const tokenTemplateBlocks = (source) => {
   return out
 }
 
+/**
+ * The tokens a page borrows when it opens with `${PAGE_TOKENS}`.
+ *
+ * By name, never by position: `tokenTemplateBlocks` finds every backtick template that starts with
+ * `:root`, and taking the first of those would silently borrow the wrong table the day a second one
+ * appears above PAGE_TOKENS. So the constant is matched by its name, and the position-based lookup is
+ * kept only to assert that there is exactly one candidate - if another `:root` template shows up, the
+ * borrowing rule itself is out of date and says so instead of guessing.
+ *
+ * Returns `{ tokens, problem }`: `problem` is a sentence for the caller to report, never a throw, so a
+ * CLI run and a test both get a readable line instead of a stack.
+ */
+export const borrowedTokens = (source) => {
+  if (!source.includes('${PAGE_TOKENS}')) return { tokens: null, problem: null };
+  const named = /const\s+PAGE_TOKENS\s*=\s*`([\s\S]*?)`/.exec(source);
+  if (named === null) {
+    return {
+      tokens: null,
+      problem: 'a page borrows ${PAGE_TOKENS} but this file declares no `const PAGE_TOKENS = `...',
+    };
+  }
+  const candidates = tokenTemplateBlocks(source);
+  if (candidates.length !== 1) {
+    return {
+      tokens: null,
+      problem:
+        'a page borrows ${PAGE_TOKENS} while this file holds ' +
+        candidates.length +
+        ' `:root` template(s); borrowing by position is no longer safe, match the constant by name',
+    };
+  }
+  return { tokens: tokenValues(named[1]), problem: null };
+};
+
 /** Every stylesheet in a source file, wherever it is written. */
 export const cssBlocksIn = (source) => [
   ...inlineStyleBlocks(source),
@@ -758,8 +792,18 @@ const main = () => {
     }
     const relativeSource = path.relative(ROOT, source).replaceAll(path.sep, '/')
     // A page may prefix the shared constant instead of declaring its own tokens; those definitions
-    // live in a different string in the same file, so they are handed to the check here.
-    const shared = text.includes('${PAGE_TOKENS}') ? tokenValues(String(tokenTemplateBlocks(text)[0]?.css ?? '')) : null
+    // live in a different string in the same file, so they are handed to the check here - by name.
+    const borrowing = borrowedTokens(text)
+    const shared = borrowing.tokens
+    if (borrowing.problem !== null) {
+      inlineBlocks += 1
+      inlineViolations.push({
+        rule: 'borrowed-tokens',
+        line: 1,
+        file: relativeSource,
+        detail: borrowing.problem,
+      })
+    }
     for (const block of cssBlocksIn(text)) {
       inlineBlocks += 1
       const borrowed = shared !== null && block.css.trimStart().startsWith('${PAGE_TOKENS}')
