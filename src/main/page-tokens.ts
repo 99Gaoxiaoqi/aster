@@ -30,7 +30,6 @@ export const scaleAnchorProblems = (tokens: string): string[] => {
   const declarations = occurrences(tokens, '--font-scale:');
   const anchors = occurrences(tokens, FONT_SCALE_ANCHOR);
   const scaleAt = tokens.indexOf('--font-scale:');
-  const darkAt = tokens.indexOf('@media (prefers-color-scheme: dark)');
 
   if (declarations !== 1) {
     problems.push(`expected exactly 1 --font-scale declaration, found ${declarations}`);
@@ -38,9 +37,17 @@ export const scaleAnchorProblems = (tokens: string): string[] => {
   if (anchors !== 1) {
     problems.push(`expected exactly 1 "${FONT_SCALE_ANCHOR}" anchor, found ${anchors}`);
   }
-  // A value declared only inside the dark block leaves light mode with nothing to resolve against.
-  if (scaleAt > darkAt) {
-    problems.push('--font-scale is declared after the dark block, so light mode would have no value');
+
+  // The declaration must sit *inside* the light `:root`, not merely before the dark block. Checking only
+  // "before dark" accepts a scale placed after the light block closes - which is exactly the shape that
+  // makes light mode resolve nothing. `lightEnd` takes the first `}` after `:root {`, so this assumes the
+  // light block is flat (no nested rule); if it ever gains one, this has to become a paired scan.
+  const lightStart = /:root\s*\{/.exec(tokens)?.index ?? -1;
+  const lightEnd = lightStart === -1 ? -1 : tokens.indexOf('}', lightStart);
+  if (lightStart === -1 || lightEnd === -1) {
+    problems.push('no light :root block found, so there is nowhere for --font-scale to live');
+  } else if (scaleAt >= 0 && !(lightStart < scaleAt && scaleAt < lightEnd)) {
+    problems.push('--font-scale is declared outside the light :root block, so light mode would have no value');
   }
   return problems;
 };

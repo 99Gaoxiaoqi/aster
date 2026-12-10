@@ -13,6 +13,7 @@
 import { createRoot } from 'react-dom/client'
 
 import { NewtabPage } from './newtab-page'
+import { readInjectedFontScale } from './newtab-data'
 import './styles.css'
 
 declare global {
@@ -33,7 +34,19 @@ const readBlob = (): unknown => {
   }
 }
 
-window.__NEWTAB__ = readBlob()
+const injected = readBlob()
+window.__NEWTAB__ = injected
+
+/**
+ * The appearance setting, applied before the first render.
+ *
+ * The page imports the shell's stylesheet, whose fallback is `--font-scale: 1`; without this the new-tab
+ * document is the one surface that never scales. A missing or unusable value (an older blob) keeps the
+ * fallback - the page still has to draw, and `readInjectedFontScale` answers `null` for anything it cannot
+ * trust. Set before `createRoot(...).render(...)` so the first paint already uses it.
+ */
+const scale = readInjectedFontScale(injected)
+if (scale !== null) document.documentElement.style.setProperty('--font-scale', String(scale))
 
 const root = document.getElementById('root')
 if (root !== null) createRoot(root).render(<NewtabPage />)

@@ -94,13 +94,29 @@ test('a second scale declaration, or a stale anchor, is refused instead of silen
   assert.notDeepEqual(scaleAnchorProblems(drifted), [], 'a drifted anchor must be reported');
   assert.throws(() => applyFontScale(drifted, 1.2), /anchor/);
 
+  // A table with no dark block at all is legitimate: it must pass, not be judged "after a dark block that
+  // is not there". Noel found the `darkAt = -1` version of that bug on the real module.
+  const lightOnly = tokens.slice(0, darkAt);
+  assert.ok(lightOnly.includes('--font-scale: 1;'), 'the light-only fixture lost the scale');
+  assert.deepEqual(scaleAnchorProblems(lightOnly), [], 'a light-only table must not be refused');
+  assert.equal(applyFontScale(lightOnly, 1.2).includes('--font-scale: 1.2;'), true);
+
   // The dark-only shape: a value that exists only where dark mode applies. The line ending is `\r?\n`
   // because the working tree is CRLF, and a silent no-op here would make the check pass by doing nothing.
   const inDarkOnly = tokens
     .replace(/--font-scale: 1;\r?\n/, '')
     .replace(/(@media \(prefers-color-scheme: dark\) \{\r?\n\s*:root \{)/, '$1\n      --font-scale: 1;');
   assert.notEqual(inDarkOnly, tokens, 'the fixture did not change the table');
-  assert.match(scaleAnchorProblems(inDarkOnly).join(' | '), /after the dark block/);
+  assert.match(scaleAnchorProblems(inDarkOnly).join(' | '), /outside the light :root block/);
+
+  // Inside no block at all, but still before the dark one: "before dark" accepted this shape, "inside the
+  // light :root" must not - moving the declaration past the closing brace is the silent way to lose light.
+  const lightClose = tokens.indexOf('}', tokens.search(/:root\s*\{/));
+  const betweenBlocks =
+    tokens.replace(/--font-scale: 1;\r?\n/, '').slice(0, lightClose) +
+    '\n  --font-scale: 1;' +
+    tokens.slice(lightClose);
+  assert.match(scaleAnchorProblems(betweenBlocks).join(' | '), /outside the light :root block/);
 });
 
 test('only the substituter reads the constant: no page interpolates it directly', () => {
@@ -127,6 +143,15 @@ test('only the substituter reads the constant: no page interpolates it directly'
   }
 
   assert.deepEqual(problems, [], 'the shared table is read somewhere other than the substituter:\n  ' + problems.join('\n  '));
+
+  // The guard has to run at import, not on the first render: inside `applyFontScale` alone, a broken
+  // anchor surfaces as "this page will not open" inside a protocol handler. `^...$` in multiline mode
+  // means the line is not indented anywhere - i.e. it sits at module level.
+  assert.match(
+    read(MAIN),
+    /^assertFontScaleAnchor\(PAGE_TOKENS\)$/m,
+    'index.ts no longer asserts the anchor at module load, so a broken table would fail at first render',
+  );
 });
 
 test('the scale is substituted per render, not captured once', () => {
@@ -140,4 +165,22 @@ test('the scale is substituted per render, not captured once', () => {
   // that silently stops scaling.
   const sites = (source.match(/pageTokens\(pageFontScale\(\)\)/g) ?? []).length;
   assert.equal(sites, 10, `expected 10 pageTokens(pageFontScale()) call sites, found ${sites}`);
+});
+
+test('the new-tab page receives the scale through its blob, before it renders', () => {
+  // The new-tab document has no preload and no main-process style string: it imports the shell's
+  // stylesheet, whose fallback is 1. So the scale travels in the blob it already fetches. Without this,
+  // it is the one surface that never scales (Noel measured it on `1c89098`).
+  const main = read(MAIN);
+  const blobAt = main.indexOf('function newtabBlob(');
+  assert.ok(blobAt !== -1, 'newtabBlob was not found; this check is stale');
+  const blob = main.slice(blobAt, blobAt + 1600);
+  assert.match(blob, /fontScale: pageFontScale\(\)/, 'newtabBlob does not carry the scale');
+
+  const page = read('src/renderer/src/newtab.tsx');
+  assert.match(page, /readInjectedFontScale\(injected\)/, 'the page does not read the scale from the blob');
+  const setAt = page.indexOf("setProperty('--font-scale'");
+  assert.ok(setAt !== -1, 'the page never sets --font-scale, so it renders at the stylesheet fallback');
+  const renderAt = page.indexOf('createRoot(root).render(');
+  assert.ok(renderAt > setAt, 'the scale is set after the first render, so the first paint is at 1x');
 });

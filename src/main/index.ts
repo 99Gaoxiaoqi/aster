@@ -3091,7 +3091,7 @@ function serveBuiltFile(root: string, pathname: string): Response {
  * Either list can be empty, and an empty list makes the model drop that block, which is the rule that a
  * block with nothing in it is not drawn.
  */
-function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title: string; visitCount: number }>; language: string } {
+function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title: string; visitCount: number }>; language: string; fontScale: number } {
   const counts = new Map<string, { url: string; title: string; visitCount: number }>()
   const profileId = activeProfileId()
   for (const visit of storesFor(profileId).history.list({ limit: 500 })) {
@@ -3108,7 +3108,10 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
       .flatMap((entry) => entry.value.browser.closedStackSnapshot())
       .filter((entry) => !entry.private && entry.profileId === profileId),
     frequent,
-    language: settings?.getLanguage() ?? 'system'
+    language: settings?.getLanguage() ?? 'system',
+    // The new-tab page loads the shell's stylesheet, whose fallback is 1. The page cannot read settings
+    // itself (no preload), so the value travels with the blob it already fetches.
+    fontScale: pageFontScale()
   }
 }
 
