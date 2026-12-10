@@ -483,26 +483,32 @@ export const tokenTemplateBlocks = (source) => {
  * Returns `{ tokens, problem }`: `problem` is a sentence for the caller to report, never a throw, so a
  * CLI run and a test both get a readable line instead of a stack.
  */
+export const sharedTokenTemplate = (source, name = 'PAGE_TOKENS') => {
+  // Built from a string, so the name is not interpolated into a regex literal by accident.
+  const named = new RegExp('const\\s+' + name + '\\s*=\\s*`([\\s\\S]*?)`').exec(source);
+  return named === null ? '' : named[1];
+};
+
 export const borrowedTokens = (source) => {
   if (!source.includes('${PAGE_TOKENS}')) return { tokens: null, problem: null };
-  const named = /const\s+PAGE_TOKENS\s*=\s*`([\s\S]*?)`/.exec(source);
-  if (named === null) {
+  const css = sharedTokenTemplate(source, 'PAGE_TOKENS');
+  if (css === '') {
     return {
       tokens: null,
       problem: 'a page borrows ${PAGE_TOKENS} but this file declares no `const PAGE_TOKENS = `...',
     };
   }
-  const candidates = tokenTemplateBlocks(source);
-  if (candidates.length !== 1) {
+  // The shape check, which replaced "there must be exactly one :root template in the file": what
+  // borrowing needs is "the constant I named is a token table", not "this file holds one template".
+  // The old rule would have turned every borrowing page red the day a page legitimately added its own
+  // SHELL_TOKENS, while matching by name was still correct.
+  if (!css.trimStart().startsWith(':root')) {
     return {
       tokens: null,
-      problem:
-        'a page borrows ${PAGE_TOKENS} while this file holds ' +
-        candidates.length +
-        ' `:root` template(s); borrowing by position is no longer safe, match the constant by name',
+      problem: 'the constant named PAGE_TOKENS is not a :root token table (it starts with "' + css.trim().slice(0, 24) + '")',
     };
   }
-  return { tokens: tokenValues(named[1]), problem: null };
+  return { tokens: tokenValues(css), problem: null };
 };
 
 /** Every stylesheet in a source file, wherever it is written. */
