@@ -2885,7 +2885,7 @@ ${pageTokens(pageFontScale())}
   .remove { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); text-decoration: none; padding: 4px 8px; border-radius: var(--radius-md);
             transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
   .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
-  .empty { margin-top: 32px; padding: 32px; text-align: center; border-radius: var(--radius-lg); color: var(--ink-faint); }
+  .empty { margin-top: 32px; padding: 32px; text-align: center; border-radius: var(--radius-lg); color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
   .count { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
   @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
   @media (prefers-reduced-motion: reduce) {

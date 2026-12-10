@@ -184,6 +184,6 @@ export const DOWNLOADS_CSS = `
   .found h2 { margin: 0 0 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
   .media-found { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--surface); }
   .media-found-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
+  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
   @media (max-width: 620px) { .row { grid-template-columns: 1fr; } }
 `

@@ -79,7 +79,7 @@ export const RECALL_CSS = `
   .hit:hover { background: var(--hover); }
   .title { font-size: calc(14px * var(--font-scale)); font-weight: 600; overflow-wrap: anywhere; }
   .url { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); overflow-wrap: anywhere; }
-  .empty { margin-top: 28px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); }
+  .empty { margin-top: 28px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
   footer { margin-top: 28px; display: flex; gap: 18px; }
   footer a { color: var(--accent); font-size: calc(13px * var(--font-scale)); text-decoration: none; }
   footer a:hover { text-decoration: underline; }

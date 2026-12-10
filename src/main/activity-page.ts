@@ -462,5 +462,5 @@ export const ACTIVITY_CSS = `
   .row[data-ok='no'] .mark { color: var(--danger-text); }
   .detail { grid-column: 3 / -1; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .danger { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: var(--radius-sm); font-size: calc(12px * var(--font-scale)); text-decoration: none; border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
-  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--ink-faint); }
+  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
 `

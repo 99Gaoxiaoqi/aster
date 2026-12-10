@@ -184,3 +184,32 @@ test('the new-tab page receives the scale through its blob, before it renders', 
   const renderAt = page.indexOf('createRoot(root).render(');
   assert.ok(renderAt > setAt, 'the scale is set after the first render, so the first paint is at 1x');
 });
+
+test('the empty state scales, and each surface keeps the size it already had', () => {
+  // The empty state had no font-size and inherited the body's 16px, so at 120% it stayed 16px while the
+  // page around it grew. Test measured all six at 1x before this line existed: five read 16px, bookmarks
+  // reads 14px because it declares its own. Declaring 16 on the five is therefore an equivalent rewrite,
+  // and "unifying" bookmarks to 16 would be picking a new size - the distinction this test pins.
+  const inherited = [
+    'src/main/translate-page.ts',
+    'src/main/recall-page.ts',
+    'src/main/activity-page.ts',
+    'src/main/downloads-page.ts',
+    'src/main/index.ts',
+  ];
+  for (const rel of inherited) {
+    assert.match(
+      read(rel),
+      /^[ \t]*\.empty \{[^\n]*font-size: calc\(16px \* var\(--font-scale\)\)/m,
+      `${rel}: the empty state does not scale, so it stays 16px at 120%`,
+    );
+  }
+
+  const bookmarks = read('src/main/bookmarks-page.ts');
+  assert.match(
+    bookmarks,
+    /^[ \t]*\.empty \{[^\n]*font-size: calc\(14px \* var\(--font-scale\)\)/m,
+    'bookmarks declares 14px for its empty state; that must stay 14, not be unified with the others',
+  );
+  assert.equal(bookmarks.includes('calc(16px * var(--font-scale))'), false, 'bookmarks empty state was resized');
+});

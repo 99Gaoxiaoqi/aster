@@ -328,7 +328,14 @@ test('font scaling is one registered multiplier over a step', async () => {
 test('the shell type scale is three steps, every one of them scaled', async () => {
   const api = await checker()
   assert.deepEqual(api.FONT_STEPS, ['12px', '13px', '15px'], 'the shell type scale changed')
-  assert.deepEqual(api.PAGE_FONT_STEPS, ['12px', '13px', '14px', '22px', '32px'], 'the internal pages keep their display steps')
+  // 16 joined the page list in #46 S2b: it is the body size the pages inherit, and the empty state has to
+  // state that size explicitly to scale it. Nothing new is drawn at 1x - the declaration equals what the
+  // element already computed to.
+  assert.deepEqual(
+    api.PAGE_FONT_STEPS,
+    ['12px', '13px', '14px', '16px', '22px', '32px'],
+    'the internal pages keep their display steps',
+  )
 
   const sizes = api
     .declarations(readStyles())

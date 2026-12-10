@@ -120,7 +120,7 @@ export const TRANSLATE_CSS = `
     background: var(--surface); font-size: calc(15px * var(--font-scale)); line-height: 1.7;
   }
   .source .original { color: var(--ink-muted); font-size: calc(13px * var(--font-scale)); }
-  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--ink-faint); }
+  .empty { margin-top: 30px; padding: 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
   .retry {
     display: inline-block; margin-top: 14px; padding: 8px 16px; border-radius: var(--radius-md); border: 1px solid var(--border);
     background: var(--control-rest); color: var(--ink); font-size: calc(13px * var(--font-scale)); text-decoration: none;

@@ -42,8 +42,12 @@ export const FONT_STEPS = ['12px', '13px', '15px']
  * Internal pages (new tab, history, bookmarks) are whole documents with their own headings:
  * 22 and 32 are display sizes, not UI steps. They are still gated - as a separate list, so a
  * fourth UI step cannot arrive by borrowing a page's title size.
+ *
+ * 16 is the body size the pages inherit (the UA default, since no `body` rule declares one). It is
+ * registered because #46 needed the empty state to say "the size I already had" in order to scale it:
+ * a `calc` needs an explicit base, and inventing 15 or 17 there would have changed the 1x rendering.
  */
-export const PAGE_FONT_STEPS = ['12px', '13px', '14px', '22px', '32px']
+export const PAGE_FONT_STEPS = ['12px', '13px', '14px', '16px', '22px', '32px']
 
 /** The four steps the corner scale may use (pills and circles are shapes, not steps). */
 export const RADIUS_STEPS = ['4px', '8px', '12px', '20px']
