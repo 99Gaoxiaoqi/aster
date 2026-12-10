@@ -258,6 +258,13 @@ test('the inline pages declare the scheme they actually paint', () => {
   }
 });
 
+/**
+ * Not "the page has no `:root`" - it still has one, holding only `--motion-*` (8 declarations), and
+ * `tests/motion.test.ts` currently *requires* that duplicate to exist ("each `--motion-*` appears exactly
+ * twice in index.ts"). This test is about the palette: no colours of its own, and the palette comes from
+ * the shared constant. Deleting that motion block is S1b, and it has to change the motion gate in the
+ * same commit or the suite goes red for the right reason.
+ */
 test('the history page owns no palette: it prefixes PAGE_TOKENS and names no colour', () => {
   const source = read(MAIN);
   const start = source.indexOf('function historyPage(url: URL): string {');
