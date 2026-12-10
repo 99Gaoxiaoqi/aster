@@ -43,6 +43,14 @@ export interface EngineModelInfo {
   /** Levels the model accepts, in any order; negotiation sorts them on the shared ladder. */
   effortLevels: readonly string[]
   defaultEffort?: string
+  /**
+   * The model this engine runs when nobody has chosen one.
+   *
+   * For the in-app runners it is the configured provider model; for a CLI it is the row whose id is
+   * `default`. The menu marks it, because "默认" is otherwise an invisible fact - the model a fresh
+   * conversation lands on with no way to tell which of the listed rows it is.
+   */
+  isDefault?: boolean
 }
 
 export type EngineState = 'ready' | 'needs-config' | 'unavailable'
@@ -130,12 +138,13 @@ export const withConfiguredModel = (
     const declared = listed.find((entry) => entry.id === configuredModel.id)
     models.push(
       declared === undefined
-        ? configuredModel
+        ? { ...configuredModel, isDefault: true }
         : {
             id: configuredModel.id,
             name: declared.name.trim() === '' ? configuredModel.name : declared.name,
             effortLevels: declared.effortLevels,
-            ...(declared.defaultEffort ? { defaultEffort: declared.defaultEffort } : {})
+            ...(declared.defaultEffort ? { defaultEffort: declared.defaultEffort } : {}),
+            isDefault: true
           }
     )
     seen.add(configuredModel.id)

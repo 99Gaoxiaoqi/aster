@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
+import { ChevronDown } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { isUrlText, textOf } from './markdown-table'
@@ -12,6 +13,7 @@ import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
 import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
+import { engineLabel, engineShortLabel, modelLabel } from './engine-label'
 import { coversHost } from '../../shared/skill-file'
 import {
   missingRequiredInputs,
@@ -827,6 +829,17 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const unknownEffort = agent.effort !== undefined && currentModel !== undefined
     && !currentModel.effortLevels.includes(agent.effort)
 
+  // `settings.engineModels` arrives with #54b (the data card). Reading it through this alias keeps
+  // the「上次」render path in place now: until the field exists the tag simply never shows, and #54b
+  // is a data-only change.
+  const lastUsedModels = (settings as { engineModels?: Record<string, string> } | null | undefined)?.engineModels
+  // The pill names the runner, then the model. The runner is the fact that was invisible before:
+  // "deepseek-v4.1-flash" alone cannot tell you whether it ran in-app or through a CLI. The pill uses
+  // the short name (four strings must fit at 100%); the menu keeps the full name.
+  const currentEngineLabel = engineLabel(agent.engineId, agent.engineName, t)
+  const currentPillLabel = engineShortLabel(agent.engineId, agent.engineName, t)
+  const currentModelLabel = modelLabel(currentModel, agent.model || settings?.provider.model || '', t)
+
   // Two reasons, in the order the person would hit them: a run in flight cannot be abandoned by
   // starting a chat, and an empty conversation has nothing to leave behind.
   const newChatReason =
@@ -1239,22 +1252,21 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 onStop={() => void window.aster.agent.stop()}
                 running={agent.status === 'running'}
               />
-              {settings?.provider.hasKey ? (
+              {(agent.engines ?? []).some((engine) => engine.state === 'ready') ? (
                 <span className="composer-model">
                   <button
                     aria-expanded={modelMenuOpen}
                     aria-label={t('agent.modelMenu')}
                     className="model-pill"
                     onClick={() => (modelMenuOpen ? engineMenu.requestExit() : setModelMenuOpen(true))}
-                    title={t('agent.modelMenu')}
+                    title={`${currentEngineLabel} · ${currentModelLabel}`}
                     type="button"
                   >
-                    <span className="model-name">
-                      {currentModel?.name ?? (agent.model || settings.provider.model)}
-                    </span>
+                    <span className="model-name">{currentPillLabel} · {currentModelLabel}</span>
                     {agent.effort === undefined ? null : (
                       <span className="model-effort">{unknownEffort ? agent.effort : labelForEffort(agent.effort)}</span>
                     )}
+                    <ChevronDown aria-hidden="true" className="model-caret" size={16} />
                   </button>
                   {engineMenu.mounted ? (
                     <div
@@ -1262,16 +1274,20 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                       onAnimationEnd={engineMenu.onAnimationEnd}
                       role="menu"
                     >
+                      {!canSwitchEngine(agent.status) ? (
+                        <p className="engine-switch-note">{t('agent.engineSwitchAfterReply')}</p>
+                      ) : null}
                       {(agent.engines ?? []).map((engine) => (
                         <div className="engine-group" key={engine.id}>
                           <div className="engine-group-head">
-                            <strong>{engine.name}</strong>
+                            <strong>{engineLabel(engine.id, engine.name, t)}</strong>
                             {engine.state === 'ready' ? null : (
                               <small>{engine.state === 'unavailable' ? t('agent.engineUnavailable') : t('agent.engineNeedsConfig')}</small>
                             )}
                           </div>
                           {engine.models.map((model) => {
                             const active = agent.engineId === engine.id && agent.model === model.id
+                            const lastUsed = lastUsedModels?.[engine.id] === model.id
                             return (
                               <div key={model.id}>
                                 <button
@@ -1280,8 +1296,9 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                                   onClick={() => switchTo(engine.id, model.id)}
                                   type="button"
                                 >
-                                  {model.name}
-                                  {active ? ' ✓' : ''}
+                                  <span className="engine-model-name">{modelLabel(model, model.name, t)}</span>
+                                  {model.isDefault && model.id !== 'default' ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
+                                  {lastUsed ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
                                 </button>
                                 {active && model.effortLevels.length > 0 ? (
                                   <div className="effort-row">
@@ -1314,7 +1331,6 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                           })}
                         </div>
                       ))}
-                      {!canSwitchEngine(agent.status) ? <p className="hint">{t('agent.switchWhileRunning')}</p> : null}
                     </div>
                   ) : null}
                 </span>
@@ -1346,6 +1362,11 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
               </button>
             </div>
           </div>
+          {agent.selectionProvisional ? (
+            <p className="selection-provisional">
+              {t('agent.selectionProvisional', { engine: currentEngineLabel, model: currentModelLabel })}
+            </p>
+          ) : null}
         </div>
         {composerError ? <p className="chat-error">{composerError}</p> : null}
       </div>

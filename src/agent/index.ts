@@ -2657,6 +2657,7 @@ function currentState(): AgentState {
     model: selection?.model ?? provider?.model ?? '',
     ...(selection ? { engineId: selection.engineId } : {}),
     ...(currentEngine ? { engineName: currentEngine.name } : {}),
+    ...(selectionProvisional ? { selectionProvisional: true } : {}),
     ...(selection?.effort ? { effort: selection.effort } : {}),
     ...(runningSkill() === null ? {} : { runningSkill: runningSkill() as string }),
     ...(currentRunStopReason === undefined ? {} : { runStopReason: currentRunStopReason }),

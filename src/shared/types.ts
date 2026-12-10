@@ -406,6 +406,12 @@ export interface AgentState {
   /** The runner this conversation is on, and the one the next message will use. */
   engineId?: string
   engineName?: string
+  /**
+   * The conversation's stored runner is not the one that can run yet, so this reply runs on a
+   * fallback. The header names the fallback; the composer says why, in one line, instead of letting
+   * the person believe the stored choice is what ran.
+   */
+  selectionProvisional?: boolean
   /** The stored effort preference (not the negotiated level). */
   effort?: string
   /** The last send was run at a level other than the stored one. */

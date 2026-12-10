@@ -2364,10 +2364,13 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-group { display: flex; flex-direction: column; gap: 4px; }
 .engine-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); text-transform: uppercase; letter-spacing: .04em; }
 .engine-group-head small { text-transform: none; letter-spacing: 0; color: var(--ink-faint); }
-.engine-model { padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
+.engine-switch-note { margin: 0; padding: 0 8px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.engine-model { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
 .engine-model:hover:not(:disabled) { background: var(--wash); }
-.engine-model.active { background: var(--wash); color: var(--accent); }
+.engine-model.active { background: var(--wash); color: var(--accent); font-weight: 500; }
 .engine-model:disabled { color: var(--ink-faint); cursor: default; }
+.engine-model-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-tag { flex: none; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 .effort-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 8px; }
 .effort-option { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .effort-option.active { border-color: var(--accent-line); color: var(--accent); }
@@ -2438,10 +2441,12 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 /* The model picker pill on the send row: one line, 24px, the engine menu opens above it. */
 /* `min-width: 0` on both: the name carries the ellipsis, so a long model never widens the row. */
 .composer-model { position: relative; display: inline-flex; align-items: center; min-width: 0; }
-.model-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; min-width: 0; max-width: 150px; padding: 0 8px; flex: none; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.model-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; min-width: 0; max-width: 220px; padding: 0 8px; flex: none; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .model-pill:hover { color: var(--ink); background: var(--wash); }
 .model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-effort { flex: none; color: var(--ink-faint); }
+.model-caret { flex: none; color: var(--ink-faint); }
+.selection-provisional { margin: 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 
 /* Extensions (Settings). Rows follow the adblock/permissions rhythm: one gap, the row
    gap taken from the ladder rather than a new number. */

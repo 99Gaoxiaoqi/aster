@@ -30,14 +30,14 @@ const PROBE_TIMEOUT_MS = 15_000
  * default is first, and a model a future release adds is typed in the CLI's config, not guessed here.
  */
 export const CLAUDE_MODELS: readonly EngineModelInfo[] = [
-  { id: 'default', name: 'Default', effortLevels: [] },
+  { id: 'default', name: 'Default', effortLevels: [], isDefault: true },
   { id: 'sonnet', name: 'Sonnet', effortLevels: [] },
   { id: 'opus', name: 'Opus', effortLevels: [] },
   { id: 'haiku', name: 'Haiku', effortLevels: [] }
 ]
 
 export const CODEX_MODELS: readonly EngineModelInfo[] = [
-  { id: 'default', name: 'Default', effortLevels: [] },
+  { id: 'default', name: 'Default', effortLevels: [], isDefault: true },
   { id: 'gpt-5-codex', name: 'GPT-5 Codex', effortLevels: [] },
   { id: 'gpt-5', name: 'GPT-5', effortLevels: [] },
   { id: 'o3', name: 'o3', effortLevels: [] }
