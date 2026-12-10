@@ -7,9 +7,12 @@
  * are two different sentences with two different fixes, and a settings page that rewords them into
  * one is how somebody reinstalls a CLI that was already there.
  *
- * One action only. `refreshEngines` makes the agent forget its cached probe and answer again; it does
- * not write settings, and it is the same call the provider section's re-check uses, so a person who
- * installed a CLI does not have to hunt for a second button in a second place.
+ * One action only, and this is the only place that offers it. The provider section used to carry a
+ * second 「重新检测引擎」 button beside the key field; it was removed rather than kept, for three
+ * reasons that each stand alone: that section is about the key and the address, re-probing engines is
+ * a different question; saving a provider already re-probes (`saveProvider` calls `agent.configure`),
+ * so the button was redundant even for somebody who stayed on that pane; and two buttons doing one
+ * thing on one screen teach a person to trust neither. Do not add it back.
  */
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
