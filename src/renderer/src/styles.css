@@ -2364,6 +2364,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-group { display: flex; flex-direction: column; gap: 4px; }
 .engine-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); text-transform: uppercase; letter-spacing: .04em; }
 .engine-group-head small { text-transform: none; letter-spacing: 0; color: var(--ink-faint); }
+.engine-switch-note { margin: 0; padding: 0 8px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 .engine-model { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
 .engine-model:hover:not(:disabled) { background: var(--wash); }
 .engine-model.active { background: var(--wash); color: var(--accent); font-weight: 500; }

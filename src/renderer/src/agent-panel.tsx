@@ -1274,13 +1274,14 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                       onAnimationEnd={engineMenu.onAnimationEnd}
                       role="menu"
                     >
-                      {(agent.engines ?? []).map((engine, index) => (
+                      {!canSwitchEngine(agent.status) ? (
+                        <p className="engine-switch-note">{t('agent.engineSwitchAfterReply')}</p>
+                      ) : null}
+                      {(agent.engines ?? []).map((engine) => (
                         <div className="engine-group" key={engine.id}>
                           <div className="engine-group-head">
                             <strong>{engineLabel(engine.id, engine.name, t)}</strong>
-                            {!canSwitchEngine(agent.status) && index === 0 ? (
-                              <small className="engine-switch-note">{t('agent.engineSwitchAfterReply')}</small>
-                            ) : engine.state === 'ready' ? null : (
+                            {engine.state === 'ready' ? null : (
                               <small>{engine.state === 'unavailable' ? t('agent.engineUnavailable') : t('agent.engineNeedsConfig')}</small>
                             )}
                           </div>
