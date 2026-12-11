@@ -23,7 +23,7 @@
  * The source assertions at the end are a supplement, not the contract.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
@@ -31,6 +31,18 @@ import { siteOfTab, withoutPrivateReferences, type TabReference } from '../src/m
 
 const regular = { private: false, url: '' }
 const privateTab = { private: true, url: '' }
+
+/**
+ * Where the prompt handler may live: the composition root, or one family file under `src/main/ipc/`.
+ * A reader that only knew `index.ts` would still pass after an extraction - by finding nothing.
+ */
+function mainHandlerSources(root: string): string {
+  const sources = [readFileSync(path.join(root, 'src/main/index.ts'), 'utf8')]
+  for (const name of readdirSync(path.join(root, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) sources.push(readFileSync(path.join(root, 'src/main/ipc', name), 'utf8'))
+  }
+  return sources.join('\n')
+}
 
 test('a private tab records no site at all', () => {
   assert.equal(siteOfTab({ private: true, url: 'https://example.com/secret/page' }), undefined)
@@ -74,7 +86,7 @@ test('a reference chip that names a private tab is dropped whole, not emptied', 
 test('the prompt handler decides the site through siteOfTab, not from the URL alone', () => {
   const root = process.env.ASTER_REPO_ROOT ?? ''
   assert.notEqual(root, '', 'ASTER_REPO_ROOT is required for the wiring assertion')
-  const main = readFileSync(path.join(root, 'src/main/index.ts'), 'utf8')
+  const main = mainHandlerSources(root)
   const start = main.indexOf("ipcMain.handle('aster:agent:prompt'")
   assert.ok(start >= 0, 'the prompt handler was not found')
   const handler = main.slice(start, main.indexOf("ipcMain.handle('aster:agent:stop'", start))
@@ -89,7 +101,7 @@ test('the prompt handler decides the site through siteOfTab, not from the URL al
     .filter((line) => !line.trim().startsWith('//'))
     .join(String.fromCharCode(10))
 
-  assert.match(code, /const manager = browserFor\(event\)/, 'the handler does not use the sending window')
+  assert.match(code, /const manager = (?:deps\.)?browserFor\(event\)/, 'the handler does not use the sending window')
   assert.match(code, /const tabs = manager\?\.listTabs\(\)/, 'the handler never asks which tab it is about')
   assert.doesNotMatch(code, /router\.listTabs/, 'the handler reads the tab list from the router, which hides private windows')
   // One record, one answer: the url must not be read separately from the private flag.

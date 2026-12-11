@@ -12,7 +12,7 @@
  * and that the two places which can stop a round actually do it, in the right order.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
@@ -26,6 +26,19 @@ import {
 
 const root = process.env.ASTER_REPO_ROOT ?? process.cwd()
 const read = (relative: string): string => readFileSync(join(root, relative), 'utf8')
+
+/**
+ * The stop handler may live in the composition root or in one family file under `src/main/ipc/`.
+ * Reading only `index.ts` would keep this green after an extraction by finding nothing to check,
+ * which is the failure mode this file exists to prevent.
+ */
+const stopHandlerSource = (): string => {
+  const sources = [read('src/main/index.ts')]
+  for (const name of readdirSync(join(root, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) sources.push(read(`src/main/ipc/${name}`))
+  }
+  return sources.join('\n')
+}
 
 test('a stop settles work in progress and nothing else', () => {
   // Enumerated over every state, so a seventh state has to answer this question when it is added.
@@ -65,7 +78,7 @@ export function stopHandlerProblems(indexSource: string): string[] {
   if (!handler) return ['the stop handler is not where this check expects it']
   const body = handler[0]
   const problems: string[] = []
-  const stopAt = body.indexOf('await agent?.stop()')
+  const stopAt = body.search(/await (?:deps\.agent\(\)|agent)\?\.stop\(\)/)
   if (stopAt === -1) problems.push('the handler does not await the stop')
   const settleBefore = body.indexOf('settlePresenceAfterStop')
   const settleAfter = stopAt === -1 ? -1 : body.indexOf('settlePresenceAfterStop', stopAt)
@@ -79,25 +92,25 @@ export function stopHandlerProblems(indexSource: string): string[] {
 }
 
 test('the stop channel settles on both sides of the stop', () => {
-  assert.deepEqual(stopHandlerProblems(read('src/main/index.ts')), [])
+  assert.deepEqual(stopHandlerProblems(stopHandlerSource()), [])
 })
 
 // Positive control, first half: a handler that only settles after the stop lags by the child's shutdown.
 test('the check can see a handler with no early settle', () => {
-  const source = read('src/main/index.ts')
+  const source = stopHandlerSource()
   const handler = source.match(/ipcMain\.handle\('aster:agent:stop',[\s\S]*?\n {2}\)/)
   assert.ok(handler, 'the handler must exist for this control to mean anything')
-  const lateOnly = handler[0].replace('const before = browserRouter?.settlePresenceAfterStop() ?? 0', 'const before = 0')
+  const lateOnly = handler[0].replace(/const before = .*settlePresenceAfterStop\(\) \?\? 0/, 'const before = 0')
   const problems = stopHandlerProblems(source.replace(handler[0], lateOnly))
   assert.deepEqual(problems, ["nothing settles before the stop, so the mark lags by the child's shutdown"])
 })
 
 // Positive control, second half: a handler that only settles early misses a call that started during shutdown.
 test('the check can see a handler with no late settle', () => {
-  const source = read('src/main/index.ts')
+  const source = stopHandlerSource()
   const handler = source.match(/ipcMain\.handle\('aster:agent:stop',[\s\S]*?\n {2}\)/)
   assert.ok(handler, 'the handler must exist for this control to mean anything')
-  const earlyOnly = handler[0].replace('const after = browserRouter?.settlePresenceAfterStop() ?? 0', 'const after = 0')
+  const earlyOnly = handler[0].replace(/const after = .*settlePresenceAfterStop\(\) \?\? 0/, 'const after = 0')
   const problems = stopHandlerProblems(source.replace(handler[0], earlyOnly))
   assert.deepEqual(problems, ['nothing settles after the stop, so a call that started during shutdown is missed'])
 })

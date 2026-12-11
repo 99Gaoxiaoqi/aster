@@ -136,6 +136,13 @@ test('startup asks the live agent for identities and reconciles each regular win
   const root = process.env.ASTER_REPO_ROOT ?? ''
   assert.notEqual(root, '', 'ASTER_REPO_ROOT is required for the wiring assertion')
   const main = readFileSync(path.join(root, 'src/main/index.ts'), 'utf8')
+  // The chat-delete handler may live in the composition root or in a family file under `src/main/ipc/`;
+  // a reader that only knew `index.ts` would pass by finding nothing.
+  const handlers = [main]
+  for (const name of readdirSync(path.join(root, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) handlers.push(readFileSync(path.join(root, 'src/main/ipc', name), 'utf8'))
+  }
+  const handlerSource = handlers.join('\n')
   const host = readFileSync(path.join(root, 'src/main/agent-host.ts'), 'utf8')
   const agent = readFileSync(path.join(root, 'src/agent/index.ts'), 'utf8')
   const manager = readFileSync(path.join(root, 'src/main/browser-manager.ts'), 'utf8')
@@ -155,8 +162,8 @@ test('startup asks the live agent for identities and reconciles each regular win
   assert.match(manager, /!this\.liveOwners\.has\(origin\)/, 'hand-back does not verify that openedBy is still live')
   assert.match(manager, /if \(record\.owner !== caller\) continue/, 'session release scans and clears owners it does not own')
   assert.match(manager, /releaseTabOwner\(record\.owner, record\.openedBy, caller\)/, 'session release does not use the targeted pure rule')
-  assert.match(main, /const next = await agent\?\.chatDelete\(id\)[\s\S]*await reconcileRestoredTabOwners\(\)/, 'chat deletion does not reconcile the tabs it orphaned')
-  assert.match(main, /await reconcileRestoredTabOwners\(\)/, 'chat deletion or startup never awaits reconciliation')
+  assert.match(handlerSource, /const next = await (?:deps\.agent\(\)|agent)\?\.chatDelete\(id\)[\s\S]*await (?:deps\.)?reconcileRestoredTabOwners\(\)/, 'chat deletion does not reconcile the tabs it orphaned')
+  assert.match(handlerSource, /await (?:deps\.)?reconcileRestoredTabOwners\(\)/, 'chat deletion or startup never awaits reconciliation')
   assert.match(main, /remote\?\.liveTabOwners\(\)/, 'the live set does not include live external sessions')
   assert.match(remoteServer, /ownerForExternal\(sessionId\)/, 'remote sessions do not use the shared external owner spelling')
 })

@@ -15,7 +15,6 @@ import { writeRefusal } from '../shared/selection-write'
 import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
-import { siteOfTab, withoutPrivateReferences } from './prompt-site'
 import { AgentRunTracker } from './agent-run'
 import { AgentNotifications } from './agent-notifications'
 import { attentionCopy } from './agent-notification-copy'
@@ -44,6 +43,7 @@ import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
 import { registerSkillsIpc } from './ipc/skills'
+import { registerAgentIpc } from './ipc/agent'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -56,7 +56,6 @@ import { AgentHost } from './agent-host'
 import { OrganizeSessions, type OrganizePort } from './tab-organizer'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
-import { rememberEngineSwitch } from './engine-models'
 import { SearchStore } from './search-store'
 import { isSearchProvider, type SearchProviderId } from '../shared/search'
 import { BEHAVIOUR_DEFAULTS } from './settings-rules'
@@ -176,7 +175,7 @@ import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, CreateTabOptions, PermissionCard, PromptRequest, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, CreateTabOptions, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -3867,116 +3866,27 @@ function registerIpc(): void {
   ipcMain.handle('aster:layout:setContentBounds', (event, bounds) => browserFor(event)?.setContentBounds(bounds))
   ipcMain.handle('aster:layout:setPageHidden', (event, hidden: boolean) => browserFor(event)?.setPageHidden(hidden))
 
-  ipcMain.handle('aster:agent:prompt', (event, request: PromptRequest) => {
-    // The site is filled here, not by the renderer: main knows which page the tab has actually loaded,
-    // and the suggestion ledger counts requests per site from the record rather than from the message.
-    // A private page contributes nothing here - `siteOfTab` is where that promise is kept, because this
-    // value is written into the chat file and fed to site learning. The tab comes from the sending
-    // window's own manager and never from `router.listTabs()`: the router flattens regular windows
-    // only, so it would answer "not private" for exactly the tab this is about and the hostname would
-    // quietly go back to being written down. The id itself is the renderer's word: main does not treat
-    // it as true just because the panel does not send one today - the same rule as #41 and #49.
-    const manager = browserFor(event)
-    const tabs = manager?.listTabs() ?? []
-    const tab = request?.activeTabId == null ? undefined : tabs.find((entry) => entry.id === request.activeTabId)
-    const site = siteOfTab(tab)
-    // The same promise, counted separately: a reference chip carries a url and a title, and the panel
-    // seeds one for the page the composer was opened on, so a private page would otherwise be written
-    // down by that field after `site` was fixed. Dropped whole - an empty reference is still a record.
-    const privateIds = new Set(tabs.filter((entry) => entry.private === true).map((entry) => entry.id))
-    const references = withoutPrivateReferences(request?.references, privateIds)
-    const runRequest: PromptRequest = { ...request }
-    if (site !== undefined) runRequest.site = site
-    if (references === undefined) delete runRequest.references
-    else runRequest.references = references
-    return agent?.prompt(runRequest).then((answer) => {
-      if (!answer.queued) {
-        setRunTabsOffer(null)
-        agentRun.begin(Date.now())
-      }
-      return answer
-    })
+  // The agent family lives in `ipc/agent.ts` (#92). The four run-tab offer channels below used to sit
+  // under the `aster:agent:` prefix too, but their owner is the offer (`runTabsOffer` + `setRunTabsOffer`
+  // + `agentRun`, closing through `browserRouter`), not the host; they keep the prefix by history and
+  // move with the offer family when it gets its own file.
+  // Everything here is registered in one synchronous stretch with the first page load, so no handler
+  // can be missing when a renderer first invokes - see the note above `registerIpc`.
+  registerAgentIpc({
+    agent: () => agent,
+    browserFor,
+    browserRouter: () => browserRouter,
+    settings: () => settings,
+    broadcast,
+    userDataDir: () => app.getPath('userData'),
+    reconcileRestoredTabOwners,
+    setRunTabsOffer,
+    agentRun
   })
-  ipcMain.handle('aster:agent:stop', async () => {
-    // Settle, stop, settle again - and every word of that is load-bearing.
-    //
-    // The first settle is what the person sees: the child takes about two seconds to acknowledge a stop, and a
-    // tab that keeps saying "Working" for those two seconds is the complaint this started from. It is safe to
-    // settle first because the table refuses a late `task:finish` on a stopped tab (`no-round-running`), so a
-    // tool that was mid-flight cannot flip it back.
-    //
-    // The second settle catches the one tab the first pass could not have known about: a tool call that started
-    // in the window between the click and the stop actually landing.
-    const before = browserRouter?.settlePresenceAfterStop() ?? 0
-    await agent?.stop()
-    const after = browserRouter?.settlePresenceAfterStop() ?? 0
-    return before + after
-  })
-  ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; index: number }) =>
-    agent?.stopSubagent(input) ?? false
-  )
-  /**
-   * Switching the runner, and remembering what took.
-   *
-   * The record is written **after** the switch answers, never on the click, and what it records is the
-   * engine and model in the returned state - where the switch landed. That pair becomes both the
-   * engine new chats start on and that engine's last-used model, in one write. `rememberEngineSwitch`
-   * carries the reasoning; it lives outside this file so the refused-switch case can be tested without
-   * an Electron runtime.
-   */
-  ipcMain.handle('aster:agent:switchEngine', async (_event, input: { engineId: string; model: string; effort?: string | null }) => {
-    // Captured here: the module-level store is a `let`, and a closure that read it later would not be
-    // the one this switch started with.
-    const store = settings
-    return rememberEngineSwitch({
-      // No agent process yet (a window that opened before the first prompt) is a switch with nothing
-      // to do, not an error the click has to report.
-      run: () => agent?.switchEngine(input) ?? Promise.resolve(undefined),
-      engine:
-        store === null
-          ? null
-          : {
-              current: () => ({
-                defaultEngine: store.getDefaultEngine(),
-                engineModels: store.getEngineModels()
-              }),
-              record: (engineId, model) => store.rememberEngine(engineId, model)
-            },
-      // The composer reads settings from this push. Without it the tag would be right on disk and
-      // stale on screen until the next window, on a switch that has just finished.
-      publish: () => {
-        if (store) broadcast({ type: 'settings', settings: store.publicPath() })
-      }
-    })
-  })
-  ipcMain.handle('aster:agent:sendNow', (_event, id: string) => agent?.sendNow(id))
-  ipcMain.handle('aster:agent:state', () => agent?.state())
-  // The explicit re-ask for CLI detection: a person who just installed a command must not wait out a cache.
-  ipcMain.handle('aster:agent:refreshEngines', () => agent?.refreshEngines() ?? null)
+
   ipcMain.handle('aster:mcp:states', () => agent?.mcpStates() ?? { states: [], problem: null })
   ipcMain.handle('aster:mcp:reload', () => agent?.reloadMcp() ?? { states: [], problem: null })
-  ipcMain.handle('aster:agent:chats', () => agent?.chats() ?? [])
-  ipcMain.handle('aster:agent:chatNew', () => agent?.chatNew())
-  ipcMain.handle('aster:agent:chatOpen', (_event, id: string) => agent?.chatOpen(id))
-  ipcMain.handle('aster:agent:chatRename', (_event, id: string, name: string) => agent?.chatRename(id, name))
-  ipcMain.handle('aster:agent:chatDelete', async (_event, id: string) => {
-    // The folder belongs to the conversation: one delete, one cleanup. Kept synchronous before the
-    // agent's answer so a renderer that reloads immediately cannot re-read a half-deleted draft.
-    clearDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), id)
-    const next = await agent?.chatDelete(id)
-    // A chat can die while the process is running. Reusing the startup reconciliation here is the
-    // only extra call needed; without it the deleted conversation's tabs stay unreadable until restart.
-    try {
-      await reconcileRestoredTabOwners()
-    } catch (error) {
-      console.warn(`[tabs] owner reconciliation after chat delete skipped: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    return next
-  })
-  // A branch copies the conversation up to one reply into a new chat; the source keeps its own file.
-  ipcMain.handle('aster:agent:chatBranch', (_event, messageId: string, chatId?: string) =>
-    agent?.chatBranch(messageId, chatId)
-  )
+
   ipcMain.handle('aster:draft:put', (_event, input: { chatId: string; id: string; mediaType: string; data: string }) =>
     saveDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), input.chatId, input)
   )
