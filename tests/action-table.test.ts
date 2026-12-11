@@ -18,7 +18,15 @@ import test from 'node:test'
 import { ACTIONS, RENDERER_ONLY, accelerators, channelFor, matchActions } from '../src/shared/actions.js'
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
-const MAIN = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
+// The family may live in the composition root or in a file under `src/main/ipc/` (#92). Reading only
+// `index.ts` would keep these checks green after an extraction - by finding nothing to match.
+const IPCS = path.join(REPO_ROOT, 'src', 'main', 'ipc')
+const MAIN = [
+  readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8'),
+  ...readdirSync(IPCS)
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => readFileSync(path.join(IPCS, name), 'utf8'))
+].join(String.fromCharCode(10))
 
 /**
  * Every file that registers a handler: the composition root, plus one file per IPC family under

@@ -6,7 +6,7 @@
  * the connection between them - the shape that made the private-tab promise hold before this file.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
@@ -64,7 +64,12 @@ test('a second launch routes its arguments instead of only focusing a window', (
 })
 
 test('a Little Window is centred, transient, and can move into a regular window', () => {
-  const main = read('src/main/index.ts')
+  // The handlers may live in the composition root or in a family file under `src/main/ipc/` (#92).
+  const handlers = [read('src/main/index.ts')]
+  for (const name of readdirSync(join(ROOT, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) handlers.push(read(`src/main/ipc/${name}`))
+  }
+  const main = handlers.join(String.fromCharCode(10))
   assert.match(main, /littleWindowBounds\(/, 'the Little Window has no position rule')
   assert.match(main, /function moveLittleToRegular\(context: WindowContext\): boolean/, 'the Little Window cannot be taken into Aster')
   assert.match(main, /regular\.browser\.createTab\(\{ url: tab\.url, active: true \}\)/, 'moving the page does not create the tab')

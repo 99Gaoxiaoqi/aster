@@ -1,8 +1,7 @@
 /**
  * The data IPC family, part 3 of 3: the undo. `aster:data:undoClear` is the only channel here.
  *
- * The `aster:data:` prefix covers three different questions - a read (`counts`), a write (`clear`), and
- * this undo - and they live in three files for that reason. This one is the restore.
+ * Why the prefix covers three files instead of one: see the head of `data-counts.ts`.
  *
  * The snapshots are not filled here: `clearedDownloads` and `clearedActivity` are kept by the clear
  * paths that own them (`aster:downloads:*` and the activity clear), with a TTL that expires with the

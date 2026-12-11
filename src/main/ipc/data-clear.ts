@@ -1,8 +1,7 @@
 /**
  * The data IPC family, part 2 of 3: the write. `aster:data:clear` is the only channel here.
  *
- * The `aster:data:` prefix covers three different questions - a read (`counts`), this write, and an
- * undo (`undoClear`) - and they live in three files for that reason. This one is the write.
+ * Why the prefix covers three files instead of one: see the head of `data-counts.ts`.
  *
  * What "clear" means, per kind, is the whole contract:
  *   history    the Profile's history store
