@@ -206,9 +206,9 @@ test('every module is imported by something, or says why it is not', () => {
 /**
  * The third direction of the same triangle, and the one that stayed green while it was wrong:
  *
- *   file → record   a module with no importer must be recorded      (the test below)
- *   record → wiring a record whose module has an importer is stale  (the test after this)
- *   record → file   a record pointing at a file that no longer exists
+ *   file 鈫?record   a module with no importer must be recorded      (the test below)
+ *   record 鈫?wiring a record whose module has an importer is stale  (the test after this)
+ *   record 鈫?file   a record pointing at a file that no longer exists
  *
  * The last one is a record that can never be satisfied and never complained: when `tab-groups` moved from
  * `src/main/` to `src/shared/`, the old key described a file that was gone and the gate stayed green, because
