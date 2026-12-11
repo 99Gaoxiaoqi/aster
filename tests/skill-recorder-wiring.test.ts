@@ -62,7 +62,9 @@ test('main owns one session, the navigation sink feeds it, and the channel serve
   assert.match(main, /recorder = new SkillRecorderSession\(\)/, 'no session is constructed')
   assert.match(main, /manager\.recordingSink = /, 'the manager has no one listening to navigations')
   assert.match(main, /recorder\?\.push\(\{ action: 'go', url \}\)/, 'the sink does not turn a page load into a step')
-  assert.match(main, /handle\('aster:skill:record'/, 'nothing serves the recorder channel')
+  // The channel moved into the skills IPC family; the session itself is still constructed here.
+  const family = code(read('src/main/ipc/skills.ts'))
+  assert.match(family, /handle\('aster:skill:record'/, 'nothing serves the recorder channel')
   assert.match(
     code(read('src/main/browser-manager.ts')),
     /this\.recordingSink\?\.\(url\)/,

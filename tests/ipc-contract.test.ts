@@ -15,12 +15,27 @@
  * channels are not in scope yet, and a gate that reds on all of them would be switched off within a day.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 
 const PRELOAD = 'src/preload/index.ts'
 const MAIN = 'src/main/index.ts'
 const CONTRACT = 'src/shared/ipc.ts'
+
+/**
+ * Where a handler may live: the composition root, or one file per family under `src/main/ipc/`.
+ * A list that only knew about `index.ts` would stop covering a family the moment it was extracted, and
+ * the extraction would look like a passing test.
+ */
+const handlerSources = (): string[] => {
+  const files = [MAIN]
+  try {
+    for (const name of readdirSync('src/main/ipc')) if (name.endsWith('.ts')) files.push(`src/main/ipc/${name}`)
+  } catch {
+    // No family directory yet.
+  }
+  return files.map((file) => readFileSync(file, 'utf8'))
+}
 
 /** The channel names the contract declares, read from the source rather than a hand-kept list. */
 const contractChannels = (): string[] => {
@@ -43,8 +58,8 @@ test('every contract channel is invoked by the preload', () => {
 })
 
 test('every contract channel has a handler in the main process', () => {
-  const source = readFileSync(MAIN, 'utf8')
-  const missing = contractChannels().filter((name) => !source.includes(`handle('${name}'`))
+  const sources = handlerSources()
+  const missing = contractChannels().filter((name) => !sources.some((source) => source.includes(`handle('${name}'`)))
   assert.deepEqual(missing, [], 'these channels are in the contract but nothing serves them')
 })
 
