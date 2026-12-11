@@ -7,7 +7,7 @@
  * both sides exist and nothing connects them.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 
 const source = (path: string): string => readFileSync(path, 'utf8')
@@ -31,11 +31,24 @@ test('Settings mounts the remote access surface', () => {
 
 test('every remote channel is both invoked by the preload and handled by main', () => {
   const preload = source('src/preload/index.ts')
-  const main = source('src/main/index.ts')
+  // The family may live in the composition root or in a file under `src/main/ipc/`. Reading only
+  // `index.ts` would keep this green after an extraction - by finding nothing to check.
+  const handlers = [source('src/main/index.ts')]
+  for (const name of readdirSync('src/main/ipc')) {
+    if (name.endsWith('.ts')) handlers.push(source(`src/main/ipc/${name}`))
+  }
+  const main = handlers.join('\n')
   for (const channel of CHANNELS) {
     assert.ok(preload.includes(`invoke('${channel}'`), `${channel}: the preload never invokes it`)
     assert.ok(main.includes(`handle('${channel}'`), `${channel}: nothing serves it`)
   }
+  // A channel name that exists in a family file nobody calls serves nothing. The scan above only
+  // proves the name is written somewhere; this proves the file it lives in is registered.
+  assert.match(
+    source('src/main/index.ts'),
+    /registerRemoteIpc\(\{/,
+    'the remote family is not called from the composition root - a file nobody imports serves no channel'
+  )
   // The renderer bridge is a hand-written copy; a member missing there is a type error, not a runtime
   // one, but the copy is what the component imports, so it is asserted too.
   assert.match(source('src/renderer/src/bridge.ts'), /remote: \{/)

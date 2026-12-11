@@ -38,6 +38,7 @@ import { initPersistence } from './persistence/init'
 import { registerSkillsIpc } from './ipc/skills'
 import { registerAgentIpc } from './ipc/agent'
 import { registerExtensionsIpc } from './ipc/extensions'
+import { registerRemoteIpc } from './ipc/remote'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -58,7 +59,6 @@ import { LINK_CLICK_CHANNEL, linkClickReportOf } from '../shared/quick-look'
 import { AuditLog, AUDIT_LOG_FILE } from './audit-log'
 import { RemoteAccess } from './remote-access'
 import { RemoteSecretStore } from './remote-secrets'
-import type { RemoteState } from '../shared/remote'
 import { HistoryStore } from './history-store'
 import type { RankedVisit } from './history-rank'
 import { mergeHistoryRows, type HistoryListRow } from './history-import'
@@ -4745,36 +4745,7 @@ function registerIpc(): void {
     return state
   })
 
-  // ── Remote access ───────────────────────────────────────────────────────────────────────────
-  // The only way it is turned on, its Profile chosen, its key changed or its link retried. Every
-  // handler answers null before bootstrap has made the instance, which the surface reports as
-  // "not ready" rather than guessing a state.
-  ipcMain.handle('aster:remote:state', (): RemoteState | null => remote?.state() ?? null)
-  ipcMain.handle('aster:remote:token', (): string | null => remote?.token() ?? null)
-  ipcMain.handle('aster:remote:turnOn', async (_event, profileId: unknown): Promise<RemoteState | null> =>
-    remote === null ? null : remote.turnOn(String(profileId ?? ''))
-  )
-  ipcMain.handle('aster:remote:turnOff', async (): Promise<RemoteState | null> =>
-    remote === null ? null : remote.turnOff()
-  )
-  ipcMain.handle('aster:remote:setProfile', async (_event, profileId: unknown): Promise<RemoteState | null> =>
-    remote === null ? null : remote.setProfile(String(profileId ?? ''))
-  )
-  ipcMain.handle('aster:remote:rotateKey', async (): Promise<RemoteState | null> =>
-    remote === null ? null : remote.rotateKey()
-  )
-  ipcMain.handle('aster:remote:disconnectAll', async (): Promise<RemoteState | null> =>
-    remote === null ? null : remote.disconnectAll()
-  )
-  ipcMain.handle('aster:remote:setTunnel', async (_event, patch: { tunnel?: unknown; hostname?: unknown; token?: unknown } | undefined): Promise<RemoteState | null> =>
-    remote === null ? null : remote.setTunnel(patch ?? {})
-  )
-  ipcMain.handle('aster:remote:setAutoOff', (_event, hours: unknown): RemoteState | null =>
-    remote?.setAutoOff(hours) ?? null
-  )
-  ipcMain.handle('aster:remote:retry', async (): Promise<RemoteState | null> =>
-    remote === null ? null : remote.retry()
-  )
+  registerRemoteIpc({ remote: () => remote })
 }
 
 // Windows toasts are attributed by this id; without it the agent's notifications are either
