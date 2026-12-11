@@ -12,6 +12,7 @@ import type {
   PermissionCard
 } from '../shared/types'
 import { HIGH_RISK_ACTIONS, REMEMBERABLE_ACTIONS } from '../shared/types'
+import { approvals } from './interaction/approval'
 import { normalizeDropTarget, planTabDrop, type DropTarget } from '../shared/tab-drag'
 import { shellPageOf, shellPageUrl, type ShellPage } from '../shared/pages'
 import { DEFAULT_PROFILE_ID } from '../shared/profiles'
@@ -337,6 +338,16 @@ const collectedPage = (raw: unknown): CollectedPage | null => {
     blocks
   }
 }
+
+/**
+ * The token for an approved card, or nothing when there is no tab to bind it to.
+ *
+ * A url-only card (open this address) names no tab, and the remembered path answers without a card;
+ * both return an empty object so the caller keeps the result it already had. The token is bound to the
+ * tab that was on the card, which is why `record?.id` is passed rather than anything the model sent.
+ */
+const approvalFor = (tabId: number | undefined, request: ConfirmActionRequest): { approval?: ReturnType<typeof approvals.issue> } =>
+  tabId === undefined ? {} : { approval: approvals.issue({ tabId, kind: request.action, summary: request.summary }) }
 
 export class BrowserManager {
   private readonly tabs = new Map<number, TabRecord>()
@@ -2907,7 +2918,7 @@ export class BrowserManager {
     const remembered = media === undefined && web && site && permissionStore
       ? permissionStore.isRemembered(site, request.action)
       : false
-    if (remembered) return { allowed: true, remembered: true }
+    if (remembered) return { allowed: true, remembered: true, ...approvalFor(record?.id, request) }
 
     const id = randomUUID()
     const { promise, resolve } = Promise.withResolvers<ConfirmActionResult>()
@@ -2938,7 +2949,11 @@ export class BrowserManager {
     return promise.finally(() => {
       clearTimeout(this.permissionTimers.get(id))
       this.permissionTimers.delete(id)
-    })
+    }).then((result) =>
+      // Issued here, at the one point that knows the person said yes, and only on the allowed path:
+      // handing out a token before the answer would approve clicks the person refused.
+      result.allowed ? { ...result, ...approvalFor(record?.id, request) } : result
+    )
   }
 
   respondPermission(id: string, allowed: boolean, remember = false): boolean {

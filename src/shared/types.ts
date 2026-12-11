@@ -592,6 +592,20 @@ export interface ConfirmActionResult {
   remembered?: boolean
   /** True when the page navigated while the card waited; the old grant was withdrawn. */
   changed?: boolean
+  /**
+   * The single-use write token, present only when the answer was `allowed` and the card named a tab.
+   *
+   * It travels to the model and comes back with the write, which is what makes "approved for this tab,
+   * this action, this summary" checkable at the moment of the write instead of only at the card.
+   * Deliberately optional: the remembered path and a url-only card have nothing to bind a token to.
+   */
+  approval?: {
+    readonly token: string
+    readonly tabId: number
+    readonly kinds: readonly string[]
+    readonly summaryHash: string
+    readonly expiresAt: number
+  }
 }
 
 /** What the external MCP servers reported, for the settings page. */
