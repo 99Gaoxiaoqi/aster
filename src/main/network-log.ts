@@ -35,6 +35,59 @@ const KEPT_TYPES = new Set(['Document', 'XHR', 'Fetch'])
 export const NETWORK_BODY_MAX = 32 * 1024
 
 /**
+ * How many response bodies one tab keeps, and how much of each.
+ *
+ * The numbers come from the tool's own rhythm rather than from a memory budget: an agent runs
+ * `list_requests`, picks an id, and reads it a second or two later. That is the window in which the
+ * renderer still holds the body for a small JSON and (measured 2026-12-11, lcsc's 92 KB `/bff/cache`)
+ * no longer holds it for a large one - so the copy has to be taken when the response finishes.
+ */
+export const PREFETCH_ENTRIES = 8
+
+/**
+ * How much of one body is kept.
+ *
+ * Deliberately the same number as `NETWORK_BODY_MAX`: this cache exists to answer a read that would have
+ * been cut at that ceiling anyway, and a copy that is cut differently from the live answer would make the
+ * same request describe itself two ways. `totalChars` rides along so the cut is still declared.
+ *
+ * It counts **UTF-16 code units**, not bytes - it is `String.length`, because that is what `cutBody` cuts.
+ * A full ring of 8 copies is therefore ~256 KiB of heap for ASCII and ~512 KiB for CJK, and a bound quoted
+ * in bytes would be wrong by that factor on a Chinese page.
+ */
+export const PREFETCH_BODY_MAX = NETWORK_BODY_MAX
+
+/**
+ * Bodies above this size on the wire are not copied at all.
+ *
+ * They would be cut to `PREFETCH_BODY_MAX` for the model either way, and the copy is taken by decoding the
+ * whole payload in this process first - so the ceiling is about the transient cost, not the kept cost.
+ *
+ * It is checked against `encodedDataLength` **before** `getResponseBody` is sent, so a body this large is
+ * never materialised. That is also the limit of the promise: `encodedDataLength` is bytes on the wire, and
+ * a highly compressible JSON can decode to far more than its wire size. This keeps obvious giants out; it
+ * is not a hard bound on what one decode can cost, and it is not meant to be read as one.
+ */
+export const PREFETCH_SKIP_ABOVE = 4 * 1024 * 1024
+
+/** How many copies may be in flight per tab. A page that fires fifty XHRs at once must not queue fifty. */
+const PREFETCH_IN_FLIGHT_MAX = 6
+
+/**
+ * How long one copy may take before it is given up on.
+ *
+ * The slots above are what stops a burst of responses from turning into a burst of protocol calls, and a
+ * slot is only released when its copy settles. A renderer that stops answering would therefore hold slots
+ * forever and end that tab's pre-fetching with nothing to show for it - the same shape as `warm` without a
+ * ceiling, which is why this is the same kind of number. A copy that times out is a miss, nothing more:
+ * `read` then answers exactly as it did before this cache existed.
+ */
+export const PREFETCH_COPY_TIMEOUT_MS = 3_000
+
+/** Only these are evidence by type; a JSON document body is a page, not a payload. */
+const PREFETCH_TYPES = new Set(['XHR', 'Fetch'])
+
+/**
  * How long `warm` waits for `Network.enable` before the page is allowed to load anyway.
  *
  * Measured by a reviewer on 2026-12-11: with a webContents that has never navigated, `Network.enable` can
@@ -172,6 +225,16 @@ export interface NetworkTarget {
   }
 }
 
+/** A body copied when it finished, plus the length the whole thing had before the copy was cut. */
+export interface PrefetchedBody {
+  /** At most `PREFETCH_BODY_MAX` UTF-16 code units: what a live read of the same response would have returned. */
+  readonly text: string
+  /** The whole body's length. This is what keeps a cut read from calling 32 KB the payload. */
+  readonly totalChars: number
+  /** The payload arrived base64-encoded; `text` is a lossy decode of it, exactly as a live read does. */
+  readonly binary: boolean
+}
+
 interface TabLog {
   target: NetworkTarget
   /** Epoch ms when collection started; the honest left edge of what the ring can contain. */
@@ -186,6 +249,10 @@ interface TabLog {
   failure: string | null
   /** Resolves when `Network.enable` has answered; `warm` awaits it before a page is allowed to load. */
   enablePromise: Promise<void> | null
+  /** Bodies copied as they finished, in arrival order, so the oldest can go first. */
+  readonly prefetch: Map<string, PrefetchedBody>
+  /** Copies still running. Bounded, and awaited by the test seam instead of by a timer. */
+  readonly prefetching: Set<Promise<void>>
   readonly onDestroyed: () => void
 }
 
@@ -228,7 +295,13 @@ export function readablePostData(raw: unknown): string | undefined {
 export class NetworkLog {
   private readonly tabs = new Map<number, TabLog>()
 
-  constructor(private readonly ring = NETWORK_RING_SIZE) {}
+  constructor(
+    private readonly ring = NETWORK_RING_SIZE,
+    /** How many copies to keep. 0 is "off", and the test that proves P1 depends on this cache builds one. */
+    private readonly prefetchEntries = PREFETCH_ENTRIES,
+    /** How long one copy may take. Shorter in a test that means to hang, never shorter in the product. */
+    private readonly copyTimeoutMs = PREFETCH_COPY_TIMEOUT_MS
+  ) {}
 
   /**
    * Start collecting for a tab.
@@ -255,6 +328,8 @@ export class NetworkLog {
       pattern: null,
       failure: null,
       enablePromise: null,
+      prefetch: new Map<string, PrefetchedBody>(),
+      prefetching: new Set<Promise<void>>(),
       onDestroyed
     }
     this.tabs.set(tabId, log)
@@ -294,6 +369,9 @@ export class NetworkLog {
     this.ensureAttached(log)
     const cleared = log.entries.length
     log.entries = []
+    // The copies are part of what was collected: keeping them would answer reads with bodies whose
+    // entries the caller can no longer see, which reads as "this is still the page" when it is not.
+    log.prefetch.clear()
     log.pattern = pattern !== undefined && pattern.trim() !== '' ? pattern.trim() : null
     return { tabId, attached: true, pattern: log.pattern, cleared }
   }
@@ -385,8 +463,10 @@ export class NetworkLog {
         binary: false
       }
     }
-    let body = ''
+    let text = ''
     let binary = false
+    /** The whole body's length when a copy knows it; `null` means "whatever CDP just handed us". */
+    let totalChars: number | null = null
     let note: string | undefined
     try {
       const answer = (await log.target.debugger.sendCommand('Network.getResponseBody', {
@@ -394,19 +474,36 @@ export class NetworkLog {
       })) as { body?: unknown; base64Encoded?: unknown }
       const raw = typeof answer.body === 'string' ? answer.body : ''
       binary = answer.base64Encoded === true
-      body = binary ? Buffer.from(raw, 'base64').toString('utf8') : raw
+      text = binary ? Buffer.from(raw, 'base64').toString('utf8') : raw
+      totalChars = text.length
     } catch (error) {
       // The body lives in the renderer's cache: a navigation or a suspend takes it away. Saying so is the
       // difference between "no body to read" and "the body was empty".
       note = `响应体不可读：${errorMessage(error)}`
     }
-    const cut = cutBody(body, maxChars)
+    if (text === '') {
+      // Empty from CDP is either a genuinely empty body or a body the renderer already let go of. The copy
+      // taken when the response finished tells the two apart - and it is the same text a live read at t≈0
+      // would have returned, so nothing downstream has to know which one it got.
+      const cached = log.prefetch.get(requestId)
+      if (cached !== undefined && cached.text !== '') {
+        text = cached.text
+        totalChars = cached.totalChars
+        binary = cached.binary
+        note = undefined
+      }
+    }
+    const cut = cutBody(text, maxChars)
+    const fullLength = totalChars ?? cut.fullLength
     return {
       ...base,
       headers: entry.response?.headers ?? [],
       body: cut.body,
-      truncated: cut.truncated,
-      fullLength: cut.fullLength,
+      // A copy is cut at PREFETCH_BODY_MAX, so the cut is invisible to `cutBody` unless the whole length is
+      // compared against what is actually being returned. This is the one line that keeps a pre-fetched
+      // answer from claiming 32 KB is the payload.
+      truncated: cut.truncated || fullLength > cut.body.length,
+      fullLength,
       returnedLength: cut.body.length,
       binary,
       ...(note === undefined ? {} : { note })
@@ -567,6 +664,112 @@ export class NetworkLog {
     const entry = this.find(log, payload.requestId)
     if (entry === undefined) return
     if (typeof payload.encodedDataLength === 'number') entry.encodedDataLength = payload.encodedDataLength
+    this.prefetchResponse(log, entry)
+  }
+
+  /**
+   * Copy a response body at the moment it finishes, because that is the only moment it is reliably there.
+   *
+   * Measured 2026-12-11 on lcsc's `/bff/cache` (92 KB JSON): readable at t≈0, `No resource with given
+   * identifier found` at t≈0.95 s, and still gone at 15 s even with `maxTotalBufferSize` raised - so the
+   * buffer arguments are not the lever and the copy has to happen up front. Small bodies survive for
+   * minutes either way, which is why this is best effort and not a correctness path.
+   *
+   * Never throws: it runs inside a CDP event, where a thrown error would take the collector down for a
+   * response nobody asked about. Private tabs cannot reach here at all - `browser-manager.ts` never calls
+   * `watch` for them, so there is no `TabLog`, no events, and nothing to copy.
+   */
+  private prefetchResponse(log: TabLog, entry: NetworkEntry): void {
+    if (this.prefetchEntries <= 0) return
+    if (!PREFETCH_TYPES.has(entry.type)) return
+    if (!/json/i.test(entry.mimeType)) return
+    if (entry.failed !== undefined) return
+    if (entry.encodedDataLength > PREFETCH_SKIP_ABOVE) return
+    if (log.prefetching.size >= PREFETCH_IN_FLIGHT_MAX) return
+    if (!log.target.debugger.isAttached()) return
+    const { requestId } = entry
+    const work = this.copyBody(log, requestId).finally(() => {
+      log.prefetching.delete(work)
+    })
+    log.prefetching.add(work)
+    void work
+  }
+
+  private async copyBody(log: TabLog, requestId: string): Promise<void> {
+    try {
+      const answer = (await this.answerWithin(log, requestId)) as {
+        body?: unknown
+        base64Encoded?: unknown
+      }
+      const raw = typeof answer.body === 'string' ? answer.body : ''
+      if (raw === '') return
+      const binary = answer.base64Encoded === true
+      const text = binary ? Buffer.from(raw, 'base64').toString('utf8') : raw
+      if (text === '') return
+      this.remember(log, requestId, {
+        text: text.length > PREFETCH_BODY_MAX ? text.slice(0, PREFETCH_BODY_MAX) : text,
+        totalChars: text.length,
+        binary
+      })
+    } catch {
+      // The body was already gone, or the tab died between the event and the command. Either way the cache
+      // simply holds nothing for this id, and `read` answers exactly as it did before this existed.
+    }
+  }
+
+  private remember(log: TabLog, requestId: string, body: PrefetchedBody): void {
+    log.prefetch.delete(requestId)
+    log.prefetch.set(requestId, body)
+    // Oldest out first, never largest: the only bodies worth keeping are the large ones this cache exists
+    // for, so evicting by size would drop exactly those and keep the small ones the renderer holds anyway.
+    while (log.prefetch.size > this.prefetchEntries) {
+      const oldest = log.prefetch.keys().next()
+      if (oldest.done === true) break
+      log.prefetch.delete(oldest.value)
+    }
+  }
+
+  /** Test seam: what the copies hold for one tab, in the order they arrived. */
+  prefetchedOf(tabId: number, target: NetworkTarget): ReadonlyMap<string, PrefetchedBody> {
+    return this.entry(tabId, target).prefetch
+  }
+
+  /**
+   * One `getResponseBody`, but never for longer than the ceiling.
+   *
+   * The losing promise is not cancelled - it cannot be - but `Promise.race` has already attached a handler
+   * to it, so a renderer that answers (or fails) long after the timeout cannot surface as an unhandled
+   * rejection. What the timeout buys is the slot: the copy settles, `finally` releases it, and the next
+   * response still gets one.
+   */
+  private async answerWithin(log: TabLog, requestId: string): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        log.target.debugger.sendCommand('Network.getResponseBody', { requestId }),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('getResponseBody 超时')), this.copyTimeoutMs)
+        })
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  /** Test seam: how many copies this tab is waiting on right now. A number that stays at the cap says why. */
+  prefetchInFlight(tabId: number, target: NetworkTarget): number {
+    return this.entry(tabId, target).prefetching.size
+  }
+
+  /**
+   * Test seam: wait for the copies that are in flight.
+   *
+   * A test that reads before this resolves is testing a race, not the cache; a caller in the product never
+   * needs it because a read that arrives too early simply finds nothing and answers as before.
+   */
+  async prefetchIdle(tabId: number, target: NetworkTarget): Promise<void> {
+    const log = this.entry(tabId, target)
+    while (log.prefetching.size > 0) await Promise.allSettled([...log.prefetching])
   }
 
   private onFailed(log: TabLog, payload: Record<string, unknown>): void {
