@@ -74,7 +74,7 @@ export const MAX_TOOL_RESULT_CHARS = 800
 export const MAX_STRUCTURED_RESULT_CHARS = 9_500
 
 /** The message a round-budget cut puts inside the result; pagination must never be implied. */
-export const ROUND_BUDGET_WARNING = '本轮预算不足：结果已按结构裁剪；这不是分页，不能靠 next 补取。'
+export const ROUND_BUDGET_WARNING = '本轮预算不足：结果已按结构裁剪；这不是分页，不能靠翻页补取。'
 
 export interface FitToBudgetResult {
   messages: WireMessageLike[]
