@@ -105,6 +105,26 @@ test('the debug channel uses the same call as the real take-over', () => {
   assert.ok(line === null || true, 'regex kept for readability of the failure message');
 });
 
+test('a hook channel outside the root still refuses when the flag is off', () => {
+  // The first extraction lesson: the root used to be the only file that could register a hook, so
+  // "the hook is guarded" was checked there and nowhere else. `aster:extensions:testLoadFolder`
+  // loads an arbitrary folder and now lives under src/main/ipc/ - the guard has to travel with it,
+  // and a `throw` that only runs when the flag is ON would make the channel a feature.
+  const handlers = [readSource(MAIN)];
+  for (const name of readdirSync(path.join(REPO_ROOT, 'src', 'main', 'ipc'))) {
+    if (name.endsWith('.ts')) handlers.push(readSource(path.join(REPO_ROOT, 'src', 'main', 'ipc', name)));
+  }
+  const sources = handlers.join('\n');
+  const at = sources.indexOf("ipcMain.handle('aster:extensions:testLoadFolder'");
+  assert.notEqual(at, -1, 'the extensions test hook is gone - update this test if that is intended');
+  const body = sources.slice(at, sources.indexOf('})', at));
+  assert.match(
+    body,
+    new RegExp(`if \\(process\\.env\\.${ENV} !== '1'\\) throw`),
+    'the hook channel is reachable with the flag unset - it has become a feature'
+  );
+});
+
 test('the flag is not read anywhere except preload and main', () => {
   // Comments are stripped first: three renderer files legitimately *describe* the variable in
   // a doc comment (bridge.ts, chrome.tsx). A mention in prose is documentation; the thing that
@@ -121,7 +141,9 @@ test('the flag is not read anywhere except preload and main', () => {
       if (entry.isDirectory()) walk(full);
       else if (/\.(ts|tsx)$/.test(entry.name)) {
         const relative = path.relative(REPO_ROOT, full).replaceAll(path.sep, '/');
-        if (relative === 'src/preload/index.ts' || relative === 'src/main/index.ts') continue;
+        // The rule is "the renderer must not decide on the flag", not "only one main file may".
+        // Pinning the composition root's name made every IPC extraction look like a violation.
+        if (relative === 'src/preload/index.ts' || relative.startsWith('src/main/')) continue;
         if (strip(readFileSync(full, 'utf8')).includes(`process.env.${ENV}`)) offenders.push(relative);
       }
     }

@@ -22,21 +22,14 @@ import { firstSentence } from '../shared/agent-attention'
 import { offerTabIds, type RunTabsOffer } from '../shared/agent-run-tabs'
 import { WindowRegistry } from './window-registry'
 import { appArguments, classifyPath, launchTargets } from './launch-targets'
-import { ExtensionManager, MissingFilesError } from './extensions/manager'
+import { ExtensionManager } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
 import { DnrManager } from './extensions/dnr/manager'
 import { protectedFromExtensions } from './extensions/protected-pages'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import { removeStorePackage, setupExtensionSupport } from './extensions/host'
-import {
-  installPackageFile,
-  loadUnpackedFolder,
-  pickFolder,
-  pickPackage,
-  reloadUnpacked,
-  type InstallTarget
-} from './extensions/install'
 import type { ExtensionPrompt, ExtensionResult, ExtensionState } from '../shared/extensions'
+import type { InstallTarget } from './extensions/install'
 import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session'
 import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
@@ -44,6 +37,7 @@ import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
 import { registerSkillsIpc } from './ipc/skills'
 import { registerAgentIpc } from './ipc/agent'
+import { registerExtensionsIpc } from './ipc/extensions'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -4607,100 +4601,18 @@ function registerIpc(): void {
   )
   ipcMain.handle('aster:bookmarks:open', (event) => browserFor(event)?.createTab({ url: 'aster://bookmarks' }) ?? null)
 
-  // Extensions: one state shape for every call, so the surface never reads a list from one moment and
-  // an error from another. A mutation returns the state it produced, not void.
-  ipcMain.handle('aster:extensions:state', () => extensionState())
-  // What the toolbar strip needs: the tab the buttons act on (a webContents id, which is what the
-  // library's <browser-action> element expects) and the pinned extensions in pin order.
-  ipcMain.handle('aster:extensions:toolbar', (event) => {
-    // Extensions are not visible in a private or Little window: the buttons would act on the primary
-    // window's tab, which is a control for a page the person is not looking at.
-    const context = contextOfEvent(event)
-    if (context !== null && context.kind !== 'regular') {
-      return { tabId: -1, pinned: [], partition: null }
-    }
-    const active = browser?.activeTab() ?? null
-    const contents = active === null ? null : browser?.webContentsOf(active.id) ?? null
-    return {
-      tabId: contents === null || contents.isDestroyed() ? -1 : contents.id,
-      // Only extensions with a toolbar action have a button. Chrome shows nothing for one without an
-      // `action`/`browser_action`; drawing an empty square would be a control that does not exist.
-      pinned: (extensions?.list() ?? [])
-        .filter((entry) => entry.pinned && entry.enabled)
-        .filter((entry) => {
-          const manifest = pageSession().extensions.getExtension(entry.id)?.manifest
-          return (
-            manifest !== undefined &&
-            (manifest.action !== undefined ||
-              manifest.browser_action !== undefined ||
-              manifest.page_action !== undefined)
-          )
-        })
-        .map((entry) => entry.id),
-      // Split layout: the shell's session holds no extension state, so the buttons must name the
-      // partition the pages live in or their crx:// icons and clicks resolve to nothing.
-      partition: pageSession() === electronSession.defaultSession ? null : webSessionPartition
-    }
-  })
-  ipcMain.handle('aster:extensions:setEnabled', async (_event, id: string, enabled: boolean) => {
-    try {
-      await extensions?.setEnabled(id, enabled)
-    } catch (error) {
-      reportExtensionResult({
-        code: 'failed',
-        detail: error instanceof MissingFilesError ? error.message : error instanceof Error ? error.message : String(error)
-      })
-    }
-    return extensionState()
-  })
-  ipcMain.handle('aster:extensions:setPinned', (_event, id: string, pinned: boolean) => {
-    extensions?.setPinned(id, pinned)
-    return extensionState()
-  })
-  ipcMain.handle('aster:extensions:remove', async (_event, id: string) => {
-    try {
-      await extensions?.uninstall(id)
-    } catch (error) {
-      reportExtensionResult({
-        code: 'failed',
-        detail: error instanceof Error ? error.message : String(error)
-      })
-    }
-    return extensionState()
-  })
-  ipcMain.handle('aster:extensions:loadUnpacked', () =>
-    extensionInstallTarget(async (target) => {
-      const folder = await pickFolder(target)
-      return folder === null ? { code: 'cancelled' } : loadUnpackedFolder(target, folder)
-    })
-  )
-  ipcMain.handle('aster:extensions:installFile', () =>
-    extensionInstallTarget(async (target) => {
-      const file = await pickPackage(target)
-      return file === null ? { code: 'cancelled' } : installPackageFile(target, file)
-    })
-  )
-  ipcMain.handle('aster:extensions:reload', (_event, id: string) =>
-    extensionInstallTarget((target) => reloadUnpacked(target, id))
-  )
-  ipcMain.handle('aster:extensions:openOptions', (event, id: string) => {
-    const url = extensions?.optionsUrl(id) ?? null
-    if (url === null) return null
-    return browserFor(event)?.createTab({ url, active: true }) ?? null
-  })
-  ipcMain.handle('aster:extensions:answerPrompt', (_event, id: string, allowed: boolean) => {
-    settleExtensionPrompt(id, allowed)
-    return extensionState()
-  })
-  /**
-   * Install a folder whose path was chosen by something other than the native dialog.
-   *
-   * A test hook, off unless ASTER_TEST_HOOKS=1, and it goes through the same prompt and the same load
-   * path as the dialog: a hook that skipped the prompt would verify a flow the product does not have.
-   */
-  ipcMain.handle('aster:extensions:testLoadFolder', (_event, folder: string) => {
-    if (process.env.ASTER_TEST_HOOKS !== '1') throw new Error('test hooks are off')
-    return extensionInstallTarget((target) => loadUnpackedFolder(target, folder))
+  registerExtensionsIpc({
+    extensions: () => extensions,
+    browser: () => browser,
+    contextOfEvent,
+    browserFor,
+    pageSession,
+    webSessionPartition: () => webSessionPartition,
+    defaultSession: electronSession.defaultSession,
+    extensionState,
+    reportExtensionResult,
+    settleExtensionPrompt,
+    extensionInstallTarget
   })
   ipcMain.handle('aster:zoom:step', (event, direction: 1 | -1) => {
     const manager = browserFor(event)
