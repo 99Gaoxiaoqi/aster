@@ -34,11 +34,15 @@ import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session
 import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
-import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
+import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
 import { registerAgentIpc } from './ipc/agent'
+import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerExtensionsIpc } from './ipc/extensions'
+import { registerFindIpc } from './ipc/find'
 import { registerGroupsIpc } from './ipc/groups'
+import { registerHistoryIpc } from './ipc/history'
 import { registerMediaIpc } from './ipc/media'
+import { registerPageIpc } from './ipc/page'
 import { registerRemoteIpc } from './ipc/remote'
 import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSettingsIpc } from './ipc/settings'
@@ -177,7 +181,6 @@ import { ActivityRuntime } from './activity-runtime'
 import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
-import { createPageCommandListener } from './page-commands-ipc'
 import type { AdblockReport, AgentState, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
@@ -3931,18 +3934,7 @@ function registerIpc(): void {
    */
   // The channel name is written here rather than passed in: the wiring gate reads literals, and a
   // channel it cannot see is a channel it cannot prove is handled.
-  ipcMain.handle('aster:page:hang', (event, op: 'wait' | 'stop') =>
-    browserFor(event)?.hangAction(op === 'stop' ? 'stop' : 'wait') ?? { stopped: false, reason: 'not-hanging' }
-  )
-  ipcMain.handle(
-    'aster:page:command',
-    // WebContents satisfies CommandableContents structurally; the interface names only the five
-    // methods the commands use, so the cast is the type system asking to be told what it already is.
-    createPageCommandListener((event) => {
-      const context = contextOfEvent(event as Electron.IpcMainInvokeEvent)
-      return (context?.browser.activePageContents() ?? null) as never
-    })
-  )
+  registerPageIpc({ browserFor, contextOfEvent })
   ipcMain.handle('aster:proxy:read', () => settings?.getProxy() ?? null)
   ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
     const saved = settings?.setProxy(patch) ?? null
@@ -4359,60 +4351,7 @@ function registerIpc(): void {
     return { saved: true, problems }
   })
 
-  ipcMain.handle('aster:page:translatePage', (event, id?: number) => browserFor(event)?.translatePage(id) ?? false)
-  ipcMain.handle('aster:page:translateOriginal', (event, id?: number) => browserFor(event)?.showOriginal(id) ?? false)
-  ipcMain.handle('aster:page:translateSite', (event, id?: number) => browserFor(event)?.toggleSiteTranslation(id) ?? false)
-
-  ipcMain.handle('aster:page:reader', (event, id?: number) => browserFor(event)?.openReader(id) ?? false)
-
-  /**
-   * Find in the page, through Chromium's own finder.
-   *
-   * The count is not this app's arithmetic: `findInPage` returns a request id and reports the match
-   * through a `found-in-page` event, per webContents. So the listener is attached to the page that is
-   * showing right now, and the answer is forwarded to the window as `aster:find:result`.
-   *
-   * The listener is removed before the next search, because one left attached to a page that has since
-   * navigated reports matches for a page nobody is looking at.
-   */
-  ipcMain.handle('aster:find:start', (event, text: unknown, options: unknown) => {
-    const manager = browserFor(event)
-    const query = typeof text === 'string' ? text : ''
-    const wc = manager?.activeWebContents() ?? null
-    if (wc === null) return { started: false, reason: '没有在显示的页面' }
-    if (query === '') {
-      wc.stopFindInPage('clearSelection')
-      return { started: false, reason: '' }
-    }
-    const forward = (options as { forward?: boolean } | null)?.forward !== false
-    const findNext = (options as { findNext?: boolean } | null)?.findNext === true
-    const context = contextOfEvent(event)
-
-    const listener = (_eventInner: Electron.Event, result: Electron.FoundInPageResult): void => {
-      if (context === null || context.win.isDestroyed()) return
-      context.win.webContents.send('aster:find:result', {
-        current: result.activeMatchOrdinal,
-        total: result.matches
-      })
-    }
-    wc.removeAllListeners('found-in-page')
-    wc.on('found-in-page', listener)
-    // `findNext` with a text means "continue this search", which is what Enter does; without it the
-    // search starts over, which is what typing another character means.
-    wc.findInPage(query, { forward, findNext })
-    return { started: true, reason: '' }
-  })
-
-  ipcMain.handle('aster:find:stop', (event) => {
-    const manager = browserFor(event)
-    const wc = manager?.activeWebContents() ?? null
-    if (wc === null) return false
-    wc.removeAllListeners('found-in-page')
-    // keepSelection: closing the bar leaves the found text selected, the way every browser does.
-    manager?.stopFindInPage('keepSelection')
-    return true
-  })
-
+  registerFindIpc({ browserFor, contextOfEvent })
 
   ipcMain.handle('aster:data:counts', async () => {
     const session = profileSessionFor(activeProfileId())
@@ -4497,27 +4436,7 @@ function registerIpc(): void {
     return false
   })
 
-  ipcMain.handle('aster:bookmarks:list', () => currentStores().bookmarks.list())
-  ipcMain.handle('aster:bookmarks:query', (_event, text: string) => currentStores().bookmarks.query(text))
-  ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
-    const saved = mutateBookmarks(activeProfileId(), (store) => store.add(url, title))
-    // The shell owns the feedback: a mini bar under the address bar, which does not leave the
-    // window. The OS notification this used to fire interrupted whatever the person was doing and
-    // was invisible when the window was focused.
-    if (saved !== null) {
-      broadcast({ type: 'ux', notice: { kind: 'bookmark-added', url: saved.url, title: saved.title, addedAt: saved.addedAt } })
-    }
-    return saved
-  })
-  ipcMain.handle('aster:bookmarks:restore', (_event, bookmark: unknown, index: unknown) =>
-    mutateBookmarks(activeProfileId(), (store) =>
-      store.restore(bookmark as Parameters<BookmarkStore['restore']>[0], Number(index))
-    )
-  )
-  ipcMain.handle('aster:bookmarks:remove', (_event, url: string) =>
-    mutateBookmarks(activeProfileId(), (store) => store.remove(url))
-  )
-  ipcMain.handle('aster:bookmarks:open', (event) => browserFor(event)?.createTab({ url: 'aster://bookmarks' }) ?? null)
+  registerBookmarksIpc({ currentStores, activeProfileId, mutateBookmarks, broadcast, browserFor })
 
   registerExtensionsIpc({
     extensions: () => extensions,
@@ -4548,20 +4467,9 @@ function registerIpc(): void {
   registerSettingsAgentIpc({ settings: () => settings, agent: () => agent, activityRuntime: () => activityRuntime })
 
   registerScheduledIpc({ scheduled: () => scheduled })
-  ipcMain.handle('aster:history:list', (_event, options: { query?: string; limit?: number } = {}) => {
-    // The display merge, not the store's stream: imported visits were appended to their own file and the store
-    // never reads it. `suggest` below stays on the raw store - see the note on `historyListRows`.
-    return historyListRows(options).rows
-  })
-  // A separate channel from `list`, because the two questions are different: the history page shows the
-  // stream (one line per visit, in order), and the address bar shows one row per url ranked by how often
-  // and how recently it was visited. Folding the stream in the page would hide repeat visits, and ranking
-  // in the address bar without folding puts the same site on ten lines.
   registerSiteSearchIpc({ browserFor, managerOfTab, siteSearch: () => siteSearch })
 
-  ipcMain.handle('aster:history:suggest', (_event, options: { query?: string; limit?: number } = {}) => {
-    return currentStores().history.suggest(options)
-  })
+  registerHistoryIpc({ currentStores, historyListRows })
 
   // ── Web search ─────────────────────────────────────────────────────────────────────────────
   // The key lives in main and never crosses IPC back to the renderer: the surface only learns

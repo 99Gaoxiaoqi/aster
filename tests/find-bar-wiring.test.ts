@@ -18,7 +18,7 @@
  * `webContents.findInPage`, and no amount of reading source can stand in for it.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -170,7 +170,7 @@ test('the bar can tell "not wired" from "no results"', () => {
 test('the whole chain from the bar to findInPage is connected', () => {
   const findBar = code(FIND_BAR);
   const preload = code('src/preload/index.ts');
-  const main = code('src/main/index.ts');
+  const main = handlerCorpus();
 
   // 1. the component calls start and stop
   assert.match(findBar, /findApi\(\)\.start\(/, 'the bar never starts a search')
@@ -189,3 +189,13 @@ test('the whole chain from the bar to findInPage is connected', () => {
   assert.match(main, /send\('aster:find:result'/, 'main never emits the count')
   assert.match(preload, /on\('aster:find:result'/, 'the preload listens for a different event')
 })
+
+/** Every file that may register a handler: the root plus one file per family under `src/main/ipc/`. */
+const handlerCorpus = (): string => {
+  // `code` takes a path in this file, so the corpus is one code() per file.
+  const paths = ['src/main/index.ts']
+  for (const name of readdirSync(path.join(REPO_ROOT, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) paths.push(`src/main/ipc/${name}`)
+  }
+  return paths.map(code).join('\n')
+}
