@@ -189,8 +189,8 @@ gate(
 )
 
 /**
- * The composition root stays a composition root. `src/main/index.ts` is the assembly line: 139 imports
- * and 5,388 lines today. The gate holds the line at today's number so extraction can only move it down.
+ * The composition root stays a composition root. `src/main/index.ts` is the assembly line: 135 imports
+ * and 4,803 lines today. The gate holds the line at today's number so extraction can only move it down.
  */
 const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootLines = readFileSync(compositionRoot, 'utf8').split('\n').length
