@@ -93,6 +93,12 @@ export interface ObserveOptions {
   readonly format: 'aria' | 'dom'
   readonly limit: number
   readonly start: number
+  /** 只在这一棵子树里找（CSS 选择器）。一个都匹配不到 ⇒ 结果为空，不是"退回全页"。 */
+  readonly within?: string
+  /** 只要这个 role（`roleOf` 的返回值，例如 `button`）。 */
+  readonly role?: string
+  /** 只要名字里含这段文字（大小写不敏感）。真站的名字是长中文标题，子串匹配会命中多条，这是预期的。 */
+  readonly text?: string
 }
 
 export interface ActCommand {
@@ -129,9 +135,23 @@ ${RUNTIME}
   state.elements = [];
   state.names = [];
   const warnings = [];
-  const candidates = Array.from(document.querySelectorAll(INTERACTIVE));
+  // 收窄在**页面里**做：把 300 条发给模型再让它自己筛，等于把 8 页一次给它看，
+  // 正是这张卡要消掉的成本。三层都是可选的，缺省 = 今天的行为，一个字节都不变。
+  const within = ${lit(options.within ?? null)};
+  const wantRole = ${lit(options.role ?? null)};
+  const wantText = ${lit(options.text === undefined || options.text === null ? null : String(options.text).toLowerCase())};
+  const roots = within === null ? null : Array.from(document.querySelectorAll(within));
+  const all = Array.from(document.querySelectorAll(INTERACTIVE));
+  const candidates = all.filter((element) => {
+    if (roots !== null && !roots.some((root) => root === element || root.contains(element))) return false;
+    if (wantRole !== null && roleOf(element) !== wantRole) return false;
+    if (wantText !== null && !labelOf(element).toLowerCase().includes(wantText)) return false;
+    return true;
+  });
   const nodes = [];
   let invisible = 0;
+  let scanned = 0;
+  for (const element of all) if (visible(element)) scanned += 1;
   for (const element of candidates) {
     if (!visible(element)) { invisible += 1; continue; }
     const index = state.elements.push(element) - 1;
@@ -165,6 +185,7 @@ ${RUNTIME}
     nodes: page,
     warnings,
     total,
+    scanned,
     next: start + page.length < total ? start + page.length : null,
     generation: state.generation,
     title: document.title || '',

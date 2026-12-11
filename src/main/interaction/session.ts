@@ -97,6 +97,8 @@ export interface ObserveAnswer {
   readonly complete: boolean
   readonly next: number | null
   readonly total: number
+  /** 过滤前的可见控件数。`total` 是过滤后的；两者一起才说明"收窄掉了多少"。 */
+  readonly scanned?: number
   readonly warnings: readonly string[]
   readonly timedOut?: true
 }
@@ -192,7 +194,7 @@ export class Interaction {
   async observe(
     tabId: number,
     contents: WebContents,
-    options: { format?: 'aria' | 'dom'; start?: number; limit?: number } = {}
+    options: { format?: 'aria' | 'dom'; start?: number; limit?: number; within?: string; role?: string; text?: string } = {}
   ): Promise<ObserveAnswer> {
     const book = this.book(tabId)
     const generation = book.begin()
@@ -205,8 +207,17 @@ export class Interaction {
     const ceiling = format === 'dom' ? 200 : 80
     const fallback = format === 'dom' ? DOM_DEFAULT_LIMIT : ARIA_DEFAULT_LIMIT
     const limit = Math.min(ceiling, Math.max(1, Math.trunc(options.limit ?? fallback)))
+    // 空串与纯空白当成"没给"：否则 `text: ''` 会变成"匹配任何名字"，看起来像收窄、实际一条都没筛掉。
+    const narrow = (value: string | undefined): string | undefined => {
+      if (value === undefined) return undefined
+      const trimmed = value.trim()
+      return trimmed === '' ? undefined : trimmed
+    }
+    const within = narrow(options.within)
+    const role = narrow(options.role)
+    const text = narrow(options.text)
     const answered = await withTimeout(
-      run(contents, observeScript({ generation, format, limit, start })),
+      run(contents, observeScript({ generation, format, limit, start, within, role, text })),
       OBSERVE_TIMEOUT_MS
     )
     if (answered.timedOut || answered.value === undefined) {
@@ -255,6 +266,8 @@ export class Interaction {
       lines: notice === null ? kept.map(readable) : [notice, ...kept.map(readable)],
       nodes: kept,
       complete: kept.length === nodes.length && value.next === null,
+      // 过滤前的可见控件数：`total` 是过滤后的，两者一起才说明"收窄掉了多少"。
+      ...(typeof value.scanned === 'number' ? { scanned: value.scanned } : {}),
       next: kept.length < nodes.length ? start + kept.length : typeof value.next === 'number' ? value.next : null,
       total,
       warnings
