@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { Compass, Clock, Keyboard, Puzzle, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
@@ -479,6 +479,14 @@ export function SettingsPage(): ReactElement | null {
   const motionLive = useMotionLive()
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const [pane, setPane] = useState<string>('general')
+  // Another surface (the composer's 「管理引擎…」) can ask for a section. Applied in a layout effect so
+  // the dialog's first painted frame is already on that pane, not the one it last showed.
+  const consumeSettingsSection = useShell((state) => state.consumeSettingsSection)
+  useLayoutEffect(() => {
+    if (!open) return
+    const section = consumeSettingsSection()
+    if (section !== null) setPane(section)
+  }, [open, consumeSettingsSection])
   // A pane switch cross-dissolves through the View Transitions API: the old pane's snapshot fades
   // into the new one in place (Apple System Settings' move), instead of the old vanishing while the
   // new one rises. Scoped to the panes box by its view-transition-name, so the nav list holds still.

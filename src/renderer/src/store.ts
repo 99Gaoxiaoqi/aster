@@ -64,6 +64,11 @@ interface ShellStore {
   splitId: number | null
   setSplitId: (id: number | null) => void
   settingsOpen: boolean
+  /** The Settings section another surface asked for; consumed by the page when it opens. */
+  settingsSection: string | null
+  /** Opens Settings on one section in the same update, so it cannot paint the old pane first. */
+  openSettings: (section?: string) => void
+  consumeSettingsSection: () => string | null
   /**
    * How many overlays that are not store flags are covering the page right now.
    *
@@ -238,6 +243,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   skillRunRequest: null,
   splitId: null,
   settingsOpen: false,
+  settingsSection: null,
   coveringPage: 0,
   coverPage: (add) => set((state) => ({ coveringPage: Math.max(0, state.coveringPage + (add ? 1 : -1)) })),
   firstRunOpen: false,
@@ -319,6 +325,12 @@ export const useShell = create<ShellStore>((set, get) => ({
   clearSkillRunRequest: (id) =>
     set((state) => (state.skillRunRequest?.id === id ? { skillRunRequest: null } : {})),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  openSettings: (section) => set({ settingsOpen: true, settingsSection: section ?? null }),
+  consumeSettingsSection: () => {
+    const section = get().settingsSection
+    if (section !== null) set({ settingsSection: null })
+    return section
+  },
   setFirstRunOpen: (firstRunOpen) => set({ firstRunOpen }),
   setExtensionPromptOpen: (extensionPromptOpen) => set({ extensionPromptOpen }),
   setFindOpen: (findOpen) => set({ findOpen }),

@@ -290,6 +290,39 @@ export const resolveStoredSelection = (
   return { selection, matched }
 }
 
+/** The model an engine runs when nobody chose one: its declared default row, else the first it offers. */
+export const defaultModelOf = (engine: EngineInfo | undefined): string =>
+  (engine?.models.find((model) => model.isDefault) ?? engine?.models[0])?.id ?? ''
+
+/**
+ * The pair a new conversation starts on.
+ *
+ * With a global default engine, the default wins and the open conversation is not consulted - that is
+ * the point of the choice, and the second New chat must land there too, not "inherit" its way there
+ * from the first one. The model is the last one used on that engine, unless the catalog no longer
+ * offers it; then the engine's own default row is the answer, never another engine's model.
+ *
+ * With no default (`''` - never chosen, including every settings file written before it existed),
+ * this returns the inherited pair unchanged, so a new chat keeps the pre-default behaviour exactly.
+ *
+ * The engine is kept even when it cannot run right now: `selectForChat` turns that into the existing
+ * `selectionProvisional` contract, which runs the fallback without writing it over what was asked for.
+ */
+export const newChatSelection = (
+  engines: readonly EngineInfo[],
+  defaultEngine: string,
+  lastUsed: Readonly<Record<string, string>>,
+  inherited: Partial<EngineSelection> | null
+): Partial<EngineSelection> | null => {
+  const engineId = defaultEngine.trim()
+  if (engineId === '') return inherited
+  const engine = engineById(engines, engineId)
+  const wanted = (lastUsed[engineId] ?? '').trim()
+  const model =
+    wanted !== '' && engine?.models.some((entry) => entry.id === wanted) ? wanted : defaultModelOf(engine)
+  return { engineId, model }
+}
+
 // ---------------------------------------------------------------- discovered models
 
 /** A model as a provider listed it: an id, and capabilities where the provider bothered to say. */

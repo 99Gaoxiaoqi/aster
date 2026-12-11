@@ -26,7 +26,7 @@ import { APPEARANCE_DEFAULTS, BEHAVIOUR_DEFAULTS, sanitizeAppearance } from './s
 import { parseLayout } from './session-partition'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
-import { DEFAULT_ENGINE_MODELS, sanitizeEngineModels } from './engine-models'
+import { DEFAULT_ENGINE_MODELS, NO_DEFAULT_ENGINE, sanitizeDefaultEngine, sanitizeEngineModels } from './engine-models'
 import { parseWithSchema, type ParsedStore, type Schema } from './store-schema'
 import { parseNewWindowTarget } from '../shared/window-model'
 import { DEFAULT_PROVIDER_BASE_URL, normalizeProviderBaseUrl } from '../shared/provider-endpoint'
@@ -69,6 +69,7 @@ export const SETTINGS_SCHEMA: Schema = {
   proxy: { kind: 'custom', default: PROXY_DEFAULTS, parse: sanitizeProxy },
   agentModels: { kind: 'custom', default: DEFAULT_AGENT_MODELS, parse: sanitizeAgentModels },
   engineModels: { kind: 'custom', default: DEFAULT_ENGINE_MODELS, parse: sanitizeEngineModels },
+  defaultEngine: { kind: 'custom', default: NO_DEFAULT_ENGINE, parse: sanitizeDefaultEngine },
   siteLearning: { kind: 'boolean', default: true },
   skillsMarketUrl: { kind: 'string', default: '' },
   hiddenSelectionSites: { kind: 'stringArray', default: [], limit: 500 },

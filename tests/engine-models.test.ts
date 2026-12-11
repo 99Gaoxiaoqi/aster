@@ -3,9 +3,10 @@
  *
  * `settings.engineModels` is a menu tag, and three of its properties are the kind that fail silently:
  *
- * 1. **A file from before this existed reads back as `{}`, not `undefined`.** Written as a `missing`
- *    case below because the two look identical in the app and differ on disk: `undefined` means the
- *    next real write has no previous map to merge with, and "never switched" becomes two states.
+ * 1. **A file from before this existed reads back as `{}` and `''`, not `undefined`.** Written as a
+ *    `missing` case below because the two look identical in the app and differ on disk: `undefined`
+ *    means the next real write has no previous value to merge with, and "never switched" becomes two
+ *    states. `''` is the default engine's "nobody chose", so new chats keep inheriting.
  * 2. **Nothing is recorded when the switch does not happen.** The write sits after the switch's own
  *    answer, so a refusal (a reply is running, the engine is not ready, the model is gone) leaves the
  *    file alone. A test that only exercised the success path would pass with the write on the click.
@@ -16,7 +17,7 @@
  * Nothing here reads the engine catalog, so a stale engine id is a key nobody draws, not an error.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test, { after } from 'node:test'
@@ -24,6 +25,7 @@ import test, { after } from 'node:test'
 import {
   DEFAULT_ENGINE_MODELS,
   rememberEngineSwitch,
+  sanitizeDefaultEngine,
   sanitizeEngineModels,
   withEngineModel
 } from '../src/main/engine-models'
@@ -61,16 +63,18 @@ const stateWith = (pair: { engineId?: string; model?: string }): AgentState =>
   }) as AgentState
 
 /** A stand-in for the store, so a test can see whether it was written and with what. */
-const recorder = (start: EngineModelMap = {}) => {
+const recorder = (start: EngineModelMap = {}, startDefault = '') => {
   let map = { ...start }
+  let defaultEngine = startDefault
   const writes: Array<{ engineId: string; model: string }> = []
   let published = 0
   return {
-    models: {
-      current: () => ({ ...map }),
+    engine: {
+      current: () => ({ defaultEngine, engineModels: { ...map } }),
       record: (engineId: string, model: string) => {
         writes.push({ engineId, model })
         map = withEngineModel(map, engineId, model)
+        defaultEngine = engineId
       }
     },
     writes,
@@ -82,6 +86,9 @@ const recorder = (start: EngineModelMap = {}) => {
     },
     get map() {
       return map
+    },
+    get defaultEngine() {
+      return defaultEngine
     }
   }
 }
@@ -90,8 +97,10 @@ test('an install that never switched has the empty map, and {} is what it reads 
   assert.deepEqual(DEFAULT_ENGINE_MODELS, {})
   const { value, report } = readSettings({})
   assert.deepEqual(value.engineModels, {})
+  assert.equal(value.defaultEngine, '')
   // Missing is normal for an older file, not a repair: reporting it would make every upgrade noisy.
   assert.ok(report.missing.includes('engineModels'))
+  assert.ok(report.missing.includes('defaultEngine'))
   assert.deepEqual(report.repaired, [])
 })
 
@@ -129,22 +138,23 @@ test('a switch that answers records what it landed on, and publishes once', asyn
   const host = recorder()
   const state = await rememberEngineSwitch({
     run: async () => stateWith({ engineId: 'pi', model: 'gpt-4.1-mini' }),
-    models: host.models,
+    engine: host.engine,
     publish: host.publish
   })
   assert.equal(state?.engineId, 'pi')
   assert.deepEqual(host.writes, [{ engineId: 'pi', model: 'gpt-4.1-mini' }])
+  assert.equal(host.defaultEngine, 'pi')
   assert.equal(host.published, 1)
 })
 
 test('a switch that throws records nothing - the click is not the event', async () => {
-  const host = recorder({ pi: 'kept' })
+  const host = recorder({ pi: 'kept' }, 'pi')
   await assert.rejects(
     rememberEngineSwitch({
       run: async () => {
         throw new Error('Stop the current reply before switching engines.')
       },
-      models: host.models,
+      engine: host.engine,
       publish: host.publish
     }),
     /Stop the current reply/
@@ -152,37 +162,111 @@ test('a switch that throws records nothing - the click is not the event', async 
   assert.deepEqual(host.writes, [], 'a refused switch must not leave a last-used pair behind')
   assert.equal(host.published, 0)
   assert.deepEqual(host.map, { pi: 'kept' })
+  assert.equal(host.defaultEngine, 'pi', 'a refused switch must not move the global default')
 })
 
 test('the pair already on disk is not written again', async () => {
-  const host = recorder({ pi: 'gpt-4.1-mini' })
+  const host = recorder({ pi: 'gpt-4.1-mini' }, 'pi')
   await rememberEngineSwitch({
     run: async () => stateWith({ engineId: 'pi', model: 'gpt-4.1-mini' }),
-    models: host.models,
+    engine: host.engine,
     publish: host.publish
   })
   assert.deepEqual(host.writes, [])
   assert.equal(host.published, 0)
 })
 
+test('a pair whose map entry matches still writes when the default engine was never chosen', async () => {
+  // The old skip compared the map alone. Without this case, upgrading and pressing the engine the
+  // chat already runs would look like "nothing happened": no write, and `''` would stay on disk.
+  const host = recorder({ pi: 'gpt-4.1-mini' }, '')
+  await rememberEngineSwitch({
+    run: async () => stateWith({ engineId: 'pi', model: 'gpt-4.1-mini' }),
+    engine: host.engine,
+    publish: host.publish
+  })
+  assert.deepEqual(host.writes, [{ engineId: 'pi', model: 'gpt-4.1-mini' }])
+  assert.equal(host.defaultEngine, 'pi')
+  assert.equal(host.published, 1)
+})
+
+test('a refused switch leaves settings.json byte-identical', async () => {
+  const file = fresh()
+  const store = new SettingsStore(file)
+  store.rememberEngine('pi', 'gpt-4.1-mini')
+  const before = readFileSync(file)
+  let published = 0
+  await assert.rejects(
+    rememberEngineSwitch({
+      run: async () => {
+        throw new Error('That engine is not available.')
+      },
+      engine: {
+        current: () => ({ defaultEngine: store.getDefaultEngine(), engineModels: store.getEngineModels() }),
+        record: (engineId, model) => store.rememberEngine(engineId, model)
+      },
+      publish: () => {
+        published++
+      }
+    }),
+    /not available/
+  )
+  // Bytes, not the in-memory value: a half-written or rewritten file is the failure this rules out.
+  assert.deepEqual(readFileSync(file), before)
+  assert.equal(published, 0)
+  assert.equal(store.getDefaultEngine(), 'pi')
+  assert.deepEqual(store.getEngineModels(), { pi: 'gpt-4.1-mini' })
+})
+
+test('a switch that only changes effort leaves settings.json byte-identical', async () => {
+  // Effort lives on the chat (`chat.effort`), not in this file. An effort-only switch comes back with
+  // the same engine and model, so there is nothing to record - and rewriting the file anyway would
+  // make "settings moved while I only changed the thinking level" true.
+  const file = fresh()
+  const store = new SettingsStore(file)
+  store.rememberEngine('claude-code', 'sonnet')
+  const before = readFileSync(file)
+  let published = 0
+  await rememberEngineSwitch({
+    run: async () => stateWith({ engineId: 'claude-code', model: 'sonnet' }),
+    engine: {
+      current: () => ({ defaultEngine: store.getDefaultEngine(), engineModels: store.getEngineModels() }),
+      record: (engineId, model) => store.rememberEngine(engineId, model)
+    },
+    publish: () => {
+      published++
+    }
+  })
+  assert.deepEqual(readFileSync(file), before)
+  assert.equal(published, 0)
+})
+
 test('a switch that produced no pair (no engine chosen yet) records nothing', async () => {
   const host = recorder()
-  await rememberEngineSwitch({ run: async () => stateWith({}), models: host.models, publish: host.publish })
+  await rememberEngineSwitch({ run: async () => stateWith({}), engine: host.engine, publish: host.publish })
   assert.deepEqual(host.writes, [])
   assert.equal(host.published, 0)
 })
 
-test('the store writes the map to disk and leaves the rest of the file alone', () => {
+test('the default engine goes through the same string rule as every other stored id', () => {
+  assert.equal(sanitizeDefaultEngine('  claude-code  '), 'claude-code')
+  assert.equal(sanitizeDefaultEngine(''), '')
+  for (const raw of [null, undefined, 3, true, [], {}]) assert.equal(sanitizeDefaultEngine(raw), '')
+  assert.equal(sanitizeDefaultEngine('x'.repeat(500)).length, 200)
+})
+
+test('the store writes both fields to disk in one call and leaves the rest of the file alone', () => {
   const file = fresh()
   const store = new SettingsStore(file)
   store.patch({ agentTabLimit: 7 })
 
-  store.setEngineModel('pi', 'gpt-4.1-mini')
-  store.setEngineModel('claude-code', 'sonnet')
+  store.rememberEngine('pi', 'gpt-4.1-mini')
+  store.rememberEngine('claude-code', 'sonnet')
 
   // A second store reads the file the first one wrote; this is the on-disk claim, not a field read.
   const reopened = new SettingsStore(file)
   assert.deepEqual(reopened.getEngineModels(), { pi: 'gpt-4.1-mini', 'claude-code': 'sonnet' })
+  assert.equal(reopened.getDefaultEngine(), 'claude-code')
   assert.equal(reopened.get().agentTabLimit, 7)
 })
 
@@ -195,6 +279,7 @@ test('a settings file written before engineModels existed reads back as {} throu
   )
   const store = new SettingsStore(file)
   assert.deepEqual(store.getEngineModels(), {})
+  assert.equal(store.getDefaultEngine(), '')
   // The premise of the test is a file that exists; a store that silently started from defaults would
   // also report {}, so the value beside it is asserted too.
   assert.ok(existsSync(file))
