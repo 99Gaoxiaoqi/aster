@@ -23,6 +23,7 @@ import { RefBook, refProblemMessage, type RefProblem } from './refs'
 
 /** Ceilings from the design's A3. Named here so the tool layer cannot quietly pick a different one. */
 export const OBSERVE_TIMEOUT_MS = 10_000
+/** Only the dispatch half of `act`; the settle window below has its own ceiling. See ACT_TOTAL_CEILING_MS. */
 export const ACT_TIMEOUT_MS = 15_000
 export const EXPECT_DEFAULT_TIMEOUT_MS = 5_000
 export const EXPECT_MAX_TIMEOUT_MS = 30_000
@@ -30,6 +31,15 @@ export const EXPECT_MAX_TIMEOUT_MS = 30_000
 /** How long the page must stay quiet before a window counts as settled, and the window's own ceiling. */
 export const QUIET_SPAN_MS = 300
 export const SETTLE_CEILING_MS = 3_000
+
+/**
+ * What `act` can really take: dispatch (15 s) plus the settle window (3 s).
+ *
+ * The two budgets are deliberately separate - dispatch is a page script, the window is an observation -
+ * so the total is their sum, not the larger of them. The tool layer quotes this number; nobody should
+ * describe `act` as a 15 s tool.
+ */
+export const ACT_TOTAL_CEILING_MS = ACT_TIMEOUT_MS + SETTLE_CEILING_MS
 
 export interface ObserveNode {
   readonly ref: string
@@ -189,6 +199,10 @@ export class Interaction {
    *
    * The order matters: dispatch, then watch. A window that starts before the click would include the
    * page's previous activity and call it this action's effect.
+   *
+   * Two budgets, not one: dispatch may take ACT_TIMEOUT_MS and the window SETTLE_CEILING_MS more, so the
+   * worst case here is ACT_TOTAL_CEILING_MS. Keeping them apart is what lets a settled:false answer say
+   * whether the page was slow or never went quiet.
    */
   async act(
     tabId: number,
@@ -252,6 +266,8 @@ export class Interaction {
       ...(contents.getURL() !== before.url
         ? { navigated: { url: contents.getURL(), title: contents.getTitle() } }
         : {}),
+      // Boundary top-up, not the mechanism: the race above is what enforces the dispatch ceiling. This
+      // only covers the case where it lands exactly on the boundary and the race settles first.
       ...(Date.now() - started > ACT_TIMEOUT_MS ? { timedOut: true as const } : {})
     }
   }
