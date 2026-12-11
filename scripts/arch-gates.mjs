@@ -8,7 +8,7 @@
  *
  * Run: node scripts/arch-gates.mjs [--json]
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, dirname, resolve, relative } from 'node:path'
 
 const SRC = resolve(process.cwd(), 'src')
@@ -134,7 +134,10 @@ const edgeCount = [...graph.values()].reduce((sum, deps) => sum + deps.size, 0)
 const found = cycles(graph).map((c) => c.join(','))
 const allowed = KNOWN_CYCLES.map((c) => [...c].sort().join(','))
 const fresh = found.filter((c) => !allowed.includes(c))
-const fixed = allowed.filter((c) => !found.includes(c))
+// An entry only describes this tree if the files it names are here. A test fixture with two files is not the
+// repo, and its allowlist is empty by construction - so "gone" is only meaningful for entries we can see.
+const present = (entry) => entry.split(',').every((file) => existsSync(join(SRC, file)))
+const fixed = allowed.filter((c) => !found.includes(c) && present(c))
 // The allowlist must equal reality, not merely cover it: an entry for a cycle that no longer exists is a hole,
 // because the day someone writes that cycle again the gate says "known". Fixing a cycle therefore fails this
 // gate until its line is deleted - one line, in the commit that fixed it.
