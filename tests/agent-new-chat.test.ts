@@ -19,6 +19,12 @@ import test from 'node:test'
 
 const root = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
 const panel = readFileSync(join(root, 'src/renderer/src/agent-panel.tsx'), 'utf8')
+// The panel was split on 2026-12-12: the chat list and its dialog moved to agent-chat-list.tsx, and the
+// shared refresh went with them (it is used by the dialog *and* by the title bar, so it lives in neither).
+// These assertions are about "one copy, two callers", not about which file holds it - so they read both.
+const chatList = readFileSync(join(root, 'src/renderer/src/agent-chat-list.tsx'), 'utf8')
+const panelAndChatList = `${panel}
+${chatList}`
 const messages = readFileSync(join(root, 'src/renderer/src/messages.ts'), 'utf8')
 
 test('the title bar has a one-click new conversation, named for a screen reader', () => {
@@ -35,9 +41,10 @@ test('it is disabled with a reason on a run and on an empty conversation', () =>
 })
 
 test('the new conversation goes through the same change helper as the dialog', () => {
-  const definitions = panel.match(/const applyChatChange =/g) ?? []
+  assert.match(panel, /import \{[^}]*applyChatChange[^}]*\} from '\.\/agent-chat-list'/, 'the panel no longer imports the shared refresh')
+  const definitions = panelAndChatList.match(/const applyChatChange =/g) ?? []
   assert.equal(definitions.length, 1, 'a second copy of the chat state refresh has appeared')
-  const uses = panel.match(/applyChatChange\(\{ setAgent, setChats \}/g) ?? []
+  const uses = panelAndChatList.match(/applyChatChange\(\{ setAgent, setChats \}/g) ?? []
   assert.equal(uses.length, 2, 'the title bar and the dialog no longer share one refresh')
 })
 
