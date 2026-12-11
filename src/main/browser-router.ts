@@ -57,6 +57,15 @@ export interface AgentBrowser {
   privateTab(id: number): boolean
   accessibleToAgent(id: number): boolean
   accessibleToCaller(caller: string, id: number, grant?: ExternalGrant): boolean
+  /**
+   * Whether this caller owns the tab, as opposed to being allowed to look at it.
+   *
+   * Declared here because the guard's write rule asks for it: without the declaration the interface
+   * says the object cannot answer, so a write row would have to treat every tab as not owned. The
+   * implementation has existed on the router since the owner rule landed - this only stops the type
+   * from hiding it.
+   */
+  ownsTab(caller: string, id: number): boolean
   readTab(id?: number, maxChars?: number): Promise<TabReadResult>
   screenshotTab(id?: number): Promise<TabScreenshotResult>
   openAgentTab(url: string, group?: string, profileId?: string, owner?: string): Promise<TabInfo>
