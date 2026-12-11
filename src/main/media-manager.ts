@@ -396,7 +396,7 @@ export class MediaManager {
       // A different page URL: only yt-dlp knows whether it holds a video, so do not call it empty.
       return 'unknown'
     }
-    if (entry.webContents.isLoading()) return 'unknown'
+    if (entry.webContents.isLoadingMainFrame()) return 'unknown'
     return this.mediaElementAnswer(entry.webContents)
   }
 

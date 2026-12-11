@@ -71,7 +71,7 @@ class FakeContents {
     return 'Plain page'
   }
 
-  isLoading(): boolean {
+  isLoadingMainFrame(): boolean {
     return this.loading
   }
 
