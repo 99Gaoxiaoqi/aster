@@ -35,6 +35,8 @@ class FakeTarget implements NetworkTarget {
   destroyed = false
   /** When true, the renderer has let go of every body: what a late read actually meets. */
   bodiesGone = false
+  /** Request ids whose `getResponseBody` never answers: a renderer that stopped responding. */
+  readonly hung = new Set<string>()
   commands: string[] = []
   bodies = new Map<string, { body: string; base64Encoded: boolean }>()
   private messageListeners: Array<(event: unknown, method: string, params: unknown) => void> = []
@@ -70,6 +72,7 @@ class FakeTarget implements NetworkTarget {
       if (method !== 'Network.getResponseBody') return Promise.resolve({})
       if (this.bodiesGone) return Promise.reject(new Error('No resource with given identifier found'))
       const requestId = (params as { requestId?: string } | undefined)?.requestId ?? ''
+      if (this.hung.has(requestId)) return new Promise<never>(() => undefined)
       const body = this.bodies.get(requestId)
       if (body === undefined) return Promise.reject(new Error('No resource with given identifier found'))
       return Promise.resolve(body)
@@ -201,6 +204,33 @@ test('with the copies turned off the same read goes back to saying it is unreada
   const late = await log.read(1, target, 'big', 'response', NETWORK_BODY_MAX)
   assert.match(late.note ?? '', /不可读/, 'this is the shape P1 is measured against')
   assert.equal(late.body, '')
+})
+
+test('a copy that never answers gives its slot back, so the next body is still copied', async () => {
+  const target = new FakeTarget()
+  const log = new NetworkLog(NETWORK_RING_SIZE, PREFETCH_ENTRIES, 20)
+  log.watch(1, target)
+  target.hung.add('stuck')
+  target.bodies.set('stuck', { body: json(500), base64Encoded: false })
+  response(log, target, 1, 'stuck', { body: json(500) })
+  assert.equal(log.prefetchInFlight(1, target), 1)
+  const started = Date.now()
+  await log.prefetchIdle(1, target)
+  // It has to be the ceiling that ended the wait, not the promise: an instantaneous return here would mean
+  // the copy was dropped for some other reason and this test would be evidence of the wrong thing. If the
+  // ceiling is removed entirely, `prefetchIdle` never resolves and the run names this test instead.
+  assert.ok(Date.now() - started >= 15, 'the abandoned copy should have been waited on, then given up')
+
+  // The hung copy is abandoned rather than left holding a slot: without the ceiling this would sit at 1
+  // and, six such responses later, end this tab's pre-fetching with nothing to show for it.
+  assert.equal(log.prefetchInFlight(1, target), 0)
+  assert.equal(log.prefetchedOf(1, target).has('stuck'), false)
+
+  const body = json(600)
+  target.bodies.set('next', { body, base64Encoded: false })
+  response(log, target, 1, 'next', { body })
+  await log.prefetchIdle(1, target)
+  assert.equal(log.prefetchedOf(1, target).get('next')?.text, body)
 })
 
 test('a new collection starts with no copies left over', async () => {

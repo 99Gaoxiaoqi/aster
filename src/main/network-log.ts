@@ -50,6 +50,10 @@ export const PREFETCH_ENTRIES = 8
  * Deliberately the same number as `NETWORK_BODY_MAX`: this cache exists to answer a read that would have
  * been cut at that ceiling anyway, and a copy that is cut differently from the live answer would make the
  * same request describe itself two ways. `totalChars` rides along so the cut is still declared.
+ *
+ * It counts **UTF-16 code units**, not bytes - it is `String.length`, because that is what `cutBody` cuts.
+ * A full ring of 8 copies is therefore ~256 KiB of heap for ASCII and ~512 KiB for CJK, and a bound quoted
+ * in bytes would be wrong by that factor on a Chinese page.
  */
 export const PREFETCH_BODY_MAX = NETWORK_BODY_MAX
 
@@ -58,11 +62,27 @@ export const PREFETCH_BODY_MAX = NETWORK_BODY_MAX
  *
  * They would be cut to `PREFETCH_BODY_MAX` for the model either way, and the copy is taken by decoding the
  * whole payload in this process first - so the ceiling is about the transient cost, not the kept cost.
+ *
+ * It is checked against `encodedDataLength` **before** `getResponseBody` is sent, so a body this large is
+ * never materialised. That is also the limit of the promise: `encodedDataLength` is bytes on the wire, and
+ * a highly compressible JSON can decode to far more than its wire size. This keeps obvious giants out; it
+ * is not a hard bound on what one decode can cost, and it is not meant to be read as one.
  */
 export const PREFETCH_SKIP_ABOVE = 4 * 1024 * 1024
 
 /** How many copies may be in flight per tab. A page that fires fifty XHRs at once must not queue fifty. */
 const PREFETCH_IN_FLIGHT_MAX = 6
+
+/**
+ * How long one copy may take before it is given up on.
+ *
+ * The slots above are what stops a burst of responses from turning into a burst of protocol calls, and a
+ * slot is only released when its copy settles. A renderer that stops answering would therefore hold slots
+ * forever and end that tab's pre-fetching with nothing to show for it - the same shape as `warm` without a
+ * ceiling, which is why this is the same kind of number. A copy that times out is a miss, nothing more:
+ * `read` then answers exactly as it did before this cache existed.
+ */
+export const PREFETCH_COPY_TIMEOUT_MS = 3_000
 
 /** Only these are evidence by type; a JSON document body is a page, not a payload. */
 const PREFETCH_TYPES = new Set(['XHR', 'Fetch'])
@@ -207,7 +227,7 @@ export interface NetworkTarget {
 
 /** A body copied when it finished, plus the length the whole thing had before the copy was cut. */
 export interface PrefetchedBody {
-  /** At most `PREFETCH_BODY_MAX` characters: what a live read of the same response would have returned. */
+  /** At most `PREFETCH_BODY_MAX` UTF-16 code units: what a live read of the same response would have returned. */
   readonly text: string
   /** The whole body's length. This is what keeps a cut read from calling 32 KB the payload. */
   readonly totalChars: number
@@ -278,7 +298,9 @@ export class NetworkLog {
   constructor(
     private readonly ring = NETWORK_RING_SIZE,
     /** How many copies to keep. 0 is "off", and the test that proves P1 depends on this cache builds one. */
-    private readonly prefetchEntries = PREFETCH_ENTRIES
+    private readonly prefetchEntries = PREFETCH_ENTRIES,
+    /** How long one copy may take. Shorter in a test that means to hang, never shorter in the product. */
+    private readonly copyTimeoutMs = PREFETCH_COPY_TIMEOUT_MS
   ) {}
 
   /**
@@ -675,9 +697,10 @@ export class NetworkLog {
 
   private async copyBody(log: TabLog, requestId: string): Promise<void> {
     try {
-      const answer = (await log.target.debugger.sendCommand('Network.getResponseBody', {
-        requestId
-      })) as { body?: unknown; base64Encoded?: unknown }
+      const answer = (await this.answerWithin(log, requestId)) as {
+        body?: unknown
+        base64Encoded?: unknown
+      }
       const raw = typeof answer.body === 'string' ? answer.body : ''
       if (raw === '') return
       const binary = answer.base64Encoded === true
@@ -709,6 +732,33 @@ export class NetworkLog {
   /** Test seam: what the copies hold for one tab, in the order they arrived. */
   prefetchedOf(tabId: number, target: NetworkTarget): ReadonlyMap<string, PrefetchedBody> {
     return this.entry(tabId, target).prefetch
+  }
+
+  /**
+   * One `getResponseBody`, but never for longer than the ceiling.
+   *
+   * The losing promise is not cancelled - it cannot be - but `Promise.race` has already attached a handler
+   * to it, so a renderer that answers (or fails) long after the timeout cannot surface as an unhandled
+   * rejection. What the timeout buys is the slot: the copy settles, `finally` releases it, and the next
+   * response still gets one.
+   */
+  private async answerWithin(log: TabLog, requestId: string): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        log.target.debugger.sendCommand('Network.getResponseBody', { requestId }),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('getResponseBody 超时')), this.copyTimeoutMs)
+        })
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  /** Test seam: how many copies this tab is waiting on right now. A number that stays at the cap says why. */
+  prefetchInFlight(tabId: number, target: NetworkTarget): number {
+    return this.entry(tabId, target).prefetching.size
   }
 
   /**
