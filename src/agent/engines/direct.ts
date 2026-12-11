@@ -12,7 +12,7 @@ import { DIRECT_EFFORT_LEVELS, inheritCapabilities, OMITTED_IMAGE_NOTICE, withCo
 import { discoverProviderModels } from '../model-discovery'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
 import type { StoredWireMessage } from '../chat-store'
-import type { AgentEngine, EngineTurnRequest, EngineTurnResult, PendingToolCall } from '../engine'
+import type { AgentEngine, EngineTurnRequest, EngineTurnResult, PendingToolCall } from './contract'
 
 interface StreamChunk {
   choices?: Array<{

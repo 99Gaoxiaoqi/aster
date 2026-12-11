@@ -20,70 +20,25 @@ import {
 } from '../shared/engines'
 import { providerTransportReady } from '../shared/provider-readiness'
 import type { ProviderConfig } from '../shared/types'
-import type { StoredWireMessage } from './chat-store'
 import type { CliLaunch } from './cli-detect'
 import { createDirectEngine } from './engines/direct'
 import { createPiEngine, probePiSupport } from './engines/pi'
 import { createCliEngine, type CliRuntime } from './engines/cli'
 
-export interface ToolFunctionSpec {
-  name: string
-  description: string
-  parameters: {
-    type: 'object'
-    properties: Record<string, unknown>
-    required?: string[]
-    additionalProperties: false
-  }
-}
+// The contract the runners implement lives next door, in `engines/contract.ts`: the runners need these
+// types and this file needs the runners, so keeping them here made the two import each other. Imported
+// for use below, and re-exported so every consumer keeps importing them from this path.
+import type { AgentEngine, CliHost, EngineSet } from './engines/contract'
 
-export interface PendingToolCall {
-  id: string
-  name: string
-  arguments: string
-}
-
-export interface EngineTurnRequest {
-  history: readonly StoredWireMessage[]
-  systemPrompt: string
-  tools: readonly ToolFunctionSpec[]
-  model: string
-  /**
-   * The conversation this turn belongs to. A runner that keeps state across turns (a CLI session)
-   * needs a stable key; the others ignore it.
-   */
-  conversationId: string
-  /** Already negotiated against this model's declaration; null means no effort parameter. */
-  effort: string | null
-  budgetTokens: number
-  /** Characters this turn may send, at most. Trimmed with `budgetTokens`; omitted means the default. */
-  budgetChars?: number
-  signal: AbortSignal
-  onText: (delta: string) => void
-}
-
-export interface EngineTurnResult {
-  content: string
-  toolCalls: PendingToolCall[]
-  startedAt: number
-}
-
-export interface AgentEngine {
-  readonly id: string
-  completeTurn(request: EngineTurnRequest): Promise<EngineTurnResult>
-  /**
-   * The models this runner can point at right now. Called after a conversation is configured; the
-   * configured model is always included, so a provider that cannot list models costs nothing.
-   */
-  listModels(): Promise<readonly EngineModelInfo[]>
-}
-
-export interface EngineSet {
-  engines: Map<string, AgentEngine>
-  catalog: EngineInfo[]
-  /** The static half the catalog is rebuilt from when discovery answers. */
-  facts: EngineFacts
-}
+export type {
+  AgentEngine,
+  CliHost,
+  EngineSet,
+  EngineTurnRequest,
+  EngineTurnResult,
+  PendingToolCall,
+  ToolFunctionSpec
+} from './engines/contract'
 
 /** The catalog with the models discovery returned, per engine. */
 export const catalogWithModels = (
@@ -96,20 +51,6 @@ export const catalogWithModels = (
   if (pi !== undefined && pi.length > 0) discovered.pi = pi
   if (direct !== undefined && direct.length > 0) discovered.direct = direct
   return engineCatalog({ ...facts, discovered })
-}
-
-/** What the CLI runners need from the agent process to expose its tools over MCP. */
-export interface CliHost {
-  tools: readonly ToolFunctionSpec[]
-  /** The tools the turn currently running may execute; the endpoint enforces it per call. */
-  allowedTools(): readonly string[]
-  setAllowedTools(names: readonly string[]): void
-  call(name: string, args: Record<string, unknown>): Promise<unknown>
-  /** Where the MCP config files and the bridge script live. */
-  runtimeDirectory: string
-  bridgePath: string
-  execPath: string
-  platform: NodeJS.Platform
 }
 
 /**

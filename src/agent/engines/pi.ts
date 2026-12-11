@@ -19,7 +19,7 @@ import { discoverProviderModels } from '../model-discovery'
 import { providerTransportReady } from '../../shared/provider-readiness'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
 import type { StoredWireMessage } from '../chat-store'
-import type { AgentEngine, EngineTurnRequest, EngineTurnResult, PendingToolCall } from '../engine'
+import type { AgentEngine, EngineTurnRequest, EngineTurnResult, PendingToolCall } from './contract'
 
 export interface PiSupport {
   available: boolean

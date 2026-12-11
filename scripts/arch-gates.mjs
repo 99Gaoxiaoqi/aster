@@ -19,9 +19,9 @@ const SRC = resolve(process.cwd(), 'src')
  * someone writes that cycle again, the gate calls it "known".
  */
 const KNOWN_CYCLES = [
-  ['agent/engines/cli.ts', 'agent/engines/pi.ts', 'agent/engines/direct.ts', 'agent/engine.ts']
-  // `shared/ipc.ts <-> shared/skill-offer.ts` was here until 2026-12-12: SkillListRow moved to its authority
-  // (`skill-offer.ts`) and the pair became one-way. Gone from the list so it can never be re-admitted as known.
+  // Empty on purpose: both cycles were removed by their own batch (the four engines through a contract
+  // file, and shared/ipc.ts <-> skill-offer.ts by moving the row type to its authority). An entry here
+  // means a cycle we agreed to live with; there is none, so adding one has to be a deliberate edit.
 ]
 
 const SLASH = String.fromCharCode(92)
