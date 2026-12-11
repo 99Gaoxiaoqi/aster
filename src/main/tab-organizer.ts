@@ -131,6 +131,28 @@ export const undoApply = (snapshot: UndoSnapshot, port: OrganizePort): { ok: boo
  * labels it already had and says so. A model outage therefore costs a nicer word, not the feature, and the
  * panel never has to tell the person "nothing could be grouped" while a grouping was sitting there.
  */
+/**
+ * How long a name may take before the proposal goes ahead without one.
+ *
+ * Found the way these things are found: the dialog sat on "grouping…" and never moved, because the model
+ * call never settled - not rejected, not resolved. A promise that never settles is indistinguishable from
+ * work in progress on screen, so the person waits for an answer that is not coming. Twelve seconds is
+ * longer than a short naming turn and shorter than anyone's patience.
+ */
+export const NAMING_DEADLINE_MS = 12_000
+
+const withDeadline = async <T>(work: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${ms}ms`)), ms)
+  })
+  try {
+    return await Promise.race([work, deadline])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export const suggestGroups = async (
   tabs: readonly TabInfo[],
   callModel: (request: { system: string; prompt: string }) => Promise<string>
@@ -139,7 +161,7 @@ export const suggestGroups = async (
   if (!base.ok) return base
   let reply: string
   try {
-    reply = await callModel(buildNamingPrompt(base.proposal))
+    reply = await withDeadline(callModel(buildNamingPrompt(base.proposal)), NAMING_DEADLINE_MS)
   } catch (error) {
     return { ...base, note: `model-unavailable: ${error instanceof Error ? error.message : String(error)}` }
   }

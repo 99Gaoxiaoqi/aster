@@ -60,7 +60,7 @@ import {
 import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind, type WindowOpenTarget } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
-import { OrganizeSessions } from './tab-organizer'
+import { OrganizeSessions, type OrganizePort } from './tab-organizer'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
 import { rememberEngineSwitch } from './engine-models'
@@ -3995,21 +3995,50 @@ function registerIpc(): void {
   // Organising tabs: "suggest" reads and returns, "apply" writes, "undo" puts back. Three handlers rather
   // than one with a mode flag, because a single entry point that can both read and write is one where
   // "just show me" and "do it" look the same from the outside.
+  /**
+   * The organise port: a proposal speaks **tab ids**, `assignGroup` speaks **webContents ids**.
+   *
+   * Found in a window: the first apply moved three of six tabs, because tab ids and webContents ids
+   * happen to run 1,2,3 for a while and then diverge - so the first few matched and the rest were
+   * silently skipped. A silent skip is the worst shape here: the group exists, the sidebar draws it,
+   * and half the tabs that should be in it are not.
+   */
+  const ports = new WeakMap<BrowserManager, OrganizePort>()
+  const organizePortOnce = (manager: BrowserManager): OrganizePort => {
+    const existing = ports.get(manager)
+    if (existing !== undefined) return existing
+    const made: OrganizePort = {
+      listTabs: () => manager.listTabs(),
+      listGroups: () => manager.listGroups(),
+      createGroup: (name, color) => manager.createGroup(name, color),
+      assignGroup: (tabIds, groupId) =>
+        manager.assignGroup(
+          tabIds
+            .map((id) => manager.webContentsOf(id)?.id)
+            .filter((id): id is number => id !== undefined),
+          groupId
+        ),
+      removeGroup: (id) => manager.removeGroup(id)
+    }
+    ports.set(manager, made)
+    return made
+  }
+
   ipcMain.handle('aster:organize:suggest', async (event) => {
     const target = browserFor(event)
     if (target === null) return { ok: false, reason: 'no-tabs' }
-    return organizeSessions.suggest(target, async (request) => {
+    return organizeSessions.suggest(organizePortOnce(target), async (request) => {
       if (agent === null) throw new Error('The agent is not running.')
       return (await agent.organizeTabs(request)).text
     })
   })
   ipcMain.handle('aster:organize:apply', (event) => {
     const target = browserFor(event)
-    return target === null ? { ok: false, reason: 'no-tabs' } : organizeSessions.apply(target)
+    return target === null ? { ok: false, reason: 'no-tabs' } : organizeSessions.apply(organizePortOnce(target))
   })
   ipcMain.handle('aster:organize:undo', (event) => {
     const target = browserFor(event)
-    return target === null ? { ok: false, restored: 0 } : organizeSessions.undo(target)
+    return target === null ? { ok: false, restored: 0 } : organizeSessions.undo(organizePortOnce(target))
   })
   // Same call as takeOver, so a failure here fails through the same throw path the UI already
   // renders. Registered only under ASTER_TEST_HOOKS=1: with the variable unset the channel

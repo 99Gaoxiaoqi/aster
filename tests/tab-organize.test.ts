@@ -15,7 +15,7 @@ import test from 'node:test'
 import type { TabGroupInfo, TabInfo } from '../src/shared/types'
 import { groupTabs } from '../src/shared/tab-groups'
 import { organizersOf, proposeFromTabs } from '../src/shared/tab-organize'
-import { applyProposal, candidatesOf, suggestGroups, undoApply, type OrganizePort } from '../src/main/tab-organizer'
+import { NAMING_DEADLINE_MS, applyProposal, candidatesOf, suggestGroups, undoApply, type OrganizePort } from '../src/main/tab-organizer'
 
 const tab = (id: number, url: string, title = url, extra: Partial<TabInfo> = {}): TabInfo =>
   ({
@@ -227,4 +227,31 @@ test('three aims, one refusal: too few tabs never reaches the classifier', () =>
   const result = proposeFromTabs([tab(1, 'https://a.example'), tab(2, 'https://b.example')])
   assert.equal(result.ok, false)
   if (!result.ok) assert.equal(result.reason, 'too-few-tabs')
+})
+
+/**
+ * The failure this test exists for was found in a window, not here: a model call that never settled left
+ * the dialog on "grouping…" with no button that could end it. A rejected promise is the easy case; a
+ * promise that never answers is the one that looks like work in progress forever.
+ */
+test('a model that never answers still produces a proposal, with the plain names', async () => {
+  const tabs = fiveTabs()
+  let asked = 0
+  const started = Date.now()
+  const result = await suggestGroups(tabs, () => {
+    asked += 1
+    return new Promise<string>(() => undefined)
+  })
+  const elapsed = Date.now() - started
+  assert.equal(asked, 1)
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(result.named, false)
+  assert.match(String(result.note), new RegExp(`no answer in ${NAMING_DEADLINE_MS}ms`))
+  assert.ok(elapsed >= NAMING_DEADLINE_MS - 50, `waited ${elapsed}ms, expected at least ${NAMING_DEADLINE_MS}ms`)
+  assert.deepEqual(
+    result.proposal.groups.map((group) => group.name),
+    ['Code', 'Shopping', 'Unsorted'],
+    'the grouping survived the silence'
+  )
 })
