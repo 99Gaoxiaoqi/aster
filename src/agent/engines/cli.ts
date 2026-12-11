@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { CLAUDE_ENGINE } from '../../shared/engines'
 import type { EngineModelInfo } from '../../shared/engines'
 import type { StoredWireMessage } from '../chat-store'
-import type { AgentEngine, EngineTurnRequest, EngineTurnResult, ToolFunctionSpec } from '../engine'
+import type { AgentEngine, EngineTurnRequest, EngineTurnResult, ToolFunctionSpec } from './contract'
 import type { ToolEndpoint, ToolEndpointHost } from '../tool-endpoint'
 import { startToolEndpoint } from '../tool-endpoint'
 
