@@ -38,6 +38,9 @@ import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetic
 import { registerAdblockIpc } from './ipc/adblock'
 import { registerAgentIpc } from './ipc/agent'
 import { registerBookmarksIpc } from './ipc/bookmarks'
+import { registerDataClearIpc } from './ipc/data-clear'
+import { registerDataCountsIpc } from './ipc/data-counts'
+import { registerDataUndoIpc } from './ipc/data-undo'
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
 import { registerGroupsIpc } from './ipc/groups'
@@ -101,7 +104,6 @@ import {
   type CpuThresholds
 } from './cpu-monitor'
 import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES, type ActivityEntry } from './activity-log'
-import { megabytes, sanitizeSelection } from '../shared/clear-data'
 import { SkillsStore } from './skills-store'
 import { SkillMarket } from './skill-market'
 import { SkillSuggestions } from './skill-suggestions'
@@ -4272,87 +4274,22 @@ function registerIpc(): void {
 
   registerFindIpc({ browserFor, contextOfEvent })
 
-  ipcMain.handle('aster:data:counts', async () => {
-    const session = profileSessionFor(activeProfileId())
-    const historyStore = currentStores().history
-    let cookies = 0
-    try {
-      cookies = (await session.cookies.get({})).length
-    } catch {
-      cookies = 0
-    }
-    let cache = 0
-    try {
-      cache = megabytes(await session.getCacheSize())
-    } catch {
-      cache = 0
-    }
-    return {
-      history: historyStore.count(),
-      activity: activity?.list(MAX_ACTIVITY_ENTRIES).length ?? 0,
-      cookies,
-      cache
-    }
+  registerDataCountsIpc({ profileSessionFor, activeProfileId, currentStores, activity: () => activity })
+
+  registerDataClearIpc({
+    profileSessionFor,
+    activeProfileId,
+    storesFor,
+    activity: () => activity,
+    activityRuntime: () => activityRuntime
   })
 
-  ipcMain.handle('aster:data:clear', async (_event, input: unknown) => {
-    const { kinds, unknown } = sanitizeSelection(input)
-    const done: string[] = []
-    const profileId = activeProfileId()
-    const session = profileSessionFor(profileId)
-    const historyStore = storesFor(profileId).history
-
-    for (const kind of kinds) {
-      if (kind === 'history') {
-        historyStore.clear()
-        done.push(kind)
-        continue
-      }
-      if (kind === 'activity') {
-        activity?.clear()
-        activityRuntime?.clear()
-        done.push(kind)
-        continue
-      }
-      if (kind === 'cookies') {
-        // Storage data, not the whole profile: the profile also holds the adblock state and the
-        // settings, which nobody asked to lose.'
-        await session.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] })
-        done.push(kind)
-        continue
-      }
-      await session.clearCache()
-      done.push(kind)
-    }
-
-    return { cleared: done, unknown }
-  })
-
-  ipcMain.handle('aster:data:undoClear', (_event, kind: unknown) => {
-    if (kind === 'downloads') {
-      if (clearedDownloads.current.length === 0) return false
-      const restored = downloads?.restore(clearedDownloads.current) ?? 0
-      if (restored === 0) {
-        // The snapshot survives so the toast's retry can work; it still expires with the toast.
-        clearedDownloads.rearm()
-        return false
-      }
-      clearedDownloads.drop()
-      reloadInternalPage('aster://downloads')
-      return true
-    }
-    if (kind === 'activity') {
-      if (clearedActivity.current.length === 0) return false
-      const restored = activity?.restore(clearedActivity.current) ?? 0
-      if (restored === 0) {
-        clearedActivity.rearm()
-        return false
-      }
-      clearedActivity.drop()
-      reloadInternalPage('aster://activity')
-      return true
-    }
-    return false
+  registerDataUndoIpc({
+    downloads: () => downloads,
+    clearedDownloads,
+    clearedActivity,
+    activity: () => activity,
+    reloadInternalPage
   })
 
   registerBookmarksIpc({ currentStores, activeProfileId, mutateBookmarks, broadcast, browserFor })
