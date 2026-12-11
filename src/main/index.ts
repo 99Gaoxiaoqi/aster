@@ -31,7 +31,6 @@ import { removeStorePackage, setupExtensionSupport } from './extensions/host'
 import type { ExtensionPrompt, ExtensionResult, ExtensionState } from '../shared/extensions'
 import type { InstallTarget } from './extensions/install'
 import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session'
-import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
@@ -40,6 +39,7 @@ import { registerAgentIpc } from './ipc/agent'
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerRemoteIpc } from './ipc/remote'
 import { registerGroupsIpc } from './ipc/groups'
+import { registerTabsIpc } from './ipc/tabs'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -170,7 +170,7 @@ import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, CreateTabOptions, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -3775,26 +3775,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:app:quit', () => app.quit())
   ipcMain.handle('aster:window:isMaximized', (event) => windowFor(event)?.isMaximized() ?? false)
 
-  ipcMain.handle('aster:tabs:list', (event) => browserFor(event)?.listTabs() ?? [])
-  ipcMain.handle('aster:tabs:create', (event, options: CreateTabOptions) => browserFor(event)?.createTab(options))
-  ipcMain.handle('aster:tabs:activate', (event, id: number) => browserFor(event)?.activate(id))
-  ipcMain.handle('aster:tabs:close', (event, id: number) => browserFor(event)?.closeTab(id))
-  ipcMain.handle('aster:tabs:replay', (event, urls: string[], activeIndex: number) => {
-    browserFor(event)?.reopenUserTabs(urls, activeIndex)
-    return true
-  })
-  ipcMain.handle('aster:tabs:navigate', (event, id: number | undefined, input: string) => browserFor(event)?.navigate(id, input))
-  ipcMain.handle('aster:tabs:back', (event, id?: number) => browserFor(event)?.goBack(id))
-  ipcMain.handle('aster:tabs:forward', (event, id?: number) => browserFor(event)?.goForward(id))
-  ipcMain.handle('aster:tabs:reload', (event, id?: number) => browserFor(event)?.reload(id))
-  ipcMain.handle('aster:tabs:stop', (event, id?: number) => browserFor(event)?.stop(id))
-  ipcMain.handle('aster:tabs:peek', (event, id: number) => browserFor(event)?.peekCapture(id) ?? null)
-  ipcMain.handle('aster:tabs:setSplit', (event, id: number | null) => browserFor(event)?.setSplit(id) ?? null)
-  ipcMain.handle('aster:tabs:splitId', (event) => browserFor(event)?.splitTabId() ?? null)
-  ipcMain.handle('aster:tabs:takeOver', (event, id: number) => browserFor(event)?.takeOverTab(id) ?? null)
-  ipcMain.handle('aster:tabs:handBack', (event, id: number) => browserFor(event)?.handBackTab(id) ?? null)
-  ipcMain.handle('aster:tabs:move', (event, id: number, target: DropTarget) => browserFor(event)?.moveTab(id, target) ?? false)
-  ipcMain.handle('aster:tabs:setPinned', (event, id: number, pinned: boolean) => browserFor(event)?.setTabPinned(id, pinned) ?? null)
+  registerTabsIpc({ browserFor, spaces: () => spaces, openPrivateWindow })
   registerGroupsIpc({ browserFor })
   // Organising tabs: "suggest" reads and returns, "apply" writes, "undo" puts back. Three handlers rather
   // than one with a mode flag, because a single entry point that can both read and write is one where
@@ -4004,12 +3985,7 @@ function registerIpc(): void {
     manager?.openQuickLookFromClick(tabId, report.url, report.rect)
   })
   ipcMain.handle('aster:routes:list', () => settings?.getBehaviour().routes ?? [])
-  // Reachable from the tab context menu and from the palette. The snapshot comes back to the renderer so
-  // `tabs:reopen` can undo it - one undo mechanism, not two.
-  ipcMain.handle('aster:tabs:closeOthers', (event) => {
-    const pinned = spaces?.state().pins.map((pin) => pin.url) ?? []
-    return browserFor(event)?.closeOtherTabs(pinned) ?? { closed: 0, restorable: [] }
-  })
+
   ipcMain.handle('aster:routes:add', (_event, input: RouteRuleInput) => {
     const current = settings?.getBehaviour().routes ?? []
     // Refused before it is stored, and the refusal says which part is wrong: a rule written into the file
@@ -4480,15 +4456,6 @@ function registerIpc(): void {
     return true
   })
 
-  // Ctrl+Shift+N opens a private *window*. The tab-level private flag still exists for the manager's
-  // own tests and for a private window's tabs; the action's channel answers null because no tab was
-  // created in the caller's window.
-  ipcMain.handle('aster:tabs:newPrivate', () => {
-    openPrivateWindow()
-    return null
-  })
-
-  ipcMain.handle('aster:tabs:setMuted', (event, id: number, muted: boolean) => browserFor(event)?.setMuted(id, muted) ?? null)
 
   ipcMain.handle('aster:data:counts', async () => {
     const session = profileSessionFor(activeProfileId())
