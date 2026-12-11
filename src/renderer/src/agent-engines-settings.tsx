@@ -25,6 +25,7 @@ import type { ReactElement } from 'react'
 import { anyEngineUsable, engineSettingsRows } from '../../shared/engine-settings'
 import { newChatSelection } from '../../shared/engines'
 import { engineLabel } from './engine-label'
+import { EngineMark } from './engine-mark'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 
@@ -145,6 +146,7 @@ export function AgentEnginesSettingsView(): ReactElement {
       <ul className="engine-settings-list">
         {rows.map((row) => (
           <li className="engine-settings-row" data-state={row.state} key={row.id}>
+            <EngineMark engineId={row.id} />
             <span className="engine-settings-name">{engineLabel(row.id, row.name, t)}</span>
             <span className="engine-settings-state">{t(`settings.enginesState.${row.state}`)}</span>
             {row.version !== undefined ? <span className="engine-settings-meta">{row.version}</span> : null}
