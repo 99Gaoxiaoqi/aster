@@ -277,6 +277,15 @@ export class AgentHost {
    * choice and the model's effort levels exactly as Activity's notes do. A model that is not
    * configured rejects with the provider's own reason, which the card shows.
    */
+  /**
+   * One background turn for "organise my tabs": the grouping itself is decided on the main side, so this
+   * wrapper only asks the model for text. A model that is not configured rejects with the provider's own
+   * reason, which the panel shows as "this time it could not group".
+   */
+  organizeTabs(input: { system: string; prompt: string }): Promise<{ text: string; model: string }> {
+    return this.call('organizeTabs', input) as Promise<{ text: string; model: string }>
+  }
+
   selectionTurn(request: SelectionTaskRequest): Promise<{ text: string; model: string }> {
     return this.call('selectionTurn', request) as Promise<{ text: string; model: string }>
   }
@@ -342,6 +351,7 @@ export class AgentHost {
       | 'writeSkill'
       | 'offerSkill'
       | 'activityInterpret'
+      | 'organizeTabs'
       | 'selectionTurn'
       | 'answerSkill'
       | 'editSkill'

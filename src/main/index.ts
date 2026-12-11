@@ -60,6 +60,7 @@ import {
 import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind, type WindowOpenTarget } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
+import { OrganizeSessions } from './tab-organizer'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
 import { rememberEngineSwitch } from './engine-models'
@@ -281,6 +282,8 @@ const privateWindowSessions = new Map<number, Electron.Session>()
 /** The activity database migrates once per process, after the first frame, not once per window. */
 let migrationStarted = false
 let agent: AgentHost | null = null
+/** Proposals and their undo, per window. See `OrganizeSessions`. */
+const organizeSessions = new OrganizeSessions()
 /** The running agent's visible step, shared by every window's dock and edge. */
 const agentRun = new AgentRunTracker()
 /** The agent's two system notes. Enabled by default; a future setting can turn them off. */
@@ -3989,6 +3992,25 @@ function registerIpc(): void {
     browserFor(event)?.setGroupCollapsed(id, collapsed) ?? []
   )
   ipcMain.handle('aster:groups:remove', (event, id: string) => browserFor(event)?.removeGroup(id) ?? [])
+  // Organising tabs: "suggest" reads and returns, "apply" writes, "undo" puts back. Three handlers rather
+  // than one with a mode flag, because a single entry point that can both read and write is one where
+  // "just show me" and "do it" look the same from the outside.
+  ipcMain.handle('aster:organize:suggest', async (event) => {
+    const target = browserFor(event)
+    if (target === null) return { ok: false, reason: 'no-tabs' }
+    return organizeSessions.suggest(target, async (request) => {
+      if (agent === null) throw new Error('The agent is not running.')
+      return (await agent.organizeTabs(request)).text
+    })
+  })
+  ipcMain.handle('aster:organize:apply', (event) => {
+    const target = browserFor(event)
+    return target === null ? { ok: false, reason: 'no-tabs' } : organizeSessions.apply(target)
+  })
+  ipcMain.handle('aster:organize:undo', (event) => {
+    const target = browserFor(event)
+    return target === null ? { ok: false, restored: 0 } : organizeSessions.undo(target)
+  })
   // Same call as takeOver, so a failure here fails through the same throw path the UI already
   // renders. Registered only under ASTER_TEST_HOOKS=1: with the variable unset the channel
   // does not exist and invoke rejects, which is what makes the hook provably absent.

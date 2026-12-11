@@ -4,9 +4,10 @@ import { useAction } from './command-palette'
 import { actionById, actionLabel } from '../../shared/actions'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
-import { Pin as PinIcon, Settings2, Sparkles, Star } from 'lucide-react'
+import { Pin as PinIcon, Settings2, Sparkles, Star, Wand2 } from 'lucide-react'
 import { undoOrReport } from './undo'
 import { Peek, type PeekTarget } from './peek'
+import { OrganizeTabs } from './organize-tabs'
 import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
 import { worthSuggesting } from '../../shared/search-suggest'
 import { offerForSite } from '../../shared/skill-suggestions'
@@ -634,6 +635,8 @@ export function Sidebar() {
   // is a key ('pinned', 'tab:3', 'group:g1', 'ungrouped') used only to draw the row the cursor is over.
   const [draggingId, setDraggingId] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
+  /** The organise dialog is open. Its proposal lives in main, not here. */
+  const [organizing, setOrganizing] = useState(false)
   const beginDrag = (id: number): void => {
     setDraggingId(id)
     setDragOver(null)
@@ -732,6 +735,16 @@ export function Sidebar() {
             onClick={() => run('tabs:groupNew')}
           >
             +
+          </button>
+          {/* Opens a proposal. It does not organise anything: the dialog is where the decision is. */}
+          <button
+            type="button"
+            className="group-new"
+            title={t('organize.title')}
+            aria-label={t('organize.title')}
+            onClick={() => setOrganizing(true)}
+          >
+            <Wand2 aria-hidden="true" size={13} strokeWidth={1.5} />
           </button>
         </div>
         <div className="tab-list">
@@ -894,6 +907,10 @@ export function Sidebar() {
         */}
       <Peek capture={peekCapture} target={peek}
       />
+
+      {/* The organise dialog: a proposal the person decides on. Its state is local because nothing
+          outlives the dialog except the undo, which main holds. */}
+      {organizing ? <OrganizeTabs onClose={() => setOrganizing(false)} /> : null}
 
       {/* One menu instance for the whole sidebar, whichever surface opened it. Two mounts would let a
           tab menu and a group menu stand open together, and the gate that counts mounts would be right

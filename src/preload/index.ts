@@ -16,6 +16,10 @@ import type { SkillSchedule } from '../shared/skill-file'
 import type { SiteLessonRow } from '../shared/ipc'
 import type { RemoteState } from '../shared/remote'
 import type { DropTarget } from '../shared/tab-drag'
+import type { OrganizeApplied, OrganizeResult } from '../shared/tab-organize'
+
+/** What "suggest" resolves to: a proposal, or the named reason there is none. */
+type OrganizeAnswer = OrganizeResult
 import type {
   ImportPreview,
   ImportRequest,
@@ -111,6 +115,17 @@ const api = {
     setCollapsed: (id: string, collapsed: boolean) =>
       ipcRenderer.invoke('aster:groups:setCollapsed', id, collapsed) as Promise<TabGroupInfo[]>,
     remove: (id: string) => ipcRenderer.invoke('aster:groups:remove', id) as Promise<TabGroupInfo[]>
+  },
+  /**
+   * Organising by purpose: ask for a proposal, then apply or undo **that** one.
+   *
+   * The apply call takes no argument on purpose - main keeps the proposal it made, so the page cannot
+   * describe a different arrangement than the one on screen and have it applied.
+   */
+  organize: {
+    suggest: () => ipcRenderer.invoke('aster:organize:suggest') as Promise<OrganizeAnswer>,
+    apply: () => ipcRenderer.invoke('aster:organize:apply') as Promise<OrganizeApplied>,
+    undo: () => ipcRenderer.invoke('aster:organize:undo') as Promise<{ ok: boolean; restored: number }>
   },
   layout: {
     setContentBounds: (bounds: Rect) => ipcRenderer.invoke('aster:layout:setContentBounds', bounds),
