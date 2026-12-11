@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fitToBudget, MAX_STRUCTURED_RESULT_CHARS, MAX_TOOL_RESULT_CHARS, MAX_TRANSCRIPT_CHARS, structureCut, type WireMessageLike } from '../src/agent/context-budget'
+import {
+  fitToBudget,
+  MAX_STRUCTURED_RESULT_CHARS,
+  MAX_TOOL_RESULT_CHARS,
+  MAX_TRANSCRIPT_CHARS,
+  ROUND_BUDGET_WARNING,
+  structureCut,
+  type WireMessageLike
+} from '../src/agent/context-budget'
+import { DOM_DEFAULT_LIMIT } from '../src/main/interaction/session'
 
 /** 一条像 observe 结果的工具消息：nodes 数组里每条带 ref，外加 lines 与分页字段。 */
 const observeLike = (count: number): string => {
@@ -26,7 +35,7 @@ const observeLike = (count: number): string => {
   })
 }
 
-test('B1: a cut result still parses, and says how many it kept', () => {
+test('B1: a cut result still parses, and says the round budget cut it', () => {
   const original = observeLike(200)
   assert.ok(original.length > MAX_TOOL_RESULT_CHARS * 10, 'the fixture has to be far over the ceiling or this proves nothing')
 
@@ -35,25 +44,33 @@ test('B1: a cut result still parses, and says how many it kept', () => {
   assert.equal(cut?.truncated, true)
 
   // 判据不是"长度 < 800"（那个永远为真、也永远不说明可用），而是"切完还是一条合法结果"。
-  const parsed = JSON.parse((cut as { content: string }).content) as { nodes: unknown[]; complete: boolean; next: number; total: number }
+  const parsed = JSON.parse((cut as { content: string }).content) as {
+    nodes: unknown[]
+    complete: boolean
+    next?: unknown
+    budgetExceeded?: boolean
+    warnings: string[]
+    total: number
+  }
   assert.equal(parsed.complete, false)
-  assert.equal(typeof parsed.next, 'number')
-  assert.equal(parsed.nodes.length, parsed.next, 'next is the count kept, so page two starts where this one stopped')
+  assert.equal(parsed.budgetExceeded, true)
+  assert.equal(Object.hasOwn(parsed, 'next'), false)
+  assert.ok(parsed.warnings.includes(ROUND_BUDGET_WARNING))
+  assert.ok(parsed.nodes.length > 0)
   assert.ok((cut as { content: string }).content.length <= MAX_STRUCTURED_RESULT_CHARS, `the result must fit the structured ceiling; got ${(cut as { content: string }).content.length}`)
   // 外层字段还在：模型靠 total 知道一共有多少，靠 url/title 知道这是哪个页面。
   assert.equal(parsed.total, 200)
 })
 
-test('B2: page two starts at next, and the two pages share no ref', () => {
+test('B2: a budget cut keeps a prefix and never advertises a next page', () => {
   const original = observeLike(200)
-  const cut = JSON.parse((structureCut(original, MAX_STRUCTURED_RESULT_CHARS) as { content: string }).content) as { nodes: { ref: string }[]; next: number }
-  const whole = JSON.parse(original) as { nodes: { ref: string }[] }
-  const second = whole.nodes.slice(cut.next, cut.next + cut.nodes.length)
-  const first = new Set(cut.nodes.map((node) => node.ref))
-  assert.ok(second.length > 0, 'the fixture has to have a second page or this asserts nothing')
-  for (const node of second) {
-    assert.equal(first.has(node.ref), false, `${node.ref} appears on both pages; a model would re-act on it`)
+  const cut = JSON.parse((structureCut(original, MAX_STRUCTURED_RESULT_CHARS) as { content: string }).content) as {
+    nodes: { ref: string }[]
+    next?: unknown
   }
+  const whole = JSON.parse(original) as { nodes: { ref: string }[] }
+  assert.equal(Object.hasOwn(cut, 'next'), false)
+  assert.deepEqual(cut.nodes.map((node) => node.ref), whole.nodes.slice(0, cut.nodes.length).map((node) => node.ref))
 })
 
 test('B3: a result that fits is not rewritten, and never carries next', () => {
@@ -68,12 +85,13 @@ test('B3: a result that fits is not rewritten, and never carries next', () => {
 })
 
 test('B5: one item too big still yields one item, never zero', () => {
-  // 单条 12,000 字符（超过 9,500 的结构化上限）：装不下，但给 0 条等于 next 停在原地。
+  // 单条 12,000 字符（超过 9,500 的结构化上限）：装不下，但给 0 条等于一个 ref 都不给。
   const original = JSON.stringify({ nodes: [{ ref: 'r0', name: 'x'.repeat(12000) }], complete: true, next: null })
   const cut = (structureCut(original, MAX_STRUCTURED_RESULT_CHARS) as { content: string }).content
-  const parsed = JSON.parse(cut) as { nodes: { ref: string; name: string }[]; next: number }
-  assert.equal(parsed.nodes.length, 1, 'dropping the only item leaves next pointing at a page it already showed')
-  assert.equal(parsed.next, 1)
+  const parsed = JSON.parse(cut) as { nodes: { ref: string; name: string }[]; next?: unknown; budgetExceeded: boolean }
+  assert.equal(parsed.nodes.length, 1, 'dropping the only item would leave no usable ref')
+  assert.equal(Object.hasOwn(parsed, 'next'), false)
+  assert.equal(parsed.budgetExceeded, true)
   assert.ok(parsed.nodes[0].name.length < 12000, 'the long field is what gets shortened')
   assert.ok(cut.length <= MAX_STRUCTURED_RESULT_CHARS)
 })
@@ -136,7 +154,8 @@ test('the round budget is the only thing allowed to touch a structured result', 
   // 分工：session 负责分页（它知道 limit / refs / generation），context-budget 只做轮预算的最后一道。
   // 这条闸钉的是：**没撞轮预算时，一个结构化结果必须逐字节原样过去**。
   // 注入：让 cut() 无条件走结构化（不看 beforeChars <= charBudget 那个早退）⇒ 这条红。
-  const answer = JSON.stringify({ tabId: 1, nodes: [{ ref: 'r0' }, { ref: 'r1' }], complete: true, next: null })
+  const answer = observeLike(80)
+  assert.ok(answer.length > MAX_STRUCTURED_RESULT_CHARS, 'the fixture must be big enough that an unconditional cut would rewrite it')
   const messages: WireMessageLike[] = [
     { role: 'user', content: 'look' },
     { role: 'tool', content: answer }
@@ -145,4 +164,48 @@ test('the round budget is the only thing allowed to touch a structured result', 
   const tool = fitted.messages.find((message) => message.role === 'tool')
   assert.equal(tool?.content, answer, 'no round pressure means no rewrite: paging is session business')
   assert.equal(fitted.note.includes('截到'), false, 'and the note must not claim a cut that did not happen')
+})
+
+test('T2: a round-budget cut says the round is full, and never advertises a next page', () => {
+  const messages: WireMessageLike[] = [
+    { role: 'user', content: 'look at the page' },
+    { role: 'tool', content: observeLike(200) }
+  ]
+  const fitted = fitToBudget(messages, 100, MAX_TRANSCRIPT_CHARS)
+  const tool = fitted.messages.find((message) => message.role === 'tool')
+  assert.ok(tool !== undefined)
+
+  const parsed = JSON.parse(tool.content) as {
+    nodes: unknown[]
+    complete: boolean
+    next?: unknown
+    budgetExceeded?: boolean
+    warnings: string[]
+  }
+  assert.equal(parsed.complete, false)
+  assert.equal(parsed.budgetExceeded, true)
+  assert.equal(Object.hasOwn(parsed, 'next'), false, 'next is pagination; a round-budget cut must not invent one')
+  assert.ok(parsed.warnings.includes(ROUND_BUDGET_WARNING))
+  assert.ok(parsed.nodes.length > 0)
+  assert.ok(tool.content.length <= MAX_STRUCTURED_RESULT_CHARS)
+  assert.match(fitted.note, /本轮预算不足/)
+  assert.doesNotMatch(fitted.note, /截到 800 字符/, 'a structured budget cut is not a text cut to 800')
+})
+
+test('T3: a default DOM observe in an empty round is complete, one page, and untouched', () => {
+  assert.equal(DOM_DEFAULT_LIMIT, 40)
+  const answer = observeLike(DOM_DEFAULT_LIMIT)
+  const messages: WireMessageLike[] = [
+    { role: 'user', content: 'look at the page' },
+    { role: 'tool', content: answer }
+  ]
+  const fitted = fitToBudget(messages, 1_000_000, MAX_TRANSCRIPT_CHARS)
+  const tool = fitted.messages.find((message) => message.role === 'tool')
+
+  assert.equal(tool?.content, answer)
+  const parsed = JSON.parse(answer) as { complete: boolean; next: unknown }
+  assert.equal(parsed.complete, true)
+  assert.equal(parsed.next, null)
+  assert.match(fitted.note, /没有省略/)
+  assert.doesNotMatch(fitted.note, /裁剪|截到/)
 })
