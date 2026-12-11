@@ -15,7 +15,7 @@ import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import type { EngineInfo } from '../../shared/engines'
 import { FIRST_ENGINE_MENU_PAGE, menuModelsEngine, menuOtherEngines, modelRowTag, type EngineMenuPage } from '../../shared/engine-menu'
-import { engineLabel, engineShortLabel, modelLabel } from './engine-label'
+import { engineLabel, engineModelLine, modelLabel } from './engine-label'
 import { coversHost } from '../../shared/skill-file'
 import {
   missingRequiredInputs,
@@ -850,8 +850,18 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   // "deepseek-v4.1-flash" alone cannot tell you whether it ran in-app or through a CLI. The pill uses
   // the short name (four strings must fit at 100%); the menu keeps the full name.
   const currentEngineLabel = engineLabel(agent.engineId, agent.engineName, t)
-  const currentPillLabel = engineShortLabel(agent.engineId, agent.engineName, t)
-  const currentModelLabel = modelLabel(currentModel, agent.model || settings?.provider.model || '', t)
+  // The pill and the footer read the same fact through the same composition; only the "no model yet"
+  // fallback differs (the pill keeps the configured provider model, the footer says 未连接).
+  const currentPillModel = agent.model || settings?.provider.model || ''
+  const currentModelLabel = modelLabel(currentModel, currentPillModel, t)
+  const currentPillText = engineModelLine(
+    agent.engineId,
+    agent.engineName,
+    currentModel,
+    currentPillModel,
+    settings?.provider.model || '',
+    t
+  )
   // The menu is one engine's models at a time. `otherEngines` is the only place another runner may be
   // named, and it never contains the one already on screen.
   const switchBlocked = !canSwitchEngine(agent.status)
@@ -1335,7 +1345,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                     title={`${currentEngineLabel} · ${currentModelLabel}`}
                     type="button"
                   >
-                    <span className="model-name">{currentPillLabel} · {currentModelLabel}</span>
+                    <span className="model-name">{currentPillText}</span>
                     {agent.effort === undefined ? null : (
                       <span className="model-effort">{unknownEffort ? agent.effort : labelForEffort(agent.effort)}</span>
                     )}
