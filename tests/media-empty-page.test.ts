@@ -112,11 +112,19 @@ const raceOutcome = async (
   manager: MediaManager,
   url: string,
   timeoutMs = 800
-): Promise<PageDownloadOutcome | 'timeout'> =>
-  Promise.race([
-    manager.downloadPage(1, url),
-    new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), timeoutMs))
-  ])
+): Promise<PageDownloadOutcome | 'timeout'> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      manager.downloadPage(1, url),
+      new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), timeoutMs)
+      })
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
 
 const defaultProbe: MediaProbe = {
   title: 'Plain page',
