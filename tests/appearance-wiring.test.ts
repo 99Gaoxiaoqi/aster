@@ -11,7 +11,7 @@
  * mistake - it is cleared by adding the rules, not by relaxing this file.
  */
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -118,6 +118,15 @@ test('clearing removes both, so a failed apply cannot leave a half-styled root',
  */
 const source = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
+/** Every file that may register a handler: the root plus one file per family under `src/main/ipc/`. */
+const handlerCorpus = (): string => {
+  const files = [source('src/main/index.ts')];
+  for (const name of readdirSync(path.join(REPO_ROOT, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) files.push(source(`src/main/ipc/${name}`));
+  }
+  return files.join('\n');
+};
+
 /**
  * The surface and its startup application have to be reachable from the app root.
  *
@@ -164,7 +173,9 @@ test('the startup hook has one implementation, not two', () => {
 
 test('both ends of the settings channels still agree on their names', () => {
   const preload = source('src/preload/index.ts');
-  const main = source('src/main/index.ts');
+  // The family may live in the composition root or under `src/main/ipc/` (#92). Reading only
+  // `index.ts` would make this pass by finding the channel nowhere.
+  const main = handlerCorpus();
 
   const channels = ['aster:settings:read', 'aster:settings:write'];
   const missing: string[] = [];
@@ -177,7 +188,7 @@ test('both ends of the settings channels still agree on their names', () => {
 });
 
 test('the search above can fail, so its silence means something', () => {
-  const main = source('src/main/index.ts');
+  const main = handlerCorpus();
   assert.equal(main.includes("handle('aster:settings:does-not-exist'"), false, 'the matcher must be able to miss');
   assert.equal(main.includes("handle('aster:settings:read'"), true, 'and it must be able to hit');
 });
