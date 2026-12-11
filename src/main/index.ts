@@ -40,6 +40,7 @@ import { registerExtensionsIpc } from './ipc/extensions'
 import { registerRemoteIpc } from './ipc/remote'
 import { registerGroupsIpc } from './ipc/groups'
 import { registerTabsIpc } from './ipc/tabs'
+import { registerSignInsIpc } from './ipc/signins'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -4213,23 +4214,7 @@ function registerIpc(): void {
     setRunTabsOffer(null)
     return true
   })
-  /** The tracked sign-ins: the settings list, and the actions a row can take. */
-  ipcMain.handle('aster:signins:list', () => signIns?.rows() ?? [])
-  ipcMain.handle('aster:signins:remove', (_event, site: string) => signIns?.remove(site) ?? [])
-  ipcMain.handle('aster:signins:check', async (_event, site?: string) => {
-    if (signIns === null) return []
-    if (typeof site === 'string' && site !== '') await signIns.checkSite(site)
-    else await signIns.scan()
-    return signIns.rows()
-  })
-  ipcMain.handle('aster:signins:renew', (_event, site: string) => signIns?.renewNow(site) ?? [])
-  ipcMain.handle('aster:signins:keepAlive', (_event, site: string, keepAlive: boolean) =>
-    signIns?.setKeepAlive(site, keepAlive === true) ?? []
-  )
-  ipcMain.handle('aster:signins:open', (_event, site: string) => {
-    signIns?.open(site)
-    return true
-  })
+  registerSignInsIpc({ signIns: () => signIns })
   ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
     const record = tabId === undefined ? browser?.activeTab() ?? null : managerOfTab(tabId)?.getTab(tabId) ?? null
     if (record === null) return null
