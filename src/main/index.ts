@@ -4081,11 +4081,19 @@ function registerIpc(): void {
     })
   })
   ipcMain.handle('aster:agent:stop', async () => {
-    // The order is the whole fix: stop first, so the round is really over, then settle what its cut-off tool
-    // calls left behind. Settling first would race a call that is about to finish, and the tab would flip back
-    // to "working" a moment after the person asked it to stop.
+    // Settle, stop, settle again - and every word of that is load-bearing.
+    //
+    // The first settle is what the person sees: the child takes about two seconds to acknowledge a stop, and a
+    // tab that keeps saying "Working" for those two seconds is the complaint this started from. It is safe to
+    // settle first because the table refuses a late `task:finish` on a stopped tab (`no-round-running`), so a
+    // tool that was mid-flight cannot flip it back.
+    //
+    // The second settle catches the one tab the first pass could not have known about: a tool call that started
+    // in the window between the click and the stop actually landing.
+    const before = browserRouter?.settlePresenceAfterStop() ?? 0
     await agent?.stop()
-    return browserRouter?.settlePresenceAfterStop() ?? 0
+    const after = browserRouter?.settlePresenceAfterStop() ?? 0
+    return before + after
   })
   ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; index: number }) =>
     agent?.stopSubagent(input) ?? false

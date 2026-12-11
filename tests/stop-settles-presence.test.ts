@@ -54,10 +54,11 @@ test('the settling event is the table\'s own, and it lands on stopped from both 
 })
 
 /**
- * The order the handler must keep: stop the round, then settle. Reversed, a tool call that is about to finish
- * would settle and then flip the tab back to "working" a moment later - the same lie, one second later.
+ * The two settles around the stop, in order. The first is what the person sees within a frame instead of waiting
+ * out the child's shutdown; the second catches a tool call that started while that shutdown was landing. Dropping
+ * either one is a different bug, so the answer names which one is missing rather than just "wrong order".
  *
- * Written as a function over source text so the positive control below can hand it a reversed copy.
+ * Written as a function over source text so the positive controls below can hand it a broken copy.
  */
 export function stopHandlerProblems(indexSource: string): string[] {
   const handler = indexSource.match(/ipcMain\.handle\('aster:agent:stop',[\s\S]*?\n {2}\)/)
@@ -65,27 +66,40 @@ export function stopHandlerProblems(indexSource: string): string[] {
   const body = handler[0]
   const problems: string[] = []
   const stopAt = body.indexOf('await agent?.stop()')
-  const settleAt = body.indexOf('settlePresenceAfterStop')
   if (stopAt === -1) problems.push('the handler does not await the stop')
-  if (settleAt === -1) problems.push('the handler never settles the tabs the stop left behind')
-  if (stopAt !== -1 && settleAt !== -1 && settleAt < stopAt) problems.push('the handler settles before it stops')
+  const settleBefore = body.indexOf('settlePresenceAfterStop')
+  const settleAfter = stopAt === -1 ? -1 : body.indexOf('settlePresenceAfterStop', stopAt)
+  if (settleBefore === -1 || (stopAt !== -1 && settleBefore > stopAt)) {
+    problems.push("nothing settles before the stop, so the mark lags by the child's shutdown")
+  }
+  if (settleAfter === -1) {
+    problems.push('nothing settles after the stop, so a call that started during shutdown is missed')
+  }
   return problems
 }
 
-test('the stop channel settles after stopping', () => {
+test('the stop channel settles on both sides of the stop', () => {
   assert.deepEqual(stopHandlerProblems(read('src/main/index.ts')), [])
 })
 
-// Positive control: the same check on a handler that settles first must report exactly that.
-test('the check can see a handler that settles before it stops', () => {
+// Positive control, first half: a handler that only settles after the stop lags by the child's shutdown.
+test('the check can see a handler with no early settle', () => {
   const source = read('src/main/index.ts')
   const handler = source.match(/ipcMain\.handle\('aster:agent:stop',[\s\S]*?\n {2}\)/)
   assert.ok(handler, 'the handler must exist for this control to mean anything')
-  const reversed = handler[0]
-    .replace('await agent?.stop()', 'const stopped = agent?.stop()')
-    .replace('settlePresenceAfterStop()', 'settlePresenceAfterStop(), stopped')
-  const problems = stopHandlerProblems(source.replace(handler[0], reversed))
-  assert.deepEqual(problems, ['the handler does not await the stop'])
+  const lateOnly = handler[0].replace('const before = browserRouter?.settlePresenceAfterStop() ?? 0', 'const before = 0')
+  const problems = stopHandlerProblems(source.replace(handler[0], lateOnly))
+  assert.deepEqual(problems, ["nothing settles before the stop, so the mark lags by the child's shutdown"])
+})
+
+// Positive control, second half: a handler that only settles early misses a call that started during shutdown.
+test('the check can see a handler with no late settle', () => {
+  const source = read('src/main/index.ts')
+  const handler = source.match(/ipcMain\.handle\('aster:agent:stop',[\s\S]*?\n {2}\)/)
+  assert.ok(handler, 'the handler must exist for this control to mean anything')
+  const earlyOnly = handler[0].replace('const after = browserRouter?.settlePresenceAfterStop() ?? 0', 'const after = 0')
+  const problems = stopHandlerProblems(source.replace(handler[0], earlyOnly))
+  assert.deepEqual(problems, ['nothing settles after the stop, so a call that started during shutdown is missed'])
 })
 
 test('the manager settles with the shared decision, not with a second list of states', () => {
