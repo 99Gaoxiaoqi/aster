@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Menu, Notification, app, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -45,18 +45,9 @@ import { DEFAULT_WINDOW_STATE, parseWindowStates, serializeWindowStates, type Wi
 import { registerShortcuts, ACTION_EVENT, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { buildAppMenuTemplate } from './app-menu'
+import { initSitePermissions } from './site-permissions/init'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
-import {
-  decisionFor,
-  mapPermission,
-  originOf,
-  requestText,
-  sanitizeDecisions,
-  withDecision,
-  type SitePermission,
-  type SitePermissionDecision
-} from '../shared/site-permissions'
 import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind, type WindowOpenTarget } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
@@ -542,6 +533,19 @@ let nextProfileBucket = 1
 const profileFile = (profileId: string, file: string): string =>
   join(app.getPath('userData'), ...profileDataPath(profileId, file))
 
+/**
+ * Site permissions, as the app's own object.
+ *
+ * The policy lives in `site-permissions/init.ts`; this line only hands it the three facts that belong to
+ * the composition root - where a profile's files are, which window a dialog hangs from, and which profile
+ * the pages without one browse in. Nothing in that module imports this file back.
+ */
+const sitePermissions = initSitePermissions({
+  profileFile,
+  parentWindow: () => mainWindow,
+  defaultProfileId: DEFAULT_PROFILE_ID
+})
+
 /** The profile the space on screen browses in. A removed profile's spaces fall back to Default. */
 function activeProfileId(): string {
   const id = spaces?.activeSpace().profileId ?? DEFAULT_PROFILE_ID
@@ -564,7 +568,7 @@ function profileSessionFor(profileId: string): Electron.Session {
   installInternalProtocols(madeSession)
   applyBrowserIdentity(madeSession)
   installAdblock(nextProfileBucket++, madeSession, null)
-  installSitePermissions(madeSession, profileId)
+  sitePermissions.install(madeSession, profileId)
   installDownloadListener(madeSession)
   mediaManager?.installSession(madeSession)
   const proxy = settings?.getProxy()
@@ -890,7 +894,7 @@ async function removeProfile(profileId: string): Promise<{ ok: boolean; reason?:
   profiles.remove(profileId)
   spaces?.removeProfile(profileId)
   profileStores.delete(profileId)
-  siteDecisionsByProfile.delete(profileId)
+  sitePermissions.forget(profileId)
 
   const made = profileSessions.get(profileId)
   profileSessions.delete(profileId)
@@ -1163,7 +1167,7 @@ function createWindow(options: {
   if (privateSession !== null) {
     privateWindowSessions.set(win.id, privateSession)
     applyBrowserIdentity(privateSession)
-    installPrivateSitePermissions(privateSession)
+    sitePermissions.installPrivate(privateSession)
   }
 
   // Kept at the last normal bounds, so maximizing and restoring within the session does not shrink the
@@ -1608,128 +1612,6 @@ function applyProxyToSessions(proxy = settings?.getProxy()): void {
   ]) {
     void target.setProxy(rules).catch(() => undefined)
   }
-}
-
-/**
- * Site permissions: ask, remember, refuse everything nobody approved.
- *
- * Until this existed nothing answered "may this page use the microphone", which means Electron's default
- * did - a default that changes between versions and that nobody chose. The handler goes on every session,
- * because a handler on one is a handler that a second partition walks around.
- *
- * The question is a system dialog on purpose: it has to be answerable with the app behind another window,
- * and a browser that asks from a panel drawn under the page is asking from where the person cannot see.
- */
-const sitePermissionFile = (profileId: string = DEFAULT_PROFILE_ID): string =>
-  profileFile(profileId, 'site-permissions.json')
-
-/**
- * Each profile's remembered site decisions, loaded once.
- *
- * A permission is part of what a profile is: "this microphone may be used" said while signed in to a work
- * account must not silently apply to a personal profile, and nothing outside that profile's own pages may
- * grant it. Default's file is the one that existed before profiles, at the same path.
- */
-const siteDecisionsByProfile = new Map<string, SitePermissionDecision[]>()
-
-function siteDecisionsFor(profileId: string): SitePermissionDecision[] {
-  const cached = siteDecisionsByProfile.get(profileId)
-  if (cached !== undefined) return cached
-  let loaded: SitePermissionDecision[] = []
-  try {
-    loaded = sanitizeDecisions(JSON.parse(readFileSync(sitePermissionFile(profileId), 'utf8')))
-  } catch {
-    loaded = []
-  }
-  siteDecisionsByProfile.set(profileId, loaded)
-  return loaded
-}
-
-function writeSitePermissions(profileId: string): void {
-  try {
-    writeFileSync(
-      sitePermissionFile(profileId),
-      JSON.stringify({ version: 1, decisions: siteDecisionsFor(profileId) }, null, 2),
-      'utf8'
-    )
-  } catch {
-    // A failed write must not turn into a granted permission somewhere else.
-  }
-}
-
-async function askSitePermission(
-  profileId: string | null,
-  origin: string,
-  permission: SitePermission
-): Promise<boolean> {
-  const decisions = profileId === null ? [] : siteDecisionsFor(profileId)
-  const remembered = decisionFor(decisions, origin, permission)
-  if (remembered !== null) return remembered
-
-  const options: Electron.MessageBoxOptions = {
-    type: 'question',
-    buttons: ['不允许', '允许'],
-    defaultId: 0,
-    cancelId: 0,
-    message: requestText(origin, permission),
-    // A private window has no profile to remember in: the checkbox would promise a memory the next
-    // window must not have.
-    ...(profileId === null ? {} : { checkboxLabel: '记住这个决定', checkboxChecked: false })
-  }
-  const parent = mainWindow === null || mainWindow.isDestroyed() ? undefined : mainWindow
-  const answer = parent === undefined ? await dialog.showMessageBox(options) : await dialog.showMessageBox(parent, options)
-
-  const allowed = answer.response === 1
-  if (profileId !== null && answer.checkboxChecked) {
-    siteDecisionsByProfile.set(profileId, withDecision(decisions, { origin, permission, allowed, updatedAt: Date.now() }))
-    writeSitePermissions(profileId)
-  }
-  return allowed
-}
-
-function installSitePermissions(session: Electron.Session, profileId: string = DEFAULT_PROFILE_ID): void {
-  session.setPermissionRequestHandler((_contents, permission, callback, details) => {
-    const mapped = mapPermission(permission)
-    const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
-    const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
-    // Unmapped and non-web: refused here rather than delegated, because Electron's default for a kind
-    // nobody handles is not a decision.
-    if (mapped === null || origin === null) {
-      callback(false)
-      return
-    }
-    void askSitePermission(profileId, origin, mapped).then((allowed) => callback(allowed), () => callback(false))
-  })
-
-  // The synchronous form too: a page can ask without a request being shown (a feature check), and the
-  // answer has to come from the same decisions rather than a second, disagreeing source.
-  session.setPermissionCheckHandler((_contents, permission, requestingOrigin) => {
-    const mapped = mapPermission(permission)
-    const origin = originOf(requestingOrigin)
-    if (mapped === null || origin === null) return false
-    return decisionFor(siteDecisionsFor(profileId), origin, mapped) === true
-  })
-}
-
-/**
- * Site permissions in a private window.
- *
- * The question is the same, but nothing is remembered: a private window neither reads a profile's
- * decisions nor writes one. A remembered "microphone: yes" from a normal window must not be silently
- * granted to a page somebody opened privately, and a private grant must not outlive the window.
- */
-function installPrivateSitePermissions(session: Electron.Session): void {
-  session.setPermissionRequestHandler((_contents, permission, callback, details) => {
-    const mapped = mapPermission(permission)
-    const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
-    const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
-    if (mapped === null || origin === null) {
-      callback(false)
-      return
-    }
-    void askSitePermission(null, origin, mapped).then((allowed) => callback(allowed), () => callback(false))
-  })
-  session.setPermissionCheckHandler(() => false)
 }
 
 /**
@@ -3598,7 +3480,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     applyBrowserIdentity(target)
     installAdblock(index, target, index === 0 ? dnr : null)
   })
-  for (const target of pageSessions) installSitePermissions(target)
+  for (const target of pageSessions) sitePermissions.install(target)
   // Only the browsing session is sniffed. The private one is not: a list of what a private page loaded
   // is the page, and it is exactly what private browsing promises not to keep.
   mediaManager?.installSession(pageSession())
