@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+/**
+ * Architecture gates: the rules that are cheap to check and expensive to relearn.
+ *
+ * Every gate prints one line and exits non-zero on violation. A gate that cannot be satisfied by a
+ * reasonable change is worse than no gate: it gets deleted, and then nothing checks anything. So each
+ * rule below is one that the codebase already satisfies, or that names its allowed exceptions explicitly.
+ *
+ * Run: node scripts/arch-gates.mjs [--json]
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, dirname, resolve, relative } from 'node:path'
+
+const SRC = resolve(process.cwd(), 'src')
+
+/** Import cycles that exist today. Adding a new one fails the gate; removing one means deleting a line here. */
+const KNOWN_CYCLES = [
+  // The four engines import each other through `engine.ts`; splitting them is a batch of work, not a regression.
+  ['agent/engines/cli.ts', 'agent/engines/pi.ts', 'agent/engines/direct.ts', 'agent/engine.ts'],
+  // `ipc.ts` types an offer that `skill-offer.ts` builds; the pair is one concept in two files.
+  ['shared/ipc.ts', 'shared/skill-offer.ts']
+]
+
+const SLASH = String.fromCharCode(92)
+const rel = (p) => relative(SRC, p).split(SLASH).join('/')
+
+function sourceFiles(dir) {
+  const out = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...sourceFiles(path))
+    else if (/\.tsx?$/.test(entry.name)) out.push(path)
+  }
+  return out
+}
+
+const IMPORT = /(?:^|\n)\s*(?:import|export)[^'"\n]*from\s*['"]([^'"]+)['"]/g
+
+function importGraph(files) {
+  const graph = new Map()
+  for (const file of files) {
+    const text = readFileSync(file, 'utf8')
+    const deps = new Set()
+    let match
+    IMPORT.lastIndex = 0
+    while ((match = IMPORT.exec(text))) {
+      const spec = match[1]
+      if (!spec.startsWith('.')) continue
+      const base = resolve(dirname(file), spec)
+      for (const candidate of [base + '.ts', base + '.tsx', join(base, 'index.ts'), join(base, 'index.tsx')]) {
+        try {
+          if (statSync(candidate).isFile()) {
+            if (candidate !== file) deps.add(candidate)
+            break
+          }
+        } catch {
+          // not this suffix; try the next
+        }
+      }
+    }
+    graph.set(file, deps)
+  }
+  return graph
+}
+
+/** Tarjan, iterative: a 400-file graph is small, but recursion depth is not worth the gamble. */
+function cycles(graph) {
+  let counter = 0
+  const index = new Map()
+  const low = new Map()
+  const onStack = new Set()
+  const stack = []
+  const found = []
+  for (const root of graph.keys()) {
+    if (index.has(root)) continue
+    const work = [[root, 0]]
+    while (work.length > 0) {
+      const frame = work[work.length - 1]
+      const [node, childIndex] = frame
+      if (childIndex === 0) {
+        index.set(node, counter)
+        low.set(node, counter)
+        counter += 1
+        stack.push(node)
+        onStack.add(node)
+      }
+      const children = [...(graph.get(node) ?? [])]
+      if (childIndex < children.length) {
+        frame[1] += 1
+        const child = children[childIndex]
+        if (!index.has(child)) work.push([child, 0])
+        else if (onStack.has(child)) low.set(node, Math.min(low.get(node), index.get(child)))
+        continue
+      }
+      if (low.get(node) === index.get(node)) {
+        const component = []
+        let member
+        do {
+          member = stack.pop()
+          onStack.delete(member)
+          component.push(member)
+        } while (member !== node)
+        if (component.length > 1) found.push(component.map(rel).sort())
+      }
+      work.pop()
+      const parent = work[work.length - 1]
+      if (parent !== undefined) low.set(parent[0], Math.min(low.get(parent[0]), low.get(node)))
+    }
+  }
+  return found
+}
+
+const results = []
+function gate(name, ok, detail) {
+  results.push({ name, ok, detail })
+}
+
+const files = sourceFiles(SRC)
+const graph = importGraph(files)
+const found = cycles(graph).map((c) => c.join(','))
+const allowed = KNOWN_CYCLES.map((c) => [...c].sort().join(','))
+const fresh = found.filter((c) => !allowed.includes(c))
+const fixed = allowed.filter((c) => !found.includes(c))
+gate(
+  'no-new-import-cycles',
+  fresh.length === 0,
+  fresh.length === 0
+    ? `known=${allowed.length}, none new`
+    : `new cycle(s): ${fresh.join(' | ')}` + (fixed.length > 0 ? ` (and ${fixed.length} known cycle(s) gone: drop them from KNOWN_CYCLES)` : '')
+)
+
+/**
+ * No file crosses the ceiling without being named here, and a named file may only shrink.
+ *
+ * Big files are not a style complaint: they are the merge surface. Two agents in the same 3,000-line
+ * file cannot work in parallel, and every review of a diff that large is a review of nothing. The list
+ * below is today's debt, frozen at today's line count; extraction can only move it down.
+ */
+const FILE_CEILING = 1000
+const GRANDFATHERED = new Map([
+  ['main/index.ts', 5388],
+  ['main/browser-manager.ts', 3722],
+  ['agent/index.ts', 2977],
+  ['renderer/src/messages.ts', 2014],
+  ['renderer/src/agent-panel.tsx', 1756],
+  ['renderer/src/chrome.tsx', 1623],
+  ['main/extensions/shims.ts', 1037]
+])
+const overCeiling = []
+const shrunk = []
+for (const file of files) {
+  const path = rel(file)
+  const lines = readFileSync(file, 'utf8').split(String.fromCharCode(10)).length
+  const frozen = GRANDFATHERED.get(path)
+  if (frozen === undefined && lines > FILE_CEILING) overCeiling.push(`${path} ${lines}`)
+  if (frozen !== undefined && lines > frozen) overCeiling.push(`${path} grew ${frozen}->${lines}`)
+  if (frozen !== undefined && lines <= FILE_CEILING) shrunk.push(path)
+}
+gate(
+  'no-file-above-ceiling',
+  overCeiling.length === 0,
+  overCeiling.length === 0
+    ? `ceiling ${FILE_CEILING}; ${GRANDFATHERED.size} frozen files` + (shrunk.length > 0 ? ` (under ceiling now, drop from list: ${shrunk.join(', ')})` : '')
+    : overCeiling.join(' | ')
+)
+
+/**
+ * The composition root stays a composition root. `src/main/index.ts` is the assembly line: 139 imports
+ * and 5,388 lines today. The gate holds the line at today's number so extraction can only move it down.
+ */
+const compositionRoot = join(SRC, 'main', 'index.ts')
+const rootLines = readFileSync(compositionRoot, 'utf8').split('\n').length
+const ROOT_CEILING = 5388
+gate(
+  'composition-root-does-not-grow',
+  rootLines <= ROOT_CEILING,
+  `src/main/index.ts ${rootLines} lines (ceiling ${ROOT_CEILING})`
+)
+
+if (process.argv.includes('--json')) {
+  console.log(JSON.stringify(results, null, 2))
+} else {
+  for (const { name, ok, detail } of results) console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`)
+  const failed = results.filter((r) => !r.ok).length
+  console.log(failed === 0 ? 'all architecture gates pass' : `${failed} gate(s) failed`)
+}
+process.exit(results.some((r) => !r.ok) ? 1 : 0)
