@@ -13,12 +13,15 @@ import { join, dirname, resolve, relative } from 'node:path'
 
 const SRC = resolve(process.cwd(), 'src')
 
-/** Import cycles that exist today. Adding a new one fails the gate; removing one means deleting a line here. */
+/**
+ * Import cycles that exist today. The list must equal reality, not merely cover it: a new cycle fails the gate,
+ * and so does a stale line (fixing a cycle means deleting its entry in the same commit). Otherwise the day
+ * someone writes that cycle again, the gate calls it "known".
+ */
 const KNOWN_CYCLES = [
-  // The four engines import each other through `engine.ts`; splitting them is a batch of work, not a regression.
-  ['agent/engines/cli.ts', 'agent/engines/pi.ts', 'agent/engines/direct.ts', 'agent/engine.ts'],
-  // `ipc.ts` types an offer that `skill-offer.ts` builds; the pair is one concept in two files.
-  ['shared/ipc.ts', 'shared/skill-offer.ts']
+  ['agent/engines/cli.ts', 'agent/engines/pi.ts', 'agent/engines/direct.ts', 'agent/engine.ts']
+  // `shared/ipc.ts <-> shared/skill-offer.ts` was here until 2026-12-12: SkillListRow moved to its authority
+  // (`skill-offer.ts`) and the pair became one-way. Gone from the list so it can never be re-admitted as known.
 ]
 
 const SLASH = String.fromCharCode(92)
@@ -132,12 +135,19 @@ const found = cycles(graph).map((c) => c.join(','))
 const allowed = KNOWN_CYCLES.map((c) => [...c].sort().join(','))
 const fresh = found.filter((c) => !allowed.includes(c))
 const fixed = allowed.filter((c) => !found.includes(c))
+// The allowlist must equal reality, not merely cover it: an entry for a cycle that no longer exists is a hole,
+// because the day someone writes that cycle again the gate says "known". Fixing a cycle therefore fails this
+// gate until its line is deleted - one line, in the commit that fixed it.
 gate(
   'no-new-import-cycles',
-  fresh.length === 0,
-  fresh.length === 0
-    ? `known=${allowed.length}, none new, edges=${edgeCount}`
-    : `new cycle(s): ${fresh.join(' | ')}` + (fixed.length > 0 ? ` (and ${fixed.length} known cycle(s) gone: drop them from KNOWN_CYCLES)` : '')
+  fresh.length === 0 && fixed.length === 0,
+  [
+    fresh.length > 0 ? `new cycle(s): ${fresh.join(' | ')}` : null,
+    fixed.length > 0 ? `known cycle(s) gone, delete the line(s): ${fixed.join(' | ')}` : null,
+    `known=${allowed.length}, edges=${edgeCount}`
+  ]
+    .filter((part) => part !== null)
+    .join('; ')
 )
 
 /**
