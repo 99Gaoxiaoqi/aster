@@ -217,7 +217,20 @@ export class Interaction {
     const role = narrow(options.role)
     const text = narrow(options.text)
     const answered = await withTimeout(
-      run(contents, observeScript({ generation, format, limit, start, within, role, text })),
+      // `exactOptionalPropertyTypes` makes `within: undefined` different from "within absent", and absent is what
+      // the page script keys on. Spreading only the narrowed values keeps the two apart.
+      run(
+        contents,
+        observeScript({
+          generation,
+          format,
+          limit,
+          start,
+          ...(within !== undefined ? { within } : {}),
+          ...(role !== undefined ? { role } : {}),
+          ...(text !== undefined ? { text } : {})
+        })
+      ),
       OBSERVE_TIMEOUT_MS
     )
     if (answered.timedOut || answered.value === undefined) {
