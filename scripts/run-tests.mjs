@@ -30,7 +30,32 @@
  * explicitly, and the tests fail loudly when it is missing or points somewhere without
  * `src/agent/index.ts`.
  *
- * Exit codes: 0 all tests passed, 1 some test failed, 2 the compile failed (nothing ran).
+ * Exit codes: 0 all tests passed, 1 some test failed, 2 the compile failed (nothing ran),
+ * 3 the run exceeded its own ceiling and was killed (no verdict: see "The ceiling" below).
+ *
+ * ## The ceiling: a suite that hangs must not look like a suite that is still working
+ *
+ * Measured 2026-12-11 (#70): a test file whose promise never settles left the whole suite with no
+ * output and no exit - the shape that reads as "the machine is slow" or "my command was wrong".
+ * Before this, nothing in this file bounded that: `spawnSync` was called with no `timeout`, so a
+ * wedged child blocked this process forever, and the only report a reader got was silence.
+ *
+ * Two bounds, and they answer different questions:
+ *
+ * - `--test-timeout` (per test, 5 minutes) is the one that ENDS the run normally. Node cancels the
+ *   test and names the file that owns it, so the suite exits 1 with `not ok … <file>.test.js` in the
+ *   output. Measured on a fixture that never settles: `failureType: 'testTimeoutFailure'`, the file
+ *   name in the subtest line, exit 1 after 3.0 s with a 3 s ceiling. This is the primary mechanism.
+ * - `spawnSync.timeout` (whole run, 15 minutes) is a backstop for the case where node itself stops
+ *   reporting: a worker that will not spawn, a runner bug, a process killed mid-write. It cannot name
+ *   the file (the reporters buffer a file's result until that file finishes - measured: at 10 s into a
+ *   hang the TAP report contained only the files that had already completed), so it reports what it
+ *   knows: the run is over, no file finished it, and where the compiled output is.
+ *
+ * The per-test number is not a performance threshold. It is 5 minutes because the slowest single file
+ * in this suite is well under one, and a ceiling that a healthy file could reach would turn a slow
+ * machine into a red suite. It is overridable with `ASTER_TEST_TIMEOUT_MS` so that the hang fixture
+ * above can prove the mechanism in seconds instead of minutes; the default is what production uses.
  *
  * ## The concurrency is pinned, because the default reports failures that are not code
  *
@@ -68,6 +93,29 @@ const CONCURRENCY = (() => {
   return value;
 })();
 const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+/**
+ * The two ceilings. See "The ceiling" in the header for why there are two and what each can report.
+ *
+ * The per-test one is overridable only so the hang fixture can be verified in seconds; the override is
+ * printed with the run line, because a ceiling nobody can see is the next version of the same silence.
+ */
+const DEFAULT_TEST_TIMEOUT_MS = 5 * 60 * 1000;
+const DEFAULT_RUN_TIMEOUT_MS = 15 * 60 * 1000;
+
+const positiveMs = (name, fallback) => {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1000) {
+    console.error(`${name} needs a whole number of milliseconds, at least 1000`);
+    process.exit(2);
+  }
+  return value;
+};
+
+const TEST_TIMEOUT_MS = positiveMs('ASTER_TEST_TIMEOUT_MS', DEFAULT_TEST_TIMEOUT_MS);
+const RUN_TIMEOUT_MS = positiveMs('ASTER_RUN_TIMEOUT_MS', DEFAULT_RUN_TIMEOUT_MS);
 
 /**
  * Leftovers from runs that did not reach their own cleanup, removed on the way in.
@@ -175,9 +223,13 @@ fs.mkdirSync(RUN_TEMP, { recursive: true });
 // tldts) would resolve it relative to the temp directory, where there is no node_modules. Node's CJS
 // loader honours NODE_PATH: the test tree sees the same packages the app does.
 console.log(`# run concurrency=${CONCURRENCY} free-memory=${gigabytes(os.freemem())} files=${files.length}`)
-const run = spawnSync(process.execPath, [`--test-concurrency=${CONCURRENCY}`, '--test', ...files], {
+console.log(`# ceiling per-test=${TEST_TIMEOUT_MS}ms run=${RUN_TIMEOUT_MS}ms`)
+const run = spawnSync(process.execPath, [`--test-concurrency=${CONCURRENCY}`, `--test-timeout=${TEST_TIMEOUT_MS}`, '--test', ...files], {
   cwd: ROOT,
   stdio: 'inherit',
+  // Backstop only: the per-test ceiling is what normally ends a hung run, and it names the file.
+  timeout: RUN_TIMEOUT_MS,
+  killSignal: 'SIGTERM',
   env: {
     ...process.env,
     ASTER_REPO_ROOT: ROOT,
@@ -187,18 +239,45 @@ const run = spawnSync(process.execPath, [`--test-concurrency=${CONCURRENCY}`, '-
   },
 });
 
-const status = run.status ?? 1;
+const killedByCeiling = run.status === null && run.error !== undefined;
+if (killedByCeiling) {
+  console.error(`\nthe run was killed after ${RUN_TIMEOUT_MS} ms: it produced no verdict, and "no verdict" is not "passed".`);
+  console.error(`  signal=${String(run.signal)} error=${String(run.error && run.error.code)}`);
+  console.error('  the per-test ceiling should have ended this run and named the file first:');
+  console.error(`  a file that reaches ${TEST_TIMEOUT_MS} ms is cancelled and reported by name;`);
+  console.error('  reaching this line means node itself stopped reporting, not that one test was slow.');
+  console.error(`  the compiled tests from this run are kept for inspection: ${OUT}`);
+}
+
+const status = killedByCeiling ? 3 : (run.status ?? 1);
 
 // Leftovers inside this run's own temp root, named: "the suite leaks temp directories" is a mystery,
 // "aster-settings-6H3Khj is still here" is a chore.
-const leaked = fs.readdirSync(RUN_TEMP).sort();
-if (leaked.length > 0) {
-  console.error(`\nthis run left ${leaked.length} entr(ies) in its temp root:`)
-  for (const name of leaked.slice(0, 15)) console.error(`  ${name}`)
-  console.error('a test that creates a temp directory owns removing it; a check that opens a permission owns revoking it')
-  console.error('a warning, not a failure: the number is not understood yet, and a check that turns a green suite red for an unexplained number gets deleted')
+//
+// Not after a kill. A run that was killed at its ceiling had no chance to clean up - the workers were
+// still holding open handles when the signal arrived (measured: a killed run left an open SQLite
+// `trace.db` behind) - so counting those entries as a leak would accuse the tests of the ceiling's
+// doing. The check exists to catch a test that forgets its own directory, not to report a mangled run.
+if (killedByCeiling) {
+  console.error(`  this run's temp root is not checked for leaks - a killed run never reached its own cleanup: ${RUN_TEMP}`);
+} else {
+  const leaked = fs.readdirSync(RUN_TEMP).sort();
+  if (leaked.length > 0) {
+    console.error(`\nthis run left ${leaked.length} entr(ies) in its temp root:`)
+    for (const name of leaked.slice(0, 15)) console.error(`  ${name}`)
+    console.error('a test that creates a temp directory owns removing it; a check that opens a permission owns revoking it')
+    console.error('a warning, not a failure: the number is not understood yet, and a check that turns a green suite red for an unexplained number gets deleted')
+  }
 }
-fs.rmSync(RUN_TEMP, { recursive: true, force: true });
+
+// Removing this must never decide the verdict: after a kill the handles are still open, and an EBUSY
+// thrown here would replace the exit code with the exception's (`uncaught` is 1, which reads as "a test
+// failed"). Measured: that is exactly what happened before this guard existed.
+try {
+  fs.rmSync(RUN_TEMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+} catch (error) {
+  console.error(`  the run's temp root could not be removed yet (${error.code}); it is ${RUN_TEMP}`);
+}
 // The result line carries the two facts that decide whether it means anything: how many files ran at
 // once, and how much memory the machine had while they did.
 console.log(`# result exit=${status} concurrency=${CONCURRENCY} free-memory=${gigabytes(os.freemem())}`)
