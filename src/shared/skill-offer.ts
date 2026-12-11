@@ -8,7 +8,24 @@
  */
 import type { SkillSchedule } from './skill-file'
 import type { SkillSuggestionsView } from './skill-suggestions'
-import type { SkillListRow } from './ipc'
+import type { SkillInputSpec } from './skill-file'
+/**
+ * One row of the Skills page, as the list reports it.
+ *
+ * It lives here rather than in ipc.ts because the offer types already describe what a skill looks
+ * like: keeping the row next to them means one file answers what a skill's shape is, and ipc.ts only
+ * re-exports it. The two files used to import each other for exactly this type.
+ */
+export interface SkillListRow {
+  name: string
+  file: string
+  updatedAt: number
+  description: string
+  version: string
+  sites: string[]
+  inputs: SkillInputSpec[]
+  icon?: string
+}
 import type { AgentState } from './types'
 
 export interface SkillOfferRequest {
