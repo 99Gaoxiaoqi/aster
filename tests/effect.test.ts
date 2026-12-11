@@ -1,0 +1,183 @@
+/**
+ * @kind regression
+ *
+ * The judge that decides what an action did. Each test names the line whose change makes it red, because a
+ * judgement about "did the page react" is exactly the kind of rule that can be refactored into always
+ * saying `changed` without any test noticing.
+ *
+ * Covers: C8 · C9 · C10 · C12 · C21 · C25 of the interaction design (#64 v4 §5).
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+
+import {
+  judgeEffect,
+  describeEffect,
+  type NetworkEntryLike,
+  type NetworkSource,
+  type EffectSignals
+} from '../src/main/interaction/effect.js'
+
+const ROOT = process.env.ASTER_REPO_ROOT ?? ''
+if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
+
+const entry = (over: Partial<NetworkEntryLike> & { requestId: string }): NetworkEntryLike => ({
+  method: 'GET',
+  url: `https://example.test/${over.requestId}`,
+  ts: 1,
+  ...over
+})
+
+const source = (
+  entries: readonly NetworkEntryLike[],
+  over: { available?: boolean; reason?: string; cursor?: number } = {}
+): NetworkSource => ({
+  available: over.available ?? true,
+  ...(over.reason === undefined ? {} : { reason: over.reason }),
+  cursor: over.cursor ?? entries.length,
+  entriesAfter: () => entries
+})
+
+const signals = (over: Partial<EffectSignals> = {}): EffectSignals => ({
+  navigated: false,
+  domMutations: 0,
+  quiet: true,
+  network: source([]),
+  since: 0,
+  ...over
+})
+
+// C8: `none` and `changed` must be distinguishable. Injection: drop `domMutations > 0` from the `moved`
+// expression => a page that reacted reports `none`.
+test('C8: a quiet window with no DOM change is none; with one it is changed', () => {
+  assert.equal(judgeEffect(signals({ domMutations: 0 })).effect, 'none')
+  assert.equal(judgeEffect(signals({ domMutations: 3 })).effect, 'changed')
+  // Scroll alone is a change too: a "load more" button that only scrolls has still done something.
+  assert.equal(judgeEffect(signals({ scrollChanged: true })).effect, 'changed')
+})
+
+// C9: a window that ended while the page was still moving is not `none`, and carries `settled: false`.
+// Injection: delete the `!signals.quiet` branch => both cases below report `none`.
+test('C9: a window that ended before quiet is settled:false, never none', () => {
+  const moving = judgeEffect(signals({ quiet: false, domMutations: 0 }))
+  assert.equal(moving.effect, 'unknown')
+  assert.equal(moving.settled, false)
+
+  const busyButReacted = judgeEffect(signals({ quiet: false, domMutations: 4 }))
+  assert.equal(busyButReacted.effect, 'changed')
+  assert.equal(busyButReacted.settled, false)
+
+  const dueToRequest = judgeEffect(
+    signals({ quiet: true, network: source([entry({ requestId: 'r1', method: 'POST' })]) })
+  )
+  assert.equal(dueToRequest.settled, false, 'an in-flight request means the window did not really settle')
+  assert.equal(dueToRequest.pendingRequests, 1)
+})
+
+// C10: pending counts what the collector saw that has not finished - fetch/XHR included.
+// Injection: filter `started` to `resourceType === 'Document'` before counting => the fetch below counts 0.
+test('C10: a fetch still in flight counts as pending, and a finished one does not', () => {
+  const inFlight = judgeEffect(
+    signals({
+      network: source([
+        entry({ requestId: 'doc', resourceType: 'Document', status: 200 }),
+        entry({ requestId: 'fetch', resourceType: 'Fetch', method: 'POST' })
+      ])
+    })
+  )
+  assert.equal(inFlight.pendingRequests, 1)
+
+  const finished = judgeEffect(
+    signals({
+      network: source([
+        entry({ requestId: 'fetch', resourceType: 'Fetch', method: 'POST', status: 201 }),
+        entry({ requestId: 'boom', resourceType: 'XHR', failed: { errorText: 'net::ERR_FAILED' } })
+      ])
+    })
+  )
+  assert.equal(finished.pendingRequests, 0, 'a failed request has finished, like a completed one')
+})
+
+// C12: requests this action caused are listed when they are not idempotent.
+// Injection: drop the `!IDEMPOTENT.has(...)` filter => the GET below appears in the list.
+test('C12: non-GET requests are listed after the action; GETs are not', () => {
+  const verdict = judgeEffect(
+    signals({
+      network: source([
+        entry({ requestId: 'a', method: 'GET', status: 200 }),
+        entry({ requestId: 'b', method: 'post', status: 200 }),
+        entry({ requestId: 'c', method: 'OPTIONS', status: 204 })
+      ])
+    })
+  )
+  assert.ok(verdict.requestsAfter.available)
+  assert.deepEqual(
+    verdict.requestsAfter.available ? verdict.requestsAfter.entries.map((one) => one.method) : [],
+    ['POST']
+  )
+})
+
+// C21: an unavailable collector must not look like "this action sent nothing".
+// Injection: return `{ available: true, entries: [] }` when the source is unavailable => this test's
+// assertion on `available` fails, and the caller would print "0 requests" instead of "I cannot see".
+test('C21: an unavailable collector is reported as unavailable, with its reason', () => {
+  const verdict = judgeEffect(
+    signals({ network: source([], { available: false, reason: 'debugger attach failed' }) })
+  )
+  assert.equal(verdict.requestsAfter.available, false)
+  assert.equal(
+    verdict.requestsAfter.available ? '' : verdict.requestsAfter.reason,
+    'debugger attach failed'
+  )
+  assert.equal(verdict.pendingRequests, 0, 'nothing is claimed about requests when nothing is watched')
+  assert.match(describeEffect(verdict), /nothing changed|Observe again|reacted/)
+})
+
+// A missing reason still answers with a sentence rather than an empty field.
+test('C21: an unavailable collector without a reason still says something a model can repeat', () => {
+  const verdict = judgeEffect(signals({ network: source([], { available: false }) }))
+  assert.equal(verdict.requestsAfter.available, false)
+  assert.ok(
+    (verdict.requestsAfter.available ? '' : verdict.requestsAfter.reason).length > 0,
+    'the reason must survive as text'
+  )
+})
+
+// C25: the request view may not come from a second webRequest listener.
+// Injection: add `webContents.session.webRequest.onCompleted(...)` anywhere in the file => red.
+// The check looks for property access, not for the word: the doc comment above names `webRequest` to
+// explain why this module avoids it, and a rule that forbids its own explanation teaches the next reader
+// nothing.
+test('C25: effect.ts registers no webRequest listener and imports no electron', () => {
+  const sourceText = readFileSync(path.join(ROOT, 'src/main/interaction/effect.ts'), 'utf8')
+  assert.equal(
+    /\.webRequest\b/.test(sourceText),
+    false,
+    'a second listener would silently replace installAdblock'
+  )
+  assert.equal(/from 'electron'/.test(sourceText), false, 'the judge must not need an Electron runtime')
+})
+
+test('navigated wins over every other signal, because the old document cannot be read afterwards', () => {
+  const verdict = judgeEffect(
+    signals({ navigated: true, quiet: false, domMutations: 9, network: source([entry({ requestId: 'x' })]) })
+  )
+  assert.equal(verdict.effect, 'navigated')
+  assert.equal(verdict.settled, undefined, 'a navigation is a conclusion, not an unfinished window')
+})
+
+test('every verdict carries a sentence with a next step', () => {
+  const cases = [
+    judgeEffect(signals({ navigated: true })),
+    judgeEffect(signals({ domMutations: 1 })),
+    judgeEffect(signals({ domMutations: 0 })),
+    judgeEffect(signals({ quiet: false })),
+    judgeEffect(signals({ quiet: false, domMutations: 1 }))
+  ]
+  for (const verdict of cases) {
+    const text = describeEffect(verdict)
+    assert.ok(text.length > 20, `a verdict without advice is the one a model acts on twice: ${verdict.effect}`)
+  }
+})
