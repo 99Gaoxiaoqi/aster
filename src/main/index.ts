@@ -65,6 +65,7 @@ import { registerSkillsIpc } from './ipc/skills'
 import { registerSpacesIpc } from './ipc/spaces'
 import { registerTabsIpc } from './ipc/tabs'
 import { registerToolbarIpc } from './ipc/toolbar'
+import { registerWindowIpc } from './ipc/window'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -3762,34 +3763,15 @@ function registerIpc(): void {
   const windowFor = (event: Electron.IpcMainInvokeEvent): BrowserWindow | null =>
     contextOfEvent(event)?.win ?? mainWindow
 
-  ipcMain.handle('aster:window:minimize', (event) => windowFor(event)?.minimize())
-  ipcMain.handle('aster:window:maximize', (event) => {
-    const win = windowFor(event)
-    if (win?.isMaximized()) win.unmaximize()
-    else win?.maximize()
-    return win?.isMaximized() ?? false
+  registerWindowIpc({
+    windowFor,
+    contextOfEvent,
+    openNewRegularWindow,
+    // The family is typed against the slice it reads; the value it passes is the full context that
+    // `contextOfEvent` returned, so the widening back to `WindowContext` is exact.
+    moveLittleToRegular: (context) => moveLittleToRegular(context as WindowContext),
+    app
   })
-  ipcMain.handle('aster:window:close', (event) => windowFor(event)?.close())
-  ipcMain.handle('aster:window:fullscreen', (event) => {
-    const win = windowFor(event)
-    if (win === null) return false
-    const next = !win.isFullScreen()
-    win.setFullScreen(next)
-    return next
-  })
-  ipcMain.handle('aster:window:new', () => {
-    openNewRegularWindow()
-    return true
-  })
-  // What kind of window asked. The renderer hides the agent surface in a private window; nothing in
-  // the page can change this answer.
-  ipcMain.handle('aster:window:kind', (event) => contextOfEvent(event)?.kind ?? 'regular')
-  ipcMain.handle('aster:little:moveToAster', (event) => {
-    const context = contextOfEvent(event)
-    return context === null ? false : moveLittleToRegular(context)
-  })
-  ipcMain.handle('aster:app:quit', () => app.quit())
-  ipcMain.handle('aster:window:isMaximized', (event) => windowFor(event)?.isMaximized() ?? false)
 
   registerTabsIpc({ browserFor, spaces: () => spaces, openPrivateWindow })
   registerGroupsIpc({ browserFor })
@@ -4141,7 +4123,7 @@ function registerIpc(): void {
   })
 
   registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
-  ipcMain.handle('aster:app:version', () => app.getVersion())
+
 
   ipcMain.handle('aster:update:check', async (_event, feedUrl: unknown, current: unknown) => {
     const url = typeof feedUrl === 'string' ? feedUrl.trim() : ''
