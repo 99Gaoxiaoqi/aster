@@ -90,8 +90,6 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
-  'src/main/interaction/effect.ts':
-    'the four-state judge is finished and tested, and nothing imports it yet because the act tool that would call it does not exist: #66/#65 split the work so this file could be written in parallel with the network collector (#63), and the wiring point is the act case in src/main/agent-host.ts that passes the collected signals in. It also waits on one adapter, not on new code: the NetworkSource port here is satisfied by the seq cursor and pending flag the collector already exports (status=null && pending=true), so the adapter is a few lines at that call site. Keeping the judge separate is what makes every rule red-testable without a clock or an Electron runtime',
   'src/renderer/src/page-layers.ts':
     'the table is read by the gate in tests/page-layers.test.ts, never by src/renderer/src at runtime: each row names the file and the expression that already carries its disposition out, so importing the table into the app would add a dependency that does nothing. It waits on nothing - it is a registry of decisions, like ACTIONS in src/shared/actions.ts, and the day a row needs a shared helper, that helper is what gets imported',
 

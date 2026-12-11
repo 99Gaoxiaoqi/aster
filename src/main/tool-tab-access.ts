@@ -48,7 +48,14 @@ export const TOOL_TAB_ACCESS: Readonly<Record<string, ToolTabAccess>> = {
   // `writes: false` because reading a page's traffic does not change the page: `writes` is the act rule.
   network_start: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
   list_requests: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
-  read_response: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false }
+  read_response: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
+
+  // The interaction trio. `observe` and `expect` read the page; `act` is the only one that changes it, and
+  // that is exactly what makes `writes` the dimension that matters here (C26): without it, act would
+  // resolve to the person's active tab like read_tab does and click on it.
+  observe: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
+  act: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: true },
+  expect: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: false }
 }
 
 /** Whether this tool changes what is on the tab rather than only reading it. */

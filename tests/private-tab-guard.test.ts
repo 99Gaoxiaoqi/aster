@@ -17,6 +17,7 @@ import {
   AccessRefusal,
   NoTargetTabRefusal,
   PrivateTabRefusal,
+  WriteRefusal,
   assertCallerAllowed,
   resolveToolTarget
 } from '../src/main/tool-tab-guard.js'
@@ -104,8 +105,16 @@ test('a public target remains usable, and list/open do not resolve a tab', () =>
   const target = browser([privateTab, publicTab], publicTab.id)
   for (const [method, access] of Object.entries(TOOL_TAB_ACCESS)) {
     if (access.touchesTab === 'none') continue
+    // A write tool asks a second question - "is this tab yours" - and this fake tab belongs to the
+    // person, so resolving it is correctly refused. C19/C26 test that separately; here the rule under
+    // test is only that an ordinary tab is addressable, so the write rows are asserted below.
+    if (access.writes) continue
     assert.equal(resolveToolTarget(method, { tabId: publicTab.id }, target, 'chat:A'), publicTab.id, method)
   }
+  assert.throws(
+    () => resolveToolTarget('act', { tabId: publicTab.id }, target, 'chat:A'),
+    (error: unknown) => error instanceof WriteRefusal
+  )
   assert.equal(resolveToolTarget('list_tabs', {}, target, 'chat:A'), null)
   assert.equal(resolveToolTarget('open_tab', { url: 'https://new.example' }, target, 'chat:A'), null)
 })

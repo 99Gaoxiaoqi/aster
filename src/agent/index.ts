@@ -177,6 +177,14 @@ requests the tab made, with method, status, type and url; read_response reads on
 (bodies are cut at 32 KB and the answer says so); network_start clears what was collected and can keep only
 the urls that contain a pattern, so one interaction is not buried under an earlier page load.
 
+Clicking and typing go through one reference at a time: observe lists the controls a person could use and gives each a
+short reference (r7); act does one of click / fill / type / press / scroll / select to that reference and then says what
+the page actually did - navigated, changed, none, or unknown. none means the click arrived and nothing reacted: do not
+click it again. A reference dies when the page changes, so observe again instead of reusing an old one. It only works in
+tabs you opened yourself, never in the person's tab, and a click that would submit a form, start a download or open a file
+picker is refused until confirm_action has approved it and you pass that approval back with the same summary. When a page
+takes a moment to show the result, expect waits until one control reaches the state you named, instead of clicking twice.
+
 For independent pieces that each take several steps - several sites or products to compare - use delegate. Helpers start unasked and cannot ask you anything, so give each one a self-contained prompt. Do not delegate one quick lookup.
 
 Be concrete, concise, and cite the tab title or URL you used. Answer in the user's language. If a page cannot be read, say that instead of guessing.`
@@ -364,6 +372,75 @@ const TOOL_FUNCTIONS: ToolFunction[] = [
         tabId: { type: 'number', description: 'Tab id from list_tabs. Defaults to the active tab.' },
         pattern: { type: 'string', description: 'Keep only urls containing this text, case-insensitive.' }
       },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'observe',
+    description:
+      'List what you can act on in a tab, one line per control, each with a short reference like r7. Call it before act and again after anything that changes the page: a reference from an older observe refuses to run rather than guessing what it meant. Hidden and zero-size elements are left out and counted in warnings; iframes and shadow roots are counted but their contents are not listed. A tab in a private window is refused, never answered with an empty list.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'number', description: 'Your agent tab id. Defaults to the active tab.' },
+        format: {
+          type: 'string',
+          enum: ['aria', 'dom'],
+          description: 'aria lists role and name; dom adds type, id, class and form state. Defaults to aria.'
+        },
+        limit: { type: 'number', description: 'How many controls to return. Defaults to 80 for aria and 200 for dom.' },
+        start: { type: 'number', description: 'Where to resume, using the next value from the previous answer.' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'act',
+    description:
+      'Do one thing to one observed control: click, fill, type, press, scroll or select. Then wait until the page goes quiet and say what happened, as effect: navigated / changed / none / unknown. none means the click reached the page and nothing reacted - do not click it again. settled:false with pendingRequests means the page is still loading. It works only in tabs this agent opened, never in the person\'s own tab. A click or Enter that would submit a form, start a download or open a file picker is refused unless you pass the approval token and its summary from confirm_action; when refused, nothing was dispatched.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'number', description: 'Your agent tab id.' },
+        ref: { type: 'string', description: 'A reference from observe, like r7.' },
+        action: {
+          type: 'string',
+          enum: ['click', 'fill', 'type', 'press', 'scroll', 'select'],
+          description: 'Click it, set its value, append text, send a key, scroll it, or choose one of its options.'
+        },
+        value: { type: 'string', description: 'The text for fill or type, the option for select, or the key for press (default Enter).' },
+        key: { type: 'string', description: 'Key name for press, default Enter.' },
+        dy: { type: 'number', description: 'Pixels to scroll, for scroll.' },
+        approval: {
+          type: 'object',
+          description:
+            'The approval object returned by confirm_action, verbatim. Required when the control would submit a form, start a download or open a file picker.'
+        },
+        approvalSummary: {
+          type: 'string',
+          description: 'The exact summary sentence the person approved, copied from the confirm_action call.'
+        }
+      },
+      required: ['tabId', 'ref', 'action'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'expect',
+    description:
+      'Wait until one observed control reaches a state: a text value, a checked flag, an enabled flag, or visible text inside it. Returns met:true when it holds, met:false with timedOut when it did not, and stale when the page changed underneath it. The wait is bounded: 5 seconds by default, 30 at most.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'number', description: 'Your agent tab id.' },
+        ref: { type: 'string', description: 'A reference from observe, like r7.' },
+        value: { type: 'string', description: 'Wait until the control value equals this.' },
+        checked: { type: 'boolean', description: 'Wait until checked matches this.' },
+        enabled: { type: 'boolean', description: 'Wait until enabled matches this.' },
+        text: { type: 'string', description: 'Wait until this text appears inside the control.' },
+        timeoutMs: { type: 'number', description: 'How long to wait, default 5000, at most 30000.' }
+      },
+      required: ['tabId', 'ref'],
       additionalProperties: false
     }
   },

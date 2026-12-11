@@ -125,6 +125,9 @@ export function resolveToolTarget(
   // A default-resolved target is the active tab and is necessarily in scope. This check has teeth
   // only for an explicit id: it must be an agent tab or the active one.
   if (!browser.accessibleToCaller(caller, target.id)) throw new AccessRefusal()
+  // Private before write: on a private tab the useful sentence is "that page is private", not "that is
+  // someone else's tab". Both are true, and only one tells the model what it can do next (nothing).
+  if (access.readsContent && target.private === true) throw new PrivateTabRefusal()
   if (access.writes) {
     // Two questions, two answers. The line above asks "may this caller touch this tab", and the active
     // tab answers yes for the built-in agent - right for reading, wrong for acting, because a click
@@ -134,7 +137,6 @@ export function resolveToolTarget(
     // only a tab inside the scope reaches the ownership sentence.
     if (browser.ownsTab === undefined || !browser.ownsTab(caller, target.id)) throw new WriteRefusal()
   }
-  if (access.readsContent && target.private === true) throw new PrivateTabRefusal()
   return target.id
 }
 
