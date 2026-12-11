@@ -33,6 +33,7 @@ class FakeTarget implements NetworkTarget {
   attached = false
   destroyed = false
   attachError: string | null = null
+  stallEnable = false
   commands: string[] = []
   bodies = new Map<string, { body: string; base64Encoded: boolean }>()
   private destroyedListeners: Array<() => void> = []
@@ -73,7 +74,7 @@ class FakeTarget implements NetworkTarget {
     },
     sendCommand: (method: string): Promise<unknown> => {
       this.commands.push(method)
-      if (method === 'Network.enable') return Promise.resolve({})
+      if (method === 'Network.enable') return this.stallEnable ? new Promise(() => undefined) : Promise.resolve({})
       if (method === 'Network.getResponseBody') {
         const body = this.bodies.get('r1')
         if (body === undefined) return Promise.reject(new Error('No resource with given identifier found'))
@@ -259,6 +260,26 @@ test('a response the renderer no longer holds is reported, not returned as an em
     () => log.read(1, target, 'r404', 'response', NETWORK_BODY_MAX),
     /找不到 requestId r404/
   )
+})
+
+test('warm is bounded and returns normally, and the tool then says why it was not watching', async () => {
+  const stalled = new FakeTarget()
+  // A webContents that never commits can leave Network.enable unanswered (measured by a reviewer: a page
+  // with no renderer never answers). The page must still open and the tool must say so.
+  stalled.stallEnable = true
+  const log = new NetworkLog()
+  const started = Date.now()
+  await log.warm(1, stalled, 20)
+  assert.ok(Date.now() - started < 1_000, 'warm waited past its own ceiling')
+  const list = log.list(1, stalled, {})
+  assert.equal(list.available, false)
+  assert.match(list.reason ?? '', /Network.enable 在 20 ms 内没有应答/)
+  assert.equal(list.entries.length, 0)
+  // Control: an enable that answers is live, so the state above is a failure and not the default.
+  const healthyTarget = new FakeTarget()
+  const healthy = new NetworkLog()
+  await healthy.warm(2, healthyTarget, 200)
+  assert.equal(healthy.list(2, healthyTarget, {}).available, true)
 })
 
 test('a page that loaded before collection was live says so instead of looking empty', () => {

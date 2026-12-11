@@ -318,7 +318,7 @@ const TOOL_FUNCTIONS: ToolFunction[] = [
   {
     name: 'list_requests',
     description:
-      'List what a tab asked the network for: one entry per main-document, XHR or fetch request with method, status, type, url and size. Collection is always on and keeps the last 500 requests; images, scripts and other static files are not kept. The result says when collection started - requests from before that are not in it, and a note says so when the page itself loaded first. Use it when a page looks empty, a list never fills, or the interface is missing data the site clearly loaded. Omit tabId for the active tab.',
+      'List what a tab asked the network for: one entry per main-document, XHR or fetch request with method, status, type, url and size. Collection is always on and keeps the last 500 requests; images, scripts and other static files are not kept. The result says when collection started - requests from before that are not in it, and a note says so when the page itself loaded first. If collection could not start on that tab it says available: false with the reason, which is not the same as an empty list. Use it when a page looks empty, a list never fills, or the interface is missing data the site clearly loaded. Omit tabId for the active tab.',
     parameters: {
       type: 'object',
       properties: {

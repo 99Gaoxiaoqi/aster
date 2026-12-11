@@ -74,6 +74,7 @@ export interface AgentBrowser {
     program: 'yt-dlp' | 'ffmpeg' | 'ffprobe',
     args: string[]
   ): Promise<{ code: number | null; stdout: string; stderr: string; command: string }>
+  windowKindOf(tabId: number): 'regular' | 'private' | 'little' | null
   networkStart(tabId: number, pattern?: string): NetworkStartResult
   networkList(tabId: number, query: NetworkListQuery): NetworkListResult
   networkRead(
@@ -178,6 +179,22 @@ export class BrowserRouter implements AgentBrowser {
    * page and change six boolean probes into throws; this method answers one question and nothing else.
    * Little windows are deliberately not included: their ids keep the old wording, which is another card.
    */
+  /**
+   * Which kind of window holds a tab id.
+   *
+   * A provenance fact for tool results, never a way in: the tools still only ever reach tabs through
+   * `find()`, which walks regular windows. This exists so a result can say "that tab is in the regular
+   * window" instead of leaving the caller to assume it, because `byArg, required:false` tools fall back
+   * to the most recent regular window's active tab when no id is given - and "fell back to another
+   * window" must be visible rather than silent.
+   */
+  windowKindOf(tabId: number): 'regular' | 'private' | 'little' | null {
+    for (const entry of this.windows.all()) {
+      if (entry.value.browser.listTabs().some((tab) => tab.id === tabId)) return entry.kind
+    }
+    return null
+  }
+
   privateTab(tabId: number): boolean {
     return this.windows
       .ofKind('private')

@@ -34,6 +34,15 @@ const KEPT_TYPES = new Set(['Document', 'XHR', 'Fetch'])
 /** The response body ceiling. A model cannot read 2 MB of JSON, and pretending it did is worse than cutting. */
 export const NETWORK_BODY_MAX = 32 * 1024
 
+/**
+ * How long `warm` waits for `Network.enable` before the page is allowed to load anyway.
+ *
+ * Measured by a reviewer on 2026-12-11: with a webContents that has never navigated, `Network.enable` can
+ * simply not answer until something commits. Waiting on it without a ceiling would turn "capture is not
+ * ready" into "open_tab never returns", and page usability outranks evidence.
+ */
+export const NETWORK_WARM_TIMEOUT_MS = 3_000
+
 /** Header names whose value never leaves this process, only their presence. */
 const SECRET_HEADERS = new Set(['authorization', 'cookie', 'set-cookie', 'proxy-authorization'])
 
@@ -80,7 +89,15 @@ export interface NetworkListQuery {
 
 export interface NetworkListResult {
   readonly tabId: number
+  /** The debugger is attached to this page. */
   readonly attached: boolean
+  /**
+   * `false` when collection is attached but not live (`Network.enable` failed or timed out). Entries are
+   * empty in that state, and `reason` is the difference between "the page sent nothing" and "I was not
+   * watching" - the two must never read the same.
+   */
+  readonly available: boolean
+  readonly reason?: string
   /** When collection became live for this tab. Requests before this are not in the ring, and this says so. */
   readonly collectingSince: string
   /**
@@ -167,6 +184,8 @@ interface TabLog {
   pattern: string | null
   /** The last attach failure, cleared by a successful attach. Quoted verbatim in the thrown error. */
   failure: string | null
+  /** Resolves when `Network.enable` has answered; `warm` awaits it before a page is allowed to load. */
+  enablePromise: Promise<void> | null
   readonly onDestroyed: () => void
 }
 
@@ -235,6 +254,7 @@ export class NetworkLog {
       seq: 0,
       pattern: null,
       failure: null,
+      enablePromise: null,
       onDestroyed
     }
     this.tabs.set(tabId, log)
@@ -285,6 +305,23 @@ export class NetworkLog {
   list(tabId: number, target: NetworkTarget, query: NetworkListQuery): NetworkListResult {
     const log = this.entry(tabId, target)
     this.ensureAttached(log)
+    if (log.failure !== null) {
+      // Attached but not collecting: say which, with the reason. An empty list here would claim the page
+      // sent nothing, which is a different fact and the one that gets believed.
+      return {
+        tabId,
+        attached: log.target.debugger.isAttached(),
+        available: false,
+        reason: log.failure,
+        collectingSince: new Date(log.since).toISOString(),
+        pattern: log.pattern,
+        matching: 0,
+        latest: log.entries.reduce((highest, entry) => Math.max(highest, entry.seq), 0),
+        cursor: query.afterSequence ?? 0,
+        hasMore: false,
+        entries: []
+      }
+    }
     const filter = query.filter?.trim() ?? ''
     const matching = log.entries.filter((entry) => filter === '' || matchesPattern(entry.url, filter))
     const limit = clamp(query.limit ?? 50, 1, 200)
@@ -296,6 +333,7 @@ export class NetworkLog {
     return {
       tabId,
       attached: true,
+      available: true,
       collectingSince: new Date(log.since).toISOString(),
       ...(note === undefined ? {} : { note }),
       pattern: log.pattern,
@@ -375,6 +413,38 @@ export class NetworkLog {
     }
   }
 
+  /**
+   * Attach and wait until `Network.enable` has answered.
+   *
+   * The reason this exists: a fresh webContents' *first* navigation can issue its parse-time XHRs before
+   * Chromium enables the Network domain for that renderer, and no later `Network.enable` replays them.
+   * Measured on Electron 45, 2026-12-11: that first load's own fetch was captured in 1 of 3 runs, while
+   * navigating to about:blank first and then to the url captured it in 3 of 3. `open_tab` uses that
+   * (see BrowserManager.openAgentTab) - do not delete this and the warm-up together without re-measuring.
+   */
+  async warm(tabId: number, target: NetworkTarget, timeoutMs = NETWORK_WARM_TIMEOUT_MS): Promise<void> {
+    const log = this.entry(tabId, target)
+    if (!log.target.debugger.isAttached()) {
+      this.attach(log)
+      if (!log.target.debugger.isAttached()) {
+        log.failure = log.failure ?? '附加失败，原因未知。'
+        return
+      }
+    }
+    const pending = log.enablePromise ?? Promise.resolve()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), timeoutMs)
+    })
+    const answer = await Promise.race([pending.then(() => 'enabled' as const), timedOut])
+    if (timer !== undefined) clearTimeout(timer)
+    if (answer === 'timeout') {
+      // No renderer yet means `Network.enable` can simply never answer. Record it and let the page load:
+      // the tool reports `available: false` with this sentence instead of pretending nothing was sent.
+      log.failure = `Network.enable 在 ${timeoutMs} ms 内没有应答（页面可能还没有渲染进程）。`
+    }
+  }
+
   /** Test seam: the entries as stored, so a test can assert the ring without going through a view. */
   entriesOf(tabId: number, target: NetworkTarget): readonly NetworkEntry[] {
     return this.entry(tabId, target).entries
@@ -418,10 +488,7 @@ export class NetworkLog {
       log.failure = '标签页已关闭。'
       throw new Error(`无法附加网络采集：${log.failure}`)
     }
-    if (log.target.debugger.isAttached()) {
-      log.failure = null
-      return
-    }
+    if (log.target.debugger.isAttached()) return
     this.attach(log)
     if (!log.target.debugger.isAttached()) {
       throw new Error(`无法附加网络采集：${log.failure ?? '附加失败，原因未知。'}`)
@@ -437,7 +504,7 @@ export class NetworkLog {
     try {
       log.target.debugger.attach('1.3')
       log.target.debugger.on('message', listener)
-      void log.target.debugger.sendCommand('Network.enable').then(
+      log.enablePromise = log.target.debugger.sendCommand('Network.enable').then(
         () => {
           log.failure = null
         },
