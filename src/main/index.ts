@@ -41,6 +41,8 @@ import { registerRemoteIpc } from './ipc/remote'
 import { registerGroupsIpc } from './ipc/groups'
 import { registerTabsIpc } from './ipc/tabs'
 import { registerSignInsIpc } from './ipc/signins'
+import { registerSettingsIpc } from './ipc/settings'
+import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -171,7 +173,7 @@ import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
 import { createPageCommandListener } from './page-commands-ipc'
-import type { AdblockReport, AgentModelsSettings, AgentState, AppearanceSettings, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AdblockReport, AgentState, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -3873,24 +3875,9 @@ function registerIpc(): void {
   ipcMain.handle('aster:permission:forget', (event, origin: string, action: ConfirmAction) =>
     browserFor(event)?.forgetPermission(origin, action)
   )
-  ipcMain.handle('aster:settings:get', () => settings?.publicPath())
+  registerSettingsIpc({ settings: () => settings, market: () => market, broadcast, appMenu })
   // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
   // boolean would let a renderer un-answer a question that has been answered.
-  /**
-   * Writing a language publishes it. A language is not one window's private value: the shell, the Little
-   * Window and the native application menu all draw strings, and the menu was built once at startup with
-   * the language of that moment. Broadcasting is the path the shell already listens on, so a reader who
-   * picks a language in Settings does not have to reload to see it everywhere.
-   */
-  ipcMain.handle('aster:settings:language', (_event, language: string) => {
-    const previous = settings?.getLanguage() ?? 'system'
-    const written = settings?.setLanguage(language) ?? 'system'
-    if (written !== previous) {
-      broadcast({ type: 'settings', settings: settings?.publicPath() })
-      appMenu.install()
-    }
-    return written
-  })
   ipcMain.handle('aster:firstrun:done', () => settings?.markFirstRunDone() ?? false)
   /**
    * Importing from another browser: detection, preview and the run.
@@ -4579,28 +4566,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:toolbar:pin', (_event, id: string) => toolbarStore?.pin(id) ?? [])
   ipcMain.handle('aster:toolbar:unpin', (_event, id: string) => toolbarStore?.unpin(id) ?? [])
   ipcMain.handle('aster:toolbar:reorder', (_event, ids: string[]) => toolbarStore?.reorder(ids) ?? [])
-  ipcMain.handle('aster:settings:read', () => settings?.getAppearance() ?? null)
-  ipcMain.handle('aster:settings:write', (_event, patch: Partial<AppearanceSettings>) => settings?.setAppearance(patch) ?? null)
-  ipcMain.handle('aster:settings:saveProvider', (_event, provider: ProviderConfig) => {
-    settings?.setProvider(provider)
-    void agent?.configure(provider).catch(() => undefined)
-    return settings?.publicPath()
-  })
-  ipcMain.handle('aster:settings:agentModels', (_event, patch: Partial<AgentModelsSettings>) => {
-    const kept = settings?.setAgentModels(patch) ?? null
-    // The agent process holds the choices, so a save must reach it now rather than on the next
-    // provider change - the next skill save is exactly the turn the choice was made for.
-    if (kept !== null && settings) void agent?.configure(settings.get().provider).catch(() => undefined)
-    // A block may have failed because no model was set up; a choice is the moment to try again.
-    activityRuntime?.modelsChanged()
-    return kept
-  })
-  ipcMain.handle('aster:settings:siteLearning', (_event, on: boolean) => {
-    const kept = settings?.setSiteLearning(on === true) ?? false
-    // The agent process decides after a run, so the switch has to reach it before the next one ends.
-    if (settings) void agent?.configure(settings.get().provider).catch(() => undefined)
-    return kept
-  })
+  registerSettingsAgentIpc({ settings: () => settings, agent: () => agent, activityRuntime: () => activityRuntime })
 
   ipcMain.handle('aster:scheduled:list', () => scheduled?.list() ?? [])
   ipcMain.handle('aster:scheduled:add', (_event, request: { spec: unknown }) =>
@@ -4643,21 +4609,6 @@ function registerIpc(): void {
 
   ipcMain.handle('aster:history:suggest', (_event, options: { query?: string; limit?: number } = {}) => {
     return currentStores().history.suggest(options)
-  })
-
-  // ── The two settings this batch adds ────────────────────────────────────────────────────────
-  ipcMain.handle('aster:settings:skills', () => settings?.getSkillsSettings() ?? { skillsMarketUrl: '', hiddenSelectionSites: [] })
-  ipcMain.handle('aster:settings:skillsWrite', (_event, patch: { skillsMarketUrl?: string; hiddenSelectionSites?: string[] }) => {
-      const previous = settings?.getSkillsSettings().skillsMarketUrl ?? ''
-      const saved = settings?.setSkillsSettings(patch) ?? { skillsMarketUrl: '', hiddenSelectionSites: [] }
-      broadcast({ type: 'settings', settings: settings?.publicPath() })
-      if (saved.skillsMarketUrl !== '' && saved.skillsMarketUrl !== previous) {
-        void market?.refresh(saved.skillsMarketUrl).then((view) => {
-          market?.autoUpdate(saved.skillsMarketUrl)
-          broadcast({ type: 'market', view })
-        })
-      }
-      return saved
   })
 
   // ── Web search ─────────────────────────────────────────────────────────────────────────────

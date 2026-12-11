@@ -6,7 +6,7 @@
  * screen, and the only question worth testing is whether what renders is *recognisably wrong*.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
@@ -137,16 +137,23 @@ test('the language hook and the translator read the same snapshot', () => {
  * until something unrelated rebuilds them - measured as "switching to en needs a reload before the menus
  * follow", which is the same half-translated shape #15 was opened for.
  *
- * Read from the source, because the handler is inline in `registerIpc()` and the window is not a function:
- * the block ends at its own two-space closing line.
+ * Read from the source, because the handler is a registration and the window is not a function: it lives
+ * in the composition root or in a family under `src/main/ipc/` (#92), and its body is bounded by the next
+ * `ipcMain.handle(` rather than by an indentation, which moves with the file.
  */
 test('writing the language publishes it to every window and rebuilds the native menu', () => {
-  const source = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/index.ts'), 'utf8')
+  const handlers = [readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/index.ts'), 'utf8')]
+  for (const name of readdirSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) {
+      handlers.push(readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/ipc', name), 'utf8'))
+    }
+  }
+  const source = handlers.join('\n')
   const at = source.indexOf("ipcMain.handle('aster:settings:language'")
   assert.ok(at >= 0, 'the language handler is gone from main')
-  const end = source.indexOf('\n  })', at)
-  assert.ok(end > at, 'the language handler does not close on a two-space line, so its body cannot be bounded')
-  const handler = source.slice(at, end + 5)
+  const nextHandler = source.indexOf('\nipcMain.handle(', at)
+  const end = nextHandler === -1 ? source.length : nextHandler
+  const handler = source.slice(at, end)
   assert.ok(handler.length >= 300, `the handler came out ${handler.length} chars: that is not its body`)
   assert.match(handler, /written !== previous/, 'the handler publishes unconditionally, or compares nothing')
   assert.match(handler, /broadcast\(\{ type: 'settings'/, 'other windows never hear that the language changed')
