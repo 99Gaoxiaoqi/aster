@@ -90,9 +90,15 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
+  'src/main/interaction/skill-replay.ts':
+    'the replay executor is finished and tested, and nothing imports it yet because the act tool it drives does not exist: #71 depends on #65 for act, so the mapping and the failure rules were written first. The wiring point is the skill-replay tool/command in src/main that loads a skill, calls parseSkill from skill-recorder, and passes a ReplayHost built on the browser: act for the steps, navigate for go, and a prompt for a value the file deliberately does not store. The three ports are injected precisely so this file needs no Electron runtime to be tested, which is why it can wait without rotting',
+  'src/main/interaction/effect.ts':
+    'the four-state judge is finished and tested, and nothing imports it yet because the act tool that would call it does not exist: #66/#65 split the work so this file could be written in parallel with the network collector (#63), and the wiring point is the act case in src/main/agent-host.ts that passes the collected signals in. It also waits on one adapter, not on new code: the NetworkSource port here is satisfied by the seq cursor and pending flag the collector already exports (status=null && pending=true), so the adapter is a few lines at that call site. Keeping the judge separate is what makes every rule red-testable without a clock or an Electron runtime',
   'src/renderer/src/page-layers.ts':
     'the table is read by the gate in tests/page-layers.test.ts, never by src/renderer/src at runtime: each row names the file and the expression that already carries its disposition out, so importing the table into the app would add a dependency that does nothing. It waits on nothing - it is a registry of decisions, like ACTIONS in src/shared/actions.ts, and the day a row needs a shared helper, that helper is what gets imported',
 
+  'src/shared/tab-groups.ts':
+    'the purpose classifier is finished and tested, and the sidebar stopped calling it when user-defined tab groups landed: a list split by both purpose and an explicit group would move one tab twice, and the user choice must win. The wiring point is src/renderer/src/chrome.tsx if a future surface chooses the purpose view; the module is kept tested rather than deleted because it classifies offline and may serve the new-tab page without a rewrite',
   'src/agent/external-permissions.ts':
     'the rules are finished and tested, and the spike drives them over a real stdio session, but nothing imports them yet: there is no MCP server to gate. The wiring point is a new aster:mcp:start channel in src/main/index.ts, which must not exist until the grant policy is approved - a gate with no caller is the correct state here, not an oversight',
   // Recorded from the reason its owner gave in #aster, not invented here: the filter rules are done and
