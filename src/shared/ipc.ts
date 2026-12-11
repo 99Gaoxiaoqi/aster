@@ -21,7 +21,6 @@
 import type { SiteTrust } from './site-info'
 import type { MarketView } from './skill-market'
 import type { SkillSuggestionsView } from './skill-suggestions'
-import type { SkillInputSpec } from './skill-file'
 import type { SkillOfferRequest, SkillOfferResult } from './skill-offer'
 import type { SearchProviderId, SearchState } from './search'
 import type { DropTarget } from './tab-drag'
@@ -190,16 +189,7 @@ export interface ScheduledTaskRow {
 }
 
 /** One local skill as every surface reads it: the file facts plus the frontmatter that travels with it. */
-export interface SkillListRow {
-  name: string
-  file: string
-  updatedAt: number
-  description: string
-  version: string
-  sites: string[]
-  inputs: SkillInputSpec[]
-  icon?: string
-}
+export type { SkillListRow } from './skill-offer'
 
 /**
  * One site the agent keeps notes about, as the Skills page lists it.
