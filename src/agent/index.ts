@@ -382,7 +382,7 @@ const TOOL_FUNCTIONS: ToolFunction[] = [
   {
     name: 'observe',
     description:
-      'List what you can act on in a tab, one line per control, each with a short reference like r7. Call it before act and again after anything that changes the page: a reference from an older observe refuses to run rather than guessing what it meant. Hidden and zero-size elements are left out and counted in warnings; iframes and shadow roots are counted but their contents are not listed. A tab in a private window is refused, never answered with an empty list.',
+      'List what you can act on in a tab, one line per control, each with a short reference like r7. Call it before act and again after anything that changes the page: a reference from an older observe refuses to run rather than guessing what it meant. A big page is narrowed on the page side with within, role and text, so ask for the part you want instead of paging through all of it - references are positions in the answer you asked for, so a narrowed observe renumbers them and an older one must not be mixed in. scanned says how many controls were visible before the filter and total how many survived it: 1 of 126 means the filter worked, 40 of 40 means it matched nothing and you should widen. Hidden and zero-size elements are left out and counted in warnings; iframes and shadow roots are counted but their contents are not listed. A tab in a private window is refused, never answered with an empty list.',
     parameters: {
       type: 'object',
       properties: {
@@ -393,7 +393,10 @@ const TOOL_FUNCTIONS: ToolFunction[] = [
           description: 'aria lists role and name; dom adds type, id, class and form state. Defaults to aria.'
         },
         limit: { type: 'number', description: 'How many controls to return. Defaults to 80 for aria and 40 for dom; the answer is trimmed to fit one tool result and says so with how to ask for less.' },
-        start: { type: 'number', description: 'Where to resume, using the next value from the previous answer.' }
+        start: { type: 'number', description: 'Where to resume, using the next value from the previous answer.' },
+        within: { type: 'string', description: 'A CSS selector: only controls inside this subtree are listed. Cheaper than paging when you know where the thing is.' },
+        role: { type: 'string', description: 'Only controls whose role is this, e.g. button or link.' },
+        text: { type: 'string', description: 'Only controls whose name contains this text (case-insensitive). Long product titles match several; check scanned to see what the filter left.' }
       },
       additionalProperties: false
     }
