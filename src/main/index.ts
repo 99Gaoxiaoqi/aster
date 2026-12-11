@@ -4080,7 +4080,21 @@ function registerIpc(): void {
       return answer
     })
   })
-  ipcMain.handle('aster:agent:stop', () => agent?.stop())
+  ipcMain.handle('aster:agent:stop', async () => {
+    // Settle, stop, settle again - and every word of that is load-bearing.
+    //
+    // The first settle is what the person sees: the child takes about two seconds to acknowledge a stop, and a
+    // tab that keeps saying "Working" for those two seconds is the complaint this started from. It is safe to
+    // settle first because the table refuses a late `task:finish` on a stopped tab (`no-round-running`), so a
+    // tool that was mid-flight cannot flip it back.
+    //
+    // The second settle catches the one tab the first pass could not have known about: a tool call that started
+    // in the window between the click and the stop actually landing.
+    const before = browserRouter?.settlePresenceAfterStop() ?? 0
+    await agent?.stop()
+    const after = browserRouter?.settlePresenceAfterStop() ?? 0
+    return before + after
+  })
   ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; index: number }) =>
     agent?.stopSubagent(input) ?? false
   )

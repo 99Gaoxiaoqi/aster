@@ -56,7 +56,7 @@ import {
   type AgentDockState,
   type AgentRunView
 } from '../shared/agent-visuals'
-import { next, presenceOf, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
+import { next, presenceOf, shouldSettleAfterStop, SETTLE_EVENT_ON_STOP, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
 import { glideMs, pointerOnCursor, type CursorPoint } from '../shared/agent-cursor'
 import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
@@ -2029,6 +2029,26 @@ export class BrowserManager {
       this.refreshAgentOverlay()
     }
     return { ok: true }
+  }
+
+  /**
+   * The round is over because the person stopped it.
+   *
+   * Without this, a tab whose tool call was cut off keeps saying "Working" forever: the call's promise is the
+   * only thing that would have sent `task:finish` or `task:fail`, and a stopped round never resolves it. The
+   * event is `session:reset`, not a state written from outside: the table already says a reset abandons a
+   * round from `running` and from `awaiting-input`, which is exactly what the person just asked for.
+   *
+   * States that are already settled are left alone - an error stays readable, and an unread `done` result
+   * stays unread - so stopping cannot quietly erase something the person has not looked at yet.
+   */
+  settlePresenceAfterStop(): number {
+    let settled = 0
+    for (const [tabId, state] of [...this.presence]) {
+      if (!shouldSettleAfterStop(state)) continue
+      if (this.applyPresence(tabId, SETTLE_EVENT_ON_STOP).ok) settled += 1
+    }
+    return settled
   }
 
   /** Set by index.ts: the manager decides the states, the shell decides where they go. */
