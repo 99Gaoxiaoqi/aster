@@ -44,6 +44,11 @@ export const TOOL_TAB_ACCESS: Readonly<Record<string, ToolTabAccess>> = {
   download_video: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: true, writes: false },
   media: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
   confirm_action: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: true, writes: false }
+  // Network evidence is about one page's own requests, so it is read content like any other page read.
+  // `writes: false` because reading a page's traffic does not change the page: `writes` is the act rule.
+  network_start: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
+  list_requests: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
+  read_response: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false }
 }
 
 /** Whether this tool changes what is on the tab rather than only reading it. */

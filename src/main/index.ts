@@ -132,6 +132,7 @@ import type { ImportRequest, ImportSourceId } from '../shared/import'
 import { DownloadStore, safeDownloadName, safeSavePath, type DownloadRecord, stateFor } from './download-store'
 import { MediaGrantStore } from './media-grants'
 import { MediaManager } from './media-manager'
+import { NetworkLog } from './network-log'
 import { MediaTools } from './media-tools'
 import type { MediaQuality } from '../shared/media'
 import { SpacesStore } from './spaces-store'
@@ -409,6 +410,13 @@ let bookmarks: BookmarkStore | null = null
 let downloads: DownloadStore | null = null
 /** Media: per-tab finds, the tools that fetch streams, and the grants that skip a repeated card. */
 let mediaManager: MediaManager | null = null
+/**
+ * Network evidence: one buffer per tab, in memory only.
+ *
+ * One instance for the process, because a tab id is process-wide; each window's manager hands it the
+ * webContents when that window makes a tab. It exists before any window, so the sink is never missing.
+ */
+const networkLog = new NetworkLog()
 /**
  * The `DownloadItem` behind a running row. The store keeps plain data; cancel needs the live object,
  * and the page is an `aster://` document with no other way to reach it.
@@ -1146,6 +1154,7 @@ function createWindow(options: {
     (tabId, webContents, title) => mediaManager?.watchTab(tabId, webContents, title),
     (tabId, title) => mediaManager?.setTabTitle(tabId, title)
   )
+  manager.setNetworkLog(networkLog)
   windows.add(win.id, kind, context)
   if (kind === 'regular') windowStateByWindow.set(win.id, savedState)
   if (privateSession !== null) {
@@ -3736,6 +3745,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     }
   )
   signIns.install()
+  router.setNetworkLog(networkLog)
   router.setMediaHost({
     list: (tabId) => mediaManager?.list(tabId) ?? [],
     download: async (tabId, input) => {

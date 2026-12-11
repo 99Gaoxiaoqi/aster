@@ -26,6 +26,7 @@ import type {
   TabScreenshotResult,
   TracedTab
 } from './browser-manager'
+import type { NetworkListQuery, NetworkListResult, NetworkLog, NetworkReadResult, NetworkStartResult } from './network-log'
 import type { WindowRegistry } from './window-registry'
 import { ownerForAgent } from './tab-owner'
 import type { ExternalGrant } from './tab-ownership'
@@ -89,6 +90,15 @@ export interface AgentBrowser {
     program: 'yt-dlp' | 'ffmpeg' | 'ffprobe',
     args: string[]
   ): Promise<{ code: number | null; stdout: string; stderr: string; command: string }>
+  windowKindOf(tabId: number): 'regular' | 'private' | 'little' | null
+  networkStart(tabId: number, pattern?: string): NetworkStartResult
+  networkList(tabId: number, query: NetworkListQuery): NetworkListResult
+  networkRead(
+    tabId: number,
+    requestId: string,
+    part: 'request' | 'response',
+    maxChars: number
+  ): Promise<NetworkReadResult>
 }
 
 export class BrowserRouter implements AgentBrowser {
@@ -97,6 +107,47 @@ export class BrowserRouter implements AgentBrowser {
   /** main's MediaManager; set once at startup, before any agent turn. */
   setMediaHost(host: BrowserMediaHost): void {
     this.media = host
+  }
+
+  private network: NetworkLog | null = null
+
+  /** main's one NetworkLog; set once at startup, before any agent turn. */
+  setNetworkLog(log: NetworkLog): void {
+    this.network = log
+  }
+
+  /**
+   * The contents a network tool reads, or a refusal naming why there is none.
+   *
+   * The wording is the tool's error, not a fallback list: "no requests" and "could not look" must not be
+   * the same answer, so a tab that is not in a regular window fails here instead of returning [].
+   */
+  private networkTarget(tabId: number): Electron.WebContents {
+    const contents = this.find(tabId)?.webContentsOf(tabId) ?? null
+    if (contents === null) throw new Error('无法附加网络采集：找不到这个标签（可能已关闭）。')
+    return contents
+  }
+
+  networkStart(tabId: number, pattern?: string): NetworkStartResult {
+    return this.requireNetwork().start(tabId, this.networkTarget(tabId), pattern)
+  }
+
+  networkList(tabId: number, query: NetworkListQuery): NetworkListResult {
+    return this.requireNetwork().list(tabId, this.networkTarget(tabId), query)
+  }
+
+  networkRead(
+    tabId: number,
+    requestId: string,
+    part: 'request' | 'response',
+    maxChars: number
+  ): Promise<NetworkReadResult> {
+    return this.requireNetwork().read(tabId, this.networkTarget(tabId), requestId, part, maxChars)
+  }
+
+  private requireNetwork(): NetworkLog {
+    if (this.network === null) throw new Error('无法附加网络采集：网络采集层没有启动。')
+    return this.network
   }
 
   constructor(
@@ -144,6 +195,22 @@ export class BrowserRouter implements AgentBrowser {
    * page and change six boolean probes into throws; this method answers one question and nothing else.
    * Little windows are deliberately not included: their ids keep the old wording, which is another card.
    */
+  /**
+   * Which kind of window holds a tab id.
+   *
+   * A provenance fact for tool results, never a way in: the tools still only ever reach tabs through
+   * `find()`, which walks regular windows. This exists so a result can say "that tab is in the regular
+   * window" instead of leaving the caller to assume it, because `byArg, required:false` tools fall back
+   * to the most recent regular window's active tab when no id is given - and "fell back to another
+   * window" must be visible rather than silent.
+   */
+  windowKindOf(tabId: number): 'regular' | 'private' | 'little' | null {
+    for (const entry of this.windows.all()) {
+      if (entry.value.browser.listTabs().some((tab) => tab.id === tabId)) return entry.kind
+    }
+    return null
+  }
+
   privateTab(tabId: number): boolean {
     return this.windows
       .ofKind('private')

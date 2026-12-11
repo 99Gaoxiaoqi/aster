@@ -2,6 +2,7 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
+import { NETWORK_BODY_MAX } from './network-log'
 import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import { ownerForAgent } from './tab-owner'
 import type { SettingsStore } from './settings-store'
@@ -415,8 +416,11 @@ export class AgentHost {
     const presenceId = targetId
     if (presenceId !== null) this.presence?.(presenceId, 'task:start')
     this.activity?.('start', method, params, undefined)
+    // Provenance only, computed after the guard has already decided the target: it says whether the
+    // caller named a tab or the tool fell back to the active one. It never picks a tab.
+    const resolvedFrom = targetProvenance(args)
     try {
-      const result = await this.executeBrowserMethod(method, args, targetId, owner)
+      const result = await this.executeBrowserMethod(method, args, targetId, owner, resolvedFrom)
       this.activity?.('end', method, params, result)
       if (presenceId !== null) this.presence?.(presenceId, 'task:finish')
       this.child?.postMessage({
@@ -441,7 +445,8 @@ export class AgentHost {
     method: string,
     params: unknown,
     resolvedTarget: number | null | undefined,
-    caller: string
+    caller: string,
+    resolvedFrom: 'given' | 'active-tab' = 'active-tab'
   ): Promise<unknown> {
     const args = (params ?? {}) as Record<string, unknown>
     // Direct callers resolve here; runBrowserMethod passes the one id it already resolved and guarded.
@@ -525,6 +530,40 @@ export class AgentHost {
           ...(details.length > 0 ? { details } : {})
         })
       }
+      case 'network_start': {
+        const tabId = requiredNumber(targetId)
+        return {
+          ...this.browser.networkStart(tabId, optionalString(args.pattern)),
+          resolvedFrom,
+          windowKind: this.browser.windowKindOf(tabId)
+        }
+      }
+      case 'list_requests': {
+        const tabId = requiredNumber(targetId)
+        return {
+          ...this.browser.networkList(tabId, {
+            filter: optionalString(args.filter),
+            limit: optionalNumber(args.limit),
+            afterSequence: optionalNumber(args.afterSequence)
+          }),
+          resolvedFrom,
+          windowKind: this.browser.windowKindOf(tabId)
+        }
+      }
+      case 'read_response': {
+        const tabId = requiredNumber(targetId)
+        const requested = optionalNumber(args.maxChars) ?? NETWORK_BODY_MAX
+        return {
+          ...(await this.browser.networkRead(
+            tabId,
+            requiredString(args.requestId),
+            args.part === 'request' ? 'request' : 'response',
+            Math.min(Math.max(1, Math.trunc(requested)), NETWORK_BODY_MAX)
+          )),
+          resolvedFrom,
+          windowKind: this.browser.windowKindOf(tabId)
+        }
+      }
       default:
         throw new Error(`Unknown browser method: ${method}`)
     }
@@ -537,6 +576,17 @@ export class AgentHost {
       return 'custom endpoint'
     }
   }
+}
+
+/**
+ * Whether the caller named a tab, or the tool resolved one for it.
+ *
+ * Deliberately outside the switch: the static gate there forbids reading the tab argument, because a
+ * branch that resolves its own target bypasses the private-tab guard. This reads nothing but the
+ * presence of the argument, after that guard has already answered.
+ */
+function targetProvenance(args: Record<string, unknown>): 'given' | 'active-tab' {
+  return typeof args.tabId === 'number' ? 'given' : 'active-tab'
 }
 
 function optionalNumber(value: unknown): number | undefined {

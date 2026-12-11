@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Menu, Notification, WebContentsView, clipboard, session, shell } from 'electron'
 import type { WebContents, WebFrameMain } from 'electron'
+import type { NetworkLog } from './network-log'
 import type {
   TabInfo,
   TabGroupInfo,
@@ -468,6 +469,19 @@ export class BrowserManager {
   }
 
   /**
+   * Where a regular tab's network evidence is collected.
+   *
+   * Set once at startup, like the media sink. Collection starts when the tab is created, not when a tool
+   * asks: the requests that explain a blank page have already happened by then, so a lazy attach would
+   * answer "nothing was sent" about a page that sent plenty.
+   */
+  private networkLog: NetworkLog | null = null
+
+  setNetworkLog(log: NetworkLog): void {
+    this.networkLog = log
+  }
+
+  /**
    * The profile the space on screen browses in.
    *
    * A tab is created in this profile, never in a profile a tab chose: a renderer-supplied id would let
@@ -867,6 +881,11 @@ export class BrowserManager {
     // Private tabs are outside media sniffing for the same reason they are outside the agent: a list of
     // what a private page loaded is the page. A shell page loads nothing, so there is nothing to watch.
     if (!isPrivate && shellPage === null) this.mediaWatchSink?.(id, view.webContents, record.title)
+    // A private tab is not collected for the same reason it is not in `list_tabs`: a record of what the
+    // page asked for is the page. Shell pages are not collected either: this is the app's own UI
+    // renderer, and a debugger on the surface the user is looking at is a new failure mode bought for
+    // nothing. The agent's own tabs get their capture warmed in `openAgentTab` instead.
+    if (!isPrivate && shellPage === null) this.networkLog?.watch(id, view.webContents)
     // Chrome extension bookkeeping, for the Default profile only: extensions live in that profile's
     // session and must not be able to name (or read) a page that is signed in somewhere else.
     if (this.extensionVisible && !isPrivate && shellPage === null && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
@@ -1585,6 +1604,8 @@ export class BrowserManager {
     }
     if (this.splitId === id) this.splitId = null
     this.withdrawTabPermissions(id)
+    // The buffer dies with the tab: it was never on disk, and an id reused later must not inherit it.
+    this.networkLog?.forget(id)
     const remaining = [...this.tabs.values()].filter((tab) => tab.id !== id)
     this.tabs.delete(id)
     this.win.contentView.removeChildView(record.view)
@@ -2885,11 +2906,52 @@ export class BrowserManager {
         `${TOTAL_AGENT_TAB_LIMIT} agent tabs are already open across Aster. Close tabs you no longer need before opening more.`
       )
     }
-    const tab = this.createTab({ url, active: false, agent: true, group, owner }, profileId ?? this.currentProfileId())
+    // A fresh webContents loses its first page's parse-time XHRs (measured 1 of 3), while an about:blank
+    // hop first captures them 3 of 3. Only agent tabs pay for that: the page the agent asked for is the
+    // one whose first requests the tool exists to see, and an agent tab has no history worth keeping.
+    const warm = this.networkLog !== null && /^https?:/i.test(url)
+    const first = warm ? 'about:blank' : url
+    const profile = profileId ?? this.currentProfileId()
+    const created = this.createTab({ url: first, active: false, agent: true, group, owner }, profile)
     // A tab opened in this process makes its caller live immediately; hand-back must not wait for
     // the next chat-list reconciliation to learn about a brand-new conversation.
     this.liveOwners = new Set([...this.liveOwners, owner])
-    return tab
+    const record = this.tabs.get(created.id)
+    if (!warm || record === undefined) return created
+    const contents = record.view.webContents
+    // A capture that cannot be started must not cost the caller its tab: `warm` never throws and is
+    // bounded (3 s), the page opens either way, and `list_requests` reports `available: false` with the
+    // reason when it is asked.
+    await this.networkLog?.warm(created.id, contents)
+    // Wait for the navigation to commit, not for the page to finish: the tool's answer is "the tab is
+    // there", and a page with one hanging subresource must not hold open_tab. Five seconds is the
+    // ceiling for even that; after it the tab is open and still loading, which is the truth.
+    const committed = new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = (): void => {
+        if (timer !== undefined) clearTimeout(timer)
+        contents.removeListener('did-navigate', done)
+        resolve()
+      }
+      contents.once('did-navigate', done)
+      timer = setTimeout(done, 5_000)
+    })
+    void contents.loadURL(url).catch((error: unknown) => {
+      if (!contents.isDestroyed() && !String(error).includes('ERR_ABORTED')) {
+        record.crashed = true
+        record.loading = false
+        this.publish()
+      }
+    })
+    await committed
+    // The hop is not part of this tab's story: without this, Back would lead to a blank page.
+    try {
+      const history = contents.navigationHistory
+      if (history.length() > 1 && history.canGoBack()) history.removeEntryAtIndex(0)
+    } catch {
+      // An older Electron without the navigationHistory API keeps the extra entry; the page still works.
+    }
+    return this.info(record)
   }
 
   async navigateAgentTab(id: number, url: string): Promise<TabInfo> {
