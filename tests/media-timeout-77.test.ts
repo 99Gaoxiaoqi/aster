@@ -12,7 +12,7 @@ import test from 'node:test'
 
 import { EXPECT_MAX_TIMEOUT_MS, withTimeout } from '../src/main/interaction/session'
 
-const ROOT = path.join(__dirname, '..', '..')
+const ROOT = process.env.ASTER_REPO_ROOT ?? path.join(__dirname, '..', '..')
 
 test('a promise that never settles comes back as timedOut', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
