@@ -890,6 +890,13 @@ export class BrowserManager {
     // session and must not be able to name (or read) a page that is signed in somewhere else.
     if (this.extensionVisible && !isPrivate && shellPage === null && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
 
+    // A page is about to exist, so the budget is asked *before* the renderer is asked for: the tab that
+    // must make room is suspended here, not after a twenty-first process has already started. Agent tabs
+    // need this line most and used to have none: they are created inactive, so `activate` - the only
+    // caller of the budget until now - never ran for them, and twelve agent tabs meant twelve renderers
+    // while the policy's own agent budget said ten (measured, #73).
+    if (options.agent === true && !isPrivate && shellPage === null) this.applyWakeBudget(id)
+
     // The contents are captured before loading: a tab or window closed mid-load leaves `view.webContents`
     // gone by the time this catch runs, and asking it whether it is destroyed throws instead of answering.
     const loading = view.webContents
@@ -1028,7 +1035,12 @@ export class BrowserManager {
       const record = this.tabs.get(Number(victimId))
       if (!record || record.suspendedUrl !== null) continue
       const url = record.view.webContents.isDestroyed() ? '' : record.view.webContents.getURL()
-      if (url === '' || url.startsWith('aster://')) {
+      // `about:blank` is not a page to come back to. A tab sitting on it has nothing worth suspending:
+      // storing it would make the tab wake up blank, and the list would then report `about:blank` as its
+      // address - the hole #6 closed for the idle sweep, reachable here now that agent tabs ask the
+      // budget at creation. With the about:blank warm-up before a page loads (#63), a sibling agent tab
+      // opened moments earlier is exactly in that window, so "suspended" would mean "lost the url".
+      if (url === '' || url === 'about:blank' || url.startsWith('aster://')) {
         skipped.push(victimId)
         continue
       }

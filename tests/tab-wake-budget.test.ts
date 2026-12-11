@@ -15,7 +15,6 @@ import test from 'node:test';
 
 import {
   DEFAULT_WAKE_LIMITS,
-  hasTimedOut,
   planWake,
   type WakeTab,
 } from '../src/main/tab-wake-budget';
@@ -88,11 +87,23 @@ test('asking for a tab that is already awake is reported, not treated as a new w
   assert.deepEqual(plan, { outcome: 'refuse', wake: 'a', reason: 'already-awake' })
 });
 
-test('a queued request times out on its own clock, and a future timestamp is not an expired one', () => {
-  const queuedAt = 1_000_000
-  assert.equal(hasTimedOut(queuedAt, queuedAt + DEFAULT_WAKE_LIMITS.decisionTimeoutMs - 1), false)
-  assert.equal(hasTimedOut(queuedAt, queuedAt + DEFAULT_WAKE_LIMITS.decisionTimeoutMs), true)
-  // A clock that moved backwards must not read as "waited long enough".
-  assert.equal(hasTimedOut(queuedAt, queuedAt - 1), false)
-  assert.equal(hasTimedOut(Number.NaN, queuedAt), false)
+test('a request with nowhere to go is refused now: no queue, and no timeout helper pretending there is one', async () => {
+  // The policy is "refuse immediately and say why", not "wait twenty seconds and then say why". The
+  // difference is not cosmetic: a wait nobody can see is a delay before the same silence, and it holds
+  // an agent tool call open for twenty seconds to learn something that was already decided.
+  //
+  // `hasTimedOut` used to sit in this module, tested and never called. A function that looks like a
+  // policy but has no caller is worse than no function: the next reader assumes the queue exists. This
+  // assertion is what keeps it from coming back unannounced - re-adding it reds here, so whoever adds
+  // it has to wire it first or delete this test on purpose.
+  const budget: Record<string, unknown> = await import('../src/main/tab-wake-budget.js');
+  assert.equal('hasTimedOut' in budget, false, 'a timeout helper exists again with no caller: wire the queue or drop the helper');
+
+  // Twenty tabs hold pages and every one is pinned, so nothing may be suspended: the answer is a
+  // refusal the caller can report, decided now rather than twenty seconds from now.
+  const full = Array.from({ length: DEFAULT_WAKE_LIMITS.totalAwake }, (_, index) =>
+    tab({ id: 'p' + index, awake: true, pinned: true, lastActiveAt: index })
+  );
+  const plan = planWake([...full, tab({ id: 'new', awake: false })], 'new');
+  assert.deepEqual(plan, { outcome: 'queue', wake: 'new', reason: 'no-candidate' });
 });
