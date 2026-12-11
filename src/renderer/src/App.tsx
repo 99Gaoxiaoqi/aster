@@ -189,7 +189,14 @@ export default function App() {
       else if (event.type === 'agent') setAgent(event.state)
       else if (event.type === 'agentShow') useShell.getState().setAgentOpen(true)
       else if (event.type === 'runTabs') useShell.getState().setRunTabs(event.offer)
-      else if (event.type === 'permission') setPermission(event.card)
+      else if (event.type === 'permission') {
+        setPermission(event.card)
+        // The card only exists inside the agent dock, and the dock is not opened by anything else at this
+        // moment: a card arriving while it is closed left the agent waiting with nothing on screen. The
+        // card is the agent asking this person a question, so it is the dock's reason to be open - and it
+        // touches no tab row, which keeps "which tab is waiting" honest when the card names no tab.
+        if (event.card) useShell.getState().setAgentOpen(true)
+      }
       else if (event.type === 'window') setMaximized(event.maximized)
       else if (event.type === 'quit') useShell.getState().setQuitWarning(event.warning)
       else if (event.type === 'presence') setPresence(event.seq, event.tabs)
