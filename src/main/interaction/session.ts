@@ -28,6 +28,28 @@ export const ACT_TIMEOUT_MS = 15_000
 export const EXPECT_DEFAULT_TIMEOUT_MS = 5_000
 export const EXPECT_MAX_TIMEOUT_MS = 30_000
 
+/** Default page sizes. `aria` is the broad view; `dom` trades breadth for detail. */
+export const ARIA_DEFAULT_LIMIT = 80
+export const DOM_DEFAULT_LIMIT = 40
+
+/** How many characters one observe answer may take. The round budget is 40 KB; one tool must not fill it. */
+export const OBSERVE_CHAR_BUDGET = 12_000
+
+/** Trim from the end until the answer fits, and say so - a cut JSON loses the refs that make it usable. */
+export const withinListBudget = (nodes: readonly ObserveNode[]): ObserveNode[] => {
+  if (nodes.length === 0) return []
+  if (JSON.stringify(nodes).length <= OBSERVE_CHAR_BUDGET) return [...nodes]
+  const kept: ObserveNode[] = []
+  let size = 0
+  for (const node of nodes) {
+    const next = JSON.stringify(node).length + 1
+    if (size + next > OBSERVE_CHAR_BUDGET && kept.length > 0) break
+    size += next
+    kept.push(node)
+  }
+  return kept
+}
+
 /** A probe reads attributes only; if it takes longer than this, the renderer is blocked. */
 export const PROBE_TIMEOUT_MS = 3_000
 
@@ -169,8 +191,13 @@ export class Interaction {
     const generation = book.begin()
     const format = options.format === 'dom' ? 'dom' : 'aria'
     const start = Math.max(0, Math.trunc(options.start ?? 0))
+    // `dom` is for looking closely, not for looking at everything: one LCSC page at limit 200 serialised
+    // to 43 KB, which the round's budget cut to 801 characters - a JSON that no longer closed and carried
+    // no refs. A default must not be able to exceed the budget by itself, so dom defaults to 40 (~9 KB).
+    // Callers who want more pass a limit; callers who want breadth use aria.
     const ceiling = format === 'dom' ? 200 : 80
-    const limit = Math.min(ceiling, Math.max(1, Math.trunc(options.limit ?? ceiling)))
+    const fallback = format === 'dom' ? DOM_DEFAULT_LIMIT : ARIA_DEFAULT_LIMIT
+    const limit = Math.min(ceiling, Math.max(1, Math.trunc(options.limit ?? fallback)))
     const answered = await withTimeout(
       run(contents, observeScript({ generation, format, limit, start })),
       OBSERVE_TIMEOUT_MS
@@ -194,16 +221,27 @@ export class Interaction {
     const nodes = Array.isArray(value.nodes) ? (value.nodes as ObserveNode[]) : []
     for (const node of nodes) book.remember(generation, node.ref, node.name)
     const warnings = Array.isArray(value.warnings) ? (value.warnings as string[]) : []
+    const total = typeof value.total === 'number' ? value.total : nodes.length
+    // The budget cuts whichever result is largest, and it does not care that a cut JSON loses its refs.
+    // Measuring here - the only place that knows how big this answer will be - lets the answer arrive
+    // whole and say how to ask for less, instead of arriving broken and saying nothing useful.
+    const kept = withinListBudget(nodes)
+    if (kept.length < nodes.length) {
+      warnings.push(
+        `结果有 ${total} 个控件，按当前 limit 会超出单次预算：已返回前 ${kept.length} 个。` +
+          `请减小 limit，或改用 format:'aria'（更短、默认 80 条）。`
+      )
+    }
     return {
       tabId,
       url: typeof value.url === 'string' ? value.url : contents.getURL(),
       title: typeof value.title === 'string' ? value.title : contents.getTitle(),
       generation,
-      lines: nodes.map(readable),
-      nodes,
-      complete: value.next === null,
-      next: typeof value.next === 'number' ? value.next : null,
-      total: typeof value.total === 'number' ? value.total : nodes.length,
+      lines: kept.map(readable),
+      nodes: kept,
+      complete: kept.length === nodes.length && value.next === null,
+      next: kept.length < nodes.length ? start + kept.length : typeof value.next === 'number' ? value.next : null,
+      total,
       warnings
     }
   }
