@@ -104,6 +104,7 @@ type MainToAgent =
       method: 'activityInterpret'
       params: { system: string; prompt: string; maxTokens: number }
     }
+  | { type: 'call'; id: number; method: 'organizeTabs'; params: { system: string; prompt: string } }
   | { type: 'call'; id: number; method: 'selectionTurn'; params: SelectionTaskRequest }
   | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
   | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
@@ -646,6 +647,8 @@ async function receive(message: MainToAgent): Promise<void> {
       result = await offerSkillFromRequest(message.params)
     } else if (message.method === 'activityInterpret') {
       result = await activityInterpret(message.params)
+    } else if (message.method === 'organizeTabs') {
+      result = await organizeTabs(message.params)
     } else if (message.method === 'selectionTurn') {
       result = await selectionTurn(message.params)
     } else if (message.method === 'answerSkill') {
@@ -1914,6 +1917,43 @@ async function activityInterpret(input: {
       onText: () => undefined
     })
     if (result.content.trim() === '') throw new Error('The model returned no answer.')
+    return { text: result.content, model: job.model }
+  } finally {
+    forgetCliSession(job.engineId, conversationId)
+  }
+}
+
+/**
+ * One background turn for "organise my tabs".
+ *
+ * The same machinery as Activity's notes and the selection card: the background model from Settings, the
+ * lowest effort the model offers, and a fresh conversation id so a CLI runner cannot answer from an
+ * unrelated session. The reply is text on purpose - the grouping is parsed and validated on the main side
+ * (`main/tab-organizer.ts`), which is the only place that knows what a tab is.
+ */
+async function organizeTabs(input: { system: string; prompt: string }): Promise<{ text: string; model: string }> {
+  if (!provider || !selection) throw new Error('Configure a model provider first.')
+  const job = resolveJobSelection(engineCatalog, selection, agentModels?.background ?? { engineId: '', model: '' })
+  if (!job) throw new Error('The selected engine is not available.')
+  const engine = engines.get(job.engineId)
+  if (!engine) throw new Error('The selected engine is not available.')
+  const modelInfo = modelInfoOf(engineCatalog, job)
+  const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
+  const conversationId = `organize-${crypto.randomUUID()}`
+  forgetCliSession(job.engineId, conversationId)
+  try {
+    const result = await engine.completeTurn({
+      history: [{ role: 'user', content: input.prompt }],
+      systemPrompt: input.system,
+      tools: [],
+      model: job.model,
+      conversationId,
+      effort: decision.effort,
+      budgetTokens: contextBudgetTokens,
+      budgetChars: contextBudgetChars,
+      signal: new AbortController().signal,
+      onText: () => undefined
+    })
     return { text: result.content, model: job.model }
   } finally {
     forgetCliSession(job.engineId, conversationId)

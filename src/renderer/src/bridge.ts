@@ -19,6 +19,7 @@ import type { ActionId, AppAction } from '../../shared/actions'
 import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../../shared/media'
 import type { MarketView } from '../../shared/skill-market'
+import type { OrganizeApplied, OrganizeResult } from '../../shared/tab-organize'
 import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
 import type { SkillOfferRequest, SkillOfferResult } from '../../shared/skill-offer'
 import type { SkillSchedule } from '../../shared/skill-file'
@@ -97,6 +98,15 @@ export interface AsterApi {
     move: (id: number, target: DropTarget) => Promise<boolean>
     setPinned: (id: number, pinned: boolean) => Promise<TabInfo | null>
   }
+  /**
+   * Organising by purpose. The page asks for a proposal, then applies **that** one: `apply` takes no
+   * argument because the proposal being applied is the one main made and still holds.
+   */
+  organize: {
+    suggest: () => Promise<OrganizeResult>
+    apply: () => Promise<OrganizeApplied>
+    undo: () => Promise<{ ok: boolean; restored: number }>
+  },
   groups: {
     list: () => Promise<TabGroupInfo[]>
     create: (name: string, color: string) => Promise<TabGroupInfo | null>
