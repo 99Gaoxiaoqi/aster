@@ -3007,6 +3007,8 @@ export class BrowserManager {
       : this.tabs.get(request.tabId)
     // The URL is the action's page. A different site means the candidate (often the active tab) is the
     // wrong thing to bind: prefer a reachable tab on that site, and otherwise show no site and issue no token.
+    // `record` is deliberately the one source for both the card's site and the approval token; splitting
+    // those two into separate lookups is how the card starts naming one page while the token binds another.
     const reachable = [...this.tabs.values()].filter((tab) => this.accessibleToAgent(tab.id))
     const record = chooseConfirmTab<TabRecord>(candidate ?? null, reachable, request.url)
     const place = placeConfirmCard(record, request.url)
