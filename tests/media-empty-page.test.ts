@@ -57,7 +57,6 @@ class FakeSession {
 
 class FakeContents {
   scriptResult: 'none' | 'unknown' = 'none'
-  loading = false
   scriptCalls = 0
   readonly session = new FakeSession()
 
@@ -69,10 +68,6 @@ class FakeContents {
 
   getTitle(): string {
     return 'Plain page'
-  }
-
-  isLoadingMainFrame(): boolean {
-    return this.loading
   }
 
   async executeJavaScript(): Promise<string> {

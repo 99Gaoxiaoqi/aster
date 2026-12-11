@@ -396,7 +396,8 @@ export class MediaManager {
       // A different page URL: only yt-dlp knows whether it holds a video, so do not call it empty.
       return 'unknown'
     }
-    if (entry.webContents.isLoadingMainFrame()) return 'unknown'
+    // `document.readyState` is the page's own statement; `isLoadingMainFrame()` can stay true for subresources
+    // after the document is complete, which would turn an empty page into a tool-install wait by accident.
     return this.mediaElementAnswer(entry.webContents)
   }
 
