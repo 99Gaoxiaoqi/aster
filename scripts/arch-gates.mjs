@@ -39,6 +39,9 @@ function sourceFiles(dir) {
 // misses are exactly the ones a split file produces. A gate blind to the new case is a gate for the old tree.
 const STATIC_IMPORT = /from\s*['"]([^'"]+)['"]/g
 const DYNAMIC_IMPORT = /import\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+// A side-effect import has neither `from` nor parentheses: `import './pi'`. It is the cheapest way to write a
+// cycle, and both earlier patterns were blind to it - the same blindness, one layer down.
+const SIDE_EFFECT_IMPORT = /^[ \t]*import\s*['"]([^'"]+)['"]/gm
 
 function importGraph(files) {
   const graph = new Map()
@@ -46,7 +49,7 @@ function importGraph(files) {
     const text = readFileSync(file, 'utf8')
     const deps = new Set()
     const specifiers = []
-    for (const pattern of [STATIC_IMPORT, DYNAMIC_IMPORT]) {
+    for (const pattern of [STATIC_IMPORT, DYNAMIC_IMPORT, SIDE_EFFECT_IMPORT]) {
       pattern.lastIndex = 0
       let match
       while ((match = pattern.exec(text))) specifiers.push(match[1])
