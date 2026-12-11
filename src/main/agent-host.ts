@@ -2,6 +2,7 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
+import { NETWORK_BODY_MAX } from './network-log'
 import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import { ownerForAgent } from './tab-owner'
 import type { SettingsStore } from './settings-store'
@@ -524,6 +525,23 @@ export class AgentHost {
           ...(item ? { item } : {}),
           ...(details.length > 0 ? { details } : {})
         })
+      }
+      case 'network_start':
+        return this.browser.networkStart(requiredNumber(targetId), optionalString(args.pattern))
+      case 'list_requests':
+        return this.browser.networkList(requiredNumber(targetId), {
+          filter: optionalString(args.filter),
+          limit: optionalNumber(args.limit),
+          afterSequence: optionalNumber(args.afterSequence)
+        })
+      case 'read_response': {
+        const requested = optionalNumber(args.maxChars) ?? NETWORK_BODY_MAX
+        return this.browser.networkRead(
+          requiredNumber(targetId),
+          requiredString(args.requestId),
+          args.part === 'request' ? 'request' : 'response',
+          Math.min(Math.max(1, Math.trunc(requested)), NETWORK_BODY_MAX)
+        )
       }
       default:
         throw new Error(`Unknown browser method: ${method}`)

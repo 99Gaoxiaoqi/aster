@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Menu, Notification, WebContentsView, clipboard, session, shell } from 'electron'
 import type { WebContents, WebFrameMain } from 'electron'
+import type { NetworkLog } from './network-log'
 import type {
   TabInfo,
   TabGroupInfo,
@@ -457,6 +458,19 @@ export class BrowserManager {
   }
 
   /**
+   * Where a regular tab's network evidence is collected.
+   *
+   * Set once at startup, like the media sink. Collection starts when the tab is created, not when a tool
+   * asks: the requests that explain a blank page have already happened by then, so a lazy attach would
+   * answer "nothing was sent" about a page that sent plenty.
+   */
+  private networkLog: NetworkLog | null = null
+
+  setNetworkLog(log: NetworkLog): void {
+    this.networkLog = log
+  }
+
+  /**
    * The profile the space on screen browses in.
    *
    * A tab is created in this profile, never in a profile a tab chose: a renderer-supplied id would let
@@ -856,6 +870,11 @@ export class BrowserManager {
     // Private tabs are outside media sniffing for the same reason they are outside the agent: a list of
     // what a private page loaded is the page. A shell page loads nothing, so there is nothing to watch.
     if (!isPrivate && shellPage === null) this.mediaWatchSink?.(id, view.webContents, record.title)
+    // A private tab is not collected for the same reason it is not in `list_tabs`: a record of what the
+    // page asked for is the page. Shell pages are collected too, even though they request nothing: the
+    // capture has to be live *before* the first real navigation, or that page's own first requests are
+    // lost for good (measured: no later `Network.enable` brings them back).
+    if (!isPrivate) this.networkLog?.watch(id, view.webContents)
     // Chrome extension bookkeeping, for the Default profile only: extensions live in that profile's
     // session and must not be able to name (or read) a page that is signed in somewhere else.
     if (this.extensionVisible && !isPrivate && shellPage === null && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
@@ -1570,6 +1589,8 @@ export class BrowserManager {
     }
     if (this.splitId === id) this.splitId = null
     this.withdrawTabPermissions(id)
+    // The buffer dies with the tab: it was never on disk, and an id reused later must not inherit it.
+    this.networkLog?.forget(id)
     const remaining = [...this.tabs.values()].filter((tab) => tab.id !== id)
     this.tabs.delete(id)
     this.win.contentView.removeChildView(record.view)

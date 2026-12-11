@@ -170,6 +170,12 @@ Before sending, posting, submitting, paying, deleting, or uploading, call confir
 
 Media a page loaded can be downloaded: call list_media first, then download_video with the item and the quality it offers. A stream downloads through yt-dlp/ffmpeg, which are external programs: the user sees a permission card and may remember the answer. For anything else those programs can do, use media with explicit arguments; never construct a command to run another program.
 
+When a page looks empty, a list never fills, or an interface shows none of the data it was built from, do not
+conclude the page is blank: look at what it asked for. list_requests lists the main document and the XHR/fetch
+requests the tab made, with method, status, type and url; read_response reads one request's headers and body
+(bodies are cut at 32 KB and the answer says so); network_start clears what was collected and can keep only
+the urls that contain a pattern, so one interaction is not buried under an earlier page load.
+
 For independent pieces that each take several steps - several sites or products to compare - use delegate. Helpers start unasked and cannot ask you anything, so give each one a self-contained prompt. Do not delegate one quick lookup.
 
 Be concrete, concise, and cite the tab title or URL you used. Answer in the user's language. If a page cannot be read, say that instead of guessing.`
@@ -306,6 +312,57 @@ const TOOL_FUNCTIONS: ToolFunction[] = [
       type: 'object',
       properties: { tabId: { type: 'number', description: 'Your agent tab id.' } },
       required: ['tabId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'list_requests',
+    description:
+      'List what a tab asked the network for: one entry per main-document, XHR or fetch request with method, status, type, url and size. Collection is always on and keeps the last 500 requests; images, scripts and other static files are not kept. The result says when collection started - requests from before that are not in it, and a note says so when the page itself loaded first. Use it when a page looks empty, a list never fills, or the interface is missing data the site clearly loaded. Omit tabId for the active tab.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'number', description: 'Tab id from list_tabs. Defaults to the active tab.' },
+        filter: { type: 'string', description: 'Keep only urls containing this text, case-insensitive.' },
+        limit: { type: 'number', description: 'How many entries to return, 1 to 200. Defaults to 50.' },
+        afterSequence: {
+          type: 'number',
+          description: 'Return only requests newer than this sequence, from a previous result cursor.'
+        }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'read_response',
+    description:
+      'Read one request from list_requests: its headers and body. Authorization, cookie and set-cookie values are never returned, only their names. Bodies are cut at 32 KB and the result says how much was cut and how long the whole body was. A body that Chromium no longer holds (after a navigation) reports that instead of an empty body.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'number', description: 'Tab id from list_tabs. Defaults to the active tab.' },
+        requestId: { type: 'string', description: 'The requestId from list_requests.' },
+        part: {
+          type: 'string',
+          enum: ['request', 'response'],
+          description: 'Read what was sent, or what came back. Defaults to response.'
+        },
+        maxChars: { type: 'number', description: 'Maximum body characters, up to 32768. Defaults to 32768.' }
+      },
+      required: ['requestId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'network_start',
+    description:
+      'Clear the collected network entries for a tab, and optionally keep only urls containing a pattern. Use it before triggering one interaction so list_requests shows that interaction alone. Collection stays on afterwards.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'number', description: 'Tab id from list_tabs. Defaults to the active tab.' },
+        pattern: { type: 'string', description: 'Keep only urls containing this text, case-insensitive.' }
+      },
       additionalProperties: false
     }
   },
