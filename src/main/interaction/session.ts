@@ -1,0 +1,371 @@
+/**
+ * The main-process half of `observe`, `act` and `expect`: run the page script, own every clock, and say
+ * what actually happened.
+ *
+ * Three rules shape this file, and each one is a failure we have already paid for once:
+ *
+ *   - **The page never waits.** Every page script is one call that returns a value. The settle window, the
+ *     expect poll and the timeouts live here, so a page that hangs costs one call that can be abandoned
+ *     instead of a promise nobody can cancel. `stop` keeps working because nothing here waits forever.
+ *   - **"I did not see" is not "nothing happened".** A judgment without a network source carries
+ *     `available: false` and the reason up to the model; it never becomes an empty request list.
+ *   - **A timing judgment is bounded by a deadline, not by hope.** `observe` 10 s, `act` 15 s, `expect`
+ *     5 s default / 30 s ceiling, per the design's A3. A timeout returns `unknown`, not a hang.
+ *
+ * The element table and the name rules are in `observe-script.ts`; which references are still alive is
+ * `refs.ts`. This module only decides order, timing and shape.
+ */
+
+import type { WebContents } from 'electron'
+import { judgeEffect, type NetworkEntryLike, type NetworkSource, type EffectVerdict } from './effect'
+import { INTERACTION_WORLD, actScript, expectScript, observeScript, type ActCommand } from './observe-script'
+import { RefBook, refProblemMessage, type RefProblem } from './refs'
+
+/** Ceilings from the design's A3. Named here so the tool layer cannot quietly pick a different one. */
+export const OBSERVE_TIMEOUT_MS = 10_000
+export const ACT_TIMEOUT_MS = 15_000
+export const EXPECT_DEFAULT_TIMEOUT_MS = 5_000
+export const EXPECT_MAX_TIMEOUT_MS = 30_000
+
+/** How long the page must stay quiet before a window counts as settled, and the window's own ceiling. */
+export const QUIET_SPAN_MS = 300
+export const SETTLE_CEILING_MS = 3_000
+
+export interface ObserveNode {
+  readonly ref: string
+  readonly name: string
+  readonly role: string
+  readonly tag: string
+  readonly state: readonly string[]
+  readonly disabled: boolean
+  readonly value?: string
+  readonly id?: string
+  readonly type?: string
+  readonly className?: string
+}
+
+export interface ObserveAnswer {
+  readonly tabId: number
+  readonly url: string
+  readonly title: string
+  readonly generation: number
+  readonly lines: readonly string[]
+  readonly nodes: readonly ObserveNode[]
+  /** Pagination only: false means there is a `next`, never "the page exceeded what I looked at". */
+  readonly complete: boolean
+  readonly next: number | null
+  readonly total: number
+  readonly warnings: readonly string[]
+  readonly timedOut?: true
+}
+
+export interface ActAnswer {
+  readonly tabId: number
+  readonly ref: string
+  readonly action: string
+  readonly delivery: 'applied' | 'dispatched' | 'received'
+  readonly effect: EffectVerdict['effect']
+  readonly settled?: false
+  readonly pendingRequests: number
+  readonly requestsAfter: EffectVerdict['requestsAfter']
+  readonly controlState?: 'verified' | 'unverified'
+  readonly actual?: string
+  readonly navigated?: { url: string; title: string }
+  readonly timedOut?: true
+  readonly detail?: string
+}
+
+export interface ExpectAnswer {
+  readonly tabId: number
+  readonly ref: string
+  readonly met: boolean
+  readonly actual?: string
+  readonly timedOut?: boolean
+  readonly stale?: boolean
+  readonly removed?: boolean
+}
+
+/** What the page script answered. Loose on purpose: it crossed a world boundary as JSON. */
+type PageAnswer = Record<string, unknown>
+
+const withTimeout = async <T>(work: Promise<T>, ms: number): Promise<{ value?: T; timedOut: boolean }> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<{ timedOut: true }>((resolve) => {
+    timer = setTimeout(() => resolve({ timedOut: true }), ms)
+  })
+  const answer = await Promise.race([work.then((value) => ({ value, timedOut: false as const })), deadline])
+  if (timer !== undefined) clearTimeout(timer)
+  return answer
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Run one page script in our own world. The only place this module touches the page. */
+const run = async (contents: WebContents, code: string): Promise<PageAnswer> => {
+  const answer = await contents.executeJavaScriptInIsolatedWorld(INTERACTION_WORLD, [{ code }])
+  return (answer ?? {}) as PageAnswer
+}
+
+const readable = (node: ObserveNode): string => {
+  const extras = [...node.state]
+  if (node.value !== undefined && node.value !== '') extras.push(`value="${node.value}"`)
+  if (node.className !== undefined && node.className !== '') extras.push(`class="${node.className}"`)
+  const suffix = extras.length > 0 ? ` (${extras.join(' ')})` : ''
+  return `[${node.ref}] ${node.role} "${node.name}"${suffix}`
+}
+
+/**
+ * One tab's interaction state.
+ *
+ * The generation book is per tab because a reference means nothing outside the page that handed it out;
+ * keeping it here rather than in `status` makes "which page is this ref from" impossible to get wrong.
+ */
+export class Interaction {
+  private readonly books = new Map<number, RefBook>()
+
+  private book(tabId: number): RefBook {
+    const existing = this.books.get(tabId)
+    if (existing !== undefined) return existing
+    const created = new RefBook()
+    this.books.set(tabId, created)
+    return created
+  }
+
+  /** Forget a tab: its references die with the page that handed them out. */
+  forget(tabId: number): void {
+    this.books.delete(tabId)
+  }
+
+  async observe(
+    tabId: number,
+    contents: WebContents,
+    options: { format?: 'aria' | 'dom'; start?: number; limit?: number } = {}
+  ): Promise<ObserveAnswer> {
+    const book = this.book(tabId)
+    const generation = book.begin()
+    const format = options.format === 'dom' ? 'dom' : 'aria'
+    const start = Math.max(0, Math.trunc(options.start ?? 0))
+    const ceiling = format === 'dom' ? 200 : 80
+    const limit = Math.min(ceiling, Math.max(1, Math.trunc(options.limit ?? ceiling)))
+    const answered = await withTimeout(
+      run(contents, observeScript({ generation, format, limit, start })),
+      OBSERVE_TIMEOUT_MS
+    )
+    if (answered.timedOut || answered.value === undefined) {
+      return {
+        tabId,
+        url: contents.getURL(),
+        title: contents.getTitle(),
+        generation,
+        lines: [],
+        nodes: [],
+        complete: false,
+        next: null,
+        total: 0,
+        warnings: [],
+        timedOut: true
+      }
+    }
+    const value = answered.value
+    const nodes = Array.isArray(value.nodes) ? (value.nodes as ObserveNode[]) : []
+    for (const node of nodes) book.remember(generation, node.ref, node.name)
+    const warnings = Array.isArray(value.warnings) ? (value.warnings as string[]) : []
+    return {
+      tabId,
+      url: typeof value.url === 'string' ? value.url : contents.getURL(),
+      title: typeof value.title === 'string' ? value.title : contents.getTitle(),
+      generation,
+      lines: nodes.map(readable),
+      nodes,
+      complete: value.next === null,
+      next: typeof value.next === 'number' ? value.next : null,
+      total: typeof value.total === 'number' ? value.total : nodes.length,
+      warnings
+    }
+  }
+
+  /**
+   * One action, then the settle window.
+   *
+   * The order matters: dispatch, then watch. A window that starts before the click would include the
+   * page's previous activity and call it this action's effect.
+   */
+  async act(
+    tabId: number,
+    contents: WebContents,
+    command: ActCommand,
+    network: (tabId: number) => NetworkSource,
+    options: { settleMs?: number } = {}
+  ): Promise<ActAnswer> {
+    const started = Date.now()
+    const before = { url: contents.getURL(), scroll: 0 }
+    const source = network(tabId)
+    const since = source.cursor
+    const settled = await withTimeout(
+      this.dispatch(contents, command),
+      ACT_TIMEOUT_MS
+    )
+    if (settled.timedOut || settled.value === undefined) {
+      return {
+        tabId,
+        ref: command.ref,
+        action: command.action,
+        delivery: 'dispatched',
+        effect: 'unknown',
+        pendingRequests: 0,
+        requestsAfter: { available: false, reason: '工具超时，没拿到页面回执' },
+        timedOut: true,
+        detail: '这次没结论，换个法子（重新观察/缩小范围/问人）'
+      }
+    }
+    const answer = settled.value
+    if (answer.ok !== true) {
+      const problem = (typeof answer.problem === 'string' ? answer.problem : 'removed') as RefProblem
+      throw new Error(refProblemMessage(problem, command.ref))
+    }
+    // The settle window: watch DOM and network until the page is quiet for QUIET_SPAN_MS, or the
+    // ceiling. Both are counted here, because a page that never goes quiet must answer settled:false
+    // rather than being waited on forever.
+    const ceiling = Math.min(SETTLE_CEILING_MS, Math.max(200, options.settleMs ?? 1_000))
+    const watch = await this.watch(contents, ceiling, source, since)
+    const verdict = judgeEffect({
+      navigated: contents.getURL() !== before.url,
+      domMutations: watch.mutations,
+      scrollChanged: watch.scrolled,
+      quiet: watch.quiet,
+      network: source,
+      since
+    })
+    return {
+      tabId,
+      ref: command.ref,
+      action: command.action,
+      delivery: typeof answer.delivery === 'string' ? (answer.delivery as ActAnswer['delivery']) : 'dispatched',
+      effect: verdict.effect,
+      ...(verdict.settled === false ? { settled: false as const } : {}),
+      pendingRequests: verdict.pendingRequests,
+      requestsAfter: verdict.requestsAfter,
+      ...(typeof answer.controlState === 'string'
+        ? { controlState: answer.controlState as 'verified' | 'unverified' }
+        : {}),
+      ...(typeof answer.actual === 'string' ? { actual: answer.actual } : {}),
+      ...(contents.getURL() !== before.url
+        ? { navigated: { url: contents.getURL(), title: contents.getTitle() } }
+        : {}),
+      ...(Date.now() - started > ACT_TIMEOUT_MS ? { timedOut: true as const } : {})
+    }
+  }
+
+  private dispatch(contents: WebContents, command: ActCommand): Promise<PageAnswer> {
+    return run(contents, actScript(command))
+  }
+
+  /**
+   * Count what moved during the window, and whether it went quiet before the ceiling.
+   *
+   * A mutation counter, not a full observation: the question is "did anything change", and re-enumerating
+   * the page on every mutation would be the expensive way to answer it.
+   */
+  private async watch(
+    contents: WebContents,
+    ceilingMs: number,
+    source: NetworkSource,
+    since: number
+  ): Promise<{ mutations: number; scrolled: boolean; quiet: boolean }> {
+    const started = Date.now()
+    let mutations = 0
+    let scrolled = false
+    let lastChange = started
+    const observerInstalled = await run(contents, `
+      (() => {
+        const key = '__asterMutationCounter';
+        if (globalThis[key]) globalThis[key].stop();
+        const counter = { count: 0 };
+        const watcher = new MutationObserver((records) => { counter.count += records.length });
+        watcher.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+        const scrollStart = window.scrollY;
+        globalThis[key] = {
+          stop: () => watcher.disconnect(),
+          read: () => ({ count: counter.count, scrolled: window.scrollY !== scrollStart })
+        };
+        return { ok: true };
+      })()
+    `)
+    void observerInstalled
+    let quiet = false
+    while (Date.now() - started < ceilingMs) {
+      await sleep(100)
+      const reading = await run(contents, `
+        (() => {
+          const state = globalThis.__asterMutationCounter;
+          return state ? state.read() : { count: 0, scrolled: false };
+        })()
+      `)
+      const count = typeof reading.count === 'number' ? reading.count : 0
+      if (count !== mutations) {
+        mutations = count
+        lastChange = Date.now()
+      }
+      if (reading.scrolled === true) scrolled = true
+      const networkIdle = source.available ? source.entriesAfter(since).every((entry) => entry.status !== undefined) : true
+      if (networkIdle && Date.now() - lastChange >= QUIET_SPAN_MS) {
+        quiet = true
+        break
+      }
+    }
+    await run(contents, `(() => { const state = globalThis.__asterMutationCounter; if (state) state.stop(); return { ok: true }; })()`)
+    return { mutations, scrolled, quiet }
+  }
+
+  /** One expectation, polled until it holds or the deadline passes. Never waits inside the page. */
+  async expect(
+    tabId: number,
+    contents: WebContents,
+    query: { ref: string; value?: string; checked?: boolean; enabled?: boolean; text?: string; timeoutMs?: number },
+    book?: RefBook
+  ): Promise<ExpectAnswer> {
+    const refs = book ?? this.book(tabId)
+    const timeoutMs = Math.min(
+      EXPECT_MAX_TIMEOUT_MS,
+      Math.max(0, Math.trunc(query.timeoutMs ?? EXPECT_DEFAULT_TIMEOUT_MS))
+    )
+    const generation = refs.current()
+    const deadline = Date.now() + timeoutMs
+    let last: PageAnswer = {}
+    do {
+      last = await run(
+        contents,
+        expectScript({
+          generation,
+          ref: query.ref,
+          ...(query.value === undefined ? {} : { value: query.value }),
+          ...(query.checked === undefined ? {} : { checked: query.checked }),
+          ...(query.enabled === undefined ? {} : { enabled: query.enabled }),
+          ...(query.text === undefined ? {} : { text: query.text })
+        })
+      )
+      if (last.met === true) {
+        return {
+          tabId,
+          ref: query.ref,
+          met: true,
+          ...(typeof last.actual === 'string' ? { actual: last.actual } : {})
+        }
+      }
+      if (last.stale === true || last.removed === true) break
+      if (Date.now() >= deadline) break
+      await sleep(100)
+    } while (Date.now() < deadline)
+    return {
+      tabId,
+      ref: query.ref,
+      met: false,
+      ...(typeof last.actual === 'string' ? { actual: last.actual } : {}),
+      ...(last.stale === true ? { stale: true } : {}),
+      ...(last.removed === true ? { removed: true } : {}),
+      ...(Date.now() >= deadline && last.met !== true ? { timedOut: true } : {})
+    }
+  }
+}
+
+export type { NetworkEntryLike }
