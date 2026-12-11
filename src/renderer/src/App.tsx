@@ -8,6 +8,7 @@ import { SettingsPage } from './settings'
 import { SkillsPage } from './skills-page'
 import { FirstRunWizard } from './first-run'
 import { CpuBanner } from './cpu-banner'
+import { MediaToolsBanner } from './media-tools-banner'
 import { PageHangPrompt } from './page-hang-prompt'
 import { ExtensionInstallPrompt } from './extension-install-prompt'
 import { applyAppearance, watchSystemTheme } from './apply-appearance'
@@ -273,6 +274,9 @@ export default function App() {
           {/* Above the page on purpose: the page is a native view above the DOM, so a bar layered
             over it would be invisible. Here the page yields the row instead. */}
         <CpuBanner />
+        {/* Same shelf as the CPU line, and for the same reason: the page is a native view, so a bar drawn
+            inside it would be under the thing it is talking about. */}
+        <MediaToolsBanner />
         <PageHangPrompt />
         <FindBar />
         <div className="page" ref={pageRef}>
