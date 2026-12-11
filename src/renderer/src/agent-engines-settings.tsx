@@ -32,7 +32,10 @@ import { useTranslate } from './use-i18n'
  */
 const STALE_AFTER_MS = 10_000
 
-type Phase = 'idle' | 'running' | 'done' | 'stale'
+/** How often the waiting sentence updates its seconds while a re-check is in flight. */
+const TICK_MS = 1_000
+
+type Phase = 'idle' | 'done'
 
 export function AgentEnginesSettingsView(): ReactElement {
   const t = useTranslate()
@@ -42,43 +45,61 @@ export function AgentEnginesSettingsView(): ReactElement {
   const usable = anyEngineUsable(rows)
   const [phase, setPhase] = useState<Phase>('idle')
   const [elapsedMs, setElapsedMs] = useState<number | null>(null)
+  const [inFlight, setInFlight] = useState(false)
+  const [waitedMs, setWaitedMs] = useState(0)
   const startedAt = useRef(0)
-  const staleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Which call this component is waiting for. An answer is applied only if it belongs to the newest
+  // one, so a superseded call cannot write its own duration over a later run's.
+  const requestSeq = useRef(0)
+  const ticker = useRef<ReturnType<typeof setInterval> | null>(null)
+  const mounted = useRef(true)
 
   // A timer that outlives the pane would set state on a component that is gone; the dialog closes on
-  // Escape and nobody would ever see the warning it produced.
+  // Escape and nobody would ever see the sentence it produced.
   useEffect(
     () => () => {
-      if (staleTimer.current !== null) clearTimeout(staleTimer.current)
+      mounted.current = false
+      if (ticker.current !== null) clearInterval(ticker.current)
+      ticker.current = null
     },
     []
   )
 
   const recheck = (): void => {
-    // Disabled while in flight, so a double click is one run rather than two: the agent serialises
-    // these calls on its message loop anyway, and a queue of identical probes would only make the
-    // second answer look stale.
-    setPhase('running')
+    // One call at a time, and "in flight" means this request has not answered yet - it is not the
+    // phase, because the section goes on waiting after it stops being silent at ten seconds. A second
+    // click there used to start a second probe whose answer landed behind the first one's, and the
+    // duration on screen then belonged to neither.
+    const seq = requestSeq.current + 1
+    requestSeq.current = seq
+    setInFlight(true)
+    setPhase('idle')
     setElapsedMs(null)
+    setWaitedMs(0)
     startedAt.current = performance.now()
-    if (staleTimer.current !== null) clearTimeout(staleTimer.current)
-    staleTimer.current = setTimeout(() => setPhase('stale'), STALE_AFTER_MS)
+    if (ticker.current !== null) clearInterval(ticker.current)
+    ticker.current = setInterval(() => {
+      setWaitedMs(Math.round(performance.now() - startedAt.current))
+    }, TICK_MS)
     void window.aster.agent
       .refreshEngines()
       .catch(() => null)
       .finally(() => {
-        if (staleTimer.current !== null) clearTimeout(staleTimer.current)
-        staleTimer.current = null
+        if (!mounted.current || seq !== requestSeq.current) return
+        if (ticker.current !== null) clearInterval(ticker.current)
+        ticker.current = null
+        setWaitedMs(0)
         setElapsedMs(Math.round(performance.now() - startedAt.current))
-        // A late answer still replaces the warning: the point of the warning is that the screen was
-        // out of date, and once the answer lands it is not.
+        setInFlight(false)
         setPhase('done')
       })
   }
 
-  // The first reason in the list is the one closest to actionable; with none, the sentence says only
-  // that nothing changed, which is still better than a button that looks dead.
-  const staleReason = rows.find((row) => row.reason !== undefined)?.reason
+  // Ten seconds of silence is worth saying, but it is not an explanation: every reason in the list
+  // belongs to the last answer, so quoting one of them here would present a different fact as the cause
+  // of this wait. The rows below already quote their own reasons, verbatim.
+  const waitedSeconds = Math.round(waitedMs / 1000)
+  const waiting = inFlight && waitedMs >= STALE_AFTER_MS
 
   return (
     <section aria-label={t('settings.enginesTitle')} className="provider-section">
@@ -98,23 +119,21 @@ export function AgentEnginesSettingsView(): ReactElement {
       <div className="provider-actions">
         <button
           className="ghost"
-          disabled={phase === 'running'}
+          disabled={inFlight}
           onClick={recheck}
           title={t('settings.enginesRecheckHint')}
           type="button"
         >
-          {phase === 'running' ? t('settings.enginesRechecking') : t('settings.enginesRecheck')}
+          {inFlight ? t('settings.enginesRechecking') : t('settings.enginesRecheck')}
         </button>
         {phase === 'done' && elapsedMs !== null ? (
           <p className="settings-saved" role="status">
             {t('settings.enginesChecked', { ms: String(elapsedMs) })}
           </p>
         ) : null}
-        {phase === 'stale' ? (
+        {waiting ? (
           <p className="settings-error" role="alert">
-            {staleReason === undefined
-              ? t('settings.enginesStaleNoReason')
-              : t('settings.enginesStale', { reason: staleReason })}
+            {t('settings.enginesStale', { seconds: String(waitedSeconds) })}
           </p>
         ) : null}
       </div>

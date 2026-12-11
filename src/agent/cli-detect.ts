@@ -218,16 +218,25 @@ export const detectCliEngines = async (options: DetectOptions = {}): Promise<Cli
 let cached: { at: number; value: CliLaunch[] } | null = null
 let looking: Promise<CliLaunch[]> | null = null
 
-/** The rows the composer and settings page may name: found, but unable to answer. */
+/**
+ * The rows the composer and settings page may name: found, but unable to answer.
+ *
+ * "Found" is the whole filter, and it is read off `failure`: that field is documented as "set when
+ * the command was found but could not answer `--version`", and it is absent on the row that only
+ * records "not installed". A CLI Aster never found was never probed, so it belongs to the settings
+ * section's `missing` row, not here - putting it here made `missing` unreachable, and it also showed
+ * the raw English "not installed" where every other row quotes a real failure. Do not widen this
+ * back to `available === false`, and never test for the not-found case by comparing `reason` text.
+ */
 export const unusableEngines = (
   launches: readonly CliLaunch[]
 ): Array<{ id: string; name: string; reason: string; failure?: ProbeFailure }> =>
   launches
-    .filter((launch) => launch.fact.available === false)
+    .filter((launch) => launch.failure !== undefined)
     .map((launch) => ({
       id: launch.fact.id,
       name: launch.fact.name,
-      reason: launch.fact.reason ?? 'not installed',
+      reason: launch.fact.reason ?? '',
       ...(launch.failure === undefined ? {} : { failure: launch.failure })
     }))
 
