@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fitToBudget, MAX_TOOL_RESULT_CHARS, MAX_TRANSCRIPT_CHARS, structureCut, type WireMessageLike } from '../src/agent/context-budget'
+import { fitToBudget, MAX_STRUCTURED_RESULT_CHARS, MAX_TOOL_RESULT_CHARS, MAX_TRANSCRIPT_CHARS, structureCut, type WireMessageLike } from '../src/agent/context-budget'
 
 /** 一条像 observe 结果的工具消息：nodes 数组里每条带 ref，外加 lines 与分页字段。 */
 const observeLike = (count: number): string => {
@@ -30,22 +30,23 @@ test('B1: a cut result still parses, and says how many it kept', () => {
   const original = observeLike(200)
   assert.ok(original.length > MAX_TOOL_RESULT_CHARS * 10, 'the fixture has to be far over the ceiling or this proves nothing')
 
-  const cut = structureCut(original, MAX_TOOL_RESULT_CHARS)
+  const cut = structureCut(original, MAX_STRUCTURED_RESULT_CHARS)
   assert.notEqual(cut, null, 'a JSON object with a big array is exactly the shape this is for')
+  assert.equal(cut?.truncated, true)
 
   // 判据不是"长度 < 800"（那个永远为真、也永远不说明可用），而是"切完还是一条合法结果"。
-  const parsed = JSON.parse(cut as string) as { nodes: unknown[]; complete: boolean; next: number; total: number }
+  const parsed = JSON.parse((cut as { content: string }).content) as { nodes: unknown[]; complete: boolean; next: number; total: number }
   assert.equal(parsed.complete, false)
   assert.equal(typeof parsed.next, 'number')
   assert.equal(parsed.nodes.length, parsed.next, 'next is the count kept, so page two starts where this one stopped')
-  assert.ok((cut as string).length <= MAX_TOOL_RESULT_CHARS, `the result must fit the ceiling; got ${(cut as string).length}`)
+  assert.ok((cut as { content: string }).content.length <= MAX_STRUCTURED_RESULT_CHARS, `the result must fit the structured ceiling; got ${(cut as { content: string }).content.length}`)
   // 外层字段还在：模型靠 total 知道一共有多少，靠 url/title 知道这是哪个页面。
   assert.equal(parsed.total, 200)
 })
 
 test('B2: page two starts at next, and the two pages share no ref', () => {
   const original = observeLike(200)
-  const cut = JSON.parse(structureCut(original, MAX_TOOL_RESULT_CHARS) as string) as { nodes: { ref: string }[]; next: number }
+  const cut = JSON.parse((structureCut(original, MAX_STRUCTURED_RESULT_CHARS) as { content: string }).content) as { nodes: { ref: string }[]; next: number }
   const whole = JSON.parse(original) as { nodes: { ref: string }[] }
   const second = whole.nodes.slice(cut.next, cut.next + cut.nodes.length)
   const first = new Set(cut.nodes.map((node) => node.ref))
@@ -58,29 +59,30 @@ test('B2: page two starts at next, and the two pages share no ref', () => {
 test('B3: a result that fits is not rewritten, and never carries next', () => {
   // 空白压缩是唯一允许的变化：它让结果更小且不改变任何字段的值。
   const padded = JSON.stringify({ nodes: [{ ref: 'r0' }], complete: true, next: null }, null, 2)
-  const compact = structureCut(padded, MAX_TOOL_RESULT_CHARS)
-  assert.equal(compact, JSON.stringify(JSON.parse(padded)))
-  const parsed = JSON.parse(compact as string) as { complete: boolean; next: unknown }
+  const compact = structureCut(padded, MAX_STRUCTURED_RESULT_CHARS)
+  assert.equal(compact?.content, JSON.stringify(JSON.parse(padded)))
+  assert.equal(compact?.truncated, false, 'compact is not a cut: no field was dropped')
+  const parsed = JSON.parse((compact as { content: string }).content) as { complete: boolean; next: unknown }
   assert.equal(parsed.complete, true, 'nothing was dropped, so complete must stay true')
   assert.equal(parsed.next, null, 'an unconditional next makes the model fetch a page that does not exist')
 })
 
 test('B5: one item too big still yields one item, never zero', () => {
-  // 单条 3,000 字符：装不下，但给 0 条等于 next 停在原地。
-  const original = JSON.stringify({ nodes: [{ ref: 'r0', name: 'x'.repeat(3000) }], complete: true, next: null })
-  const cut = structureCut(original, MAX_TOOL_RESULT_CHARS) as string
+  // 单条 12,000 字符（超过 9,500 的结构化上限）：装不下，但给 0 条等于 next 停在原地。
+  const original = JSON.stringify({ nodes: [{ ref: 'r0', name: 'x'.repeat(12000) }], complete: true, next: null })
+  const cut = (structureCut(original, MAX_STRUCTURED_RESULT_CHARS) as { content: string }).content
   const parsed = JSON.parse(cut) as { nodes: { ref: string; name: string }[]; next: number }
   assert.equal(parsed.nodes.length, 1, 'dropping the only item leaves next pointing at a page it already showed')
   assert.equal(parsed.next, 1)
-  assert.ok(parsed.nodes[0].name.length < 3000, 'the long field is what gets shortened')
-  assert.ok(cut.length <= MAX_TOOL_RESULT_CHARS)
+  assert.ok(parsed.nodes[0].name.length < 12000, 'the long field is what gets shortened')
+  assert.ok(cut.length <= MAX_STRUCTURED_RESULT_CHARS)
 })
 
 test('a plain-text tool result keeps the character cut, because there is no structure to keep', () => {
-  assert.equal(structureCut('x'.repeat(5000), MAX_TOOL_RESULT_CHARS), null)
-  assert.equal(structureCut('not json at all', MAX_TOOL_RESULT_CHARS), null)
+  assert.equal(structureCut('x'.repeat(5000), MAX_STRUCTURED_RESULT_CHARS), null)
+  assert.equal(structureCut('not json at all', MAX_STRUCTURED_RESULT_CHARS), null)
   // 数组本身不是"对象 + 字段"的形状：调用方退回按字符切，行为与今天一致。
-  assert.equal(structureCut(JSON.stringify([1, 2, 3]), MAX_TOOL_RESULT_CHARS), null)
+  assert.equal(structureCut(JSON.stringify([1, 2, 3]), MAX_STRUCTURED_RESULT_CHARS), null)
 })
 
 test('fitToBudget routes a JSON tool result through the structured cut', () => {
@@ -95,7 +97,7 @@ test('fitToBudget routes a JSON tool result through the structured cut', () => {
   const parsed = JSON.parse(tool.content) as { nodes: unknown[]; complete: boolean }
   assert.equal(parsed.complete, false)
   assert.ok(parsed.nodes.length > 0)
-  assert.ok(tool.content.length <= MAX_TOOL_RESULT_CHARS + 200, `structured cut overshot: ${tool.content.length}`)
+  assert.ok(tool.content.length <= MAX_STRUCTURED_RESULT_CHARS, `structured cut overshot: ${tool.content.length}`)
 })
 
 test('the transcript budget itself is untouched by this card', () => {
@@ -126,6 +128,21 @@ test('B3 (small tools): list_requests-shaped results are handed through untouche
 
 test('a long field outside the array falls back to the character cut instead of returning something oversized', () => {
   // 超预算的是 message，不是数组：保住 1 条 ref 也装不下，那就没有"可用"可言。
-  const original = JSON.stringify({ nodes: [{ ref: 'r0' }], message: 'x'.repeat(5000) })
-  assert.equal(structureCut(original, MAX_TOOL_RESULT_CHARS), null, 'returning an oversized result would be worse than cutting')
+  // 5,000 字符在 9,500 的结构化上限下装得下；要证"数组外有个更大的字段"，得超过上限本身。
+  const original = JSON.stringify({ nodes: [{ ref: 'r0' }], message: 'x'.repeat(20000) })
+  assert.equal(structureCut(original, MAX_STRUCTURED_RESULT_CHARS), null, 'returning an oversized result would be worse than cutting')
+})
+test('the round budget is the only thing allowed to touch a structured result', () => {
+  // 分工：session 负责分页（它知道 limit / refs / generation），context-budget 只做轮预算的最后一道。
+  // 这条闸钉的是：**没撞轮预算时，一个结构化结果必须逐字节原样过去**。
+  // 注入：让 cut() 无条件走结构化（不看 beforeChars <= charBudget 那个早退）⇒ 这条红。
+  const answer = JSON.stringify({ tabId: 1, nodes: [{ ref: 'r0' }, { ref: 'r1' }], complete: true, next: null })
+  const messages: WireMessageLike[] = [
+    { role: 'user', content: 'look' },
+    { role: 'tool', content: answer }
+  ]
+  const fitted = fitToBudget(messages, 1_000_000, MAX_TRANSCRIPT_CHARS)
+  const tool = fitted.messages.find((message) => message.role === 'tool')
+  assert.equal(tool?.content, answer, 'no round pressure means no rewrite: paging is session business')
+  assert.equal(fitted.note.includes('截到'), false, 'and the note must not claim a cut that did not happen')
 })

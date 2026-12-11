@@ -26,6 +26,11 @@ const RUNTIME = `
 const state = globalThis.${STATE} ?? (globalThis.${STATE} = { generation: 0, elements: [], names: [] });
 const INTERACTIVE = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[contenteditable=""],[contenteditable=true],[tabindex]:not([tabindex="-1"])';
 const text = (value) => (value || '').replace(/\\s+/g, ' ').trim();
+
+  // 一个控件的名字值 40 字符：清单里 90% 的信息在前 40 个字符，而名字是节点里最大的一块
+  // （实测 137.5 字符/节点，名字占 40+）。超出部分用省略号说明"这里还有"，不静默丢。
+  const NAME_MAX = 40;
+  const shorten = (value) => (value.length <= NAME_MAX ? value : value.slice(0, NAME_MAX - 1) + '…');
 const visible = (element) => {
   if (element.getAttribute('aria-hidden') === 'true') return false;
   const rect = element.getBoundingClientRect();
@@ -130,7 +135,7 @@ ${RUNTIME}
   for (const element of candidates) {
     if (!visible(element)) { invisible += 1; continue; }
     const index = state.elements.push(element) - 1;
-    const name = labelOf(element);
+    const name = shorten(labelOf(element));
     state.names[index] = name;
     const ref = 'r' + index;
     const parts = stateOf(element);
