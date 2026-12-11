@@ -23,7 +23,7 @@
  * a running agent, and a restart ends whatever was running.
  */
 
-export type AgentState = 'idle' | 'running' | 'awaiting-input' | 'error' | 'taken-over'
+export type AgentState = 'idle' | 'running' | 'awaiting-input' | 'error' | 'taken-over' | 'done'
 
 export type AgentEvent =
   | 'task:start'
@@ -33,6 +33,7 @@ export type AgentEvent =
   | 'input:answer'
   | 'user:takeover'
   | 'user:release'
+  | 'user:seen'
   | 'session:reset'
 
 /** Who is driving the page right now. There is no third value: "nobody" would be a bug, not a state. */
@@ -54,8 +55,11 @@ export type RefusalCode =
   | 'not-holding-page'
   | 'agent-not-driving'
   | 'already-held'
+  // `user:seen` outside `done` is not a no-op: there is no unread result to clear, and saying so out loud is
+  // the difference between "nothing to clear" and "the clear was dropped on the floor".
+  | 'nothing-unread'
 
-export const AGENT_STATES: readonly AgentState[] = ['idle', 'running', 'awaiting-input', 'error', 'taken-over']
+export const AGENT_STATES: readonly AgentState[] = ['idle', 'running', 'awaiting-input', 'error', 'taken-over', 'done']
 
 export const AGENT_EVENTS: readonly AgentEvent[] = [
   'task:start',
@@ -65,6 +69,7 @@ export const AGENT_EVENTS: readonly AgentEvent[] = [
   'input:answer',
   'user:takeover',
   'user:release',
+  'user:seen',
   'session:reset'
 ]
 
@@ -78,7 +83,9 @@ export const OWNER_OF: Readonly<Record<AgentState, AgentHolder>> = {
   running: 'agent',
   'awaiting-input': 'agent',
   error: 'agent',
-  'taken-over': 'user'
+  'taken-over': 'user',
+  // The agent still holds the page: an unread result is the agent's tab, not the user's.
+  done: 'agent'
 }
 
 /**
@@ -91,7 +98,10 @@ export const CAN_START_ROUND: Readonly<Record<AgentState, boolean>> = {
   running: false,
   'awaiting-input': false,
   error: true,
-  'taken-over': false
+  'taken-over': false,
+  // The result is unread, but nothing is in flight: a new round may begin, and starting one makes the old
+  // result moot rather than leaving a stale "unread" mark beside fresh work.
+  done: true
 }
 
 /** What the user is told, one sentence per state. A new state cannot ship without an answer. */
@@ -100,7 +110,8 @@ export const LABEL: Readonly<Record<AgentState, string>> = {
   running: 'Working',
   'awaiting-input': 'Waiting for you',
   error: 'Stopped with an error',
-  'taken-over': 'You took over'
+  'taken-over': 'You took over',
+  done: 'Finished, unread'
 }
 
 export const TRANSITIONS: readonly Transition[] = [
@@ -112,15 +123,17 @@ export const TRANSITIONS: readonly Transition[] = [
   { from: 'idle', event: 'user:takeover', to: 'taken-over', why: 'the user may take the page at any time' },
   { from: 'idle', event: 'user:release', code: 'not-holding-page', why: 'the user is not holding this page' },
   { from: 'idle', event: 'session:reset', to: 'idle', why: 'resetting an idle page changes nothing, and saying so keeps the table total' },
+  { from: 'idle', event: 'user:seen', code: 'nothing-unread', why: 'there is no unread result on an idle page' },
 
   { from: 'running', event: 'task:start', code: 'round-already-running', why: 'a second round would interleave its steps with the first' },
-  { from: 'running', event: 'task:finish', to: 'idle', why: 'the round completed' },
+  { from: 'running', event: 'task:finish', to: 'done', why: 'the round completed and its result has not been read yet' },
   { from: 'running', event: 'task:fail', to: 'error', why: 'the round stopped with an error the user can read' },
   { from: 'running', event: 'input:request', to: 'awaiting-input', why: 'the agent needs an answer before it continues' },
   { from: 'running', event: 'input:answer', code: 'nothing-asked', why: 'no question is open' },
   { from: 'running', event: 'user:takeover', to: 'taken-over', why: 'the user may interrupt a running round' },
   { from: 'running', event: 'user:release', code: 'not-holding-page', why: 'the user is not holding this page' },
   { from: 'running', event: 'session:reset', to: 'idle', why: 'a reset abandons the round' },
+  { from: 'running', event: 'user:seen', code: 'nothing-unread', why: 'there is no result to read while the round is still running' },
 
   { from: 'awaiting-input', event: 'task:start', code: 'question-pending', why: 'the open question belongs to the round that is still waiting' },
   { from: 'awaiting-input', event: 'task:finish', code: 'question-pending', why: 'the round cannot finish while it waits on the user' },
@@ -130,6 +143,7 @@ export const TRANSITIONS: readonly Transition[] = [
   { from: 'awaiting-input', event: 'user:takeover', to: 'taken-over', why: 'the user may take the page at any time' },
   { from: 'awaiting-input', event: 'user:release', code: 'not-holding-page', why: 'the user is not holding this page' },
   { from: 'awaiting-input', event: 'session:reset', to: 'idle', why: 'a reset abandons the question' },
+  { from: 'awaiting-input', event: 'user:seen', code: 'nothing-unread', why: 'the question is still open: looking at it does not answer it' },
 
   { from: 'error', event: 'task:start', to: 'running', why: 'the user may retry after reading the error' },
   { from: 'error', event: 'task:finish', code: 'no-round-running', why: 'the round already ended in an error' },
@@ -139,6 +153,7 @@ export const TRANSITIONS: readonly Transition[] = [
   { from: 'error', event: 'user:takeover', to: 'taken-over', why: 'the user may take the page at any time' },
   { from: 'error', event: 'user:release', code: 'not-holding-page', why: 'the user is not holding this page' },
   { from: 'error', event: 'session:reset', to: 'idle', why: 'a reset clears the error' },
+  { from: 'error', event: 'user:seen', code: 'nothing-unread', why: 'an error stays until it is reset: reading it is not dismissing it' },
 
   // The closed road. `task:finish` and `task:fail` from here are refused on purpose: the round ended when the
   // user took the page, and letting the agent's late report land would flip the holder back to the agent with
@@ -152,7 +167,23 @@ export const TRANSITIONS: readonly Transition[] = [
   { from: 'taken-over', event: 'input:answer', code: 'agent-not-driving', why: 'the agent is not driving' },
   { from: 'taken-over', event: 'user:takeover', code: 'already-held', why: 'the user already holds this page' },
   { from: 'taken-over', event: 'user:release', to: 'idle', why: 'handing the page back leaves the agent ready, not mid-round' },
-  { from: 'taken-over', event: 'session:reset', to: 'idle', why: 'a reset also returns the page to the agent' }
+  { from: 'taken-over', event: 'session:reset', to: 'idle', why: 'a reset also returns the page to the agent' },
+  { from: 'taken-over', event: 'user:seen', code: 'nothing-unread', why: 'the user already holds the page; there is no agent result to read' },
+
+  // The unread result. `task:finish` lands here instead of `idle` so the strip can say "finished, unread": a
+  // result nobody has looked at is the one state where the person still owes the page a glance. `user:seen`
+  // is the only way out that is not another round or a reset - and it is deliberately the only event that
+  // can clear it, because every other transition either starts new work (which makes the old result moot)
+  // or abandons the page.
+  { from: 'done', event: 'task:start', to: 'running', why: 'a new round begins over the old result' },
+  { from: 'done', event: 'task:finish', code: 'no-round-running', why: 'nothing is running: the last round already finished' },
+  { from: 'done', event: 'task:fail', code: 'no-round-running', why: 'nothing is running to fail' },
+  { from: 'done', event: 'input:request', code: 'no-round-running', why: 'an agent that is not running cannot ask a question' },
+  { from: 'done', event: 'input:answer', code: 'nothing-asked', why: 'no question is open' },
+  { from: 'done', event: 'user:takeover', to: 'taken-over', why: 'the user may take the page at any time' },
+  { from: 'done', event: 'user:release', code: 'not-holding-page', why: 'the user is not holding this page' },
+  { from: 'done', event: 'user:seen', to: 'idle', why: 'the person has looked at the result' },
+  { from: 'done', event: 'session:reset', to: 'idle', why: 'a reset discards the unread result' }
 ]
 
 export type NextResult =

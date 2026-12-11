@@ -91,6 +91,10 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
         return t('presence.error')
       case 'taken-over':
         return t('presence.taken-over')
+      case 'done':
+        // The one state that asks the person for a glance. Its own words, not "Ready": a finished result
+        // nobody has looked at is not the same page as one that never ran.
+        return t('presence.done')
       default:
         return ''
     }
