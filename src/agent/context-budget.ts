@@ -70,6 +70,15 @@ export const MAX_TRANSCRIPT_CHARS = 40_000
  */
 export const MAX_TOOL_RESULT_CHARS = 800
 
+/**
+ * 结构化结果自己的上限（一轮 40,000 的 24%）。
+ *
+ * 800 是给"一行日志"定的，按控件清单算太小：一条节点约 137 个字符，800 只能装 5 条。
+ * 这里给到 9,500，让 200 个控件的页面 **3 页** 拿完（9,500 ÷ 137.5 ≈ 69 条/页），
+ * 而不是 40 页。判据跟着这个数走：改它就要重算页数，别让"≤3 页"变成一句没人核的话。
+ */
+export const MAX_STRUCTURED_RESULT_CHARS = 9_500
+
 export interface FitToBudgetResult {
   messages: WireMessageLike[]
   /** 整条不再发送的消息数（被换成占位行的工具结果不算丢，内容还在，只是被压成了一行）。 */
@@ -151,7 +160,7 @@ function noteFor(omission: Omission): string {
  *
  * 返回 `null` 表示这条结果既装不下、又没有"对象 + 大数组"的形状，调用方退回按字符切。
  */
-export const structureCut = (content: string, ceiling: number): string | null => {
+export const structureCut = (content: string, ceiling: number): { content: string; truncated: boolean } | null => {
   let parsed: unknown
   try {
     parsed = JSON.parse(content)
@@ -161,7 +170,7 @@ export const structureCut = (content: string, ceiling: number): string | null =>
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const record = parsed as Record<string, unknown>
   // 压缩后即装得下：不是截断，只是把空白去掉。改 complete 会是谎话，所以原样返回。
-  if (JSON.stringify(record).length <= ceiling) return JSON.stringify(record)
+  if (JSON.stringify(record).length <= ceiling) return { content: JSON.stringify(record), truncated: false }
   // 主数组 = **序列化后最长**的那个，不是条数最多的：3 条各 1 KB 比 50 条短字符串更该被裁。
   // 其余的数组按**同一个 k** 一起裁——observe 的 `lines` 与 `nodes` 是平行的，
   // 各自按预算裁会让两边条数不等，模型对着第 i 行却点到第 j 个控件。
@@ -182,7 +191,9 @@ export const structureCut = (content: string, ceiling: number): string | null =>
   const siblings = Object.keys(record).filter((name) => name !== field && Array.isArray(record[name]))
   const render = (k: number): string => {
     const shaped: Record<string, unknown> = { ...record, [field]: items.slice(0, k), complete: false, next: k }
-    for (const name of siblings) shaped[name] = (record[name] as unknown[]).slice(0, Math.min((record[name] as unknown[]).length, k))
+    // 平行的兄弟数组（observe 的 `lines` 是 `nodes` 的渲染形态）**整块丢**：它的内容可由主数组推导，
+    // 按 k 裁等于为同一条信息付两遍钱——实测 79 字符/条，占一条节点成本的 36%。
+    for (const name of siblings) shaped[name] = []
     return JSON.stringify(shaped)
   }
   // 二分找最大的 k（1 ≤ k ≤ items.length）使整条装得下。800 字符的规模下，几次 render 就够。
@@ -198,7 +209,7 @@ export const structureCut = (content: string, ceiling: number): string | null =>
       high = middle - 1
     }
   }
-  if (best > 0) return render(best)
+  if (best > 0) return { content: render(best), truncated: true }
   // 单条就超预算：把它内部的字符串截短，而不是给 0 条。
   // 给 0 条等于 `next` 停在原地，模型会拉着同一页死循环——那比多给几条更坏。
   const one = (record[field] as unknown[]).slice(0, 1)
@@ -208,7 +219,7 @@ export const structureCut = (content: string, ceiling: number): string | null =>
   const smallest = renderWith(record, field, siblings, one)
   // 砍到只剩 1 条还装不下，说明超预算的不是数组、而是旁边某个长字段。
   // 那就没有"保住可用 refs"可言了，交回按字符切——返回一条超预算的结果比切掉更坏。
-  return smallest.length <= ceiling ? smallest : null
+  return smallest.length <= ceiling ? { content: smallest, truncated: true } : null
 }
 
 /** 用给定的一份主数组渲染（B5 用：主数组只留 1 条，其余按 1 条裁）。 */
@@ -338,11 +349,16 @@ export const fitToBudget = (
     const target = out[index]
     if (message === undefined || target === undefined || message.role !== 'tool') return
     if (target.content.length <= MAX_TOOL_RESULT_CHARS) return
-    const structured = structureCut(target.content, MAX_TOOL_RESULT_CHARS)
+    // 结构化结果有自己的上限（800 是"一行日志"的尺子，装不下控件清单）；纯文本仍是 800。
+    const structured = structureCut(target.content, MAX_STRUCTURED_RESULT_CHARS)
+    if (structured !== null) {
+      target.content = structured.content
+      // 压缩后本来就装得下 ⇒ 一个字段都没少，那不是截断，别在 note 里记一笔。
+      if (structured.truncated) truncatedIndexes.add(index)
+      return
+    }
     // 保留开头：工具结果的开头通常是结论，去掉的是后面那段正文。
-    target.content =
-      structured ??
-      `${target.content.slice(0, MAX_TOOL_RESULT_CHARS)}\n… [truncated ${target.content.length - MAX_TOOL_RESULT_CHARS} characters]`
+    target.content = `${target.content.slice(0, MAX_TOOL_RESULT_CHARS)}\n… [truncated ${target.content.length - MAX_TOOL_RESULT_CHARS} characters]`
     truncatedIndexes.add(index)
   }
 
