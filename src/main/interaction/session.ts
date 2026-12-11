@@ -282,8 +282,19 @@ export class Interaction {
     }
     const answer = settled.value
     if (answer.ok !== true) {
-      const problem = (typeof answer.problem === 'string' ? answer.problem : 'removed') as RefProblem
-      throw new Error(refProblemMessage(problem, command.ref))
+      const problem = typeof answer.problem === 'string' ? answer.problem : 'removed'
+      // Three refusals come from the page rather than from the reference book, and each says something
+      // the caller has to do differently. Folding them into `refProblemMessage` would tell a model whose
+      // password field was refused that "the control's name changed", which sends it to observe again.
+      if (problem === 'password') {
+        throw new Error('这是一个密码框：密码由你自己填，我不代输；如果是你在消息里给我的，把它作为 value 传进来（C16 尚未实现）。')
+      }
+      if (problem === 'no-option') {
+        const options = typeof answer.actual === 'string' ? `可选：${answer.actual}` : '没有读到可选值'
+        throw new Error(`下拉框里没有 ${JSON.stringify(command.value ?? '')} 这个选项。${options}`)
+      }
+      if (problem === 'unknown-action') throw new Error('这个动作不在 click/fill/type/press/scroll/select 里。')
+      throw new Error(refProblemMessage(problem as RefProblem, command.ref))
     }
     // The settle window: watch DOM and network until the page is quiet for QUIET_SPAN_MS, or the
     // ceiling. Both are counted here, because a page that never goes quiet must answer settled:false
