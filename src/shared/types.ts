@@ -67,6 +67,15 @@ export interface Settings {
    * `undefined` would make "never chosen" and "chosen and cleared" look the same on disk.
    */
   engineModels: EngineModelMap
+  /**
+   * The engine a new conversation starts on.
+   *
+   * `''` means nobody has chosen one: new chats keep inheriting the open conversation's asked-for
+   * pair, which is what they did before this existed. A settings file written before this field
+   * reads back as `''` for the same reason `engineModels` reads back as `{}` - an upgrade must not
+   * move everybody onto an engine they did not pick.
+   */
+  defaultEngine: string
   /** Whether a run teaches the notes a site's skill carries. On unless Settings turns it off. */
   siteLearning: boolean
   /**

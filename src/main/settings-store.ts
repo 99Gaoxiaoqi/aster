@@ -16,7 +16,7 @@ import type {
 } from '../shared/types'
 import { PROXY_DEFAULTS, sanitizeProxy } from './proxy'
 import { DEFAULT_AGENT_MODELS, sanitizeAgentModels } from './agent-models'
-import { DEFAULT_ENGINE_MODELS, withEngineModel } from './engine-models'
+import { DEFAULT_ENGINE_MODELS, NO_DEFAULT_ENGINE, sanitizeDefaultEngine, withEngineModel } from './engine-models'
 import { normalizeSiteInput } from './activity-filter'
 import { normalizeSiteList } from './page-translate-model'
 import { parseNewWindowTarget } from '../shared/window-model'
@@ -48,6 +48,7 @@ const DEFAULTS: Settings = {
   proxy: PROXY_DEFAULTS,
   agentModels: DEFAULT_AGENT_MODELS,
   engineModels: DEFAULT_ENGINE_MODELS,
+  defaultEngine: NO_DEFAULT_ENGINE,
   siteLearning: true,
   skillsMarketUrl: '',
   hiddenSelectionSites: [],
@@ -187,11 +188,30 @@ export class SettingsStore {
     return { ...this.data.engineModels }
   }
 
-  /** Records one switch that succeeded. Every other engine's entry stays as it was. */
-  setEngineModel(engineId: string, model: string): EngineModelMap {
-    this.data = { ...this.data, engineModels: withEngineModel(this.data.engineModels, engineId, model) }
+  /** The engine new conversations start on; `''` means nobody has chosen one. */
+  getDefaultEngine(): string {
+    return this.data.defaultEngine
+  }
+
+  /**
+   * Records what one successful switch landed on.
+   *
+   * Both fields are written in one call and therefore one disk write: they are one click's answer, and
+   * a reader that saw the new default beside the old last-used model would be looking at two moments.
+   */
+  rememberEngine(engineId: string, model: string): { defaultEngine: string; engineModels: EngineModelMap } {
+    // A half answer is not a choice: an engine with no model cannot be what new chats start on, so this
+    // keeps the file as it was rather than recording a default the composer could never have produced.
+    if (engineId.trim() === '' || model.trim() === '') {
+      return { defaultEngine: this.getDefaultEngine(), engineModels: this.getEngineModels() }
+    }
+    this.data = {
+      ...this.data,
+      defaultEngine: sanitizeDefaultEngine(engineId),
+      engineModels: withEngineModel(this.data.engineModels, engineId, model)
+    }
     this.write()
-    return this.getEngineModels()
+    return { defaultEngine: this.getDefaultEngine(), engineModels: this.getEngineModels() }
   }
 
   /** Whether a finished run teaches the notes its sites' skills carry. */

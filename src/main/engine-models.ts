@@ -1,18 +1,20 @@
 /**
- * The model each engine was last used with.
+ * What a successful engine switch leaves behind: the engine new conversations start on, and the model
+ * each engine was last used with.
  *
- * This is memory, not configuration: it feeds the composer menu's last-used tag and nothing else. It
- * never decides which model a chat runs (that is `chat.engineId + chat.model`), so a wrong entry costs
- * a misleading tag, not a wrong run - which is why the rules here look at shape only and never consult
- * the live engine catalog. An engine that has since disappeared keeps a key nobody reads; pruning it
- * would need a catalog this module does not have, and a stale key is invisible in the menu.
+ * `defaultEngine` is configuration - it decides where a new chat begins. `engineModels` is memory: the
+ * menu's last-used tag, and the model a new chat starts with when its engine has one recorded. Neither
+ * decides what an open chat runs; that stays `chat.engineId + chat.model`, so restoring a conversation
+ * keeps the runner it actually used.
  *
- * `{}` is the only empty value. A settings file written before this existed reads back as `{}`, so
- * "never switched" is one state on disk rather than two.
+ * `''` and `{}` are the only empty values. A settings file written before either existed reads back as
+ * one of those, so "never chosen" is one state on disk rather than two.
  */
 import type { AgentState, EngineModelMap } from '../shared/types'
 
 export const DEFAULT_ENGINE_MODELS: EngineModelMap = {}
+
+export const NO_DEFAULT_ENGINE = ''
 
 /** Ids are provider strings; the cap is a shape bound, not a claim about how long an id may be. */
 const MAX_ID_LENGTH = 200
@@ -56,13 +58,21 @@ export const withEngineModel = (current: EngineModelMap, engineId: string, model
   return sanitizeEngineModels({ ...current, [id]: chosen })
 }
 
+/**
+ * The engine new chats start on. `''` is the only "not chosen" value, and anything that is not a
+ * string is that same absence rather than a crash.
+ */
+export const sanitizeDefaultEngine = (raw: unknown): string =>
+  typeof raw === 'string' ? raw.trim().slice(0, MAX_ID_LENGTH) : NO_DEFAULT_ENGINE
+
 /** What a switch has to tell this module, and what it may do to the file. */
 export interface EngineSwitchHost {
   /** The switch itself. Anything it throws is the caller's to see; nothing is recorded on a rejection. */
   run: () => Promise<AgentState | undefined>
   /** The store, or `null` when there is none (a window closed before settings loaded). */
-  models: {
-    current: () => EngineModelMap
+  engine: {
+    current: () => { defaultEngine: string; engineModels: EngineModelMap }
+    /** Writes both fields in one disk write; the default and the pair are one click's answer. */
     record: (engineId: string, model: string) => unknown
   } | null
   /** Tells the shells the file moved, so the menu's tag is not stale until the next window. */
@@ -79,17 +89,19 @@ export interface EngineSwitchHost {
  *
  * The pair recorded is the one in the returned state, not the request. A switch that lands somewhere
  * else (or not at all - no engine chosen yet, so the state carries none) records what actually became
- * current, which is the only thing a "last used" tag may claim.
+ * current, which is the only thing a "last used" tag may claim - and the same answer makes that engine
+ * the one new chats start on.
  */
 export const rememberEngineSwitch = async (host: EngineSwitchHost): Promise<AgentState | undefined> => {
   const state = await host.run()
   const engineId = state?.engineId
   const model = state?.model
-  if (host.models === null || engineId === undefined || engineId === '' || model === undefined || model === '') {
+  if (host.engine === null || engineId === undefined || engineId === '' || model === undefined || model === '') {
     return state
   }
-  if (host.models.current()[engineId] === model) return state
-  host.models.record(engineId, model)
+  const current = host.engine.current()
+  if (current.defaultEngine === engineId && current.engineModels[engineId] === model) return state
+  host.engine.record(engineId, model)
   host.publish()
   return state
 }

@@ -5,7 +5,7 @@ import type { AgentEvent } from '../shared/agent-presence'
 import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import { ownerForAgent } from './tab-owner'
 import type { SettingsStore } from './settings-store'
-import type { AgentState, AgentModelsSettings, ChatSummary, PromptRequest, ProviderConfig } from '../shared/types'
+import type { AgentState, AgentModelsSettings, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig } from '../shared/types'
 import type { SearchConfig } from '../shared/search'
 import type { SelectionTaskRequest } from '../shared/selection-card'
 import type { MediaQuality } from '../shared/media'
@@ -20,6 +20,10 @@ export interface AgentConfig {
   mcpConfigPath: string
   /** Which engine and model non-conversation jobs use; empty strings follow the conversation. */
   agentModels: AgentModelsSettings
+  /** The engine new chats start on; `''` keeps inheriting the open conversation's pair. */
+  defaultEngine: string
+  /** The model each engine was last used with; a new chat on the default engine starts with it. */
+  engineModels: EngineModelMap
   /** Whether a finished run teaches site notes (Settings › Agent › Models). */
   siteLearning: boolean
   /** The chosen search service and its key; absent means the agent offers no `web_search`. */
@@ -151,6 +155,8 @@ export class AgentHost {
       chatsDirectory: join(app.getPath('userData'), 'chats'),
       mcpConfigPath: join(app.getPath('userData'), 'mcp.json'),
       agentModels: this.settings.getAgentModels(),
+      defaultEngine: this.settings.getDefaultEngine(),
+      engineModels: this.settings.getEngineModels(),
       siteLearning: this.settings.getSiteLearning(),
       ...(search === null ? {} : { search }),
       cliRuntimeDirectory: join(app.getPath('userData'), 'cli'),

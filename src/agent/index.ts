@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SKILL_FILE_NAME, skillDirectory, skillFilePath, skillId } from '../main/skill-path'
-import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
+import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
 import type { EngineInfo, EngineModelInfo, EngineSelection } from '../shared/engines'
 import {
   DEFAULT_ENGINE_ID,
@@ -10,6 +10,7 @@ import {
   engineById,
   imageInputProblem,
   modelInfoOf,
+  newChatSelection,
   planEngineSwitch,
   resolveJobSelection,
   resolveStoredSelection
@@ -148,6 +149,10 @@ interface AgentConfiguration {
   mcpConfigPath?: string
   /** Which engine and model non-conversation jobs use; empty strings follow the conversation. */
   agentModels?: AgentModelsSettings
+  /** The engine new chats start on; `''` keeps inheriting the open conversation's pair. */
+  defaultEngine?: string
+  /** The model each engine was last used with; a new chat on the default engine starts with it. */
+  engineModels?: EngineModelMap
   /** Whether a finished run teaches site notes; absent means on. */
   siteLearning?: boolean
   /** The chosen search service and its key; absent means no `web_search` tool. */
@@ -486,6 +491,10 @@ let cliProbeRetries = 0
 let engineGeneration = 0
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
 let agentModels: AgentModelsSettings | null = null
+/** The engine new chats start on; `''` means nobody chose, so new chats keep inheriting. */
+let defaultEngine = ''
+/** The model each engine was last used with; a new chat on the default engine starts from it. */
+let lastUsedModels: EngineModelMap = {}
 /** Whether a finished run teaches site notes (Settings › Agent › Models; on unless turned off). */
 let siteLearning = true
 /** The configured search service, or null when Settings has no key for the chosen one. */
@@ -717,6 +726,8 @@ async function configure(input: AgentConfiguration): Promise<void> {
   }
 
   agentModels = input.agentModels ?? null
+  defaultEngine = (input.defaultEngine ?? '').trim()
+  lastUsedModels = { ...(input.engineModels ?? {}) }
   siteLearning = input.siteLearning !== false
   searchConfig = input.search ?? null
   cliAllowedTools = []
@@ -1090,6 +1101,11 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
     }
     chats?.save(chat)
   }
+  // A successful switch is also the global answer to "which engine am I on": the next new chat starts
+  // here, with this model. Recording it on success (not on the click) means a refused switch changes
+  // neither, and using `next` rather than the request means the pair is where the switch landed.
+  defaultEngine = next.engineId
+  lastUsedModels = { ...lastUsedModels, [next.engineId]: next.model }
   emitState()
   return currentState()
 }
@@ -1220,15 +1236,18 @@ function listChats(): ChatSummary[] {
 function newChat(): AgentState {
   if (status === 'running') throw new Error('Stop the current run before starting a new chat.')
   ensureChat()
-  // The new chat inherits the pair the open one *asked for*, not a provisional fallback: a user
-  // who started a CLI conversation and presses New chat expects the same runner once it is ready.
+  // With a global default engine, that choice wins: every new chat starts there, not on whatever the
+  // previous one happened to be. A user who started a CLI conversation and presses New chat expects
+  // the same runner once it is ready, but only while no default has been chosen - `newChatSelection` keeps
+  // that inheritance for the `''` case, which is every settings file written before the default existed.
   const inherited = chat === null ? null : storedPair(chat)
   persistChat()
   chat = chats?.create() ?? null
   selectionRevision++
   if (chat) {
-    if (inherited !== null) {
-      chat = { ...chat, ...inherited }
+    const start = newChatSelection(engineCatalog, defaultEngine, lastUsedModels, inherited)
+    if (start !== null) {
+      chat = { ...chat, ...start }
       chats?.save(chat)
     }
     selectForChat(chat)

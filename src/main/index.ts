@@ -4024,12 +4024,13 @@ function registerIpc(): void {
     agent?.stopSubagent(input) ?? false
   )
   /**
-   * Switching the runner, and remembering the pair that took.
+   * Switching the runner, and remembering what took.
    *
    * The record is written **after** the switch answers, never on the click, and what it records is the
-   * engine and model in the returned state - where the switch landed. `rememberEngineSwitch` carries
-   * the reasoning; it lives outside this file so the refused-switch case can be tested without an
-   * Electron runtime.
+   * engine and model in the returned state - where the switch landed. That pair becomes both the
+   * engine new chats start on and that engine's last-used model, in one write. `rememberEngineSwitch`
+   * carries the reasoning; it lives outside this file so the refused-switch case can be tested without
+   * an Electron runtime.
    */
   ipcMain.handle('aster:agent:switchEngine', async (_event, input: { engineId: string; model: string; effort?: string | null }) => {
     // Captured here: the module-level store is a `let`, and a closure that read it later would not be
@@ -4039,12 +4040,15 @@ function registerIpc(): void {
       // No agent process yet (a window that opened before the first prompt) is a switch with nothing
       // to do, not an error the click has to report.
       run: () => agent?.switchEngine(input) ?? Promise.resolve(undefined),
-      models:
+      engine:
         store === null
           ? null
           : {
-              current: () => store.getEngineModels(),
-              record: (engineId, model) => store.setEngineModel(engineId, model)
+              current: () => ({
+                defaultEngine: store.getDefaultEngine(),
+                engineModels: store.getEngineModels()
+              }),
+              record: (engineId, model) => store.rememberEngine(engineId, model)
             },
       // The composer reads settings from this push. Without it the tag would be right on disk and
       // stale on screen until the next window, on a switch that has just finished.

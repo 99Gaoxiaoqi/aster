@@ -7,17 +7,23 @@
  * are two different sentences with two different fixes, and a settings page that rewords them into
  * one is how somebody reinstalls a CLI that was already there.
  *
- * One action only, and this is the only place that offers it. The provider section used to carry a
+ * The re-check below is the only place that offers re-probing. The provider section used to carry a
  * second 「重新检测引擎」 button beside the key field; it was removed rather than kept, for three
  * reasons that each stand alone: that section is about the key and the address, re-probing engines is
  * a different question; saving a provider already re-probes (`saveProvider` calls `agent.configure`),
  * so the button was redundant even for somebody who stayed on that pane; and two buttons doing one
  * thing on one screen teach a person to trust neither. Do not add it back.
+ *
+ * Each usable row also carries 「使用」: the engine new conversations start on. That is a different job
+ * from re-probing - it changes a setting, and it moves the open conversation with it so the two places
+ * cannot disagree about which engine is running. Rows that cannot run have no action at all: there is
+ * nothing to choose, and offering the click anyway would make the status line the only warning.
  */
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { anyEngineUsable, engineSettingsRows } from '../../shared/engine-settings'
+import { newChatSelection } from '../../shared/engines'
 import { engineLabel } from './engine-label'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
@@ -41,8 +47,15 @@ export function AgentEnginesSettingsView(): ReactElement {
   const t = useTranslate()
   const engines = useShell((state) => state.agent.engines)
   const unavailable = useShell((state) => state.agent.unavailableEngines)
+  const running = useShell((state) => state.agent.status === 'running' || state.agent.status === 'starting')
+  const settings = useShell((state) => state.settings)
+  const setAgent = useShell((state) => state.setAgent)
+  const engineModels = settings?.engineModels ?? {}
+  const defaultEngine = settings?.defaultEngine ?? ''
   const rows = engineSettingsRows({ engines, unavailableEngines: unavailable })
   const usable = anyEngineUsable(rows)
+  const [using, setUsing] = useState<string | null>(null)
+  const [useError, setUseError] = useState<string | null>(null)
   const [phase, setPhase] = useState<Phase>('idle')
   const [elapsedMs, setElapsedMs] = useState<number | null>(null)
   const [inFlight, setInFlight] = useState(false)
@@ -101,6 +114,30 @@ export function AgentEnginesSettingsView(): ReactElement {
   const waitedSeconds = Math.round(waitedMs / 1000)
   const waiting = inFlight && waitedMs >= STALE_AFTER_MS
 
+  // One click does both halves of the same answer: the agent switches the open conversation, and the
+  // main process records the engine as the global default once that switch has answered. The model is
+  // this engine's last-used one when it is still offered, else its default row - never the model of
+  // whichever engine is running now.
+  const useEngine = (engineId: string): void => {
+    // The row asks for exactly what a new chat would start with on this engine, so the two paths
+    // cannot pick different models for the same click.
+    const model = newChatSelection(engines ?? [], engineId, engineModels, null)?.model ?? ''
+    if (model === '') return
+    setUsing(engineId)
+    setUseError(null)
+    void window.aster.agent
+      .switchEngine({ engineId, model })
+      .then((state) => {
+        if (state) setAgent(state)
+      })
+      .catch((caught: unknown) => {
+        if (mounted.current) setUseError(caught instanceof Error ? caught.message : String(caught))
+      })
+      .finally(() => {
+        if (mounted.current) setUsing(null)
+      })
+  }
+
   return (
     <section aria-label={t('settings.enginesTitle')} className="provider-section">
       <h3>{t('settings.enginesTitle')}</h3>
@@ -111,10 +148,30 @@ export function AgentEnginesSettingsView(): ReactElement {
             <span className="engine-settings-name">{engineLabel(row.id, row.name, t)}</span>
             <span className="engine-settings-state">{t(`settings.enginesState.${row.state}`)}</span>
             {row.version !== undefined ? <span className="engine-settings-meta">{row.version}</span> : null}
+            {row.state === 'ready' ? (
+              defaultEngine === row.id ? (
+                <span className="engine-settings-in-use">{t('settings.enginesInUse')}</span>
+              ) : (
+                <button
+                  className="ghost engine-settings-use"
+                  disabled={running || using !== null}
+                  onClick={() => useEngine(row.id)}
+                  type="button"
+                >
+                  {t('settings.enginesUse')}
+                </button>
+              )
+            ) : null}
             {row.reason !== undefined ? <p className="engine-settings-reason">{row.reason}</p> : null}
           </li>
         ))}
       </ul>
+      {running ? <p className="settings-hint">{t('settings.enginesSwitchWhileRunning')}</p> : null}
+      {useError !== null ? (
+        <p className="settings-error" role="alert">
+          {useError}
+        </p>
+      ) : null}
       {usable ? null : <p className="settings-status">{t('settings.enginesNone')}</p>}
       <div className="provider-actions">
         <button
