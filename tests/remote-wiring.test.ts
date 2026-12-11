@@ -59,7 +59,12 @@ test('quitting closes the tunnel and the server', () => {
 })
 
 test('removing a Profile tells remote access, so its own removal turns it off', () => {
-  assert.match(source('src/main/index.ts'), /aster:profiles:remove'[\s\S]*?remote\?\.profilesChanged\(\)/)
+  // The handler may live in the root or in a family file (#92): read both, the way the channel scan does.
+  const handlers = [source('src/main/index.ts')]
+  for (const name of readdirSync('src/main/ipc')) {
+    if (name.endsWith('.ts')) handlers.push(source(`src/main/ipc/${name}`))
+  }
+  assert.match(handlers.join('\n'), /aster:profiles:remove'[\s\S]*?profilesChanged\(\)/)
 })
 
 test('the remote tool allowlist is exactly the six web-page tools', () => {

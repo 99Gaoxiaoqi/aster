@@ -34,7 +34,8 @@ import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session
 import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
-import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
+import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
+import { registerAdblockIpc } from './ipc/adblock'
 import { registerAgentIpc } from './ipc/agent'
 import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerExtensionsIpc } from './ipc/extensions'
@@ -43,13 +44,16 @@ import { registerGroupsIpc } from './ipc/groups'
 import { registerHistoryIpc } from './ipc/history'
 import { registerMediaIpc } from './ipc/media'
 import { registerPageIpc } from './ipc/page'
+import { registerProfilesIpc } from './ipc/profiles'
 import { registerRemoteIpc } from './ipc/remote'
 import { registerScheduledIpc } from './ipc/scheduled'
+import { registerSearchIpc } from './ipc/search'
 import { registerSettingsIpc } from './ipc/settings'
 import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerSignInsIpc } from './ipc/signins'
 import { registerSiteSearchIpc } from './ipc/site-search'
 import { registerSkillsIpc } from './ipc/skills'
+import { registerSpacesIpc } from './ipc/spaces'
 import { registerTabsIpc } from './ipc/tabs'
 import { registerToolbarIpc } from './ipc/toolbar'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
@@ -65,7 +69,6 @@ import { OrganizeSessions, type OrganizePort } from './tab-organizer'
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
 import { SearchStore } from './search-store'
-import { isSearchProvider, type SearchProviderId } from '../shared/search'
 import { BEHAVIOUR_DEFAULTS } from './settings-rules'
 import { renderQuickLookControls } from './quick-look-controls'
 import { LINK_CLICK_CHANNEL, linkClickReportOf } from '../shared/quick-look'
@@ -181,7 +184,7 @@ import { ActivityRuntime } from './activity-runtime'
 import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
-import type { AdblockReport, AgentState, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AgentState, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -3984,49 +3987,8 @@ function registerIpc(): void {
     return settings?.setBehaviour({ routes: current.filter((rule) => rule.pattern !== pattern) }).routes ?? []
   })
   ipcMain.handle('aster:routes:resolve', (_event, url: string) => browser?.routeFor(url) ?? { action: 'leave', url })
-  ipcMain.handle('aster:spaces:state', () => spaces?.state() ?? null)
-  ipcMain.handle('aster:spaces:create', (_event, name: string, colour: string) => {
-    const made = spaces?.create(name, colour) ?? null
-    if (made !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
-    return made
-  })
-  ipcMain.handle('aster:spaces:rename', (_event, id: string, name: string) => spaces?.rename(id, name) ?? null)
-  ipcMain.handle('aster:spaces:remove', (_event, id: string) => {
-    const removed = spaces?.remove(id) ?? false
-    if (removed) broadcast({ type: 'profiles', profiles: profileState().profiles })
-    return removed
-  })
-  ipcMain.handle('aster:spaces:activate', (_event, id: string) => spaces?.activate(id) ?? null)
-  ipcMain.handle('aster:spaces:remember', (_event, id: string, urls: string[], activeIndex: number) =>
-    spaces?.remember(id, urls, activeIndex) ?? null
-  )
-  ipcMain.handle('aster:spaces:setProfile', (_event, id: string, profileId: string) => {
-    const moved = spaces?.setProfile(id, profileId) ?? null
-    if (moved !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
-    return moved
-  })
-
-  ipcMain.handle('aster:profiles:state', () => profileState())
-  ipcMain.handle('aster:profiles:create', (_event, name: string) => {
-    const made = profiles?.create(name) ?? null
-    if (made !== null) {
-      broadcast({ type: 'profiles', profiles: profileState().profiles })
-      // A Profile made while remote access is on is a candidate for it; the surface re-reads.
-      remote?.profilesChanged()
-    }
-    return made
-  })
-  ipcMain.handle('aster:profiles:rename', (_event, id: string, name: string) => {
-    const renamed = profiles?.rename(id, name) ?? null
-    if (renamed !== null) broadcast({ type: 'profiles', profiles: profileState().profiles })
-    return renamed
-  })
-  ipcMain.handle('aster:profiles:remove', async (_event, id: string) => {
-    const result = await removeProfile(id)
-    // Removing the Profile remote access uses turns it off; a removed Profile is not a session's to keep.
-    remote?.profilesChanged()
-    return result
-  })
+  registerSpacesIpc({ spaces: () => spaces, broadcast, profileState })
+  registerProfilesIpc({ profiles: () => profiles, profileState, broadcast, remote: () => remote, removeProfile })
   ipcMain.handle('aster:pins:list', () => spaces?.state().pins ?? [])
   ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
   ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
@@ -4227,14 +4189,6 @@ function registerIpc(): void {
    * The url comes from the renderer so the field can be edited without a restart, and it is required
    * to be http(s): a `file:` url here would read the local disk on behalf of a text field.
    */
-  const adblockState = (): AdblockReport => {
-    const state = adblock?.get() ?? { enabled: false, rules: [], allowlist: [] }
-    return {
-      ...state,
-      blocked: blockedTotal(),
-      subscriptions: subscriptions?.report() ?? { lists: [], updated: null, failures: [] }
-    }
-  }
 
   /**
    * Is this app the default browser, and if not, let the system ask.
@@ -4262,42 +4216,7 @@ function registerIpc(): void {
     return { opened: true }
   })
 
-  ipcMain.handle('aster:adblock:state', () => adblockState())
-  ipcMain.handle('aster:adblock:setEnabled', (_event, enabled: boolean) => {
-    const next = adblock?.setEnabled(enabled === true) ?? null
-    if (next === null) return adblockState()
-    // Existing pages keep the decision they loaded with, so the change shows up on the next load; the
-    // count starts from zero because "blocked in this run" is the honest reading of a counter reset.
-    blockedCounts.clear()
-    syncSubscriptions()
-    return adblockState()
-  })
-  ipcMain.handle('aster:adblock:addRule', (_event, rule: string) => {
-    adblock?.addRule(rule)
-    return adblockState()
-  })
-  ipcMain.handle('aster:adblock:removeRule', (_event, rule: string) => {
-    adblock?.removeRule(rule)
-    return adblockState()
-  })
-  ipcMain.handle('aster:adblock:setSiteAllowed', (_event, site: string, allowed: boolean) => {
-    adblock?.setSiteAllowed(site, allowed)
-    return adblockState()
-  })
-  ipcMain.handle('aster:adblock:setList', (_event, id: string, enabled: boolean) => {
-    if (subscriptions !== null) {
-      const enabledLists = subscriptions.enabled().filter((entry) => entry !== id)
-      if (enabled === true) enabledLists.push(id)
-      subscriptions.setEnabled(enabledLists)
-    }
-    return adblockState()
-  })
-  ipcMain.handle('aster:adblock:refreshLists', async () => {
-    // Zero age: a click on "refresh" is a request for the network, not a lookup of the cache.
-    await subscriptions?.refresh(0)
-    return adblockState()
-  })
-
+  registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
   ipcMain.handle('aster:app:version', () => app.getVersion())
 
   ipcMain.handle('aster:update:check', async (_event, feedUrl: unknown, current: unknown) => {
@@ -4471,37 +4390,7 @@ function registerIpc(): void {
 
   registerHistoryIpc({ currentStores, historyListRows })
 
-  // ── Web search ─────────────────────────────────────────────────────────────────────────────
-  // The key lives in main and never crosses IPC back to the renderer: the surface only learns
-  // whether one is stored. Every change reconfigures the agent, because the tool's presence in the
-  // function table is exactly whether the chosen service has a key.
-  const searchChanged = async (): Promise<void> => {
-    if (settings !== null) await agent?.configure(settings.get().provider).catch(() => undefined)
-  }
-  const asProvider = (value: unknown): SearchProviderId => {
-    if (!isSearchProvider(value)) throw new Error(`No search provider ${String(value)}.`)
-    return value
-  }
-  ipcMain.handle('aster:search:state', () => search?.state() ?? null)
-  ipcMain.handle('aster:search:setProvider', async (_event, provider: unknown) => {
-    if (search === null) return null
-    const state = search.setProvider(asProvider(provider))
-    await searchChanged()
-    return state
-  })
-  ipcMain.handle('aster:search:connect', async (_event, input: { provider?: unknown; key?: unknown }) => {
-    if (search === null) return null
-    const state = search.connect(asProvider(input?.provider), typeof input?.key === 'string' ? input.key : '')
-    await searchChanged()
-    return state
-  })
-  ipcMain.handle('aster:search:disconnect', async (_event, provider: unknown) => {
-    if (search === null) return null
-    const state = search.disconnect(asProvider(provider))
-    await searchChanged()
-    return state
-  })
-
+  registerSearchIpc({ search: () => search, settings: () => settings, agent: () => agent })
   registerRemoteIpc({ remote: () => remote })
 }
 
