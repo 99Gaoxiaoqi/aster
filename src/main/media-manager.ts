@@ -386,7 +386,7 @@ export class MediaManager {
     const manifest = DIRECT_MEDIA_MANIFEST.test(url)
     const file = DIRECT_MEDIA_FILE.test(url)
     if ((manifest || file) && pageUrl !== '' && url !== pageUrl) {
-      const answer = await this.directLinkAnswer(entry.webContents.session, url)
+      const answer = await this.directLinkAnswer(entry.webContents.session, url, pageUrl)
       if (answer === 'missing') return 'none'
       if (answer === 'media' && file) return 'file'
       return 'unknown'
@@ -401,10 +401,16 @@ export class MediaManager {
   }
 
   /** `missing` is a fact; a 403, 405, timeout or HTML response is not and must not become "no media". */
-  private async directLinkAnswer(session: Session, url: string): Promise<'missing' | 'media' | 'unknown'> {
+  private async directLinkAnswer(
+    session: Session,
+    url: string,
+    referer: string
+  ): Promise<'missing' | 'media' | 'unknown'> {
     try {
       const response = await session.fetch(url, {
         method: 'HEAD',
+        credentials: 'include',
+        ...(referer !== '' ? { headers: { Referer: referer } } : {}),
         signal: AbortSignal.timeout(750)
       })
       if (response.status === 404 || response.status === 410) return 'missing'
