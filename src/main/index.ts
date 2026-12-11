@@ -44,6 +44,7 @@ import { registerSignInsIpc } from './ipc/signins'
 import { registerSettingsIpc } from './ipc/settings'
 import { registerToolbarIpc } from './ipc/toolbar'
 import { registerScheduledIpc } from './ipc/scheduled'
+import { registerSiteSearchIpc } from './ipc/site-search'
 import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
@@ -191,7 +192,6 @@ import {
   setReportedLanguages
 } from './browser-identity'
 import { addRoute, type RouteRuleInput } from './route-rules'
-import { learnSearchTemplate, sanitizeProbe } from './site-search'
 import { partitionViolations, planPartitions } from './session-partition'
 import { SiteSearchStore } from './site-search-store'
 
@@ -4574,27 +4574,7 @@ function registerIpc(): void {
   // stream (one line per visit, in order), and the address bar shows one row per url ranked by how often
   // and how recently it was visited. Folding the stream in the page would hide repeat visits, and ranking
   // in the address bar without folding puts the same site on ten lines.
-  /**
-   * Watch the current page do its own search and remember what it saw.
-   *
-   * The page-side reading is `SEARCH_PROBE_SCRIPT` (browser-manager owns the webContents); the deciding is
-   * `learnSearchTemplate`, which is tested without a browser. Nothing is stored unless a template comes
-   * back: an empty answer means "this page has no discoverable search", and writing that down would make
-   * the settings page show rows that cannot search.
-   */
-  ipcMain.handle('aster:site-search:probe', async (event, tabId?: number) => {
-    const manager = tabId === undefined ? browserFor(event) : managerOfTab(tabId)
-    const read = await manager?.probeSearch(tabId)
-    if (!read) return { ok: false as const, reason: '这个页面读不到（可能已经关闭，或不是 http 页面）' }
-    const template = learnSearchTemplate(sanitizeProbe(read.probe), read.url)
-    if (template === null) return { ok: false as const, reason: '这个页面没有可学的搜索框' }
-    const stored = siteSearch?.remember(read.url, { ...template, learnedAt: new Date().toISOString() })
-    if (stored === undefined) return { ok: false as const, reason: '搜索模板没能存下来' }
-    if (!stored.ok) return { ok: false as const, reason: stored.invalid }
-    return { ok: true as const, host: stored.host, template }
-  })
-  ipcMain.handle('aster:site-search:list', () => siteSearch?.all() ?? [])
-  ipcMain.handle('aster:site-search:forget', (_event, host: string) => siteSearch?.forget(host) ?? false)
+  registerSiteSearchIpc({ browserFor, managerOfTab, siteSearch: () => siteSearch })
 
   ipcMain.handle('aster:history:suggest', (_event, options: { query?: string; limit?: number } = {}) => {
     return currentStores().history.suggest(options)
