@@ -27,7 +27,7 @@
  * shape for this bug.
  */
 
-import { SECRET_PLACEHOLDER, type RecordedStep, type StepTarget } from '../skill-recorder'
+import { SECRET_PLACEHOLDER, type RecordedStep, type StepTarget } from '../main/skill-recorder'
 
 /** The act call a recorded step turns into. Mirrors the contract's action names. */
 export type ReplayActRequest =

@@ -90,8 +90,6 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
-  'src/main/interaction/skill-replay.ts':
-    'the replay executor is finished and tested, and nothing imports it yet: #65 landed act in src/main/interaction/session.ts, so the missing piece is no longer the executor but the entry that drives it. The wiring point is the skill step in src/main/agent-host.ts: a `replay_skill` case that loads the file, calls parseSkill from src/main/skill-recorder.ts, and builds a ReplayHost whose act goes through the same executeBrowserMethod("act") dispatch the agent already uses, so the approval card, the risk probe and the repeat window are not duplicated a second time. go uses navigate_tab, and the password step asks the person instead of reading the file. The three ports are injected precisely so this file needs no Electron runtime to be tested',
   'src/renderer/src/page-layers.ts':
     'the table is read by the gate in tests/page-layers.test.ts, never by src/renderer/src at runtime: each row names the file and the expression that already carries its disposition out, so importing the table into the app would add a dependency that does nothing. It waits on nothing - it is a registry of decisions, like ACTIONS in src/shared/actions.ts, and the day a row needs a shared helper, that helper is what gets imported',
 
@@ -208,9 +206,9 @@ test('every module is imported by something, or says why it is not', () => {
 /**
  * The third direction of the same triangle, and the one that stayed green while it was wrong:
  *
- *   file → record   a module with no importer must be recorded      (the test below)
- *   record → wiring a record whose module has an importer is stale  (the test after this)
- *   record → file   a record pointing at a file that no longer exists
+ *   file 鈫?record   a module with no importer must be recorded      (the test below)
+ *   record 鈫?wiring a record whose module has an importer is stale  (the test after this)
+ *   record 鈫?file   a record pointing at a file that no longer exists
  *
  * The last one is a record that can never be satisfied and never complained: when `tab-groups` moved from
  * `src/main/` to `src/shared/`, the old key described a file that was gone and the gate stayed green, because

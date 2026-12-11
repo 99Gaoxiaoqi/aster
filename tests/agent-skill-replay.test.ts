@@ -16,7 +16,7 @@ import {
   type ReplayActRequest,
   type ReplayHost,
   type ReplayOutcome
-} from '../src/main/interaction/skill-replay.js'
+} from '../src/agent/skill-replay.js'
 
 const target = (label: string): StepTarget => ({ tag: 'button', label })
 
