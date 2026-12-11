@@ -11,7 +11,7 @@
  * removing the call, which is exactly the class of defect being fixed.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
@@ -137,10 +137,16 @@ test('a stop reason is cleared where a run is not the current one any more', () 
 })
 
 test('the main-process draft read passes chatId and checks real paths', () => {
-  const main = read('src/main/index.ts')
+  // The handler may live in the composition root or in its family file under `src/main/ipc/` (#92).
+  // Reading only `index.ts` would keep this green after an extraction - by finding nothing to check.
+  const handlers = [read('src/main/index.ts')]
+  for (const name of readdirSync(path.join(ROOT, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) handlers.push(read(`src/main/ipc/${name}`))
+  }
+  const main = handlers.join('\n')
   assert.match(
     main,
-    /readDraftMedia\(join\(app\.getPath\('userData'\), DRAFT_MEDIA_ROOT\), chatId, path\)/,
+    /readDraftMedia\(join\((?:deps\.)?app\.getPath\('userData'\), DRAFT_MEDIA_ROOT\), chatId, path\)/,
     'the IPC handler must name the conversation, not only the path'
   )
   const media = read('src/main/draft-media.ts')

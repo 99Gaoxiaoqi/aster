@@ -41,9 +41,15 @@ import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerDataClearIpc } from './ipc/data-clear'
 import { registerDataCountsIpc } from './ipc/data-counts'
 import { registerDataUndoIpc } from './ipc/data-undo'
+import { registerDraftIpc } from './ipc/draft'
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
 import { registerGroupsIpc } from './ipc/groups'
+import { registerLayoutIpc } from './ipc/layout'
+import { registerOrganizeIpc } from './ipc/organize'
+import { registerPermissionIpc } from './ipc/permission'
+import { registerPinsIpc } from './ipc/pins'
+import { registerRoutesIpc } from './ipc/routes'
 import { registerHistoryIpc } from './ipc/history'
 import { registerMediaIpc } from './ipc/media'
 import { registerPageIpc } from './ipc/page'
@@ -68,8 +74,6 @@ import { describeVerdict, verdictFor } from './update'
 import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind, type WindowOpenTarget } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
-import { OrganizeSessions, type OrganizePort } from './tab-organizer'
-import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from './draft-media'
 import { SettingsStore } from './settings-store'
 import { SearchStore } from './search-store'
 import { BEHAVIOUR_DEFAULTS } from './settings-rules'
@@ -186,7 +190,7 @@ import { ActivityRuntime } from './activity-runtime'
 import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
-import type { AgentState, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings, ConfirmAction } from '../shared/types'
+import type { AgentState, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -201,7 +205,6 @@ import {
   presentsAsChrome,
   setReportedLanguages
 } from './browser-identity'
-import { addRoute, type RouteRuleInput } from './route-rules'
 import { partitionViolations, planPartitions } from './session-partition'
 import { SiteSearchStore } from './site-search-store'
 
@@ -286,8 +289,6 @@ const privateWindowSessions = new Map<number, Electron.Session>()
 /** The activity database migrates once per process, after the first frame, not once per window. */
 let migrationStarted = false
 let agent: AgentHost | null = null
-/** Proposals and their undo, per window. See `OrganizeSessions`. */
-const organizeSessions = new OrganizeSessions()
 /** The running agent's visible step, shared by every window's dock and edge. */
 const agentRun = new AgentRunTracker()
 /** The agent's two system notes. Enabled by default; a future setting can turn them off. */
@@ -3792,54 +3793,7 @@ function registerIpc(): void {
 
   registerTabsIpc({ browserFor, spaces: () => spaces, openPrivateWindow })
   registerGroupsIpc({ browserFor })
-  // Organising tabs: "suggest" reads and returns, "apply" writes, "undo" puts back. Three handlers rather
-  // than one with a mode flag, because a single entry point that can both read and write is one where
-  // "just show me" and "do it" look the same from the outside.
-  /**
-   * The organise port: a proposal speaks **tab ids**, `assignGroup` speaks **webContents ids**.
-   *
-   * Found in a window: the first apply moved three of six tabs, because tab ids and webContents ids
-   * happen to run 1,2,3 for a while and then diverge - so the first few matched and the rest were
-   * silently skipped. A silent skip is the worst shape here: the group exists, the sidebar draws it,
-   * and half the tabs that should be in it are not.
-   */
-  const ports = new WeakMap<BrowserManager, OrganizePort>()
-  const organizePortOnce = (manager: BrowserManager): OrganizePort => {
-    const existing = ports.get(manager)
-    if (existing !== undefined) return existing
-    const made: OrganizePort = {
-      listTabs: () => manager.listTabs(),
-      listGroups: () => manager.listGroups(),
-      createGroup: (name, color) => manager.createGroup(name, color),
-      assignGroup: (tabIds, groupId) =>
-        manager.assignGroup(
-          tabIds
-            .map((id) => manager.webContentsOf(id)?.id)
-            .filter((id): id is number => id !== undefined),
-          groupId
-        ),
-      removeGroup: (id) => manager.removeGroup(id)
-    }
-    ports.set(manager, made)
-    return made
-  }
-
-  ipcMain.handle('aster:organize:suggest', async (event) => {
-    const target = browserFor(event)
-    if (target === null) return { ok: false, reason: 'no-tabs' }
-    return organizeSessions.suggest(organizePortOnce(target), async (request) => {
-      if (agent === null) throw new Error('The agent is not running.')
-      return (await agent.organizeTabs(request)).text
-    })
-  })
-  ipcMain.handle('aster:organize:apply', (event) => {
-    const target = browserFor(event)
-    return target === null ? { ok: false, reason: 'no-tabs' } : organizeSessions.apply(organizePortOnce(target))
-  })
-  ipcMain.handle('aster:organize:undo', (event) => {
-    const target = browserFor(event)
-    return target === null ? { ok: false, restored: 0 } : organizeSessions.undo(organizePortOnce(target))
-  })
+  registerOrganizeIpc({ browserFor, agent: () => agent })
   // Same call as takeOver, so a failure here fails through the same throw path the UI already
   // renders. Registered only under ASTER_TEST_HOOKS=1: with the variable unset the channel
   // does not exist and invoke rejects, which is what makes the hook provably absent.
@@ -3847,8 +3801,7 @@ function registerIpc(): void {
     ipcMain.handle('aster:tabs:debugTakeOver', (event, id: number) => browserFor(event)?.takeOverTab(id) ?? null)
   }
 
-  ipcMain.handle('aster:layout:setContentBounds', (event, bounds) => browserFor(event)?.setContentBounds(bounds))
-  ipcMain.handle('aster:layout:setPageHidden', (event, hidden: boolean) => browserFor(event)?.setPageHidden(hidden))
+  registerLayoutIpc({ browserFor })
 
   // The agent family lives in `ipc/agent.ts` (#92). The four run-tab offer channels below used to sit
   // under the `aster:agent:` prefix too, but their owner is the offer (`runTabsOffer` + `setRunTabsOffer`
@@ -3871,22 +3824,8 @@ function registerIpc(): void {
   ipcMain.handle('aster:mcp:states', () => agent?.mcpStates() ?? { states: [], problem: null })
   ipcMain.handle('aster:mcp:reload', () => agent?.reloadMcp() ?? { states: [], problem: null })
 
-  ipcMain.handle('aster:draft:put', (_event, input: { chatId: string; id: string; mediaType: string; data: string }) =>
-    saveDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), input.chatId, input)
-  )
-  ipcMain.handle('aster:draft:read', (_event, chatId: string, path: string) =>
-    readDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), chatId, path)
-  )
-  ipcMain.handle('aster:draft:clear', (_event, chatId: string) =>
-    clearDraftMedia(join(app.getPath('userData'), DRAFT_MEDIA_ROOT), chatId)
-  )
-  ipcMain.handle('aster:permission:respond', (event, id: string, allowed: boolean, remember: boolean) =>
-    browserFor(event)?.respondPermission(id, allowed, remember) ?? false
-  )
-  ipcMain.handle('aster:permission:list', (event) => browserFor(event)?.listPermissions() ?? [])
-  ipcMain.handle('aster:permission:forget', (event, origin: string, action: ConfirmAction) =>
-    browserFor(event)?.forgetPermission(origin, action)
-  )
+  registerDraftIpc({ app })
+  registerPermissionIpc({ browserFor })
   registerSettingsIpc({ settings: () => settings, market: () => market, broadcast, appMenu })
   // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
   // boolean would let a renderer un-answer a question that has been answered.
@@ -3973,27 +3912,10 @@ function registerIpc(): void {
     if (tabId === null) return
     manager?.openQuickLookFromClick(tabId, report.url, report.rect)
   })
-  ipcMain.handle('aster:routes:list', () => settings?.getBehaviour().routes ?? [])
-
-  ipcMain.handle('aster:routes:add', (_event, input: RouteRuleInput) => {
-    const current = settings?.getBehaviour().routes ?? []
-    // Refused before it is stored, and the refusal says which part is wrong: a rule written into the file
-    // but unable to match anything looks exactly like a rule that never matched, and by then the person
-    // who typed it has no way to tell the two apart.
-    const verdict = addRoute(current, input)
-    if (!verdict.ok) return verdict
-    return { ok: true as const, routes: settings?.setBehaviour({ routes: [...verdict.routes] }).routes ?? [] }
-  })
-  ipcMain.handle('aster:routes:remove', (_event, pattern: string) => {
-    const current = settings?.getBehaviour().routes ?? []
-    return settings?.setBehaviour({ routes: current.filter((rule) => rule.pattern !== pattern) }).routes ?? []
-  })
-  ipcMain.handle('aster:routes:resolve', (_event, url: string) => browser?.routeFor(url) ?? { action: 'leave', url })
+  registerRoutesIpc({ settings: () => settings, browser: () => browser })
   registerSpacesIpc({ spaces: () => spaces, broadcast, profileState })
   registerProfilesIpc({ profiles: () => profiles, profileState, broadcast, remote: () => remote, removeProfile })
-  ipcMain.handle('aster:pins:list', () => spaces?.state().pins ?? [])
-  ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => spaces?.addPin(url, title) ?? null)
-  ipcMain.handle('aster:pins:remove', (_event, id: string) => spaces?.removePin(id) ?? false)
+  registerPinsIpc({ spaces: () => spaces })
   // Whether a tab is signed in, answered from the cookies of the session that tab actually uses - and answered
   // with the evidence, not just a badge: the only way a person can tell a wrong verdict from a right one is to
   // see what it was decided on.
