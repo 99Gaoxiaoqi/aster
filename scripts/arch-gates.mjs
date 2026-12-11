@@ -34,17 +34,24 @@ function sourceFiles(dir) {
   return out
 }
 
-const IMPORT = /(?:^|\n)\s*(?:import|export)[^'"\n]*from\s*['"]([^'"]+)['"]/g
+// Any `from '...'` (one line, several lines, or `export ... from`), plus dynamic `import('...')`.
+// A regex that needs the whole clause on one line misses 60 of 1,008 edges in this repo - and the edges it
+// misses are exactly the ones a split file produces. A gate blind to the new case is a gate for the old tree.
+const STATIC_IMPORT = /from\s*['"]([^'"]+)['"]/g
+const DYNAMIC_IMPORT = /import\s*\(\s*['"]([^'"]+)['"]\s*\)/g
 
 function importGraph(files) {
   const graph = new Map()
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
     const deps = new Set()
-    let match
-    IMPORT.lastIndex = 0
-    while ((match = IMPORT.exec(text))) {
-      const spec = match[1]
+    const specifiers = []
+    for (const pattern of [STATIC_IMPORT, DYNAMIC_IMPORT]) {
+      pattern.lastIndex = 0
+      let match
+      while ((match = pattern.exec(text))) specifiers.push(match[1])
+    }
+    for (const spec of specifiers) {
       if (!spec.startsWith('.')) continue
       const base = resolve(dirname(file), spec)
       for (const candidate of [base + '.ts', base + '.tsx', join(base, 'index.ts'), join(base, 'index.tsx')]) {
@@ -117,6 +124,7 @@ function gate(name, ok, detail) {
 
 const files = sourceFiles(SRC)
 const graph = importGraph(files)
+const edgeCount = [...graph.values()].reduce((sum, deps) => sum + deps.size, 0)
 const found = cycles(graph).map((c) => c.join(','))
 const allowed = KNOWN_CYCLES.map((c) => [...c].sort().join(','))
 const fresh = found.filter((c) => !allowed.includes(c))
@@ -125,7 +133,7 @@ gate(
   'no-new-import-cycles',
   fresh.length === 0,
   fresh.length === 0
-    ? `known=${allowed.length}, none new`
+    ? `known=${allowed.length}, none new, edges=${edgeCount}`
     : `new cycle(s): ${fresh.join(' | ')}` + (fixed.length > 0 ? ` (and ${fixed.length} known cycle(s) gone: drop them from KNOWN_CYCLES)` : '')
 )
 
