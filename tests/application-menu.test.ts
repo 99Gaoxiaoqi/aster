@@ -73,15 +73,32 @@ test('no row carries an accelerator: the keyboard layer already claims those key
 })
 
 test('the window installs the menu, and rows go out on the event the renderer listens to', () => {
+  // The host owns the three calls; the composition root owns "it is actually installed". Both halves are
+  // asserted, because either one alone passes while the other is missing.
+  const host = code(read('src/main/app-menu/init.ts'))
   const main = code(read('src/main/index.ts'))
-  assert.match(main, /Menu\.setApplicationMenu\(/, 'no application menu is installed')
-  assert.match(main, /buildAppMenuTemplate\(\{/, 'the template is never built')
-  assert.match(main, /win\.webContents\.send\(ACTION_EVENT, id\)/, 'a menu row does not reach the action runner')
+  assert.match(host, /Menu\.setApplicationMenu\(/, 'no application menu is installed')
+  assert.match(host, /buildAppMenuTemplate\(\{/, 'the template is never built')
+  assert.match(host, /win\.webContents\.send\(ACTION_EVENT, id\)/, 'a menu row does not reach the action runner')
+  assert.match(main, /appMenu\.install\(\)/, 'the composition root never installs the menu')
   assert.match(
     code(read('src/renderer/src/command-palette.tsx')),
     /window\.aster\.actions\.onInvoke/,
     'the renderer does not listen on the event the menu sends'
   )
+})
+
+/**
+ * Two of the host's facts are read at build time and one at click time, and that asymmetry is the reason it
+ * exists: a baked target window sends every row to whatever was focused when the menu was built.
+ */
+test('the menu reads its language and recording when built, and the target window per click', () => {
+  const host = code(read('src/main/app-menu/init.ts'))
+  assert.match(host, /language: deps\.language\(\)/, 'the language is no longer read when the menu is built')
+  assert.match(host, /recording: \(\) => deps\.recording\(\)/, 'the recording label is no longer read when built')
+  const click = host.slice(host.indexOf('run: (id) =>'))
+  const end = click.indexOf('recording:')
+  assert.match(click.slice(0, end), /deps\.targetWindow\(\)/, 'the target window is no longer read inside the click')
 })
 
 /** Comments mention things in prose; a channel or menu call is only evidence when it is code. */

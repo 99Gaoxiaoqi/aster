@@ -150,7 +150,7 @@ test('writing the language publishes it to every window and rebuilds the native 
   assert.ok(handler.length >= 300, `the handler came out ${handler.length} chars: that is not its body`)
   assert.match(handler, /written !== previous/, 'the handler publishes unconditionally, or compares nothing')
   assert.match(handler, /broadcast\(\{ type: 'settings'/, 'other windows never hear that the language changed')
-  assert.match(handler, /installAppMenu\(\)/, 'the native application menu keeps the language it was built in')
+  assert.match(handler, /appMenu\.install\(\)/, 'the native application menu keeps the language it was built in')
 })
 
 /**
