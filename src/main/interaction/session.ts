@@ -32,7 +32,14 @@ export const EXPECT_MAX_TIMEOUT_MS = 30_000
 export const ARIA_DEFAULT_LIMIT = 80
 export const DOM_DEFAULT_LIMIT = 40
 
-/** How many characters one observe answer may take. The round budget is 40 KB; one tool must not fill it. */
+/**
+ * How large the `nodes` array may get, measured on its own.
+ *
+ * It is deliberately not "the size of the answer": a real page at limit 200 measured 27.5 KB of nodes and
+ * 15.8 KB of lines, so counting only nodes leaves roughly twice that as the real payload. That is fine here
+ * because this constant answers one question - keep the JSON closing and the refs present after trimming -
+ * and not the whole-round question, which is #80's. Do not read it as a total.
+ */
 export const OBSERVE_CHAR_BUDGET = 12_000
 
 /** Trim from the end until the answer fits, and say so - a cut JSON loses the refs that make it usable. */
@@ -227,9 +234,14 @@ export class Interaction {
     // whole and say how to ask for less, instead of arriving broken and saying nothing useful.
     const kept = withinListBudget(nodes)
     const cut = kept.length < nodes.length
-    // Front-loaded on purpose. The round budget cuts from the end, and `warnings` is the last field: a
-    // notice there is only readable when nothing was cut, which is the one case that does not need it.
-    // The first line is inside the first 800 characters no matter how large the rest of the answer is.
+    // Front-loaded because the budget cuts from the end and `warnings` serialises last. The honest version of
+    // what that buys, and what it does not:
+    //   withinListBudget guarantees  nodes <= OBSERVE_CHAR_BUDGET (shrunk before serialisation: no
+    //                                half-written JSON, and every ref in the answer is usable)
+    //   it does not guarantee         that the whole answer survives context-budget, which cuts by character
+    //                                and depends on how much of the round is left - not visible from here
+    //   what removes the failure      #80: truncate at the source, by structure, with `next` - not by
+    //                                characters at the consumer
     const notice = cut
       ? `⚠ 结果有 ${total} 个控件，超出单次预算：这里只给了前 ${kept.length} 个的 ref。` +
         `请减小 limit 或改用 format:'aria'（更短、默认 80 条）。`
