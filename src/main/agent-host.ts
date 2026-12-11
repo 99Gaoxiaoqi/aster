@@ -1,8 +1,13 @@
-import { app, utilityProcess, type UtilityProcess } from 'electron'
+import { app, utilityProcess, type UtilityProcess, type WebContents } from 'electron'
 import { join } from 'node:path'
 import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
 import { NETWORK_BODY_MAX } from './network-log'
+import { approvals } from './interaction/approval'
+import { DialogLog } from './interaction/dialog-log'
+import { networkSourceOf } from './interaction/network-source'
+import { Interaction } from './interaction/session'
+import { refProblemMessage, type RefProblem } from './interaction/refs'
 import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import { ownerForAgent } from './tab-owner'
 import type { SettingsStore } from './settings-store'
@@ -96,6 +101,13 @@ export class AgentHost {
    * land in a different profile's session and lose the sign-in it was using.
    */
   private runProfile: string | null = null
+
+  /**
+   * The interaction state: one generation book per tab (in `Interaction`) and one dialog record per tab.
+   * Both live as long as the host, because a reference outlives one tool call by design.
+   */
+  private readonly interaction = new Interaction()
+  private readonly dialogs = new DialogLog()
 
   constructor(
     private readonly browser: AgentBrowser,
@@ -451,6 +463,11 @@ export class AgentHost {
     }
   }
 
+  /** The page behind a resolved tab id. */
+  private contentsOf(tabId: number): WebContents {
+    return contentsOfHelper(this.browser.webContentsOf(tabId))
+  }
+
   private async executeBrowserMethod(
     method: string,
     params: unknown,
@@ -540,6 +557,100 @@ export class AgentHost {
           ...(details.length > 0 ? { details } : {})
         })
       }
+      case 'observe': {
+        const tabId = requiredNumber(targetId)
+        const contents = this.contentsOf(tabId)
+        // Watching dialogs starts here rather than at tab creation: this is the first call that will
+        // block on a dialog, and a listener per tab that the agent never observes is a listener nobody
+        // asked for.
+        this.dialogs.watch(tabId, contents)
+        const start = optionalNumber(args.start)
+        const limit = optionalNumber(args.limit)
+        const answer = await this.interaction.observe(tabId, contents, {
+          ...(args.format === 'dom' ? { format: 'dom' as const } : {}),
+          ...(start === undefined ? {} : { start }),
+          ...(limit === undefined ? {} : { limit })
+        })
+        return { ...answer, dialogs: await this.dialogs.report(tabId) }
+      }
+      case 'act': {
+        const tabId = requiredNumber(targetId)
+        const action = args.action
+        if (
+          action !== 'click' && action !== 'fill' && action !== 'type' &&
+          action !== 'press' && action !== 'scroll' && action !== 'select'
+        ) {
+          throw new Error('act.action 必须是 click / fill / type / press / scroll / select 之一。')
+        }
+        const ref = requiredString(args.ref)
+        const value = optionalString(args.value)
+        const key = optionalString(args.key)
+        const dy = optionalNumber(args.dy)
+        // The repeat window is keyed on what will be done, not on what was asked: a refused call never
+        // happened, so only a dispatched one is recorded (see approvals.commit).
+        const repeat = { tabId, ref, action, ...(value === undefined ? {} : { value }) }
+        const throttle = approvals.check(repeat)
+        if (!throttle.allowed) return { blocked: throttle.blocked, dialogs: await this.dialogs.report(tabId) }
+        const contents = this.contentsOf(tabId)
+        this.dialogs.watch(tabId, contents)
+        // The first gate has to answer before dispatch, because a click on a submit button submits the
+        // form synchronously - a check afterwards would describe damage already done.
+        if (action === 'click' || action === 'press') {
+          const risk = await this.interaction.probe(tabId, contents, { ref, action })
+          if (!risk.ok) {
+            throw new Error(
+              risk.problem === 'timeout'
+                ? '没能确认这个控件会不会提交（页面 3 秒内没有回话）：这次没有派发任何动作。'
+                : refProblemMessage(risk.problem as RefProblem, ref)
+            )
+          }
+          if (risk.needsApproval === true) {
+            // The token names the card, the card names the sentence. `approvalSummary` is that sentence
+            // again: this is what stops a card approved for "send ¥100 to Li" being spent on a charge
+            // button in the same tab (design §3.3, summaryHash).
+            const summary = optionalString(args.approvalSummary)
+            const decision = approvals.verify(args.approval, {
+              tabId,
+              kind: risk.reason === 'file-input' ? 'upload' : 'submit',
+              summary: summary ?? ''
+            })
+            if (!decision.allowed) {
+              return { blocked: decision.blocked, needsApproval: true, reason: risk.reason, dialogs: await this.dialogs.report(tabId) }
+            }
+          }
+        }
+        const answer = await this.interaction.act(
+          tabId,
+          contents,
+          {
+            ref,
+            action,
+            ...(value === undefined ? {} : { value }),
+            ...(key === undefined ? {} : { key }),
+            ...(dy === undefined ? {} : { dy })
+          },
+          (id) => networkSourceOf(this.browser, id)
+        )
+        approvals.commit(repeat)
+        return { ...answer, dialogs: await this.dialogs.report(tabId) }
+      }
+      case 'expect': {
+        const tabId = requiredNumber(targetId)
+        const contents = this.contentsOf(tabId)
+        this.dialogs.watch(tabId, contents)
+        const timeoutMs = optionalNumber(args.timeoutMs)
+        const value = optionalString(args.value)
+        const text = optionalString(args.text)
+        const answer = await this.interaction.expect(tabId, contents, {
+          ref: requiredString(args.ref),
+          ...(value === undefined ? {} : { value }),
+          ...(args.checked === true || args.checked === false ? { checked: args.checked } : {}),
+          ...(args.enabled === true || args.enabled === false ? { enabled: args.enabled } : {}),
+          ...(text === undefined ? {} : { text }),
+          ...(timeoutMs === undefined ? {} : { timeoutMs })
+        })
+        return { ...answer, dialogs: await this.dialogs.report(tabId) }
+      }
       case 'network_start': {
         const tabId = requiredNumber(targetId)
         return {
@@ -586,6 +697,17 @@ export class AgentHost {
       return 'custom endpoint'
     }
   }
+}
+
+/**
+ * The tab's page, or a refusal.
+ *
+ * The guard has already decided this tab exists and is the caller's; a null here means it closed in the
+ * microseconds since, which is a state the model has to hear about - not an empty page.
+ */
+function contentsOfHelper(contents: WebContents | null): WebContents {
+  if (contents === null) throw new Error('这个标签已经关掉了：请先 list_tabs 看看还有哪些。')
+  return contents
 }
 
 /**

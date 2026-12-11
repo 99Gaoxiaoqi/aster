@@ -18,7 +18,7 @@
 
 import type { WebContents } from 'electron'
 import { judgeEffect, type NetworkEntryLike, type NetworkSource, type EffectVerdict } from './effect'
-import { INTERACTION_WORLD, actScript, expectScript, observeScript, type ActCommand } from './observe-script'
+import { INTERACTION_WORLD, actScript, expectScript, observeScript, riskScript, type ActCommand } from './observe-script'
 import { RefBook, refProblemMessage, type RefProblem } from './refs'
 
 /** Ceilings from the design's A3. Named here so the tool layer cannot quietly pick a different one. */
@@ -27,6 +27,9 @@ export const OBSERVE_TIMEOUT_MS = 10_000
 export const ACT_TIMEOUT_MS = 15_000
 export const EXPECT_DEFAULT_TIMEOUT_MS = 5_000
 export const EXPECT_MAX_TIMEOUT_MS = 30_000
+
+/** A probe reads attributes only; if it takes longer than this, the renderer is blocked. */
+export const PROBE_TIMEOUT_MS = 3_000
 
 /** How long the page must stay quiet before a window counts as settled, and the window's own ceiling. */
 export const QUIET_SPAN_MS = 300
@@ -67,6 +70,17 @@ export interface ObserveAnswer {
   readonly total: number
   readonly warnings: readonly string[]
   readonly timedOut?: true
+}
+
+export interface RiskAnswer {
+  readonly ok: boolean
+  /** `timeout` is its own word: the element might be a submit, and we could not see it in time. */
+  readonly problem?: 'malformed' | 'generation' | 'removed' | 'renamed' | 'timeout'
+  readonly name?: string
+  readonly needsApproval?: boolean
+  readonly inForm?: boolean
+  /** `form-submit`, `download-link` or `file-input` - the reason the approval gate fires. */
+  readonly reason?: string
 }
 
 export interface ActAnswer {
@@ -204,10 +218,44 @@ export class Interaction {
    * worst case here is ACT_TOTAL_CEILING_MS. Keeping them apart is what lets a settled:false answer say
    * whether the page was slow or never went quiet.
    */
+  /**
+   * What this reference is, before anything is dispatched.
+   *
+   * A probe has its own short clock: it only reads attributes, so a slow answer means the renderer is
+   * blocked (usually by a dialog). Taking 15 s to find that out would make the caller wait for a click
+   * it was never going to be allowed to make, so the probe gives up sooner and the refusal says why.
+   */
+  async probe(
+    tabId: number,
+    contents: WebContents,
+    query: { ref: string; action: 'click' | 'press' }
+  ): Promise<RiskAnswer> {
+    const book = this.book(tabId)
+    const answered = await withTimeout(
+      run(contents, riskScript({ generation: book.current(), ref: query.ref, action: query.action })),
+      PROBE_TIMEOUT_MS
+    )
+    if (answered.timedOut || answered.value === undefined) {
+      return { ok: false, problem: 'timeout' }
+    }
+    const value = answered.value
+    if (value.ok !== true) {
+      const problem = (typeof value.problem === 'string' ? value.problem : 'removed') as NonNullable<RiskAnswer['problem']>
+      return { ok: false, problem }
+    }
+    return {
+      ok: true,
+      name: typeof value.name === 'string' ? value.name : '',
+      needsApproval: value.needsApproval === true,
+      inForm: value.inForm === true,
+      ...(typeof value.reason === 'string' ? { reason: value.reason } : {})
+    }
+  }
+
   async act(
     tabId: number,
     contents: WebContents,
-    command: ActCommand,
+    command: Omit<ActCommand, 'generation'>,
     network: (tabId: number) => NetworkSource,
     options: { settleMs?: number } = {}
   ): Promise<ActAnswer> {
@@ -216,7 +264,7 @@ export class Interaction {
     const source = network(tabId)
     const since = source.cursor
     const settled = await withTimeout(
-      this.dispatch(contents, command),
+      this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),
       ACT_TIMEOUT_MS
     )
     if (settled.timedOut || settled.value === undefined) {

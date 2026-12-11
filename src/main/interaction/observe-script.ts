@@ -168,6 +168,64 @@ ${RUNTIME}
 })()
 `
 
+/** Which elements a click or Enter would submit, download or upload - the cases the design says to
+ *  refuse before anything is dispatched (§3.2①). */
+export interface RiskQuery {
+  readonly generation: number
+  readonly ref: string
+  readonly action: 'click' | 'press'
+}
+
+/**
+ * Ask what this element is *before* touching it.
+ *
+ * The first gate has to run before dispatch, not after: `element.click()` on a submit button submits
+ * the form synchronously, so a check made afterwards would be a report on damage already done. This
+ * script only reads - no focus, no scroll, no events - so it cannot change the page.
+ *
+ * `reason` names the case so the refusal can say which one fired; a single "needs approval" would
+ * leave the model guessing what to put on the card.
+ */
+export const riskScript = (query: RiskQuery): string => `
+(() => {
+${RUNTIME}
+  if (state.generation !== ${query.generation}) {
+    return { ok: false, problem: 'generation' };
+  }
+  const index = Number('${query.ref}'.replace(/^r/, ''));
+  const element = state.elements[index];
+  if (!(element instanceof Element) || !element.isConnected) {
+    return { ok: false, problem: 'removed' };
+  }
+  const recorded = state.names[index];
+  const current = labelOf(element);
+  if (typeof recorded === 'string' && recorded !== '' && current !== recorded) {
+    return { ok: false, problem: 'renamed', actual: current };
+  }
+  const action = ${lit(query.action)};
+  const tag = element.tagName;
+  const type = (element.getAttribute('type') || '').toLowerCase();
+  const form = element.closest('form');
+  const submits =
+    (action === 'click' && (tag === 'BUTTON' || (tag === 'INPUT' && (type === 'submit' || type === 'image')))) ||
+    (action === 'press' && tag === 'INPUT');
+  const reason = submits && form !== null
+    ? 'form-submit'
+    : action === 'click' && tag === 'A' && element.hasAttribute('download')
+      ? 'download-link'
+      : action === 'click' && tag === 'INPUT' && type === 'file'
+        ? 'file-input'
+        : null;
+  return {
+    ok: true,
+    name: current,
+    needsApproval: reason !== null,
+    inForm: form !== null,
+    ...(reason === null ? {} : { reason })
+  };
+})()
+`
+
 /**
  * One action against one reference.
  *
