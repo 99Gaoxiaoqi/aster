@@ -162,7 +162,7 @@ gate(
  */
 const FILE_CEILING = 1000
 const GRANDFATHERED = new Map([
-  ['main/index.ts', 4314],
+  ['main/index.ts', 4296],
   ['main/browser-manager.ts', 3722],
   ['agent/index.ts', 2977],
   ['renderer/src/messages.ts', 2014],
@@ -190,11 +190,11 @@ gate(
 
 /**
  * The composition root stays a composition root. `src/main/index.ts` is the assembly line: 135 imports
- * and 4,314 lines today. The gate holds the line at today's number so extraction can only move it down.
+ * and 4,296 lines today. The gate holds the line at today's number so extraction can only move it down.
  */
 const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootLines = readFileSync(compositionRoot, 'utf8').split('\n').length
-const ROOT_CEILING = 4314
+const ROOT_CEILING = 4296
 gate(
   'composition-root-does-not-grow',
   rootLines <= ROOT_CEILING,
