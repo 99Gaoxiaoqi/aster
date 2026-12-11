@@ -5,30 +5,56 @@
  * answer rather than two booleans: `byArg` resolves an optional or required `tabId`, `byDefault` is
  * the active tab with no argument of its own, and `none` is a tool that does not touch an existing
  * tab. A new case without a row is caught by the test, whether or not it touches a tab.
+ *
+ * `writes` is a separate dimension from `readsContent`, because "may touch this tab" and "may change
+ * this tab" are different questions with different answers. `accessibleToCaller` admits the caller's
+ * own tabs *and the user's active tab*, which is right for reading and wrong for acting: a click on
+ * the page the person is looking at changes their tab, not the agent's. So a write row is refused
+ * unless the caller is the tab's owner, and the guard asks `ownsTab` after the ordinary scope check.
+ *
+ * Every row states `writes` explicitly instead of letting it default to false: a default would make
+ * "nobody decided" and "decided: read-only" the same value, and the next write tool would inherit it
+ * silently.
  */
 export type ToolTabAccess =
-  | { readonly touchesTab: 'none'; readonly readsContent: false; readonly urlOnly: false }
+  | { readonly touchesTab: 'none'; readonly readsContent: false; readonly urlOnly: false; readonly writes: false }
   | {
       readonly touchesTab: 'byArg'
       readonly required: boolean
       readonly readsContent: boolean
       readonly urlOnly: boolean
+      readonly writes: boolean
     }
-  | { readonly touchesTab: 'byDefault'; readonly readsContent: boolean; readonly urlOnly: boolean }
+  | {
+      readonly touchesTab: 'byDefault'
+      readonly readsContent: boolean
+      readonly urlOnly: boolean
+      readonly writes: boolean
+    }
 
 export const TOOL_TAB_ACCESS: Readonly<Record<string, ToolTabAccess>> = {
   // Not a display filter: the private rows are absent from the list so their titles cannot leak.
-  list_tabs: { touchesTab: 'none', readsContent: false, urlOnly: false },
-  read_tab: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false },
-  screenshot_tab: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false },
-  open_tab: { touchesTab: 'none', readsContent: false, urlOnly: false },
-  navigate_tab: { touchesTab: 'byArg', required: true, readsContent: false, urlOnly: false },
-  close_tab: { touchesTab: 'byArg', required: true, readsContent: false, urlOnly: false },
-  list_media: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false },
-  download_video: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: true },
-  media: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false },
-  confirm_action: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: true }
+  list_tabs: { touchesTab: 'none', readsContent: false, urlOnly: false, writes: false },
+  read_tab: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
+  screenshot_tab: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
+  open_tab: { touchesTab: 'none', readsContent: false, urlOnly: false, writes: false },
+  navigate_tab: { touchesTab: 'byArg', required: true, readsContent: false, urlOnly: false, writes: false },
+  close_tab: { touchesTab: 'byArg', required: true, readsContent: false, urlOnly: false, writes: false },
+  list_media: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
+  download_video: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: true, writes: false },
+  media: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
+  confirm_action: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: true, writes: false }
 }
+
+/** Whether this tool changes what is on the tab rather than only reading it. */
+export const writesTab = (access: ToolTabAccess): boolean => access.writes
+
+/*
+ * `confirm_action` keeps `writes: false` on purpose. It shows a card and returns the person's answer;
+ * the write that follows is a separate call, and that call is the one that carries `writes: true` and
+ * the token. Marking the card itself as a write would make the card require a token, which is the
+ * question the card exists to ask.
+ */
 
 /** A tool that may resolve its target from the active tab when the caller omits `tabId`. */
 export const resolvesFromActiveTab = (access: ToolTabAccess): boolean =>

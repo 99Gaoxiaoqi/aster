@@ -35,6 +35,19 @@ export class AccessRefusal extends ToolTargetRefusal {
   }
 }
 
+/**
+ * The tab is in scope but not the caller's own: reading it is allowed, changing it is not.
+ *
+ * The words must differ from `AccessRefusal`. "Not in scope" sends the model to list_tabs; "that is
+ * the user's tab" tells it the truth, which is that this is not a permission it can obtain by
+ * looking harder. The mode is `access` so the existing refusal paths keep one vocabulary.
+ */
+export class WriteRefusal extends ToolTargetRefusal {
+  constructor() {
+    super('那个标签是用户自己的标签：agent 可以读它，但不能在它上面替你点击或输入。', 'access')
+  }
+}
+
 export class NoTargetTabRefusal extends ToolTargetRefusal {
   constructor(required: boolean) {
     super(
@@ -62,6 +75,14 @@ export interface TabTargetBrowser {
   privateTab(id: number): boolean
   /** Whether this caller owns the tab, or it is the user's active tab. External callers are denied here. */
   accessibleToCaller(caller: string, id: number): boolean
+  /**
+   * Whether this caller is the tab's owner, as opposed to merely being allowed to look at it.
+   *
+   * Optional so that a fake written before the write rule existed still compiles; a row whose
+   * `writes` is true refuses when this is missing, so "the fake forgot" cannot become "the write
+   * was allowed". Fail-closed is the only safe default for an absent answer.
+   */
+  ownsTab?(caller: string, id: number): boolean
 }
 
 /**
@@ -104,6 +125,15 @@ export function resolveToolTarget(
   // A default-resolved target is the active tab and is necessarily in scope. This check has teeth
   // only for an explicit id: it must be an agent tab or the active one.
   if (!browser.accessibleToCaller(caller, target.id)) throw new AccessRefusal()
+  if (access.writes) {
+    // Two questions, two answers. The line above asks "may this caller touch this tab", and the active
+    // tab answers yes for the built-in agent - right for reading, wrong for acting, because a click
+    // there lands on the page the person is using. This one asks "is it the caller's own tab".
+    //
+    // Order matters for the message, not just the outcome: a tab outside the scope must say so, and
+    // only a tab inside the scope reaches the ownership sentence.
+    if (browser.ownsTab === undefined || !browser.ownsTab(caller, target.id)) throw new WriteRefusal()
+  }
   if (access.readsContent && target.private === true) throw new PrivateTabRefusal()
   return target.id
 }
