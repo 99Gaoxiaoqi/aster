@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
@@ -16,6 +16,8 @@ import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import type { EngineInfo } from '../../shared/engines'
 import { FIRST_ENGINE_MENU_PAGE, menuModelsEngine, menuOtherEngines, modelRowTag, type EngineMenuPage } from '../../shared/engine-menu'
 import { engineLabel, engineModelLine, modelLabel } from './engine-label'
+import { EngineMark } from './engine-mark'
+import { groupModelsByBrand } from '../../shared/engine-brand'
 import { coversHost } from '../../shared/skill-file'
 import {
   missingRequiredInputs,
@@ -871,57 +873,66 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   // One model-list renderer for both pages. Effort belongs to the open conversation's active model, so
   // a submenu engine never gets an effort row: the switch itself drops effort, and offering levels for
   // a model that is not running yet would look like a setting already in force.
+  //
+  // Rows are grouped by brand because the gateway lists twelve models with nothing but their ids to
+  // tell them apart. A model whose prefix this build does not know renders above the first header
+  // with no header of its own - never under a made-up 「其他」.
   const engineModelRows = (engine: EngineInfo, showEffort: boolean): ReactNode =>
-    engine.models.map((model) => {
-      const active = agent.engineId === engine.id && agent.model === model.id
-      // One tag per row, at most. On the engine's own default model 「上次」 carries nothing a click
-      // would act on: the row is where a click already lands, and on a CLI whose default model is
-      // named 「默认」 it reads as two tags on one name. Non-default rows keep it - there it is what
-      // tells one of several models apart.
-      const tag = modelRowTag(model, lastUsedModels?.[engine.id])
-      return (
-        <div key={model.id}>
-          <button
-            className={`engine-model${active ? ' active' : ''}`}
-            disabled={engine.state !== 'ready' || switchBlocked}
-            onClick={() => switchTo(engine.id, model.id)}
-            type="button"
-          >
-            <span className="engine-model-name">{modelLabel(model, model.name, t)}</span>
-            {tag === 'default' ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
-            {tag === 'last' ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
-          </button>
-          {active && showEffort && model.effortLevels.length > 0 ? (
-            <div className="effort-row">
+    groupModelsByBrand(engine.models).map((section) => (
+      <Fragment key={section.brand ?? 'unknown'}>
+        {section.brand === null ? null : <div className="engine-brand-head">{section.brand}</div>}
+        {section.models.map((model) => {
+          const active = agent.engineId === engine.id && agent.model === model.id
+          // One tag per row, at most. On the engine's own default model 「上次」 carries nothing a
+          // click would act on: the row is where a click already lands, and on a CLI whose default
+          // model is named 「默认」 it reads as two tags on one name. Non-default rows keep it - there
+          // it is what tells one of several models apart.
+          const tag = modelRowTag(model, lastUsedModels?.[engine.id])
+          return (
+            <div key={model.id}>
               <button
-                className={`effort-option${agent.effort === undefined ? ' active' : ''}`}
-                disabled={switchBlocked}
-                onClick={() => switchTo(engine.id, model.id, null)}
+                className={`engine-model${active ? ' active' : ''}`}
+                disabled={engine.state !== 'ready' || switchBlocked}
+                onClick={() => switchTo(engine.id, model.id)}
                 type="button"
               >
-                {t('agent.effortDefault')}
+                <span className="engine-model-name">{modelLabel(model, model.name, t)}</span>
+                {tag === 'default' ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
+                {tag === 'last' ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
               </button>
-              {model.effortLevels.map((level) => (
-                <button
-                  className={`effort-option${agent.effort === level ? ' active' : ''}`}
-                  disabled={switchBlocked}
-                  key={level}
-                  onClick={() => switchTo(engine.id, model.id, level)}
-                  type="button"
-                >
-                  {labelForEffort(level)}
-                </button>
-              ))}
-              {unknownEffort && agent.effort !== undefined ? (
-                <span className="effort-chip" title={t('agent.effortUnsupported')}>
-                  {agent.effort}
-                </span>
+              {active && showEffort && model.effortLevels.length > 0 ? (
+                <div className="effort-row">
+                  <button
+                    className={`effort-option${agent.effort === undefined ? ' active' : ''}`}
+                    disabled={switchBlocked}
+                    onClick={() => switchTo(engine.id, model.id, null)}
+                    type="button"
+                  >
+                    {t('agent.effortDefault')}
+                  </button>
+                  {model.effortLevels.map((level) => (
+                    <button
+                      className={`effort-option${agent.effort === level ? ' active' : ''}`}
+                      disabled={switchBlocked}
+                      key={level}
+                      onClick={() => switchTo(engine.id, model.id, level)}
+                      type="button"
+                    >
+                      {labelForEffort(level)}
+                    </button>
+                  ))}
+                  {unknownEffort && agent.effort !== undefined ? (
+                    <span className="effort-chip" title={t('agent.effortUnsupported')}>
+                      {agent.effort}
+                    </span>
+                  ) : null}
+                </div>
               ) : null}
             </div>
-          ) : null}
-        </div>
-      )
-    })
+          )
+        })}
+      </Fragment>
+    ))
 
   // Two reasons, in the order the person would hit them: a run in flight cannot be abandoned by
   // starting a chat, and an empty conversation has nothing to leave behind.
@@ -1378,6 +1389,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                               onClick={() => setEngineMenuPage({ kind: 'models', engineId: engine.id })}
                               type="button"
                             >
+                              <EngineMark engineId={engine.id} />
                               <span className="engine-model-name">{engineLabel(engine.id, engine.name, t)}</span>
                               <span aria-hidden="true" className="engine-menu-arrow">›</span>
                             </button>
@@ -1398,6 +1410,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                           {menuEngine === undefined ? null : (
                             <div className="engine-group">
                               <div className="engine-group-head">
+                                <EngineMark engineId={menuEngine.id} />
                                 <strong>{engineLabel(menuEngine.id, menuEngine.name, t)}</strong>
                                 {menuEngine.state === 'ready' ? null : (
                                   <small>
