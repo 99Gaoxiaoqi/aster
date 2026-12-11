@@ -1,6 +1,6 @@
 import { BrowserWindow, Notification, app, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 
@@ -47,6 +47,7 @@ import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
 import { registerGroupsIpc } from './ipc/groups'
 import { registerHistoryIpc } from './ipc/history'
+import { registerKeybindingsIpc } from './ipc/keybindings'
 import { registerLayoutIpc } from './ipc/layout'
 import { registerMcpIpc } from './ipc/mcp'
 import { registerMediaIpc } from './ipc/media'
@@ -74,7 +75,7 @@ import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
 import { initSitePermissions } from './site-permissions/init'
-import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
+import { sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
 import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind, type WindowOpenTarget } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
@@ -4119,32 +4120,15 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('aster:keybindings:get', () => {
-    const table = ACTIONS.filter((action) => action.accelerator !== null).map((action) => ({
-      id: action.id,
-      label: action.label,
-      accelerator: action.accelerator,
-      override: keyOverrides[action.id] === undefined ? null : keyOverrides[action.id]
-    }))
-    return { table, collisions: collisions(keyOverrides) }
-  })
-
-  ipcMain.handle('aster:keybindings:save', (_event, raw: unknown) => {
-    const { overrides, problems } = sanitizeOverrides(raw)
-    const problem = overrideProblem(overrides)
-    if (problem !== null) return { saved: false, reason: problem, problems }
-    keyOverrides = overrides
-    writeFileSync(join(app.getPath('userData'), 'keybindings.json'), JSON.stringify(overrides, null, 2), 'utf8')
-    // Re-register on every live window: the new key works now, not after a restart. A window's page
-    // views must be handed the new binder, or a page that was clicked keeps the old table.
-    for (const entry of windows.all()) {
-      const context = entry.value
-      if (context.kind === 'little') continue
-      context.shortcuts?.dispose()
-      context.shortcuts = registerShortcuts(context.win, ACTIONS, keyOverrides)
-      context.browser.setShortcutBinder(context.shortcuts)
-    }
-    return { saved: true, problems }
+  // `keyOverrides` stays the root's variable: the startup load and every new window's binder read it.
+  // The setter below is a direct assignment, so the read after it sees the new table.
+  registerKeybindingsIpc({
+    keyOverrides: () => keyOverrides,
+    setKeyOverrides: (next) => {
+      keyOverrides = next
+    },
+    windows,
+    app
   })
 
   registerFindIpc({ browserFor, contextOfEvent })
