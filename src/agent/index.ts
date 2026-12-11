@@ -388,7 +388,7 @@ const TOOL_FUNCTIONS: ToolFunction[] = [
           enum: ['aria', 'dom'],
           description: 'aria lists role and name; dom adds type, id, class and form state. Defaults to aria.'
         },
-        limit: { type: 'number', description: 'How many controls to return. Defaults to 80 for aria and 200 for dom.' },
+        limit: { type: 'number', description: 'How many controls to return. Defaults to 80 for aria and 40 for dom; the answer is trimmed to fit one tool result and says so with how to ask for less.' },
         start: { type: 'number', description: 'Where to resume, using the next value from the previous answer.' }
       },
       additionalProperties: false
