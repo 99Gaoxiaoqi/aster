@@ -45,6 +45,7 @@ import { registerSettingsIpc } from './ipc/settings'
 import { registerToolbarIpc } from './ipc/toolbar'
 import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSiteSearchIpc } from './ipc/site-search'
+import { registerActivityIpc } from './ipc/activity'
 import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
@@ -4216,13 +4217,7 @@ function registerIpc(): void {
     // like it expires in fifty thousand years.
     return inferLoginState(meta, Math.floor(Date.now() / 1000))
   })
-  ipcMain.handle('aster:activity:health', () => activity?.health() ?? null)
-  ipcMain.handle('aster:activity:list', (_event, limit?: number) => activity?.list(limit ?? 200) ?? [])
-  ipcMain.handle('aster:activity:clear', () => {
-    activity?.clear()
-    return []
-  })
-  ipcMain.handle('aster:activity:open', (event) => browserFor(event)?.createTab({ url: 'aster://activity' }) ?? null)
+  registerActivityIpc({ activity: () => activity, browserFor })
   ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
   ipcMain.handle('aster:downloads:open', (event) => browserFor(event)?.createTab({ url: 'aster://downloads' }) ?? null)
   ipcMain.handle('aster:media:list', (event, tabId?: number) => {
