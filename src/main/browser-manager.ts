@@ -86,6 +86,7 @@ import {
   type BlockItem,
   type RawBlock
 } from './page-translate-model'
+import { chooseConfirmTab, placeConfirmCard } from './confirm-tab'
 import {
   applyWritebackScript,
   collectScript,
@@ -3001,13 +3002,17 @@ export class BrowserManager {
   }
 
   async confirmAction(request: ConfirmActionRequest): Promise<ConfirmActionResult> {
-    const record = request.tabId == null
+    const candidate = request.tabId == null
       ? this.getTab(undefined)
       : this.tabs.get(request.tabId)
-    const targetUrl = (request.tabId == null && request.url) || record?.url || request.url || ''
-    const parsedUrl = safeUrl(targetUrl)
-    const web = parsedUrl?.protocol === 'http:' || parsedUrl?.protocol === 'https:'
-    const site = web ? parsedUrl?.hostname ?? '' : ''
+    // The URL is the action's page. A different site means the candidate (often the active tab) is the
+    // wrong thing to bind: prefer a reachable tab on that site, and otherwise show no site and issue no token.
+    const reachable = [...this.tabs.values()].filter((tab) => this.accessibleToAgent(tab.id))
+    const record = chooseConfirmTab<TabRecord>(candidate ?? null, reachable, request.url)
+    const place = placeConfirmCard(record, request.url)
+    const targetUrl = place.targetUrl
+    const site = place.site
+    const web = site !== ''
     const permissionStore = this.permissionStoreFor(record?.profileId ?? null)
     const media = request.media
     const rememberable = media === undefined
@@ -3700,14 +3705,6 @@ let shortcutBinder: { attach: (contents: Electron.WebContents) => void } | null 
 
 export function setShortcutBinder(binder: { attach: (contents: Electron.WebContents) => void }): void {
   shortcutBinder = binder
-}
-
-function safeUrl(value: string): URL | null {
-  try {
-    return new URL(value)
-  } catch {
-    return null
-  }
 }
 
 export function normalizeUrl(input: string): string {
