@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, Notification, app, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Notification, app, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -43,9 +43,9 @@ import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
-import { registerShortcuts, ACTION_EVENT, type ShortcutBinding } from './shortcuts'
+import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
-import { buildAppMenuTemplate } from './app-menu'
+import { initAppMenu } from './app-menu/init'
 import { initSitePermissions } from './site-permissions/init'
 import { collisions, overrideProblem, sanitizeOverrides, type KeyOverrides } from './keybindings'
 import { describeVerdict, verdictFor } from './update'
@@ -554,6 +554,8 @@ const profileFile = (profileId: string, file: string): string =>
  * built-in default answers instead (`createWindow` holds that positionally). These are permission
  * handlers, not `webRequest` listeners, so installing them never displaces `installAdblock` or
  * `applyBrowserIdentity` - the one-listener-per-event rule that governs those two does not apply here.
+ * A session that carried its handlers would make this a compile-time fact, because a window could not
+ * be built from one that has none; until then it is a position in `createWindow` that must not move.
  */
 const sitePermissions = initSitePermissions({
   profileFile,
@@ -991,6 +993,13 @@ let activity: ActivityStore | null = null
 let activityRuntime: ActivityRuntime | null = null
 let recorder: SkillRecorderSession | null = null
 
+/** The menu. Which rows and when they are read lives in `app-menu/init.ts`; this is only the wiring. */
+const appMenu = initAppMenu({
+  targetWindow: () => BrowserWindow.getFocusedWindow() ?? mainWindow,
+  recording: () => recorder?.handle('state').recording === true,
+  language: pageLanguage
+})
+
 /** Publish the offer only when it changes; a redraw per tool call would restart the renderer's state. */
 function setRunTabsOffer(offer: RunTabsOffer | null): void {
   if (offer === null && runTabsOffer === null) return
@@ -1315,22 +1324,6 @@ function createWindow(options: {
   }
 
   return context
-}
-
-/** Build the one application menu; a row acts on the focused window, and the recorder row is current. */
-function installAppMenu(): void {
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate(
-      buildAppMenuTemplate({
-        run: (id) => {
-          const win = BrowserWindow.getFocusedWindow() ?? mainWindow
-          if (win !== null && !win.isDestroyed()) win.webContents.send(ACTION_EVENT, id)
-        },
-        recording: () => recorder?.handle('state').recording === true,
-        language: pageLanguage()
-      }) as unknown as Electron.MenuItemConstructorOptions[]
-    )
-  )
 }
 
 /** The window a renderer's IPC came from, if it is one of ours. */
@@ -3423,11 +3416,9 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   if (primary === undefined) throw new Error('The Aster window could not be created.')
   mainWindow = primary.win
   browser = primary.browser
-  // One menu for the process. A row sends its action to the focused window, so File > New tab acts on
-  // the window a person is using rather than on whichever window was created first. `refreshAppMenu`
-  // rebuilds it when the recorder changes the File row's label.
-  refreshAppMenu = installAppMenu
-  installAppMenu()
+  // One menu for the process; `refreshAppMenu` rebuilds it when the recorder or the language changes.
+  refreshAppMenu = appMenu.install
+  appMenu.install()
   // The shell draws the extension buttons, and their icons are crx:// urls on the *shell's* session;
   // registering only the page session's left every icon a 404 in split layout.
   ElectronChromeExtensions.handleCRXProtocol(primary.win.webContents.session)
@@ -4008,7 +3999,7 @@ function registerIpc(): void {
     const written = settings?.setLanguage(language) ?? 'system'
     if (written !== previous) {
       broadcast({ type: 'settings', settings: settings?.publicPath() })
-      installAppMenu()
+      appMenu.install()
     }
     return written
   })
