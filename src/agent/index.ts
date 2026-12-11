@@ -2753,10 +2753,21 @@ async function runSkillReplay(args: Record<string, unknown>): Promise<unknown> {
   if (steps === null || steps.length === 0) {
     throw new Error(`The skill "${name}" has no replay block, or its block has no steps.`)
   }
+  // The tab the replay works in. A caller may name one; otherwise the first `go` opens an agent tab, which is
+  // also what keeps a recorded click off a tab the person is using.
+  let tabId = typeof args.tabId === 'number' ? args.tabId : null
   return replaySkill(steps, {
-    act: (request) => browserCall('act', request) as Promise<ReplayOutcome>,
+    act: (request) => {
+      if (tabId === null) throw new Error('the replay has no tab to act in: its first step must be a go step')
+      return browserCall('act', { ...request, tabId }) as Promise<ReplayOutcome>
+    },
     navigate: async (url) => {
-      const tab = (await browserCall('navigate_tab', { url })) as { url?: string } | null
+      if (tabId === null) {
+        const opened = (await browserCall('open_tab', { url, agent: true })) as { id?: number; url?: string } | null
+        if (typeof opened?.id === 'number') tabId = opened.id
+        return { url: typeof opened?.url === 'string' ? opened.url : null }
+      }
+      const tab = (await browserCall('navigate_tab', { tabId, url })) as { url?: string } | null
       return { url: typeof tab?.url === 'string' ? tab.url : null }
     },
     // A password step stops here rather than guessing. The module refuses to type the placeholder, and asking

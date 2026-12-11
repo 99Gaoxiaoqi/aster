@@ -56,6 +56,9 @@ export const TOOL_TAB_ACCESS: Readonly<Record<string, ToolTabAccess>> = {
   observe: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },
   act: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: true },
   expect: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: false }
+  // `replay_skill` has no row on purpose: it is a child-side tool that never reaches the main dispatch. Each
+  // step arrives as an ordinary `act` / `navigate_tab` call carrying its own tabId, so the write rule and the
+  // ownership check that matter here are the ones those two rows already state.
 }
 
 /** Whether this tool changes what is on the tab rather than only reading it. */
