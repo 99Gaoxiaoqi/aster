@@ -157,10 +157,17 @@ test('the footer and the pill both go through engineModelLine, and the footer ne
   const end = chrome.indexOf('</button>', start)
   assert.ok(end > start)
   const button = chrome.slice(start, end)
-  assert.match(button, /engineModelLine\(/, 'the footer must use the shared composition')
-  assert.match(button, /agent\.model/, 'the footer must read the conversation model')
-  assert.match(button, /t\('chrome\.notConnected'\)/, 'the no-model fallback is 未连接')
-  assert.doesNotMatch(button, /settings\?\.provider\.model/, 'the footer must not read the configured provider model')
+  assert.match(button, /\{footModelText\}/, 'the footer must render the shared composition')
+  // The line is longer than the button, so the model name is what gets cut. A fixed title would hide
+  // the part that is no longer visible; the value is the only useful tooltip.
+  assert.match(button, /title=\{footModelText\}/, 'the title must be the whole line, not a fixed label')
+  assert.doesNotMatch(button, /chrome\.agentModel/, 'the fixed 「Agent 模型」 title is back')
+
+  const declaration = chrome.slice(chrome.indexOf('const footModelText'), chrome.indexOf('const setSettingsOpen'))
+  assert.match(declaration, /engineModelLine\(/, 'the footer must use the shared composition')
+  assert.match(declaration, /agent\.model/, 'the footer must read the conversation model')
+  assert.match(declaration, /t\('chrome\.notConnected'\)/, 'the no-model fallback is 未连接')
+  assert.doesNotMatch(declaration, /settings\?\.provider\.model/, 'the footer must not read the configured provider model')
 
   const panel = source('src/renderer/src/agent-panel.tsx')
   assert.match(panel, /const currentPillText = engineModelLine\(/, 'the pill must delegate too')

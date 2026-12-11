@@ -504,6 +504,17 @@ export function Sidebar() {
   // The footer names the runner the open conversation is on, not the configured provider model: the
   // two are different facts, and only the first one answers "what is running right now".
   const agent = useShell((state) => state.agent)
+  // The footer is the only place that still names the runner once the agent panel is collapsed, so it
+  // keeps the engine name even though the pill names it too. The line is longer than the button, and
+  // the model name is what gets cut: `title` carries the whole line so the tail is still reachable.
+  const footModelText = engineModelLine(
+    agent.engineId,
+    agent.engineName,
+    modelInfoOf(agent.engines ?? [], { engineId: agent.engineId ?? '', model: agent.model }),
+    agent.model,
+    t('chrome.notConnected'),
+    t
+  )
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const suggestionCount = useShell((state) => state.suggestions.pending)
   const tabAccess = useShell((state) => state.tabAccess)
@@ -855,15 +866,8 @@ export function Sidebar() {
             <Sparkles aria-hidden="true" size={16} strokeWidth={1.8} />
             {suggestionCount > 0 ? <span className="foot-badge">{suggestionCount}</span> : null}
           </button>
-          <button className="foot-model" onClick={() => setSettingsOpen(true)} title={t('chrome.agentModel')} type="button">
-            {engineModelLine(
-              agent.engineId,
-              agent.engineName,
-              modelInfoOf(agent.engines ?? [], { engineId: agent.engineId ?? '', model: agent.model }),
-              agent.model,
-              t('chrome.notConnected'),
-              t
-            )}
+          <button className="foot-model" onClick={() => setSettingsOpen(true)} title={footModelText} type="button">
+            {footModelText}
           </button>
           <button
             className="foot-icon"
