@@ -3754,14 +3754,27 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     download: async (tabId, input) => {
       if (mediaManager === null) throw new Error('Media downloads are not available.')
       if (tabId === undefined) throw new Error('Open the page in a tab first.')
-      const id = await (input.itemId !== undefined
-        ? mediaManager.downloadItem(tabId, input.itemId, input.quality ?? 'best')
-        : mediaManager.downloadPage(tabId, input.url ?? '', input.quality ?? 'best'))
-      const row = downloads?.get(id)
-      return {
-        ...(row !== undefined ? { filename: row.filename } : {}),
-        message:
-          'The media download was started. It appears in Aster\'s Downloads list with its progress.'
+      if (input.itemId !== undefined) {
+        const id = await mediaManager.downloadItem(tabId, input.itemId, input.quality ?? 'best')
+        const row = downloads?.get(id)
+        return {
+          ...(row !== undefined ? { filename: row.filename } : {}),
+          message:
+            'The media download was started. It appears in Aster\'s Downloads list with its progress.'
+        }
+      }
+      const outcome = await mediaManager.downloadPage(tabId, input.url ?? '', input.quality ?? 'best')
+      switch (outcome.kind) {
+        case 'none':
+          return { message: outcome.message }
+        case 'started': {
+          const row = downloads?.get(outcome.id)
+          return {
+            ...(row !== undefined ? { filename: row.filename } : {}),
+            message:
+              'The media download was started. It appears in Aster\'s Downloads list with its progress.'
+          }
+        }
       }
     },
     run: (tabId, program, args) => {
