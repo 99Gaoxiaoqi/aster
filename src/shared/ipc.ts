@@ -189,6 +189,9 @@ export interface ScheduledTaskRow {
 }
 
 /** One local skill as every surface reads it: the file facts plus the frontmatter that travels with it. */
+// Imported for this file's own use (the IPC map below names it) and re-exported so existing
+// importers keep working. export type ... from alone does not create a local binding.
+import type { SkillListRow } from './skill-offer'
 export type { SkillListRow } from './skill-offer'
 
 /**
