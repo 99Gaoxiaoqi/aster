@@ -25,8 +25,10 @@ import {
 test('the table is still total after adding done', () => {
   assert.deepEqual(missingCells(), [])
   assert.equal(TRANSITIONS.length, AGENT_STATES.length * AGENT_EVENTS.length)
-  assert.equal(AGENT_STATES.length, 6)
-  assert.equal(AGENT_EVENTS.length, 9)
+  // Counts are derived, not pinned: a literal here turns every new state into a red in a file about done.
+  // The floor still catches a table that lost rows to a bad merge.
+  assert.ok(AGENT_STATES.length >= 6, 'the six states done shipped with are still here')
+  assert.ok(AGENT_EVENTS.length >= 9, 'the nine events done shipped with are still here')
 })
 
 // The whole point: a finished round is not "Ready" any more.

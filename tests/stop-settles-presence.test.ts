@@ -39,16 +39,18 @@ test('a stop settles work in progress and nothing else', () => {
   assert.equal(shouldSettleAfterStop('taken-over'), false)
 })
 
-test('the settling event is the table\'s own, and it lands on idle from both states', () => {
-  assert.equal(SETTLE_EVENT_ON_STOP, 'session:reset')
+test('the settling event is the table\'s own, and it lands on stopped from both states', () => {
+  assert.equal(SETTLE_EVENT_ON_STOP, 'user:stop')
   for (const state of SETTLED_BY_STOP) {
     const result = next(state, SETTLE_EVENT_ON_STOP)
     assert.equal(result.ok, true, `${state} must accept the settle event`)
-    assert.equal(result.state, 'idle', `${state} must end up ready, not mid-round`)
+    assert.equal(result.state, 'stopped', `${state} must land on a terminal state a person can read`)
   }
-  // The states a stop must not move: the reset is refused or leaves them where they are.
-  assert.equal(next('error', SETTLE_EVENT_ON_STOP).state, 'idle')
-  assert.equal(next('done', SETTLE_EVENT_ON_STOP).state, 'idle')
+  // A stop is not a reset: the reset is what a new chat does, and it goes back to ready.
+  for (const state of SETTLED_BY_STOP) assert.equal(next(state, 'session:reset').state, 'idle')
+  // The states a stop must not move: an error is final, and an unread result stays unread.
+  assert.equal(next('error', SETTLE_EVENT_ON_STOP).ok, false)
+  assert.equal(next('done', SETTLE_EVENT_ON_STOP).ok, false)
 })
 
 /**

@@ -96,6 +96,10 @@ function TabRow({ tab, active, selected, access, presence, onActivate, onClose, 
         // The one state that asks the person for a glance. Its own words, not "Ready": a finished result
         // nobody has looked at is not the same page as one that never ran.
         return t('presence.done')
+      case 'stopped':
+        // A round the person ended. Saying "Ready" here would erase their own action from the strip, and
+        // saying "Stopped with an error" would blame the wrong thing.
+        return t('presence.stopped')
       default:
         return ''
     }
