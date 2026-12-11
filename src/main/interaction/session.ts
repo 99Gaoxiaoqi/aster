@@ -143,7 +143,11 @@ export interface ExpectAnswer {
 /** What the page script answered. Loose on purpose: it crossed a world boundary as JSON. */
 type PageAnswer = Record<string, unknown>
 
-export const withTimeout = async <T>(work: Promise<T>, ms: number): Promise<{ value?: T; timedOut: boolean }> => {
+// Three helpers in this repo time work out, and only this one returns a result instead of throwing:
+// the throwing pair live in src/agent/with-timeout.ts and src/main/tab-organizer.ts. The result-style
+// helper used to share their name, which made catch and if (timedOut) each look right at the wrong
+// call site.
+export const settleWithin = async <T>(work: Promise<T>, ms: number): Promise<{ value?: T; timedOut: boolean }> => {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<{ timedOut: true }>((resolve) => {
     timer = setTimeout(() => resolve({ timedOut: true }), ms)
@@ -216,7 +220,7 @@ export class Interaction {
     const within = narrow(options.within)
     const role = narrow(options.role)
     const text = narrow(options.text)
-    const answered = await withTimeout(
+    const answered = await settleWithin(
       // `exactOptionalPropertyTypes` makes `within: undefined` different from "within absent", and absent is what
       // the page script keys on. Spreading only the narrowed values keeps the two apart.
       run(
@@ -310,7 +314,7 @@ export class Interaction {
     query: { ref: string; action: 'click' | 'press' }
   ): Promise<RiskAnswer> {
     const book = this.book(tabId)
-    const answered = await withTimeout(
+    const answered = await settleWithin(
       run(contents, riskScript({ generation: book.current(), ref: query.ref, action: query.action })),
       PROBE_TIMEOUT_MS
     )
@@ -342,7 +346,7 @@ export class Interaction {
     const before = { url: contents.getURL(), scroll: 0 }
     const source = network(tabId)
     const since = source.cursor
-    const settled = await withTimeout(
+    const settled = await settleWithin(
       this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),
       ACT_TIMEOUT_MS
     )

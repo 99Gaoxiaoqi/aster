@@ -6,7 +6,7 @@ import { NETWORK_BODY_MAX } from './network-log'
 import { approvals } from './interaction/approval'
 import { DialogLog } from './interaction/dialog-log'
 import { networkSourceOf } from './interaction/network-source'
-import { EXPECT_MAX_TIMEOUT_MS, Interaction, withTimeout } from './interaction/session'
+import { EXPECT_MAX_TIMEOUT_MS, Interaction, settleWithin } from './interaction/session'
 import { refProblemMessage, type RefProblem } from './interaction/refs'
 import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import { ownerForAgent } from './tab-owner'
@@ -519,7 +519,7 @@ export class AgentHost {
         //
         // The message must not say "aborted": this timer cannot cancel the probe, and claiming
         // otherwise would be the same lie as reporting an incomplete read as complete.
-        const answered = await withTimeout(
+        const answered = await settleWithin(
           this.browser.mediaDownload(targetId ?? undefined, {
             ...(itemId !== undefined ? { itemId } : {}),
             ...(url !== undefined ? { url } : {}),
@@ -542,7 +542,7 @@ export class AgentHost {
         if (!Array.isArray(args.args) || !args.args.every((entry) => typeof entry === 'string')) {
           throw new Error('media.args must be an array of strings.')
         }
-        const answered = await withTimeout(
+        const answered = await settleWithin(
           this.browser.mediaRun(targetId ?? undefined, program, args.args as string[]),
           EXPECT_MAX_TIMEOUT_MS
         )
