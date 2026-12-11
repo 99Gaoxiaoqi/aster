@@ -37,6 +37,11 @@ import { MediaTools } from './media-tools'
 
 /** How long a page's metadata query may take before the caller goes on without it. */
 const PROBE_TIMEOUT_MS = 10_000
+/** A page that never answers the no-tools check is "unknown", not "empty": continuing is the safe answer. */
+const EMPTY_PAGE_CHECK_TIMEOUT_MS = 400
+const NO_DOWNLOADABLE_MEDIA = 'This page has no downloadable media.'
+const DIRECT_MEDIA_FILE = /\.(?:mp4|webm|m4v|m4a|mov|mp3|flv|ogg|oga|ogv|wav|flac|mkv|aac|opus)(?:$|[?#])/i
+const DIRECT_MEDIA_MANIFEST = /\.(?:m3u8|mpd)(?:$|[?#])/i
 const DOWNLOAD_TIMEOUT_MS = 6 * 60 * 60_000
 const PROGRESS_MARK = 'ASTER-PROG '
 const FILE_MARK = 'ASTER-FILE '
@@ -49,6 +54,11 @@ const parseMarker = <T>(text: string): T | null => {
   }
 }
 const PARTS_FOLDER = '.aster-parts'
+
+/** A page download either starts a row, or succeeds by saying there is nothing to start. */
+export type PageDownloadOutcome =
+  | { readonly kind: 'started'; readonly id: string }
+  | { readonly kind: 'none'; readonly message: string }
 
 export interface MediaManagerHost {
   downloads: DownloadStore
@@ -330,10 +340,112 @@ export class MediaManager {
   }
 
   /** Download a page through yt-dlp, at a quality the analysis offered (or the default). */
-  async downloadPage(tabId: number, url: string, quality: MediaQuality = 'best'): Promise<string> {
+  async downloadPage(
+    tabId: number,
+    url: string,
+    quality: MediaQuality = 'best'
+  ): Promise<PageDownloadOutcome> {
+    const entry = this.tabs.get(tabId)
+    if (entry !== undefined) {
+      const beforeTools = await this.inspectWithoutTools(entry, url)
+      if (beforeTools === 'none') return { kind: 'none', message: NO_DOWNLOADABLE_MEDIA }
+      if (beforeTools === 'file') {
+        const pageUrl = entry.webContents.getURL()
+        if (pageUrl !== '' && pageUrl !== url) {
+          this.host.addRequestHeaders(entry.webContents.session, url, { Referer: pageUrl })
+        }
+        return { kind: 'started', id: this.host.startFileDownload(entry.webContents.session, url) }
+      }
+    }
     const probe = await this.probePage(tabId, url)
     if (probe.drm === true) throw new Error('This video is protected by DRM, so it cannot be downloaded.')
-    return this.startStream({ source: url, title: probe.title, pageUrl: url }, tabId, QUALITY_CHOICE[quality] ?? 'best')
+    // `analyzed:false` is "yt-dlp could not tell", not "empty". Only that plus no captured item is evidence.
+    if (!probe.analyzed && this.sniffer.count(tabId) === 0) {
+      return { kind: 'none', message: NO_DOWNLOADABLE_MEDIA }
+    }
+    const id = await this.startStream(
+      { source: url, title: probe.title, pageUrl: url },
+      tabId,
+      QUALITY_CHOICE[quality] ?? 'best'
+    )
+    return { kind: 'started', id }
+  }
+
+  /**
+   * Decide what can be known before touching `MediaTools`: that install is three serial downloads on first use.
+   *
+   * `none` is only returned from evidence that needs no external program: a loaded page with no media element,
+   * or a direct link whose response says it is not there. Every uncertainty (`unknown`) keeps the old path, so
+   * a video site this check cannot inspect is not refused.
+   */
+  private async inspectWithoutTools(
+    entry: WatchedTab,
+    url: string
+  ): Promise<'none' | 'file' | 'unknown'> {
+    const pageUrl = entry.webContents.getURL()
+    const manifest = DIRECT_MEDIA_MANIFEST.test(url)
+    const file = DIRECT_MEDIA_FILE.test(url)
+    if ((manifest || file) && pageUrl !== '' && url !== pageUrl) {
+      const answer = await this.directLinkAnswer(entry.webContents.session, url)
+      if (answer === 'missing') return 'none'
+      if (answer === 'media' && file) return 'file'
+      return 'unknown'
+    }
+    if (this.sniffer.count(entry.tabId) > 0) return 'unknown'
+    if (url !== '' && url !== pageUrl) {
+      // A different page URL: only yt-dlp knows whether it holds a video, so do not call it empty.
+      return 'unknown'
+    }
+    if (entry.webContents.isLoading()) return 'unknown'
+    return this.mediaElementAnswer(entry.webContents)
+  }
+
+  /** `missing` is a fact; a 403, 405, timeout or HTML response is not and must not become "no media". */
+  private async directLinkAnswer(session: Session, url: string): Promise<'missing' | 'media' | 'unknown'> {
+    try {
+      const response = await session.fetch(url, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(750)
+      })
+      if (response.status === 404 || response.status === 410) return 'missing'
+      if (!response.ok) return 'unknown'
+      const type = (response.headers.get('content-type') ?? '').toLowerCase()
+      if (/^(text\/|application\/json)/.test(type)) return 'unknown'
+      const media =
+        type === '' ||
+        /^(video|audio)\//.test(type) ||
+        type === 'application/octet-stream' ||
+        type === 'binary/octet-stream' ||
+        type === 'application/vnd.apple.mpegurl' ||
+        type === 'application/dash+xml'
+      return media ? 'media' : 'unknown'
+    } catch {
+      return 'unknown'
+    }
+  }
+
+  /** A loaded page with no `<video>`/`<audio>` is the one empty case that needs no external program. */
+  private async mediaElementAnswer(contents: WebContents): Promise<'none' | 'unknown'> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const verdict = await Promise.race([
+        contents.executeJavaScript(`(() => {
+          if (document.readyState === 'loading') return 'unknown'
+          const media = document.querySelector('video, audio, source[src], object[type^="video/"], embed[type^="video/"]')
+          if (media !== null) return 'unknown'
+          if (document.querySelector('iframe, frame') !== null) return 'unknown'
+          return 'none'
+        })()`),
+        new Promise<'unknown'>((resolve) => {
+          timer = setTimeout(() => resolve('unknown'), EMPTY_PAGE_CHECK_TIMEOUT_MS)
+        })
+      ])
+      return verdict === 'none' ? 'none' : 'unknown'
+    } catch {
+      return 'unknown'
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
   }
 
   /**
