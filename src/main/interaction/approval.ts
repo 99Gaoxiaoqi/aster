@@ -1,13 +1,13 @@
 /**
  * The two questions a write has to answer before it is dispatched.
  *
- * They are separate on purpose. `throttle` asks "did this exact action just happen?", which is about
+ * They are separate on purpose. `check` asks "did this exact action just happen?", which is about
  * the person double-clicking a button and has nothing to do with permission. `verify` asks "was this
  * action approved, for this tab, just now?", which is the confirmation card's token. Merging them
  * would lose the distinction: a repeat is refused even when both tokens were legitimately issued, and
  * an approved action on another tab is still refused even though nothing repeated.
  *
- * The order the caller must use is throttle then verify, and it is not cosmetic: verifying first would
+ * The order the caller must use is check, verify, dispatch, commit; it is not cosmetic: verifying first would
  * consume the single-use token on a double-click, so the second attempt reports "this approval was
  * already used" instead of "you just did that". The person clicked twice; telling them their approval
  * was spent is both wrong and unfixable by clicking again.
