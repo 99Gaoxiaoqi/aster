@@ -143,9 +143,10 @@ export interface ExpectAnswer {
 /** What the page script answered. Loose on purpose: it crossed a world boundary as JSON. */
 type PageAnswer = Record<string, unknown>
 
-// settleWithin rather than withTimeout: there are three timeout helpers in this repo and only this
-// one returns a result instead of throwing. Sharing the old name made catch and if (timedOut) both
-// look correct at the wrong call site.
+// Three helpers in this repo time work out, and only this one returns a result instead of throwing:
+// the throwing pair live in src/agent/with-timeout.ts and src/main/tab-organizer.ts. The result-style
+// helper used to share their name, which made catch and if (timedOut) each look right at the wrong
+// call site.
 export const settleWithin = async <T>(work: Promise<T>, ms: number): Promise<{ value?: T; timedOut: boolean }> => {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<{ timedOut: true }>((resolve) => {
