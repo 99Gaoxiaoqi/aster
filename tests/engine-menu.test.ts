@@ -15,10 +15,12 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import type { EngineInfo } from '../src/shared/engines'
+import { CLAUDE_MODELS } from '../src/agent/cli-detect'
 import {
   FIRST_ENGINE_MENU_PAGE,
   menuModelsEngine,
-  menuOtherEngines
+  menuOtherEngines,
+  modelRowTag
 } from '../src/shared/engine-menu'
 
 const root = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
@@ -86,6 +88,26 @@ test('the first page has 换个引擎 and the menu has a way into Settings › A
   // The dialog must land on the requested section, not whichever pane it showed last.
   const settings = readFileSync(join(root, 'src/renderer/src/settings.tsx'), 'utf8').replace(/\r\n/g, '\n')
   assert.match(settings, /consumeSettingsSection\(\)/)
+})
+
+test('the default row never also says 上次, and other rows still do', () => {
+  // Claude Code: its default model is named 「默认」, so a 「上次」 tag on it reads as two tags.
+  assert.equal(modelRowTag(CLAUDE_MODELS[0], 'default'), null, 'the 默认 row must not also carry 上次')
+  assert.equal(modelRowTag(CLAUDE_MODELS[1], 'sonnet'), 'last', 'Sonnet is where 上次 changes a choice')
+  assert.equal(modelRowTag(CLAUDE_MODELS[2], 'sonnet'), null)
+
+  // Aster: the default model has a real id and carries 「默认」; non-default rows keep 「上次」.
+  const piDefault = model('deepseek-v4.1-flash', true)
+  const piOther = model('glm-4.6')
+  assert.equal(modelRowTag(piDefault, piDefault.id), 'default')
+  assert.equal(modelRowTag(piOther, piOther.id), 'last', 'turning 上次 off everywhere must red this')
+  assert.equal(modelRowTag(piOther, undefined), null)
+})
+
+test('the row tag comes from one rule, not an inline condition', () => {
+  const panel = source()
+  assert.match(panel, /const tag = modelRowTag\(model, lastUsedModels\?\.\[engine\.id\]\)/)
+  assert.doesNotMatch(panel, /const lastUsed = lastUsedModels\?\.\[engine\.id\] === model\.id/)
 })
 
 test('a running reply blocks the switching rows and keeps the note above them', () => {

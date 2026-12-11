@@ -14,7 +14,7 @@ import { usePendingAction } from './pending-action'
 import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import type { EngineInfo } from '../../shared/engines'
-import { FIRST_ENGINE_MENU_PAGE, menuModelsEngine, menuOtherEngines, type EngineMenuPage } from '../../shared/engine-menu'
+import { FIRST_ENGINE_MENU_PAGE, menuModelsEngine, menuOtherEngines, modelRowTag, type EngineMenuPage } from '../../shared/engine-menu'
 import { engineLabel, engineShortLabel, modelLabel } from './engine-label'
 import { coversHost } from '../../shared/skill-file'
 import {
@@ -864,12 +864,11 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const engineModelRows = (engine: EngineInfo, showEffort: boolean): ReactNode =>
     engine.models.map((model) => {
       const active = agent.engineId === engine.id && agent.model === model.id
-      // One tag per row, at most. On the engine's own default model "last used" carries nothing a
-      // click would act on: the row already says 「默认」, and the answer to "where will I land if I
-      // come back here" is that same row. It is on the non-default rows that 「上次」 changes which
-      // one a person picks.
-      const isDefaultModel = model.isDefault === true && model.id !== 'default'
-      const lastUsed = lastUsedModels?.[engine.id] === model.id && !isDefaultModel
+      // One tag per row, at most. On the engine's own default model 「上次」 carries nothing a click
+      // would act on: the row is where a click already lands, and on a CLI whose default model is
+      // named 「默认」 it reads as two tags on one name. Non-default rows keep it - there it is what
+      // tells one of several models apart.
+      const tag = modelRowTag(model, lastUsedModels?.[engine.id])
       return (
         <div key={model.id}>
           <button
@@ -879,8 +878,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             type="button"
           >
             <span className="engine-model-name">{modelLabel(model, model.name, t)}</span>
-            {isDefaultModel ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
-            {lastUsed ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
+            {tag === 'default' ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
+            {tag === 'last' ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
           </button>
           {active && showEffort && model.effortLevels.length > 0 ? (
             <div className="effort-row">
