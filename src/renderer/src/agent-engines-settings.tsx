@@ -150,7 +150,9 @@ export function AgentEnginesSettingsView(): ReactElement {
             {row.version !== undefined ? <span className="engine-settings-meta">{row.version}</span> : null}
             {row.state === 'ready' ? (
               defaultEngine === row.id ? (
-                <span className="engine-settings-in-use">{t('settings.enginesInUse')}</span>
+                <span className="engine-settings-default" title={t('settings.enginesDefaultHint')}>
+                  {t('settings.enginesDefault')}
+                </span>
               ) : (
                 <button
                   className="ghost engine-settings-use"

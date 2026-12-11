@@ -2371,9 +2371,13 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-model:disabled { color: var(--ink-faint); cursor: default; }
 .engine-model-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .engine-tag { flex: none; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+.engine-menu-arrow { flex: none; color: var(--ink-faint); }
+.engine-menu-foot { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--separator); }
+.engine-manage { color: var(--ink-muted); }
 .effort-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 8px; }
 .effort-option { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .effort-option.active { border-color: var(--accent-line); color: var(--accent); }
+.effort-option:disabled { color: var(--ink-faint); cursor: default; }
 .effort-chip { display: inline-flex; align-items: center; width: fit-content; height: 24px; padding: 0 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1; vertical-align: middle; }
 .effort-note { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 
@@ -2388,7 +2392,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-settings-row[data-state='ready'] .engine-settings-state { color: var(--accent); }
 ".engine-settings-meta { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); font-variant-numeric: tabular-nums; }
 .engine-settings-use { margin-left: auto; }
-.engine-settings-in-use { margin-left: auto; color: var(--accent); font-size: calc(12px * var(--font-scale)); }
+.engine-settings-default { margin-left: auto; color: var(--accent); font-size: calc(12px * var(--font-scale)); }
 .engine-settings-reason { flex-basis: 100%; margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; }
 
 /* The engine-switch divider: a display line in the one transcript, never a second history. */

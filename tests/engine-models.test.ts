@@ -17,7 +17,7 @@
  * Nothing here reads the engine catalog, so a stale engine id is a key nobody draws, not an error.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test, { after } from 'node:test'
@@ -188,6 +188,57 @@ test('a pair whose map entry matches still writes when the default engine was ne
   assert.deepEqual(host.writes, [{ engineId: 'pi', model: 'gpt-4.1-mini' }])
   assert.equal(host.defaultEngine, 'pi')
   assert.equal(host.published, 1)
+})
+
+test('a refused switch leaves settings.json byte-identical', async () => {
+  const file = fresh()
+  const store = new SettingsStore(file)
+  store.rememberEngine('pi', 'gpt-4.1-mini')
+  const before = readFileSync(file)
+  let published = 0
+  await assert.rejects(
+    rememberEngineSwitch({
+      run: async () => {
+        throw new Error('That engine is not available.')
+      },
+      engine: {
+        current: () => ({ defaultEngine: store.getDefaultEngine(), engineModels: store.getEngineModels() }),
+        record: (engineId, model) => store.rememberEngine(engineId, model)
+      },
+      publish: () => {
+        published++
+      }
+    }),
+    /not available/
+  )
+  // Bytes, not the in-memory value: a half-written or rewritten file is the failure this rules out.
+  assert.deepEqual(readFileSync(file), before)
+  assert.equal(published, 0)
+  assert.equal(store.getDefaultEngine(), 'pi')
+  assert.deepEqual(store.getEngineModels(), { pi: 'gpt-4.1-mini' })
+})
+
+test('a switch that only changes effort leaves settings.json byte-identical', async () => {
+  // Effort lives on the chat (`chat.effort`), not in this file. An effort-only switch comes back with
+  // the same engine and model, so there is nothing to record - and rewriting the file anyway would
+  // make "settings moved while I only changed the thinking level" true.
+  const file = fresh()
+  const store = new SettingsStore(file)
+  store.rememberEngine('claude-code', 'sonnet')
+  const before = readFileSync(file)
+  let published = 0
+  await rememberEngineSwitch({
+    run: async () => stateWith({ engineId: 'claude-code', model: 'sonnet' }),
+    engine: {
+      current: () => ({ defaultEngine: store.getDefaultEngine(), engineModels: store.getEngineModels() }),
+      record: (engineId, model) => store.rememberEngine(engineId, model)
+    },
+    publish: () => {
+      published++
+    }
+  })
+  assert.deepEqual(readFileSync(file), before)
+  assert.equal(published, 0)
 })
 
 test('a switch that produced no pair (no engine chosen yet) records nothing', async () => {

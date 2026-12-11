@@ -13,6 +13,8 @@ import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
 import type { AgentMessage, AgentState, ChatSummary } from '../../shared/types'
 import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
+import type { EngineInfo } from '../../shared/engines'
+import { FIRST_ENGINE_MENU_PAGE, menuModelsEngine, menuOtherEngines, type EngineMenuPage } from '../../shared/engine-menu'
 import { engineLabel, engineShortLabel, modelLabel } from './engine-label'
 import { coversHost } from '../../shared/skill-file'
 import {
@@ -312,6 +314,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const activeId = useShell((state) => state.activeId)
   const tabs = useShell((state) => state.tabs)
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
+  const openSettings = useShell((state) => state.openSettings)
   const setChatListOpen = useShell((state) => state.setChatListOpen)
   const settingsOpen = useShell((state) => state.settingsOpen)
   const storage = typeof localStorage === 'undefined' ? undefined : localStorage
@@ -334,6 +337,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   // The picker closes on a switch and on the pill again; both ask for the exit, and the hook keeps
   // the menu mounted for its 80ms fade.
   const engineMenu = useExitWhenClosed<HTMLDivElement>(modelMenuOpen, () => setModelMenuOpen(false), 80)
+  /** Which page the menu shows: the open engine's models, the other engines, or one of their models. */
+  const [engineMenuPage, setEngineMenuPage] = useState<EngineMenuPage>(FIRST_ENGINE_MENU_PAGE)
   const [skills, setSkills] = useState<SkillListRow[]>([])
   const [skillsRead, setSkillsRead] = useState(false)
   const [run, setRun] = useState<SkillRunState | null>(null)
@@ -677,6 +682,16 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
       .catch((caught: unknown) => setActionError(readableError(caught)))
   }
 
+  const openEngineMenu = (): void => {
+    setEngineMenuPage(FIRST_ENGINE_MENU_PAGE)
+    setModelMenuOpen(true)
+  }
+
+  const openEngineSettings = (): void => {
+    engineMenu.requestExit()
+    openSettings('agent')
+  }
+
   const branchFrom = (messageId: string): void => {
     void window.aster.agent
       .chatBranch(messageId, agent.chatId)
@@ -837,6 +852,67 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const currentEngineLabel = engineLabel(agent.engineId, agent.engineName, t)
   const currentPillLabel = engineShortLabel(agent.engineId, agent.engineName, t)
   const currentModelLabel = modelLabel(currentModel, agent.model || settings?.provider.model || '', t)
+  // The menu is one engine's models at a time. `otherEngines` is the only place another runner may be
+  // named, and it never contains the one already on screen.
+  const switchBlocked = !canSwitchEngine(agent.status)
+  const menuEngine = menuModelsEngine(agent.engines ?? [], agent.engineId, engineMenuPage)
+  const otherEngines = menuOtherEngines(agent.engines ?? [], agent.engineId)
+
+  // One model-list renderer for both pages. Effort belongs to the open conversation's active model, so
+  // a submenu engine never gets an effort row: the switch itself drops effort, and offering levels for
+  // a model that is not running yet would look like a setting already in force.
+  const engineModelRows = (engine: EngineInfo, showEffort: boolean): ReactNode =>
+    engine.models.map((model) => {
+      const active = agent.engineId === engine.id && agent.model === model.id
+      // One tag per row, at most. On the engine's own default model "last used" carries nothing a
+      // click would act on: the row already says 「默认」, and the answer to "where will I land if I
+      // come back here" is that same row. It is on the non-default rows that 「上次」 changes which
+      // one a person picks.
+      const isDefaultModel = model.isDefault === true && model.id !== 'default'
+      const lastUsed = lastUsedModels?.[engine.id] === model.id && !isDefaultModel
+      return (
+        <div key={model.id}>
+          <button
+            className={`engine-model${active ? ' active' : ''}`}
+            disabled={engine.state !== 'ready' || switchBlocked}
+            onClick={() => switchTo(engine.id, model.id)}
+            type="button"
+          >
+            <span className="engine-model-name">{modelLabel(model, model.name, t)}</span>
+            {isDefaultModel ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
+            {lastUsed ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
+          </button>
+          {active && showEffort && model.effortLevels.length > 0 ? (
+            <div className="effort-row">
+              <button
+                className={`effort-option${agent.effort === undefined ? ' active' : ''}`}
+                disabled={switchBlocked}
+                onClick={() => switchTo(engine.id, model.id, null)}
+                type="button"
+              >
+                {t('agent.effortDefault')}
+              </button>
+              {model.effortLevels.map((level) => (
+                <button
+                  className={`effort-option${agent.effort === level ? ' active' : ''}`}
+                  disabled={switchBlocked}
+                  key={level}
+                  onClick={() => switchTo(engine.id, model.id, level)}
+                  type="button"
+                >
+                  {labelForEffort(level)}
+                </button>
+              ))}
+              {unknownEffort && agent.effort !== undefined ? (
+                <span className="effort-chip" title={t('agent.effortUnsupported')}>
+                  {agent.effort}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      )
+    })
 
   // Two reasons, in the order the person would hit them: a run in flight cannot be abandoned by
   // starting a chat, and an empty conversation has nothing to leave behind.
@@ -1256,7 +1332,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                     aria-expanded={modelMenuOpen}
                     aria-label={t('agent.modelMenu')}
                     className="model-pill"
-                    onClick={() => (modelMenuOpen ? engineMenu.requestExit() : setModelMenuOpen(true))}
+                    onClick={() => (modelMenuOpen ? engineMenu.requestExit() : openEngineMenu())}
                     title={`${currentEngineLabel} · ${currentModelLabel}`}
                     type="button"
                   >
@@ -1272,68 +1348,77 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                       onAnimationEnd={engineMenu.onAnimationEnd}
                       role="menu"
                     >
-                      {!canSwitchEngine(agent.status) ? (
+                      {switchBlocked ? (
                         <p className="engine-switch-note">{t('agent.engineSwitchAfterReply')}</p>
                       ) : null}
-                      {(agent.engines ?? []).map((engine) => (
-                        <div className="engine-group" key={engine.id}>
-                          <div className="engine-group-head">
-                            <strong>{engineLabel(engine.id, engine.name, t)}</strong>
-                            {engine.state === 'ready' ? null : (
-                              <small>{engine.state === 'unavailable' ? t('agent.engineUnavailable') : t('agent.engineNeedsConfig')}</small>
-                            )}
-                          </div>
-                          {engine.models.map((model) => {
-                            const active = agent.engineId === engine.id && agent.model === model.id
-                            // One tag per row, at most. On the engine's own default model "last used" carries
-                            // nothing a click would act on: the row already says 「默认」, and the answer to
-                            // "where will I land if I come back here" is that same row. It is on the
-                            // non-default rows that 「上次」 changes which one a person picks.
-                            const isDefaultModel = model.isDefault === true && model.id !== 'default'
-                            const lastUsed = lastUsedModels?.[engine.id] === model.id && !isDefaultModel
-                            return (
-                              <div key={model.id}>
+                      {engineMenuPage.kind === 'engines' ? (
+                        <>
+                          <button
+                            className="engine-model engine-menu-nav"
+                            onClick={() => setEngineMenuPage(FIRST_ENGINE_MENU_PAGE)}
+                            type="button"
+                          >
+                            <span aria-hidden="true" className="engine-menu-arrow">‹</span>
+                            <span className="engine-model-name">{t('agent.engineMenuBack')}</span>
+                          </button>
+                          {otherEngines.map((engine) => (
+                            <button
+                              className="engine-model"
+                              disabled={switchBlocked}
+                              key={engine.id}
+                              onClick={() => setEngineMenuPage({ kind: 'models', engineId: engine.id })}
+                              type="button"
+                            >
+                              <span className="engine-model-name">{engineLabel(engine.id, engine.name, t)}</span>
+                              <span aria-hidden="true" className="engine-menu-arrow">›</span>
+                            </button>
+                          ))}
+                        </>
+                      ) : (
+                        <>
+                          {engineMenuPage.engineId === null ? null : (
+                            <button
+                              className="engine-model engine-menu-nav"
+                              onClick={() => setEngineMenuPage({ kind: 'engines' })}
+                              type="button"
+                            >
+                              <span aria-hidden="true" className="engine-menu-arrow">‹</span>
+                              <span className="engine-model-name">{t('agent.engineMenuBack')}</span>
+                            </button>
+                          )}
+                          {menuEngine === undefined ? null : (
+                            <div className="engine-group">
+                              <div className="engine-group-head">
+                                <strong>{engineLabel(menuEngine.id, menuEngine.name, t)}</strong>
+                                {menuEngine.state === 'ready' ? null : (
+                                  <small>
+                                    {menuEngine.state === 'unavailable'
+                                      ? t('agent.engineUnavailable')
+                                      : t('agent.engineNeedsConfig')}
+                                  </small>
+                                )}
+                              </div>
+                              {engineMenuPage.engineId === null && otherEngines.length > 0 ? (
                                 <button
-                                  className={`engine-model${active ? ' active' : ''}`}
-                                  disabled={engine.state !== 'ready' || !canSwitchEngine(agent.status)}
-                                  onClick={() => switchTo(engine.id, model.id)}
+                                  className="engine-model engine-menu-nav"
+                                  disabled={switchBlocked}
+                                  onClick={() => setEngineMenuPage({ kind: 'engines' })}
                                   type="button"
                                 >
-                                  <span className="engine-model-name">{modelLabel(model, model.name, t)}</span>
-                                  {isDefaultModel ? <span className="engine-tag">{t('agent.engineDefaultTag')}</span> : null}
-                                  {lastUsed ? <span className="engine-tag">{t('agent.engineLastTag')}</span> : null}
+                                  <span className="engine-model-name">{t('agent.engineSwitchTo')}</span>
+                                  <span aria-hidden="true" className="engine-menu-arrow">›</span>
                                 </button>
-                                {active && model.effortLevels.length > 0 ? (
-                                  <div className="effort-row">
-                                    <button
-                                      className={`effort-option${agent.effort === undefined ? ' active' : ''}`}
-                                      onClick={() => switchTo(engine.id, model.id, null)}
-                                      type="button"
-                                    >
-                                      {t('agent.effortDefault')}
-                                    </button>
-                                    {model.effortLevels.map((level) => (
-                                      <button
-                                        className={`effort-option${agent.effort === level ? ' active' : ''}`}
-                                        key={level}
-                                        onClick={() => switchTo(engine.id, model.id, level)}
-                                        type="button"
-                                      >
-                                        {labelForEffort(level)}
-                                      </button>
-                                    ))}
-                                    {unknownEffort && agent.effort !== undefined ? (
-                                      <span className="effort-chip" title={t('agent.effortUnsupported')}>
-                                        {agent.effort}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                ) : null}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      ))}
+                              ) : null}
+                              {engineModelRows(menuEngine, engineMenuPage.engineId === null)}
+                            </div>
+                          )}
+                        </>
+                      )}
+                      <div className="engine-menu-foot">
+                        <button className="engine-model engine-manage" onClick={openEngineSettings} type="button">
+                          {t('agent.engineManage')}
+                        </button>
+                      </div>
                     </div>
                   ) : null}
                 </span>

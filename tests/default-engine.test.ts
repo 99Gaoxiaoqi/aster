@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { defaultModelOf, newChatSelection, resolveStoredSelection } from '../src/shared/engines'
+import { defaultModelOf, newChatSelection, planEngineSwitch, resolveStoredSelection } from '../src/shared/engines'
 import type { EngineInfo } from '../src/shared/engines'
 
 const root = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
@@ -102,6 +102,21 @@ test('a default engine that cannot run keeps the pair, and the fallback is not a
   assert.equal(resolved.matched, false)
 })
 
+test('an effort-only switch moves the chat, not the global pair', () => {
+  const source = readFileSync(join(root, 'src/agent/index.ts'), 'utf8').replace(/\r\n/g, '\n')
+  // `changed` is about the engine, so picking another thinking level on the same model inserts no
+  // divider and does not touch the default engine.
+  const plan = planEngineSwitch(catalog, 'pi', { engineId: 'pi', model: 'gpt-4.1-mini' }, 'idle')
+  assert.ok(plan.ok)
+  assert.equal(plan.changed, false)
+
+  const switchEngine = source.slice(source.indexOf('function switchEngine('), source.indexOf('function listChats('))
+  // The chat records model and effort together; nothing writes an effort into `engineModels`, whose
+  // values are model ids (`Record<string, string>`), not pairs.
+  assert.match(switchEngine, /\.\.\.\(next\.effort \? \{ effort: next\.effort \} : \{\}\)/)
+  assert.match(switchEngine, /lastUsedModels = \{ \.\.\.lastUsedModels, \[next\.engineId\]: next\.model \}/)
+})
+
 test('newChat asks the shared rule, and the default moves only after a successful switch', () => {
   const source = readFileSync(join(root, 'src/agent/index.ts'), 'utf8').replace(/\r\n/g, '\n')
   const newChat = source.slice(source.indexOf('function newChat('), source.indexOf('function openChat('))
@@ -126,7 +141,8 @@ test('the settings row offers the action only where it can run, and names the gl
   )
   assert.match(source, /row\.state === 'ready' \?/)
   assert.match(source, /defaultEngine === row\.id \?/)
-  assert.match(source, /t\('settings\.enginesInUse'\)/)
+  assert.match(source, /t\('settings\.enginesDefault'\)/)
+  assert.match(source, /t\('settings\.enginesDefaultHint'\)/)
   assert.match(source, /t\('settings\.enginesUse'\)/)
   assert.match(source, /newChatSelection\(engines \?\? \[\], engineId, engineModels, null\)/)
   assert.match(source, /\.switchEngine\(\{ engineId, model \}\)/)
