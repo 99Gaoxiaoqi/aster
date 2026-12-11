@@ -12,9 +12,9 @@
  * already used" instead of "you just did that". The person clicked twice; telling them their approval
  * was spent is both wrong and unfixable by clicking again.
  *
- * Both answers are fail-closed. A token that is missing, unknown, expired, bound to another tab, bound
- * to another action or to another summary is refused with the same shape, so a caller cannot tell
- * "never issued" from "issued for something else" - and neither can an attacker.
+ * Both answers are fail-closed. The refusal reasons are deliberately distinct: a model that is told
+ * "expired" retries, one that is told "already used" does not, so collapsing them into one sentence
+ * would remove the only signal it has for deciding what to do next.
  */
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -168,20 +168,33 @@ export class Approvals {
     }
   }
   /**
+   * Record that the action was actually dispatched.
+   *
+   * Separate from check because the window has to count what happened, not what was asked for. A
+   * write that was refused for a missing approval never happened; recording it would make the person's
+   * retry - after they approved the card - look like a double click for five seconds.
+   *
+   * Order the caller must use: check, verify, dispatch, commit. Committing before verify is the
+   * failure this split exists to prevent.
+   */
+  commit(request: ThrottleRequest): void {
+    const key = [request.tabId, request.ref ?? '', request.action, request.value ?? ''].join('\u0000')
+    this.lastByKey.set(key, this.now())
+    this.sweep()
+  }
+  /**
    * Refuse a second identical action inside the window, whatever its approval says.
    *
    * The key is what makes two clicks "the same click": the tab, the element, the action and the value.
    * Two different elements in the same tab are different keys, and so are a click and a fill.
    */
-  throttle(request: ThrottleRequest): ApprovalDecision {
+  check(request: ThrottleRequest): ApprovalDecision {
     const key = [request.tabId, request.ref ?? '', request.action, request.value ?? ''].join('\u0000')
     const at = this.now()
     const last = this.lastByKey.get(key)
     if (last !== undefined && at - last < this.throttleMs) {
       return blocked('刚刚已经执行过同一个动作：请先看结果，不要重复提交。', request.action, request.value ?? '')
     }
-    this.lastByKey.set(key, at)
-    this.sweep()
     return { allowed: true }
   }
 }

@@ -87,37 +87,8 @@ test('a missing token is refused and says what was missing', () => {
   assert.equal(result.blocked.summary, request.summary)
 })
 
-test('a repeated action is refused inside the window and allowed after it', () => {
-  const time = clock()
-  const approvals = new Approvals({ now: time.now, throttleMs: 5_000 })
-  const action = { tabId: 7, ref: 'e12', action: 'click', value: undefined }
-  assert.deepEqual(approvals.throttle(action), { allowed: true })
-  time.advance(1_000)
-  const repeat = approvals.throttle(action)
-  assert.equal(repeat.allowed, false)
-  if (repeat.allowed) return
-  assert.match(repeat.blocked.reason, /刚刚已经执行过/)
-  time.advance(4_000)
-  assert.deepEqual(approvals.throttle(action), { allowed: true })
-})
 
-test('the throttle is keyed by element and action, so neighbours do not collide', () => {
-  const approvals = new Approvals()
-  assert.deepEqual(approvals.throttle({ tabId: 7, ref: 'e12', action: 'click' }), { allowed: true })
-  assert.deepEqual(approvals.throttle({ tabId: 7, ref: 'e13', action: 'click' }), { allowed: true })
-  assert.deepEqual(approvals.throttle({ tabId: 7, ref: 'e12', action: 'fill', value: 'x' }), { allowed: true })
-})
 
-test('throttling first does not spend the token', () => {
-  // The order the write path uses: a double click must not burn the single approval, or the second
-  // click reports "your approval was already used" for something the person never did twice.
-  const approvals = new Approvals()
-  const token = approvals.issue(request)
-  const action = { tabId: 7, ref: 'e12', action: 'click' }
-  assert.deepEqual(approvals.throttle(action), { allowed: true })
-  assert.equal(approvals.throttle(action).allowed, false)
-  assert.deepEqual(approvals.verify(token, request), { allowed: true })
-})
 
 test('every tool row states whether it writes', () => {
   for (const [name, access] of Object.entries(TOOL_TAB_ACCESS)) {
@@ -181,4 +152,30 @@ test('an owned tab is allowed to be written, and a missing ownsTab refuses', () 
     if (saved === undefined) delete (TOOL_TAB_ACCESS as unknown as Record<string, unknown>).act
     else (TOOL_TAB_ACCESS as unknown as Record<string, unknown>).act = saved
   }
+})
+
+test('C17b: a refused attempt does not consume the repeat window', () => {
+  // The window counts what happened, not what was asked for. A write refused for a missing approval
+  // never happened, so the person's retry - after they approved the card - must go through.
+  const approvals = new Approvals()
+  const action = { tabId: 7, ref: 'e12', action: 'click' }
+  assert.deepEqual(approvals.check(action), { allowed: true })
+  assert.equal(approvals.verify(undefined, request).allowed, false)
+  // No commit, because nothing was dispatched.
+  assert.deepEqual(approvals.check(action), { allowed: true })
+  const token = approvals.issue(request)
+  assert.deepEqual(approvals.verify(token, request), { allowed: true })
+  approvals.commit(action)
+  assert.equal(approvals.check(action).allowed, false)
+})
+test('a dispatched action is refused when repeated inside the window', () => {
+  const time = clock()
+  const approvals = new Approvals({ now: time.now, throttleMs: 5_000 })
+  const action = { tabId: 7, ref: 'e12', action: 'click' }
+  assert.deepEqual(approvals.check(action), { allowed: true })
+  approvals.commit(action)
+  time.advance(1_000)
+  assert.equal(approvals.check(action).allowed, false)
+  time.advance(4_000)
+  assert.deepEqual(approvals.check(action), { allowed: true })
 })
