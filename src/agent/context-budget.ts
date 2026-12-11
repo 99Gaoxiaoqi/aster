@@ -61,23 +61,20 @@ export const estimateTokens = (text: string): number => {
  */
 export const MAX_TRANSCRIPT_CHARS = 40_000
 
-/**
- * 每条工具结果的字符上限，对齐 Kaze 的 `MAX_RESULT`（800）。
- *
- * 若将来提高这个上限（今天是 800，按"控件清单"至少需要 8,000 级），`cut()` 必须在同一笔里
- * 拿到"保留条数上限"（observe 侧带 `maxItems`），否则一页可能给出上百个 ref。
- * 现在不实现，是因为 800 字符下 `structureCut` 天然只留 3–4 条 —— **这个"天然"只在 800 上成立**。
- */
+/** 纯文本工具结果的字符上限，对齐 Kaze 的 `MAX_RESULT`（800）。结构化结果另有下面的上限。 */
 export const MAX_TOOL_RESULT_CHARS = 800
 
 /**
- * 结构化结果自己的上限（一轮 40,000 的 24%）。
+ * 结构化结果在**轮预算最后一道**上的上限（一轮 40,000 的 24%）。
  *
  * 800 是给"一行日志"定的，按控件清单算太小：一条节点约 137 个字符，800 只能装 5 条。
- * 这里给到 9,500，让 200 个控件的页面 **3 页** 拿完（9,500 ÷ 137.5 ≈ 69 条/页），
- * 而不是 40 页。判据跟着这个数走：改它就要重算页数，别让"≤3 页"变成一句没人核的话。
+ * 9,500 只回答"这一轮还能留下多少"，不回答"下一页从哪儿开始"——后者是 session 的
+ * 12,000 节点预算和 `next` 的职责。不要把这里的数字当成 page size。
  */
 export const MAX_STRUCTURED_RESULT_CHARS = 9_500
+
+/** The message a round-budget cut puts inside the result; pagination must never be implied. */
+export const ROUND_BUDGET_WARNING = '本轮预算不足：结果已按结构裁剪；这不是分页，不能靠 next 补取。'
 
 export interface FitToBudgetResult {
   messages: WireMessageLike[]
@@ -109,6 +106,7 @@ function lastIndexOfRole(messages: readonly WireMessageLike[], role: string): nu
 interface Omission {
   compressed: number
   truncated: number
+  budgetCut: number
   dropped: number
   estimated: number
   budget: number
@@ -119,6 +117,7 @@ interface Omission {
 function noteFor(omission: Omission): string {
   const size = `估算 ${omission.estimated} tokens / ${omission.chars} 字符，预算 ${omission.budget} tokens / ${omission.charBudget} 字符`
   const parts: string[] = []
+  if (omission.budgetCut > 0) parts.push(`${omission.budgetCut} 条工具结果因本轮预算不足被裁剪`)
   if (omission.truncated > 0) parts.push(`${omission.truncated} 条工具结果截到 ${MAX_TOOL_RESULT_CHARS} 字符`)
   if (omission.compressed > 0) parts.push(`${omission.compressed} 条较早的工具结果（换成了占位行）`)
   if (omission.dropped > 0) parts.push(`${omission.dropped} 条较早的对话（整条不再发送）`)
@@ -135,12 +134,12 @@ function noteFor(omission: Omission): string {
  * 四步，顺序是有理由的，不是随便排的：
  *   1. 旧轮里的工具结果换成占位行。体积大半在这里（一次网页读取几千字），而这一轮已经用不上
  *      了；先把体积压下去，能不动对话就不动对话。
- *   2. 还活着（旧轮没压掉、当前轮）的工具结果一律截到 800 字符，和 Kaze 的 `MAX_RESULT` 一致。
- *      最近一次也截：它可能是这一轮唯一的巨物，留着全文等于没有预算。
+ *   2. 还活着的工具结果按自己的上限处理：纯文本截到 800 字符；结构化结果按 9,500 字符
+ *      做结构裁剪。最近一次也处理：它可能是这一轮唯一的巨物，留着全文等于没有预算。
  *   3. 还超，就从最老的一轮开始整轮丢。整轮而不是半轮：半轮会把 tool 应答和它的 tool_call
  *      拆开，请求直接非法。
  *   4. 旧轮丢光了还超，说明这一轮自己就太大。这时才去压这一轮其余的工具结果，最近一次留全
- *      （已经被第 2 步截到 800 字）。
+ *      （已经按第 2 步的上限处理过）。
  *
  * 两个预算同时生效：token（给模型上下文）和字符（给请求体上限，默认 `MAX_TRANSCRIPT_CHARS`）。
  * 先撞到哪个就按哪个裁。四步都做完还在预算之上，就按现状返回（可能是原样），并在 note 里说
@@ -148,19 +147,23 @@ function noteFor(omission: Omission): string {
  * 刚说的话吃掉的列表。
  */
 /**
- * 一条工具结果按**结构**截断：JSON 里的数组装满预算就停，外层补 `complete:false` 与 `next`。
+ * 一条工具结果按**结构**截断：JSON 里的数组装满轮预算就停，外层补 `complete:false`、
+ * `budgetExceeded:true` 和一句“本轮预算不足”。
+ *
+ * 分工先说死：**分页是 session 的事**（它知道 limit / refs / generation），这里只做整轮预算的
+ * 最后一道。所以这里永远不写 `next`——`next` 是“还有下一页”，而“这一轮装不下”不是分页。
+ * 最容易的坏法就是在这里补一个 `next`，模型会一直拉、一直失败；测试会盯住这个字段。
  *
  * 为什么不是按字符切：`slice(0, 800)` 切在 JSON 中间，模型拿到的是**不可 parse 的**片段——
  * 连前十个 ref 都拿不到，而 `observe` 的价值全在 ref 上。按结构切最坏的情况是"少给几条"，
- * 但每一条都可用，且 `next` 说清下一批从哪儿开始。
- *
- * `next` 是**绝对 offset**，与 `observe` 现有的分页语义一字不差（`session.ts` 的 `start`）。
- * 不改成"页内序号"：ref 是那次 observe 里的全局位置，改成页内序号会让第二批从 r0 重新开始，
- * 于是 `act` 点到错的控件——而且这个失效**看起来像成功**（act 返回 ok），比 JSON 不闭合更危险。
+ * 但每一条都可用。
  *
  * 返回 `null` 表示这条结果既装不下、又没有"对象 + 大数组"的形状，调用方退回按字符切。
  */
-export const structureCut = (content: string, ceiling: number): { content: string; truncated: boolean } | null => {
+export const structureCut = (
+  content: string,
+  ceiling: number
+): { content: string; truncated: boolean } | null => {
   let parsed: unknown
   try {
     parsed = JSON.parse(content)
@@ -189,14 +192,26 @@ export const structureCut = (content: string, ceiling: number): { content: strin
   const items = record[field] as unknown[]
   if (items.length === 0) return null
   const siblings = Object.keys(record).filter((name) => name !== field && Array.isArray(record[name]))
-  const render = (k: number): string => {
-    const shaped: Record<string, unknown> = { ...record, [field]: items.slice(0, k), complete: false, next: k }
+  const shape = (kept: unknown[]): Record<string, unknown> => {
+    const shaped: Record<string, unknown> = { ...record, [field]: kept }
     // 平行的兄弟数组（observe 的 `lines` 是 `nodes` 的渲染形态）**整块丢**：它的内容可由主数组推导，
     // 按 k 裁等于为同一条信息付两遍钱——实测 79 字符/条，占一条节点成本的 36%。
+    // `warnings` 也是数组，但它是人话而不是平行数据，下面单独保留并追加预算警告。
     for (const name of siblings) shaped[name] = []
-    return JSON.stringify(shaped)
+    // A round-budget cut has no next page. Remove the field even when session supplied one: the
+    // model must not turn "this round is full" into "ask again for the next page".
+    delete shaped.next
+    shaped.complete = false
+    shaped.budgetExceeded = true
+    const warnings = Array.isArray(record.warnings)
+      ? record.warnings.filter((warning): warning is string => typeof warning === 'string')
+      : []
+    if (!warnings.includes(ROUND_BUDGET_WARNING)) warnings.push(ROUND_BUDGET_WARNING)
+    shaped.warnings = warnings
+    return shaped
   }
-  // 二分找最大的 k（1 ≤ k ≤ items.length）使整条装得下。800 字符的规模下，几次 render 就够。
+  const render = (k: number): string => JSON.stringify(shape(items.slice(0, k)))
+  // 二分找最大的 k（1 ≤ k ≤ items.length）使整条装得下；这个规模下几次 render 就够。
   let low = 1
   let high = items.length
   let best = 0
@@ -210,28 +225,16 @@ export const structureCut = (content: string, ceiling: number): { content: strin
     }
   }
   if (best > 0) return { content: render(best), truncated: true }
-  // 单条就超预算：把它内部的字符串截短，而不是给 0 条。
-  // 给 0 条等于 `next` 停在原地，模型会拉着同一页死循环——那比多给几条更坏。
-  const one = (record[field] as unknown[]).slice(0, 1)
-  while (shortenLongestString(one[0]) && renderWith(record, field, siblings, one).length > ceiling) {
-    // shortenLongestString 每轮把最长的那个字符串砍半，够 800 字符的规模收敛得很快
+  // 单条就超预算：把它内部的字符串截短，而不是给 0 条；0 条等于一个 ref 都不给。
+  const one = [items[0]]
+  const renderOne = (): string => JSON.stringify(shape(one))
+  while (shortenLongestString(one[0]) && renderOne().length > ceiling) {
+    // shortenLongestString 每轮把最长的那个字符串砍半，这个规模收敛得很快
   }
-  const smallest = renderWith(record, field, siblings, one)
+  const smallest = renderOne()
   // 砍到只剩 1 条还装不下，说明超预算的不是数组、而是旁边某个长字段。
   // 那就没有"保住可用 refs"可言了，交回按字符切——返回一条超预算的结果比切掉更坏。
   return smallest.length <= ceiling ? { content: smallest, truncated: true } : null
-}
-
-/** 用给定的一份主数组渲染（B5 用：主数组只留 1 条，其余按 1 条裁）。 */
-const renderWith = (
-  record: Record<string, unknown>,
-  field: string,
-  siblings: readonly string[],
-  kept: unknown[]
-): string => {
-  const shaped: Record<string, unknown> = { ...record, [field]: kept, complete: false, next: kept.length }
-  for (const name of siblings) shaped[name] = (record[name] as unknown[]).slice(0, 1)
-  return JSON.stringify(shaped)
 }
 
 /** 把 `node` 里最长的字符串砍半；没有可砍的（全都 ≤ 8 字符）就返回 false。 */
@@ -303,6 +306,7 @@ export const fitToBudget = (
       note: noteFor({
         compressed: 0,
         truncated: 0,
+        budgetCut: 0,
         dropped: 0,
         estimated: beforeTokens,
         budget,
@@ -321,6 +325,7 @@ export const fitToBudget = (
   let compressed = 0
   let dropped = 0
   const truncatedIndexes = new Set<number>()
+  const budgetCutIndexes = new Set<number>()
 
   const live = (): WireMessageLike[] => out.filter((_, index) => keep[index] === true)
   const liveTokens = (): number => tokensOf(live())
@@ -333,15 +338,17 @@ export const fitToBudget = (
     const placeholder = toolPlaceholder(message.content.length)
     if (target.content === placeholder) return
     target.content = placeholder
-    // 这条已经换成占位行，不再算"截到 800 字"。
+    // 这条已经换成占位行，不再算"截到 800 字"或"轮预算裁剪"。
     truncatedIndexes.delete(index)
+    budgetCutIndexes.delete(index)
     compressed += 1
   }
   /**
-   * 截到 800 字符。
+   * 按工具结果自己的上限截：纯文本 800 字符，结构化 9,500 字符。
    *
-   * 先试结构化：能 parse 成对象且含大数组时，保留前 k 条并补 `complete:false` + `next`，
-   * 结果是**合法 JSON**，模型仍能 act 前 k 个 ref。不是那个形状才退回按字符切——
+   * 先试结构化：能 parse 成对象且含大数组时，保留前 k 条，结果是**合法 JSON**。
+   * 这里是轮预算模式，结果带 `complete:false` + `budgetExceeded:true` + 一句警告，
+   * 且**没有 `next`**；模型不会把预算不足误读成还有下一页。不是那个形状才退回按字符切——
    * 纯文本结果没有结构可依，切了至少还留着开头那句结论。
    */
   const cut = (index: number): void => {
@@ -354,7 +361,7 @@ export const fitToBudget = (
     if (structured !== null) {
       target.content = structured.content
       // 压缩后本来就装得下 ⇒ 一个字段都没少，那不是截断，别在 note 里记一笔。
-      if (structured.truncated) truncatedIndexes.add(index)
+      if (structured.truncated) budgetCutIndexes.add(index)
       return
     }
     // 保留开头：工具结果的开头通常是结论，去掉的是后面那段正文。
@@ -368,7 +375,7 @@ export const fitToBudget = (
     compress(index)
   }
 
-  // 第 2 步：还活着的工具结果封顶 800 字符。
+  // 第 2 步：还活着的工具结果按自己的上限处理（文本 800 / 结构 9,500）。
   for (let index = 0; index < out.length; index += 1) {
     if (keep[index] === true) cut(index)
   }
@@ -393,7 +400,7 @@ export const fitToBudget = (
     }
   }
 
-  // 第 4 步：这一轮太大。压它自己的工具结果，最近一次留全（已在第 2 步截到 800 字）。
+  // 第 4 步：这一轮太大。压它自己的工具结果，最近一次留全（已按第 2 步的上限处理）。
   if (!fits()) {
     for (let index = Math.max(tailStart, 0); index < out.length && !fits(); index += 1) {
       if (messages[index]?.role !== 'tool' || index === newestTool) continue
@@ -403,12 +410,14 @@ export const fitToBudget = (
 
   const fitted = live()
   const truncated = [...truncatedIndexes].filter((index) => keep[index] === true).length
+  const budgetCut = [...budgetCutIndexes].filter((index) => keep[index] === true).length
   return {
     messages: fitted,
     dropped,
     note: noteFor({
       compressed,
       truncated,
+      budgetCut,
       dropped,
       estimated: tokensOf(fitted),
       budget,
