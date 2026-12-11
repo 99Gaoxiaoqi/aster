@@ -12,13 +12,22 @@
  * connected. Layer 3 (open settings, add a task, reopen the app and see it) still needs a window.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
 const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+
+/** Every file that may register a handler: the root plus one file per family under `src/main/ipc/`. */
+const handlerCorpus = (): string => {
+  const files = [read('src/main/index.ts')]
+  for (const name of readdirSync(path.join(REPO_ROOT, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) files.push(read(`src/main/ipc/${name}`))
+  }
+  return code(files.join('\n'))
+}
 
 const CHANNELS = ['aster:scheduled:list', 'aster:scheduled:add', 'aster:scheduled:remove', 'aster:scheduled:set']
 
@@ -35,11 +44,11 @@ test('the preload invokes every scheduled channel', () => {
 })
 
 test('main serves every scheduled channel', () => {
-  const main = code(read('src/main/index.ts'))
+  const handlers = handlerCorpus()
   for (const channel of CHANNELS) {
-    assert.ok(main.includes(`handle('${channel}'`), `${channel} has no handler`)
+    assert.ok(handlers.includes(`handle('${channel}'`), `${channel} has no handler`)
   }
-  assert.match(main, /new ScheduledStore\(/, 'the handlers exist but no store is constructed')
+  assert.match(code(read('src/main/index.ts')), /new ScheduledStore\(/, 'the handlers exist but no store is constructed')
 })
 
 test('the view reads window.aster.scheduled, with no cast standing in for the missing member', () => {

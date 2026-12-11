@@ -42,6 +42,8 @@ import { registerGroupsIpc } from './ipc/groups'
 import { registerTabsIpc } from './ipc/tabs'
 import { registerSignInsIpc } from './ipc/signins'
 import { registerSettingsIpc } from './ipc/settings'
+import { registerToolbarIpc } from './ipc/toolbar'
+import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
@@ -4559,23 +4561,10 @@ function registerIpc(): void {
     manager.setZoomStore(zoomStore)
     return manager.resetZoom()
   })
-  // The sidebar toolbar's pins: a file of its own, like zoom levels, so a settings write cannot
-  // overwrite layout (and the reverse). Each call returns the list that is now on disk - the bar
-  // draws that, not what it asked for, so a rejected id never appears and then disappears.
-  ipcMain.handle('aster:toolbar:list', () => toolbarStore?.list() ?? [])
-  ipcMain.handle('aster:toolbar:pin', (_event, id: string) => toolbarStore?.pin(id) ?? [])
-  ipcMain.handle('aster:toolbar:unpin', (_event, id: string) => toolbarStore?.unpin(id) ?? [])
-  ipcMain.handle('aster:toolbar:reorder', (_event, ids: string[]) => toolbarStore?.reorder(ids) ?? [])
+  registerToolbarIpc({ toolbarStore: () => toolbarStore })
   registerSettingsAgentIpc({ settings: () => settings, agent: () => agent, activityRuntime: () => activityRuntime })
 
-  ipcMain.handle('aster:scheduled:list', () => scheduled?.list() ?? [])
-  ipcMain.handle('aster:scheduled:add', (_event, request: { spec: unknown }) =>
-    scheduled?.add(request?.spec) ?? null
-  )
-  ipcMain.handle('aster:scheduled:remove', (_event, id: string) => scheduled?.remove(id) ?? false)
-  ipcMain.handle('aster:scheduled:set', (_event, request: { id: string; enabled: boolean }) =>
-    scheduled?.setEnabled(request?.id, request?.enabled) ?? false
-  )
+  registerScheduledIpc({ scheduled: () => scheduled })
   ipcMain.handle('aster:history:list', (_event, options: { query?: string; limit?: number } = {}) => {
     // The display merge, not the store's stream: imported visits were appended to their own file and the store
     // never reads it. `suggest` below stays on the raw store - see the note on `historyListRows`.
