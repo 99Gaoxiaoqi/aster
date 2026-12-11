@@ -1,15 +1,16 @@
 /**
  * How many tabs may hold a live page, and what happens to the rest.
  *
- * Three numbers, and the reason each is a number rather than a preference:
+ * Two numbers, and the reason each is a number rather than a preference:
  *
  *   20  pages awake for the whole browser. Past this the machine starts swapping and every tab gets
  *       slower, which reads to a person as "the browser is broken" rather than "too many tabs".
  *   10  of those may belong to the agent. An agent opens tabs faster than anyone watches them, so the
  *       agent gets its own budget instead of spending the user's.
- *   20s how long a wake request waits for room before failing. A request that waits forever looks
- *       identical to one that was dropped, and silently dropped work is the failure mode this module
- *       exists to prevent: the caller gets an explicit timeout and can say so.
+ *   no queue. A wake request that cannot find room is refused immediately, with the reason,
+ *       through the caller's own report. There used to be a `hasTimedOut` here, tested and never
+ *       called: a queue nobody can see is a delay before the same silence, and a function that
+ *       looks like a policy but has no caller is worse than no function at all. Deleted in #73.
  *
  * The policy is deliberately dull: the least recently active tab is the one suspended, a pinned tab is
  * never suspended, and the tab that asked for room is never the one given up. Anything cleverer (sleep
@@ -34,13 +35,11 @@ export interface WakeTab {
 export interface WakeLimits {
   readonly totalAwake: number
   readonly agentAwake: number
-  readonly decisionTimeoutMs: number
 }
 
 export const DEFAULT_WAKE_LIMITS: WakeLimits = {
   totalAwake: 20,
-  agentAwake: 10,
-  decisionTimeoutMs: 20_000
+  agentAwake: 10
 }
 
 export type WakePlan =
@@ -109,19 +108,3 @@ export const planWake = (
   return { outcome: 'wake', wake: id, suspend }
 }
 
-/**
- * Whether a queued request has waited long enough to be called a failure.
- *
- * **No caller today, on purpose.** The wake path refuses immediately and says why through a system
- * notification, because there is no surface that could show "waiting" - and a queue nobody can see is
- * just a delay before the same silence. This stays here, with its clock, for the day a queue has
- * somewhere to be displayed; until then connecting it would turn a visible refusal into a hidden wait.
- *
- * Called with the time the request was queued, so the caller never has to remember a deadline: the
- * decision and its clock live in one place.
- */
-export const hasTimedOut = (
-  queuedAt: number,
-  now: number,
-  limits: WakeLimits = DEFAULT_WAKE_LIMITS
-): boolean => Number.isFinite(queuedAt) && Number.isFinite(now) && now - queuedAt >= limits.decisionTimeoutMs
