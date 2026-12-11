@@ -141,7 +141,7 @@ export interface ExpectAnswer {
 /** What the page script answered. Loose on purpose: it crossed a world boundary as JSON. */
 type PageAnswer = Record<string, unknown>
 
-const withTimeout = async <T>(work: Promise<T>, ms: number): Promise<{ value?: T; timedOut: boolean }> => {
+export const withTimeout = async <T>(work: Promise<T>, ms: number): Promise<{ value?: T; timedOut: boolean }> => {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<{ timedOut: true }>((resolve) => {
     timer = setTimeout(() => resolve({ timedOut: true }), ms)

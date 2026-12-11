@@ -6,7 +6,7 @@ import { NETWORK_BODY_MAX } from './network-log'
 import { approvals } from './interaction/approval'
 import { DialogLog } from './interaction/dialog-log'
 import { networkSourceOf } from './interaction/network-source'
-import { Interaction } from './interaction/session'
+import { EXPECT_MAX_TIMEOUT_MS, Interaction, withTimeout } from './interaction/session'
 import { refProblemMessage, type RefProblem } from './interaction/refs'
 import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './tool-tab-guard'
 import { ownerForAgent } from './tab-owner'
@@ -513,11 +513,26 @@ export class AgentHost {
             : 'best'
         const itemId = optionalString(args.itemId)
         const url = optionalString(args.url)
-        return this.browser.mediaDownload(targetId ?? undefined, {
-          ...(itemId !== undefined ? { itemId } : {}),
-          ...(url !== undefined ? { url } : {}),
-          quality
-        })
+        // A page with no media used to spend 51.7 s here and then answer nothing. The wait is inside
+        // media.download (#84 narrows that path); this is the outer bound, so the model gets a
+        // sentence instead of a dead request.
+        //
+        // The message must not say "aborted": this timer cannot cancel the probe, and claiming
+        // otherwise would be the same lie as reporting an incomplete read as complete.
+        const answered = await withTimeout(
+          this.browser.mediaDownload(targetId ?? undefined, {
+            ...(itemId !== undefined ? { itemId } : {}),
+            ...(url !== undefined ? { url } : {}),
+            quality
+          }),
+          EXPECT_MAX_TIMEOUT_MS
+        )
+        if (answered.timedOut) {
+          throw new Error(
+            `download_video 在 ${EXPECT_MAX_TIMEOUT_MS / 1000} s 内没有拿到结果；底层探测可能仍在跑。`
+          )
+        }
+        return answered.value
       }
       case 'media': {
         const program = args.program
@@ -527,7 +542,16 @@ export class AgentHost {
         if (!Array.isArray(args.args) || !args.args.every((entry) => typeof entry === 'string')) {
           throw new Error('media.args must be an array of strings.')
         }
-        return this.browser.mediaRun(targetId ?? undefined, program, args.args as string[])
+        const answered = await withTimeout(
+          this.browser.mediaRun(targetId ?? undefined, program, args.args as string[]),
+          EXPECT_MAX_TIMEOUT_MS
+        )
+        if (answered.timedOut) {
+          throw new Error(
+            `media ${program} 在 ${EXPECT_MAX_TIMEOUT_MS / 1000} s 内没有返回；进程可能仍在跑。`
+          )
+        }
+        return answered.value
       }
       case 'confirm_action': {
         const detail = optionalString(args.detail)
