@@ -262,7 +262,7 @@ test('a response the renderer no longer holds is reported, not returned as an em
   )
 })
 
-test('warm is bounded and returns normally, and the tool then says why it was not watching', async () => {
+test('warm is bounded and returns normally, and the tool then says why it was not watching', { timeout: 5_000 }, async () => {
   const stalled = new FakeTarget()
   // A webContents that never commits can leave Network.enable unanswered (measured by a reviewer: a page
   // with no renderer never answers). The page must still open and the tool must say so.
