@@ -18,7 +18,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { detectCliEngines, forgetCliEngines, unusableEngines } from '../src/agent/cli-detect'
 import { anyEngineUsable, engineSettingsRows, KNOWN_CLI_ENGINES } from '../src/shared/engine-settings'
+import { CLAUDE_ENGINE, CODEX_ENGINE } from '../src/shared/engines'
 import type { EngineInfo } from '../src/shared/engines'
 
 const engine = (over: Partial<EngineInfo> & { id: string }): EngineInfo => ({
@@ -107,4 +109,43 @@ test('an unusable entry with a blank reason still renders as unusable', () => {
   assert.equal(rows.length, 1)
   assert.equal(rows[0]?.state, 'unusable')
   assert.equal(rows[0]?.reason, undefined)
+})
+
+test('a CLI that was never found reaches the section as missing, not unusable', async () => {
+  // The seam that made `missing` unreachable: `unusableEngines` used to pass every
+  // `available === false` row through, and the not-found row is one of those. Its input is the real
+  // probe output here, not a hand-built array - the hand-built arrays above stayed green throughout.
+  forgetCliEngines()
+  const launches = await detectCliEngines({
+    env: { PATH: 'C:\\nothing-here', PATHEXT: '.EXE' },
+    platform: 'win32',
+    exists: () => false
+  })
+  const unavailable = unusableEngines(launches)
+  assert.deepEqual(unavailable, [], 'a CLI Aster never found was never probed, so nothing about it can be unusable')
+  const rows = engineSettingsRows({ unavailableEngines: unavailable })
+  assert.deepEqual(rows.map((row) => row.id), [...KNOWN_CLI_ENGINES])
+  assert.ok(rows.every((row) => row.state === 'missing'), 'not found anywhere is the missing row')
+  assert.ok(rows.every((row) => row.reason === undefined), 'missing carries no reason: nothing said anything')
+  forgetCliEngines()
+})
+
+test('a CLI that was found and failed is the only thing that reads as unusable', async () => {
+  forgetCliEngines()
+  const launches = await detectCliEngines({
+    env: { PATH: 'C:\\mock', PATHEXT: '.EXE' },
+    platform: 'win32',
+    exists: (path) => path.toLowerCase().endsWith('claude.exe'),
+    run: async () => ({ ok: false, stdout: '', stderr: 'boom', code: 7, durationMs: 12 })
+  })
+  const unavailable = unusableEngines(launches)
+  assert.equal(unavailable.length, 1)
+  assert.equal(unavailable[0]?.id, CLAUDE_ENGINE)
+  assert.equal(unavailable[0]?.failure, 'exit')
+  assert.match(unavailable[0]?.reason ?? '', /exited with 7/)
+  const rows = engineSettingsRows({ unavailableEngines: unavailable })
+  assert.equal(rows.find((row) => row.id === CLAUDE_ENGINE)?.state, 'unusable')
+  assert.equal(rows.find((row) => row.id === CODEX_ENGINE)?.state, 'missing', 'the other CLI was not found and is still missing')
+  assert.ok(rows.every((row) => row.reason !== 'not installed'), 'the not-found sentence must not come back as a reason')
+  forgetCliEngines()
 })

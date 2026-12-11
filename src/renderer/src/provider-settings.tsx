@@ -34,8 +34,10 @@ export function ProviderSettings(): ReactElement {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
-  // What the last probe could not use. The reason is shown verbatim: translating it here would make a
-  // second vocabulary for the same fact, and the agent process already worded it for a person.
+  // What the last probe could not use - found, and unwilling to answer. A CLI Aster never found is not
+  // in this list: it was never probed, so "not installed" here would have been a guess in English, and the
+  // engines section is the one place that says "not found". The reason is shown verbatim: translating it
+  // here would make a second vocabulary for the same fact, and the agent already worded it for a person.
   const unavailable = useShell((state) => state.agent.unavailableEngines)
 
   // Seeded from the store, and re-seeded only when the provider actually changes: re-seeding on every
