@@ -18,6 +18,12 @@ import test from 'node:test'
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const source = (file: string): string => readFileSync(path.join(REPO_ROOT, file), 'utf8')
+/**
+ * The two files that can hold these handlers: the composition root, and the skills IPC family it was
+ * extracted into. A check that knew only about `index.ts` fails the moment a family moves - which is what
+ * happened here, and it fails loudly instead of quietly asserting nothing.
+ */
+const mainFiles = (): string[] => [source('src/main/index.ts'), source('src/main/ipc/skills.ts')]
 
 test('turning capture on installs into the pages that are already open', () => {
   const manager = source('src/main/browser-manager.ts')
@@ -83,18 +89,19 @@ test('the capture script is installed again once the new document exists', () =>
 })
 
 test('a private window cannot open a recording', () => {
-  const index = source('src/main/index.ts')
-  const at = index.indexOf("ipcMain.handle('aster:skills:record'")
+  const text = mainFiles().find((file) => file.includes("ipcMain.handle('aster:skills:record'")) ?? ''
+  const at = text.indexOf("ipcMain.handle('aster:skills:record'")
   assert.ok(at > 0, 'the record handler moved; update this check')
-  const body = index.slice(at, index.indexOf('\n  })', at))
+  const body = text.slice(at, text.indexOf('\n  })', at))
   assert.ok(body.includes("context.kind !== 'regular'"), 'the window kind decides, not a second flag')
   assert.ok(body.indexOf("context.kind !== 'regular'") < body.indexOf("handle(recording ? 'stop' : 'start')"), 'refuse before starting')
 })
 
 test('page steps and navigation steps reach the same session', () => {
-  const index = source('src/main/index.ts')
-  const at = index.indexOf('ipcMain.on(RECORD_STEP_CHANNEL')
+  const text = mainFiles().find((file) => file.includes('ipcMain.on(RECORD_STEP_CHANNEL')) ?? ''
+  const at = text.indexOf('ipcMain.on(RECORD_STEP_CHANNEL')
   assert.ok(at > 0, 'the step listener moved; update this check')
-  const body = index.slice(at, index.indexOf('\n  })', at))
-  assert.ok(body.includes('recorder?.push('), 'a page step goes through the one recorder, so the file format has one author')
+  const body = text.slice(at, text.indexOf('\n  })', at))
+  // The recorder is injected now (`deps.recorder()`), so the same call is spelled one layer out.
+  assert.ok(/recorder\(\)\?\.push\(/.test(body), 'a page step goes through the one recorder, so the file format has one author')
 })

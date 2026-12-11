@@ -11,7 +11,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
@@ -20,9 +20,28 @@ import { ACTIONS, RENDERER_ONLY, accelerators, channelFor, matchActions } from '
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const MAIN = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
 
+/**
+ * Every file that registers a handler: the composition root, plus one file per IPC family under
+ * `src/main/ipc/`. Reading only `index.ts` would have quietly stopped covering a family the moment it
+ * was extracted - the set would shrink and this test would go on passing.
+ */
+const mainSources = (): string[] => {
+  const dir = path.join(REPO_ROOT, 'src', 'main')
+  const families = path.join(dir, 'ipc')
+  const files = [path.join(dir, 'index.ts')]
+  try {
+    for (const name of readdirSync(families)) if (name.endsWith('.ts')) files.push(path.join(families, name))
+  } catch {
+    // No family directory yet: index.ts is still the only registrant.
+  }
+  return files.map((file) => readFileSync(file, 'utf8'))
+}
+
 const handledChannels = (): Set<string> => {
   const found = new Set<string>()
-  for (const match of MAIN.matchAll(/ipcMain\.handle\(\s*'([^']+)'/g)) found.add(match[1])
+  for (const source of mainSources()) {
+    for (const match of source.matchAll(/ipcMain\.(?:handle|on)\(\s*'([^']+)'/g)) found.add(match[1])
+  }
   return found
 }
 
