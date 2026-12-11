@@ -226,18 +226,21 @@ export class Interaction {
     // Measuring here - the only place that knows how big this answer will be - lets the answer arrive
     // whole and say how to ask for less, instead of arriving broken and saying nothing useful.
     const kept = withinListBudget(nodes)
-    if (kept.length < nodes.length) {
-      warnings.push(
-        `结果有 ${total} 个控件，按当前 limit 会超出单次预算：已返回前 ${kept.length} 个。` +
-          `请减小 limit，或改用 format:'aria'（更短、默认 80 条）。`
-      )
-    }
+    const cut = kept.length < nodes.length
+    // Front-loaded on purpose. The round budget cuts from the end, and `warnings` is the last field: a
+    // notice there is only readable when nothing was cut, which is the one case that does not need it.
+    // The first line is inside the first 800 characters no matter how large the rest of the answer is.
+    const notice = cut
+      ? `⚠ 结果有 ${total} 个控件，超出单次预算：这里只给了前 ${kept.length} 个的 ref。` +
+        `请减小 limit 或改用 format:'aria'（更短、默认 80 条）。`
+      : null
+    if (notice !== null) warnings.push(notice)
     return {
       tabId,
       url: typeof value.url === 'string' ? value.url : contents.getURL(),
       title: typeof value.title === 'string' ? value.title : contents.getTitle(),
       generation,
-      lines: kept.map(readable),
+      lines: notice === null ? kept.map(readable) : [notice, ...kept.map(readable)],
       nodes: kept,
       complete: kept.length === nodes.length && value.next === null,
       next: kept.length < nodes.length ? start + kept.length : typeof value.next === 'number' ? value.next : null,

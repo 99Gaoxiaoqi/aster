@@ -10,6 +10,8 @@
  * delete the warning => the second fails, while the trim still happens.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
 
 import {
@@ -55,4 +57,11 @@ test('an oversized list is trimmed instead of being cut by the round budget', ()
 test('a list that fits is returned untouched', () => {
   const few = [node(0), node(1)]
   assert.deepEqual(withinListBudget(few), few)
+})
+
+test('the guidance is front-loaded, because the cut takes the tail', () => {
+  // The budget keeps the first 800 characters of the newest result. `warnings` is serialised last and
+  // `nodes` after `lines`, so a notice placed there is exactly what gets cut. The first line is not.
+  const source = readFileSync(path.join(String(process.env.ASTER_REPO_ROOT), 'src/main/interaction/session.ts'), 'utf8')
+  assert.match(source, /lines: notice === null \? kept\.map\(readable\) : \[notice, \.\.\.kept\.map\(readable\)\]/)
 })
