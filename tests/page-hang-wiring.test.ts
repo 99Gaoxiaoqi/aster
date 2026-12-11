@@ -13,13 +13,22 @@
  * Layer 3 - a real page actually hanging and the row appearing - needs a window and a page told to block.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
 const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+
+/** Every file that may register a handler: the root plus one file per family under `src/main/ipc/`. */
+const handlerCorpus = (): string => {
+  const files = [read('src/main/index.ts')]
+  for (const name of readdirSync(path.join(REPO_ROOT, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) files.push(read(`src/main/ipc/${name}`))
+  }
+  return code(files.join('\n'))
+}
 
 test('browser-manager listens to both reports and feeds the state machine', () => {
   const manager = code(read('src/main/browser-manager.ts'))
@@ -33,7 +42,7 @@ test('browser-manager listens to both reports and feeds the state machine', () =
 test('the dialog is broadcast, and the answer comes back through one channel', () => {
   const main = code(read('src/main/index.ts'))
   assert.match(main, /manager\.hangSink = \(dialog\) => sendTo\(context, \{ type: 'hang', dialog \}\)/, 'the state never reaches a window')
-  assert.match(main, /handle\('aster:page:hang'/, 'there is no way to answer the dialog')
+  assert.match(handlerCorpus(), /handle\('aster:page:hang'/, 'there is no way to answer the dialog')
   assert.match(read('src/preload/index.ts'), /invoke\('aster:page:hang'/, 'the preload does not expose the answer')
   assert.match(read('src/shared/ipc.ts'), /'aster:page:hang':/, 'the contract does not declare the answer')
 })
