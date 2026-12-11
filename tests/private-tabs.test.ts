@@ -65,7 +65,13 @@ test('the tab says it is private, so the strip can show it', () => {
 
 test('the action and its channel agree, which is what makes the key work', () => {
   // The action-table gate derives the channel name from the action id; this is the pair that has to match.
-  const main = source('src/main/index.ts')
+  // The family may live in the root or in a file under `src/main/ipc/`; a reader that only knew the
+  // root would pass by finding nothing.
+  const handlers = [source('src/main/index.ts')]
+  for (const name of fs.readdirSync(path.join(REPO_ROOT, 'src/main/ipc'))) {
+    if (name.endsWith('.ts')) handlers.push(source(`src/main/ipc/${name}`))
+  }
+  const main = handlers.join('\n')
   assert.match(main, /handle\('aster:tabs:newPrivate'/, 'no handler for the private-tab action')
   assert.match(source('src/shared/actions.ts'), /id: 'tabs:newPrivate'/, 'the action is gone from the table')
 })

@@ -17,10 +17,23 @@
 // This started life as a script under scripts/. It is a test because a rule with no enforcement is a preference,
 // and because the script was deleted with the night's scratch cleanup while the rule still had three open cases.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 
 const MAIN = 'src/main/index.ts'
+
+/**
+ * Every file that may register a handler: the composition root plus one file per family under
+ * `src/main/ipc/`. Reading only the root would quietly drop a family's channels from this rule the
+ * moment they were extracted - and the KNOWN_GAPS list would go stale instead of shrinking.
+ */
+const handlerSource = (): string => {
+  const sources = [readFileSync(MAIN, 'utf8')]
+  for (const name of readdirSync('src/main/ipc')) {
+    if (name.endsWith('.ts')) sources.push(readFileSync(`src/main/ipc/${name}`, 'utf8'))
+  }
+  return sources.join('\n')
+}
 const MANAGER = 'src/main/browser-manager.ts'
 
 /**
@@ -104,7 +117,7 @@ const unnormalised = (mainSource: string, managerSource: string): { found: Findi
 }
 
 test('the reader finds the handlers it claims to check', () => {
-  const { examined } = unnormalised(readFileSync(MAIN, 'utf8'), readFileSync(MANAGER, 'utf8'))
+  const { examined } = unnormalised(handlerSource(), readFileSync(MANAGER, 'utf8'))
   // A scan that read nothing must not look like a scan that found nothing: the version of this check that
   // reported "all clean" had matched zero handlers, because its regex ended in `$` without the `m` flag.
   assert.ok(examined >= 90, `only ${examined} handlers examined - the reader has drifted from the file`)
@@ -132,7 +145,7 @@ test('the rule can fail: a synthetic delegate with no fallback is reported, a vo
 })
 
 test('no handler hands the renderer an undefined it could have called null', () => {
-  const { found } = unnormalised(readFileSync(MAIN, 'utf8'), readFileSync(MANAGER, 'utf8'))
+  const { found } = unnormalised(handlerSource(), readFileSync(MANAGER, 'utf8'))
   const known = new Set(KNOWN_GAPS.map((gap) => gap.channel))
   const unexpected = found.filter((entry) => !known.has(entry.channel))
 
@@ -144,7 +157,7 @@ test('no handler hands the renderer an undefined it could have called null', () 
 })
 
 test('every named gap is still a gap, and still has the same fix', () => {
-  const { found } = unnormalised(readFileSync(MAIN, 'utf8'), readFileSync(MANAGER, 'utf8'))
+  const { found } = unnormalised(handlerSource(), readFileSync(MANAGER, 'utf8'))
   const byChannel = new Map(found.map((entry) => [entry.channel, entry]))
   for (const gap of KNOWN_GAPS) {
     const live = byChannel.get(gap.channel)
