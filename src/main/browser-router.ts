@@ -66,6 +66,13 @@ export interface AgentBrowser {
    * from hiding it.
    */
   ownsTab(caller: string, id: number): boolean
+  /**
+   * The tab's `webContents`, for the tools that must run inside the page (isolated-world scripts,
+   * dialog events). Declared here for the same reason `ownsTab` is: the implementation has existed
+   * since before this interface did, and a member the type does not admit is a member whose
+   * deletion nothing notices.
+   */
+  webContentsOf(id: number): WebContents | null
   readTab(id?: number, maxChars?: number): Promise<TabReadResult>
   screenshotTab(id?: number): Promise<TabScreenshotResult>
   openAgentTab(url: string, group?: string, profileId?: string, owner?: string): Promise<TabInfo>
