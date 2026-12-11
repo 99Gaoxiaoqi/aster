@@ -4080,7 +4080,13 @@ function registerIpc(): void {
       return answer
     })
   })
-  ipcMain.handle('aster:agent:stop', () => agent?.stop())
+  ipcMain.handle('aster:agent:stop', async () => {
+    // The order is the whole fix: stop first, so the round is really over, then settle what its cut-off tool
+    // calls left behind. Settling first would race a call that is about to finish, and the tab would flip back
+    // to "working" a moment after the person asked it to stop.
+    await agent?.stop()
+    return browserRouter?.settlePresenceAfterStop() ?? 0
+  })
   ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; index: number }) =>
     agent?.stopSubagent(input) ?? false
   )

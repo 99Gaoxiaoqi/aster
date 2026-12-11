@@ -104,6 +104,18 @@ export const CAN_START_ROUND: Readonly<Record<AgentState, boolean>> = {
   done: true
 }
 
+/**
+ * The states a stopped round has to settle, and the event that settles them.
+ *
+ * Only these two: a stop ends work that is in progress. error is already final, and done is a result
+ * nobody has read yet - stopping must not quietly mark it as read.
+ */
+export const SETTLED_BY_STOP: readonly AgentState[] = ['running', 'awaiting-input']
+
+export const shouldSettleAfterStop = (state: AgentState): boolean => SETTLED_BY_STOP.includes(state)
+
+export const SETTLE_EVENT_ON_STOP = 'session:reset' as const
+
 /** What the user is told, one sentence per state. A new state cannot ship without an answer. */
 export const LABEL: Readonly<Record<AgentState, string>> = {
   idle: 'Ready',

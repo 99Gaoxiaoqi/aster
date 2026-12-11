@@ -370,5 +370,18 @@ export class BrowserRouter implements AgentBrowser {
     const browser = this.find(tabId)
     return browser === null ? { ok: false, reason: 'unknown-tab' } : browser.applyPresence(tabId, event)
   }
+
+  /**
+   * Tell every window the round is over, once, when the person stops it.
+   *
+   * The router is the only place that can see all windows, and a stopped round can have left a tool call in
+   * flight in any of them. Returns how many tabs actually moved, so the caller can say a number instead of
+   * claiming success.
+   */
+  settlePresenceAfterStop(): number {
+    let settled = 0
+    for (const browser of this.regular()) settled += browser.settlePresenceAfterStop()
+    return settled
+  }
 }
 
