@@ -41,20 +41,22 @@ import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerDataClearIpc } from './ipc/data-clear'
 import { registerDataCountsIpc } from './ipc/data-counts'
 import { registerDataUndoIpc } from './ipc/data-undo'
+import { registerDownloadsIpc } from './ipc/downloads'
 import { registerDraftIpc } from './ipc/draft'
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
 import { registerGroupsIpc } from './ipc/groups'
+import { registerHistoryIpc } from './ipc/history'
 import { registerLayoutIpc } from './ipc/layout'
+import { registerMcpIpc } from './ipc/mcp'
+import { registerMediaIpc } from './ipc/media'
 import { registerOrganizeIpc } from './ipc/organize'
+import { registerPageIpc } from './ipc/page'
 import { registerPermissionIpc } from './ipc/permission'
 import { registerPinsIpc } from './ipc/pins'
-import { registerRoutesIpc } from './ipc/routes'
-import { registerHistoryIpc } from './ipc/history'
-import { registerMediaIpc } from './ipc/media'
-import { registerPageIpc } from './ipc/page'
 import { registerProfilesIpc } from './ipc/profiles'
 import { registerRemoteIpc } from './ipc/remote'
+import { registerRoutesIpc } from './ipc/routes'
 import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSearchIpc } from './ipc/search'
 import { registerSettingsIpc } from './ipc/settings'
@@ -62,10 +64,12 @@ import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerSignInsIpc } from './ipc/signins'
 import { registerSiteSearchIpc } from './ipc/site-search'
 import { registerSkillsIpc } from './ipc/skills'
+import { registerSleepIpc } from './ipc/sleep'
 import { registerSpacesIpc } from './ipc/spaces'
 import { registerTabsIpc } from './ipc/tabs'
 import { registerToolbarIpc } from './ipc/toolbar'
 import { registerWindowIpc } from './ipc/window'
+import { registerZoomIpc } from './ipc/zoom'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -91,7 +95,6 @@ import { FaviconStore, ICON_SCHEME } from './favicon-store'
 import { siteTrust, type CertificateFacts } from './site-trust'
 import { SUGGESTION_TIMEOUT_MS, fetchSuggestions } from './search-suggestions'
 import { worthSuggesting } from '../shared/search-suggest'
-import { DEFAULT_SLEEP_POLICY, planSleep, stillSleepable, type SleepPolicy } from './tab-sleep'
 import {
   PREVIEW_WIDTH,
   canPreview,
@@ -3803,8 +3806,7 @@ function registerIpc(): void {
     agentRun
   })
 
-  ipcMain.handle('aster:mcp:states', () => agent?.mcpStates() ?? { states: [], problem: null })
-  ipcMain.handle('aster:mcp:reload', () => agent?.reloadMcp() ?? { states: [], problem: null })
+  registerMcpIpc({ agent: () => agent })
 
   registerDraftIpc({ app })
   registerPermissionIpc({ browserFor })
@@ -3913,41 +3915,11 @@ function registerIpc(): void {
   let cpuState: CpuState = emptyCpuState
   let cpuWatch: NodeJS.Timeout | null = null
 
-  ipcMain.handle('aster:sleep:run', (event, policy?: Partial<SleepPolicy>) => {
-    const context = contextOfEvent(event)
-    const manager = context?.browser ?? browser
-    if (!manager) return { slept: [], skipped: [], review: [] }
-    const merged: SleepPolicy = { ...DEFAULT_SLEEP_POLICY, ...(policy ?? {}) }
-    const active = manager.activeTab()
-    const candidates = manager.sleepCandidates(active === null ? null : active.id)
-    const plan = planSleep(candidates, Date.now(), merged)
-    const slept: Array<{ id: string; url: string }> = []
-    const skipped = [...plan.skipped]
-    const review: Array<{ id: string; why: string }> = []
-    for (const entry of plan.sleep) {
-      const current = candidates.find((candidate) => candidate.id === entry.id)
-      // The second check at execution time: the plan is a moment old, and a tab that came back to the front
-      // in between must not be unloaded under the person's cursor.
-      if (!current || !stillSleepable(entry, current, merged)) {
-        // Not a planner reason: the planner said yes a moment ago. Named here so the outcome can say why the
-        // plan and the result differ, which is the difference this app keeps having to make visible.
-        skipped.push({ id: entry.id, reason: 'not-idle-long-enough' })
-        continue
-      }
-      if (manager.sleepTab(Number(entry.id), entry.url)) slept.push({ id: entry.id, url: entry.url })
-      else skipped.push({ id: entry.id, reason: 'already-asleep' })
-    }
-    if (slept.length > 0) {
-      if (context !== null) {
-        sendTo(context, {
-          type: 'tabs',
-          tabs: manager.listTabs(),
-          activeId: manager.activeTab()?.id ?? null,
-          groups: manager.listGroups()
-        })
-      }
-    }
-    return { slept, skipped, review }
+  // The family is typed against the slice it reads; `sendTo` takes the full context it came from.
+  registerSleepIpc({
+    contextOfEvent,
+    browser: () => browser,
+    sendTo: (context, event) => sendTo(context as WindowContext, event)
   })
 
   /** One page's first screen for the hover card, captured on demand and kept in main's small cache. */
@@ -4079,8 +4051,7 @@ function registerIpc(): void {
     return inferLoginState(meta, Math.floor(Date.now() / 1000))
   })
   registerActivityIpc({ activity: () => activity, browserFor })
-  ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
-  ipcMain.handle('aster:downloads:open', (event) => browserFor(event)?.createTab({ url: 'aster://downloads' }) ?? null)
+  registerDownloadsIpc({ downloads: () => downloads, browserFor })
   registerMediaIpc({ mediaManager: () => mediaManager, browserFor })
   /**
    * What clearing would cost, read now rather than remembered.
@@ -4211,18 +4182,7 @@ function registerIpc(): void {
     settleExtensionPrompt,
     extensionInstallTarget
   })
-  ipcMain.handle('aster:zoom:step', (event, direction: 1 | -1) => {
-    const manager = browserFor(event)
-    if (zoomStore === null || manager === null) return 1
-    manager.setZoomStore(zoomStore)
-    return manager.stepZoom(direction)
-  })
-  ipcMain.handle('aster:zoom:reset', (event) => {
-    const manager = browserFor(event)
-    if (zoomStore === null || manager === null) return 1
-    manager.setZoomStore(zoomStore)
-    return manager.resetZoom()
-  })
+  registerZoomIpc({ browserFor, zoomStore: () => zoomStore })
   registerToolbarIpc({ toolbarStore: () => toolbarStore })
   registerSettingsAgentIpc({ settings: () => settings, agent: () => agent, activityRuntime: () => activityRuntime })
 
