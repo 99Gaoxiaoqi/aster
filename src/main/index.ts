@@ -1,8 +1,8 @@
 import { BrowserWindow, Menu, Notification, app, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, extname, join, resolve, sep } from 'node:path'
+import { extname, join, resolve, sep } from 'node:path'
 
 import { placeSelectionBar, selectionBarSize } from '../shared/selection-bar-model'
 import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
@@ -38,10 +38,11 @@ import {
   type InstallTarget
 } from './extensions/install'
 import type { ExtensionPrompt, ExtensionResult, ExtensionState } from '../shared/extensions'
-import { parseSessionWindows, serializeSessionWindows, type SessionSnapshot, type SessionWindows } from '../shared/tab-session'
+import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session'
 import type { DropTarget } from '../shared/tab-drag'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
-import { DEFAULT_WINDOW_STATE, parseWindowStates, serializeWindowStates, type WindowState } from './window-state'
+import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
+import { initPersistence } from './persistence/init'
 import { registerShortcuts, ACTION_EVENT, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { buildAppMenuTemplate } from './app-menu'
@@ -228,11 +229,6 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-/**
- * What `session.json` holds. The parser and serializer live in `shared/tab-session.ts` so the migration
- * from the url-only format is testable without an Electron window; this type is the main process's view.
- */
-type SessionFile = SessionWindows
 
 /**
  * One window and the things that must die with it.
@@ -268,6 +264,20 @@ let browser: BrowserManager | null = null
 let browserRouter: BrowserRouter | null = null
 /** The last normal bounds per regular window, written together like the sessions. */
 const windowStateByWindow = new Map<number, WindowState>()
+
+/**
+ * Where windows sat, which tabs were open, and which engine this is - the files this app writes about
+ * itself. The storage lives in `persistence/init.ts`; this hands it the three facts that are the
+ * composition root's: the data directory, the live window registry, and one window's last shape.
+ *
+ * Ordering: reads happen before the first window is created, writes happen after the registries are
+ * updated (they serialise what those maps hold right now). Nothing here runs at load time.
+ */
+const persistence = initPersistence({
+  userDataDir: () => app.getPath('userData'),
+  regularWindows: () => windows.regular(),
+  windowStateOf: (id) => windowStateByWindow.get(id)
+})
 /** Private windows' sessions, so proxy changes reach them and closing can clear them. */
 const privateWindowSessions = new Map<number, Electron.Session>()
 /** The activity database migrates once per process, after the first frame, not once per window. */
@@ -539,6 +549,11 @@ const profileFile = (profileId: string, file: string): string =>
  * The policy lives in `site-permissions/init.ts`; this line only hands it the three facts that belong to
  * the composition root - where a profile's files are, which window a dialog hangs from, and which profile
  * the pages without one browse in. Nothing in that module imports this file back.
+ *
+ * Ordering: `install` has to be on a session before that session loads its first page, or Electron's
+ * built-in default answers instead (`createWindow` holds that positionally). These are permission
+ * handlers, not `webRequest` listeners, so installing them never displaces `installAdblock` or
+ * `applyBrowserIdentity` - the one-listener-per-event rule that governs those two does not apply here.
  */
 const sitePermissions = initSitePermissions({
   profileFile,
@@ -1187,7 +1202,7 @@ function createWindow(options: {
     const maximized = !fullscreen && win.isMaximized()
     if (!fullscreen && !maximized) normalBounds = win.getBounds()
     windowStateByWindow.set(win.id, { ...normalBounds, maximized, fullscreen })
-    writeWindowStateList()
+    persistence.writeWindowStateList()
   }
   const rememberSoon = (): void => {
     clearTimeout(stateTimer)
@@ -1441,7 +1456,7 @@ function writeSessionsNow(): void {
   const focusedIndex = focused === null ? -1 : regular.findIndex((entry) => entry.id === focused.win.id)
   const primaryIndex = mainWindow === null ? -1 : regular.findIndex((entry) => entry.value.win === mainWindow)
   const activeWindow = focusedIndex !== -1 ? focusedIndex : primaryIndex
-  writeSession({ windows: snapshots, activeWindow: Math.max(0, activeWindow) })
+  persistence.writeSession({ windows: snapshots, activeWindow: Math.max(0, activeWindow) })
 }
 
 /** A regular window's manager asked to persist: one file, all windows, written now. */
@@ -2140,98 +2155,6 @@ function reloadInternalPage(prefix: string): void {
       if (tab.url.startsWith(prefix)) manager.reload(tab.id)
     }
   }
-}
-
-/**
- * Where the window's shape lives, and the two operations the window needs.
- *
- * A separate file from `session.json` on purpose: the session is tabs and groups, and a window's size is
- * not a reason to rewrite the tab list; a corrupt session file must not lose the window's place either.
- */
-function windowStatePath(): string {
-  return join(app.getPath('userData'), 'window.json')
-}
-
-function readWindowStates(): WindowState[] {
-  try {
-    const file = windowStatePath()
-    if (!existsSync(file)) return [{ ...DEFAULT_WINDOW_STATE }]
-    return parseWindowStates(JSON.parse(readFileSync(file, 'utf8')))
-  } catch {
-    return [{ ...DEFAULT_WINDOW_STATE }]
-  }
-}
-
-/** Write every regular window's remembered shape, in the registry's order. */
-function writeWindowStateList(): void {
-  const states = windows.regular().map(
-    (entry) => windowStateByWindow.get(entry.id) ?? { ...DEFAULT_WINDOW_STATE }
-  )
-  try {
-    const file = windowStatePath()
-    mkdirSync(dirname(file), { recursive: true })
-    const temporary = `${file}.${process.pid}.tmp`
-    // 0600: where a person's window sat is not a secret, but the settings directory is private as a
-    // rule, and a second policy for one file is how a private directory grows a readable corner.
-    writeFileSync(temporary, JSON.stringify(serializeWindowStates(states)), { mode: 0o600 })
-    renameSync(temporary, file)
-  } catch {
-    // A failed window-state write must not stop the app from closing.
-  }
-}
-
-function readSession(): SessionFile {
-  try {
-    const file = sessionPath()
-    if (!existsSync(file)) return parseSessionWindows(null)
-    // The parser owns every version this build has written: bare url strings, then tabs with ownership,
-    // then pinned flags and user groups, and now a list of windows. A cast here would make an old file a
-    // runtime shape error.
-    return parseSessionWindows(JSON.parse(readFileSync(file, 'utf8')))
-  } catch {
-    return parseSessionWindows(null)
-  }
-}
-
-/** Write every regular window's snapshot. Private and Little windows never have one in the map. */
-function writeSession(state: SessionFile): void {
-  try {
-    const file = sessionPath()
-    mkdirSync(dirname(file), { recursive: true })
-    const temporary = `${file}.${process.pid}.tmp`
-    const contents = JSON.stringify(serializeSessionWindows(state))
-    writeFileSync(temporary, contents, { mode: 0o600 })
-    renameSync(temporary, file)
-  } catch {
-    // A failed session write should not prevent shutdown.
-  }
-}
-
-/**
- * What engine this is, written once at startup.
- *
- * Added because "which runtime is this build running" was asked twice and answered both times by comparing
- * binary sizes - which is a guess dressed as a measurement. A build that generates Chrome's identity in C++
- * reports a vendor string here; the stock one does not.
- */
-function writeRuntimeRecord(): void {
-  try {
-    const file = join(app.getPath('userData'), 'runtime.json')
-    const record = {
-      electron: process.versions.electron,
-      chrome: process.versions.chrome,
-      node: process.versions.node,
-      vendor: process.versions.kaze === undefined ? null : 'kaze:' + process.versions.kaze,
-      at: new Date().toISOString()
-    }
-    writeFileSync(file, JSON.stringify(record, null, 2))
-  } catch {
-    // A diagnostic that fails must not stop the app from opening.
-  }
-}
-
-function sessionPath(): string {
-  return join(app.getPath('userData'), 'session.json')
 }
 
 /**
@@ -3489,8 +3412,8 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // Every regular window the last session had, or one empty window. Managers exist before the stores
   // below because their sinks are closures over the globals; nothing loads a page until `openInitial`
   // runs after `setUpExtensions`.
-  const savedWindowStates = readWindowStates()
-  const restoredSession = settings.get().restoreSession ? readSession() : parseSessionWindows(null)
+  const savedWindowStates = persistence.readWindowStates()
+  const restoredSession = settings.get().restoreSession ? persistence.readSession() : parseSessionWindows(null)
   const windowCount = Math.max(1, restoredSession.windows.length)
   const regularContexts: WindowContext[] = []
   for (let index = 0; index < windowCount; index += 1) {
@@ -3743,7 +3666,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   setTimeout(() => void skillScheduleRunner?.tick(), 20_000).unref()
   setInterval(() => void skillScheduleRunner?.tick(), SCHEDULE_TICK_MS).unref()
 
-  writeRuntimeRecord()
+  persistence.writeRuntimeRecord()
   agent.start()
   void reconcileRestoredTabOwners().catch((error: unknown) => {
     console.warn(`[tabs] owner reconciliation skipped: ${error instanceof Error ? error.message : String(error)}`)
