@@ -10,6 +10,10 @@
  *
  * The second test feeds the parser the same bytes with that quote put back and requires a rejection:
  * "no errors" only means something if the gate can produce one.
+ *
+ * lightningcss is declared in devDependencies even though Vite already installs it: the parser is this
+ * gate's measuring instrument, not an artifact of the build. Reaching through a bundler's transitive
+ * dependency means the gate breaks the day that bundler reshapes its tree - exactly when it is needed.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
