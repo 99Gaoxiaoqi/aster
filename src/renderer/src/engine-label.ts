@@ -71,3 +71,29 @@ export function modelLabel(
   if (model?.id === 'default') return t('agent.engineDefaultTag')
   return model?.name ?? fallback
 }
+
+/**
+ * The one "engine · model" line, shared by the composer pill and the footer.
+ *
+ * Two places read the same fact, so they are one composition rather than two copies of a template:
+ * the footer used to read `settings.provider.model` alone and could name a model the conversation was
+ * not running on, one line away from a pill that named the right one.
+ *
+ * `fallback` is the caller's answer for "there is no model to name yet", and it differs on purpose:
+ * the pill keeps showing the configured provider model (the engine is about to land there), while the
+ * footer says 未连接. Neither renders a dangling separator - `Aster · ` and ` · x` were never readings,
+ * they were the template showing through.
+ */
+export function engineModelLine(
+  engineId: string | undefined,
+  engineName: string | undefined,
+  model: { id: string; name: string } | undefined,
+  modelId: string,
+  fallback: string,
+  t: (key: string) => string
+): string {
+  if (modelId === '') return fallback
+  const label = modelLabel(model, modelId, t)
+  const name = engineShortLabel(engineId, engineName, t)
+  return name === '' ? label : `${name} · ${label}`
+}
