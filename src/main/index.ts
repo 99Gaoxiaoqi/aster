@@ -39,6 +39,7 @@ import { registerSkillsIpc } from './ipc/skills'
 import { registerAgentIpc } from './ipc/agent'
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerRemoteIpc } from './ipc/remote'
+import { registerGroupsIpc } from './ipc/groups'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -3794,14 +3795,7 @@ function registerIpc(): void {
   ipcMain.handle('aster:tabs:handBack', (event, id: number) => browserFor(event)?.handBackTab(id) ?? null)
   ipcMain.handle('aster:tabs:move', (event, id: number, target: DropTarget) => browserFor(event)?.moveTab(id, target) ?? false)
   ipcMain.handle('aster:tabs:setPinned', (event, id: number, pinned: boolean) => browserFor(event)?.setTabPinned(id, pinned) ?? null)
-  ipcMain.handle('aster:groups:list', (event) => browserFor(event)?.listGroups() ?? [])
-  ipcMain.handle('aster:groups:create', (event, name: string, color: string) => browserFor(event)?.createGroup(name, color) ?? null)
-  ipcMain.handle('aster:groups:setName', (event, id: string, name: string) => browserFor(event)?.renameGroup(id, name) ?? [])
-  ipcMain.handle('aster:groups:setColor', (event, id: string, color: string) => browserFor(event)?.setGroupColor(id, color) ?? [])
-  ipcMain.handle('aster:groups:setCollapsed', (event, id: string, collapsed: boolean) =>
-    browserFor(event)?.setGroupCollapsed(id, collapsed) ?? []
-  )
-  ipcMain.handle('aster:groups:remove', (event, id: string) => browserFor(event)?.removeGroup(id) ?? [])
+  registerGroupsIpc({ browserFor })
   // Organising tabs: "suggest" reads and returns, "apply" writes, "undo" puts back. Three handlers rather
   // than one with a mode flag, because a single entry point that can both read and write is one where
   // "just show me" and "do it" look the same from the outside.
