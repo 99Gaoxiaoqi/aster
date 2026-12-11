@@ -46,6 +46,7 @@ import { registerToolbarIpc } from './ipc/toolbar'
 import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSiteSearchIpc } from './ipc/site-search'
 import { registerActivityIpc } from './ipc/activity'
+import { registerMediaIpc } from './ipc/media'
 import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerShortcuts, type ShortcutBinding } from './shortcuts'
 import { QuitHold } from './quit-hold'
@@ -4220,20 +4221,7 @@ function registerIpc(): void {
   registerActivityIpc({ activity: () => activity, browserFor })
   ipcMain.handle('aster:downloads:list', () => downloads?.list() ?? [])
   ipcMain.handle('aster:downloads:open', (event) => browserFor(event)?.createTab({ url: 'aster://downloads' }) ?? null)
-  ipcMain.handle('aster:media:list', (event, tabId?: number) => {
-    const id = tabId ?? browserFor(event)?.activeTab()?.id
-    return id === undefined ? [] : mediaManager?.list(id) ?? []
-  })
-  ipcMain.handle('aster:media:download', async (_event, tabId: number, itemId: string, quality: MediaQuality) => {
-    if (mediaManager === null) return { ok: false, error: 'Media downloads are not available.' }
-    try {
-      const id = await mediaManager.downloadItem(tabId, itemId, quality)
-      return { ok: true, id }
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) }
-    }
-  })
-  ipcMain.handle('aster:media:tools', () => mediaManager?.toolsState() ?? { ready: false, installing: null, versions: {} })
+  registerMediaIpc({ mediaManager: () => mediaManager, browserFor })
   /**
    * What clearing would cost, read now rather than remembered.
    *
