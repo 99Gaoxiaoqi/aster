@@ -162,7 +162,7 @@ gate(
  */
 const FILE_CEILING = 1000
 const GRANDFATHERED = new Map([
-  ['main/index.ts', 4926],
+  ['main/index.ts', 4838],
   ['main/browser-manager.ts', 3722],
   ['agent/index.ts', 2977],
   ['renderer/src/messages.ts', 2014],
@@ -194,7 +194,7 @@ gate(
  */
 const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootLines = readFileSync(compositionRoot, 'utf8').split('\n').length
-const ROOT_CEILING = 4926
+const ROOT_CEILING = 4838
 gate(
   'composition-root-does-not-grow',
   rootLines <= ROOT_CEILING,
