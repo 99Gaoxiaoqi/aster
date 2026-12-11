@@ -3420,6 +3420,11 @@ export class BrowserManager {
     this.permissionTimers.delete(id)
     entry(result)
     if (card) {
+      // Every way a card ends - allowed, denied, timed out, window closed, round stopped - comes through
+      // here, so the answer is emitted at this one exit instead of at each caller. The tab leaves
+      // "waiting for you" for the same reason the agent stopped waiting: the question is over, whichever
+      // way it ended. A card with no tab (a url-only confirmation) has none to clear.
+      if (card.tabId !== undefined) this.applyPresence(card.tabId, 'input:answer')
       this.onActivity?.({
         kind: 'permission',
         label: card.summary,
