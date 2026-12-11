@@ -615,7 +615,17 @@ export class AgentHost {
               summary: summary ?? ''
             })
             if (!decision.allowed) {
-              return { blocked: decision.blocked, needsApproval: true, reason: risk.reason, dialogs: await this.dialogs.report(tabId) }
+              // Actionable, not just honest: the usual cause is a summary that was paraphrased, so the
+              // answer echoes what arrived and says exactly what to send instead. `blocked.reason` stays
+              // the registry's own words - it is the sentence that names missing / expired / used.
+              return {
+                blocked: decision.blocked,
+                needsApproval: true,
+                reason: risk.reason,
+                approvalSummary: summary ?? '',
+                hint: '把确认卡上那句 summary 原样传进 approvalSummary：不能改写、不能截断，词句不同就是不同的动作。',
+                dialogs: await this.dialogs.report(tabId)
+              }
             }
           }
         }

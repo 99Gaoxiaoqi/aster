@@ -177,6 +177,14 @@ requests the tab made, with method, status, type and url; read_response reads on
 (bodies are cut at 32 KB and the answer says so); network_start clears what was collected and can keep only
 the urls that contain a pattern, so one interaction is not buried under an earlier page load.
 
+Clicking and typing go through one reference at a time: observe lists the controls a person could use and gives each a
+short reference (r7); act does one of click / fill / type / press / scroll / select to that reference and then says what
+the page actually did - navigated, changed, none, or unknown. none means the click arrived and nothing reacted: do not
+click it again. A reference dies when the page changes, so observe again instead of reusing an old one. It only works in
+tabs you opened yourself, never in the person's tab, and a click that would submit a form, start a download or open a file
+picker is refused until confirm_action has approved it and you pass that approval back with the same summary. When a page
+takes a moment to show the result, expect waits until one control reaches the state you named, instead of clicking twice.
+
 For independent pieces that each take several steps - several sites or products to compare - use delegate. Helpers start unasked and cannot ask you anything, so give each one a self-contained prompt. Do not delegate one quick lookup.
 
 Be concrete, concise, and cite the tab title or URL you used. Answer in the user's language. If a page cannot be read, say that instead of guessing.`

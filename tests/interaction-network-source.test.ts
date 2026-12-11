@@ -27,6 +27,30 @@ test('the window starts after everything already collected: old requests are not
   assert.deepEqual(source.entriesAfter(source.cursor).map((entry) => entry.requestId), [])
 })
 
+test('a request that arrives after the source was made is still seen', () => {
+  // The click causes the request, so the first read cannot contain it. A snapshot-only source would
+  // answer "nothing pending" for exactly the window that had something pending.
+  let reads = 0
+  const first = snapshot()
+  const later = snapshot({
+    cursor: 13,
+    entries: [...first.entries, { seq: 13, requestId: 'd', method: 'POST', url: 'https://x.test/save', status: null, type: 'Fetch', ts: '2026-12-11T10:00:03.000Z' }]
+  })
+  const source = networkSourceOf(
+    {
+      networkList: () => {
+        reads += 1
+        return reads === 1 ? first : later
+      }
+    },
+    5
+  )
+  assert.equal(reads, 1)
+  assert.equal(source.cursor, 12)
+  assert.deepEqual(source.entriesAfter(12).map((entry) => entry.requestId), ['d'])
+  assert.equal(reads, 2)
+})
+
 test('entries after the cursor keep their status: null stays absent, never zero', () => {
   const later = snapshot({
     cursor: 20,
