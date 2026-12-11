@@ -2369,7 +2369,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-mark { flex: none; align-self: center; color: var(--ink-faint); }
 /* A brand section header inside the model list. Static text: not a button, not focusable, and never
    rendered for a model whose prefix this build does not know. */
-.engine-brand-head { padding: 8px 8px 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); text-transform: uppercase; letter-spacing: .04em; }
+.engine-brand-head { padding: 8px 8px 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); letter-spacing: .04em; }
 .engine-switch-note { margin: 0; padding: 0 8px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 .engine-model { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
 .engine-model:hover:not(:disabled) { background: var(--wash); }

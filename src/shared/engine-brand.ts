@@ -12,21 +12,36 @@
  *     called "other" would be a claim about the model's brand that nobody made.
  *   - Matching is case-insensitive, because the same gateway answers `DeepSeek-...` and `deepseek-...`
  *     depending on which model was configured. Two spellings of one brand must not become two sections.
+ *
+ * The id is normalised the way `modelFamily` in `engines.ts` normalises it - trim, lowercase, drop a
+ * leading `vendor/` segment - so one id has one family in both files. The real list needs that: the
+ * gateway answers `910c/glm-5.3` next to `glm-5.3`, and splitting those into two sections would put the
+ * same model on two rows of the same menu.
+ *
+ * A brand token ends at the first character that is not a letter, not at a dash. Ids the gateway
+ * returns are not uniform about it (`qwen3.8-max` has no dash, and `withConfiguredModel` passes a
+ * configured id through unchanged), so a dash boundary would file real Qwen models as unknown.
  */
 import type { EngineModelInfo } from './engines'
 
 /** The brands this build can name, in the order a menu would list them if nothing else decided. */
-export const ENGINE_BRANDS = ['DeepSeek', 'GLM', 'Qwen', 'MiMo', 'Kimi'] as const
+export const ENGINE_BRANDS = ['DeepSeek', 'GLM', 'Qwen', 'MiMo', 'Kimi', 'MiniMax'] as const
 
 export type EngineBrand = (typeof ENGINE_BRANDS)[number]
 
-/** Prefix -> the name the section header shows. Ordered; first match wins. */
-const PREFIXES: readonly { prefix: string; brand: EngineBrand }[] = [
-  { prefix: 'deepseek-', brand: 'DeepSeek' },
-  { prefix: 'glm-', brand: 'GLM' },
-  { prefix: 'qwen-', brand: 'Qwen' },
-  { prefix: 'mimo-', brand: 'MiMo' },
-  { prefix: 'kimi-', brand: 'Kimi' }
+/**
+ * Brand token -> the name the section header shows. Ordered; first match wins.
+ *
+ * The token is a word, not a prefix with a delimiter: it matches only where the next character is not
+ * a letter, so `qwen3.8-max` is Qwen while `xdeepseek-v4` is still unknown.
+ */
+const BRAND_TOKENS: readonly { token: string; brand: EngineBrand }[] = [
+  { token: 'deepseek', brand: 'DeepSeek' },
+  { token: 'glm', brand: 'GLM' },
+  { token: 'qwen', brand: 'Qwen' },
+  { token: 'mimo', brand: 'MiMo' },
+  { token: 'kimi', brand: 'Kimi' },
+  { token: 'minimax', brand: 'MiniMax' }
 ]
 
 /**
@@ -36,9 +51,15 @@ const PREFIXES: readonly { prefix: string; brand: EngineBrand }[] = [
  * filing them under a name nobody chose.
  */
 export const brandOf = (modelId: string): EngineBrand | null => {
-  const id = modelId.trim().toLowerCase()
+  const id = modelId
+    .trim()
+    .toLowerCase()
+    .replace(/^[^/]+\//, '')
   if (id === '') return null
-  return PREFIXES.find((entry) => id.startsWith(entry.prefix))?.brand ?? null
+  return (
+    BRAND_TOKENS.find(({ token }) => id.startsWith(token) && !/^[a-z]/.test(id.slice(token.length)))
+      ?.brand ?? null
+  )
 }
 
 /** One section of the model list: a brand header, or the headerless run at the top. */
