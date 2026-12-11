@@ -50,6 +50,20 @@ export interface ReplayOutcome {
   readonly delivery: 'applied' | 'received' | 'dispatched'
   readonly controlState: 'verified' | 'unverified'
   readonly settled?: false
+  /**
+   * How the recorded target was matched to the live control, when the caller could say.
+   *
+   * A receipt that names its evidence (`id`, `name`, `role+name`, `tag+name`) is what lets a person see why a
+   * replay touched the thing it touched. Absent means the caller did not resolve a reference at all.
+   */
+  readonly basis?: string
+  /**
+   * Why the step could not be taken, when the caller knows better than the outcome does.
+   *
+   * A replay reads this first: "the control is gone" and "the control ignored the click" need different fixes,
+   * and only the caller that resolved the reference can tell them apart.
+   */
+  readonly problem?: string
 }
 
 /** What the replay needs from the browser. Injected so this module never imports Electron. */
@@ -123,6 +137,9 @@ export const needsSecret = (step: RecordedStep): boolean =>
  * rewritten by the field itself - the three have different fixes.
  */
 export const stopReason = (outcome: ReplayOutcome): string | null => {
+  // The caller's own reason wins: it resolved the reference, so it is the only one that can say "the control is
+  // gone" rather than "the control ignored you".
+  if (outcome.problem !== undefined && outcome.problem !== '') return outcome.problem
   if (outcome.effect === 'none') {
     return 'the control did not react (effect "none"): check the target, or the page may have moved on'
   }

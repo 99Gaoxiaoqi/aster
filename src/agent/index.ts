@@ -20,6 +20,8 @@ import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
 import { replaySkill, type ReplayOutcome } from './skill-replay'
+import { matchRef, type MatchNode } from './skill-target'
+import type { StepTarget } from '../main/skill-recorder'
 import { parseSkill } from '../main/skill-recorder'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
@@ -2756,10 +2758,38 @@ async function runSkillReplay(args: Record<string, unknown>): Promise<unknown> {
   // The tab the replay works in. A caller may name one; otherwise the first `go` opens an agent tab, which is
   // also what keeps a recorded click off a tab the person is using.
   let tabId = typeof args.tabId === 'number' ? args.tabId : null
+
+  /** Observe the tab and turn a recorded target into one live reference, or say why not. */
+  const resolve = async (
+    target: StepTarget
+  ): Promise<{ ok: true; ref: string; basis: string } | { ok: false; reason: string }> => {
+    if (tabId === null) return { ok: false, reason: 'the replay has no tab to look in' }
+    const answer = (await browserCall('observe', { tabId })) as { nodes?: readonly MatchNode[] } | null
+    const matched = matchRef(target, answer?.nodes ?? [])
+    return matched.ok ? { ok: true, ref: matched.ref, basis: matched.basis } : { ok: false, reason: matched.reason }
+  }
+
   return replaySkill(steps, {
-    act: (request) => {
+    act: async (request) => {
       if (tabId === null) throw new Error('the replay has no tab to act in: its first step must be a go step')
-      return browserCall('act', { ...request, tabId }) as Promise<ReplayOutcome>
+      if (request.action === 'navigate') throw new Error('a replay navigates through its own port, not through act')
+      const first = await resolve(request.target)
+      // Stopping is the answer: a receipt that says "the control is gone" is useful, one that clicks a lookalike
+      // is not. Nothing was dispatched, so the outcome says so rather than borrowing a run-time failure.
+      if (!first.ok) {
+        return { effect: 'unknown', delivery: 'dispatched', controlState: 'unverified', basis: 'none', problem: first.reason }
+      }
+      try {
+        const outcome = (await browserCall('act', { ...request, tabId, ref: first.ref })) as ReplayOutcome
+        return { ...outcome, basis: first.basis }
+      } catch (error) {
+        // One retry only: the page may have re-rendered between observe and act. A second failure stops the
+        // replay, because a replay looping on a moving page reads to the person as "stuck".
+        const again = await resolve(request.target)
+        if (!again.ok) throw error
+        const outcome = (await browserCall('act', { ...request, tabId, ref: again.ref })) as ReplayOutcome
+        return { ...outcome, basis: again.basis }
+      }
     },
     navigate: async (url) => {
       if (tabId === null) {
