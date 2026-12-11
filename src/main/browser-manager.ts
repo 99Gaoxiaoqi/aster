@@ -1321,6 +1321,10 @@ export class BrowserManager {
   activate(id: number): TabInfo | null {
     const record = this.tabs.get(id)
     if (!record) return null
+    // Bringing a tab to the front is the person looking at it. If a finished round left an unread result
+    // behind (`done`), this is the moment it stops being unread - the machine is told with an event rather
+    // than having its state written here, so `done` keeps exactly one way out (see the table row).
+    if (this.presence.get(id) === 'done') void this.applyPresence(id, 'user:seen')
     // A card belongs to the page it was opened over. Switching tabs is leaving that page, so the card
     // goes before the next page is put in front - a hidden card kept per tab would be six renderers for
     // a glance, and the memory this browser is careful about.
