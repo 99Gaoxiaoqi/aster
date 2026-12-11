@@ -1,8 +1,8 @@
 /**
  * What an action did, decided from signals the caller collected - not from waiting inside this module.
  *
- * The four states are fixed by the interaction contract (see `docs/../design-interaction-trio.md` §2.2,
- * which follows the browser MCP's `effect`): `navigated`, `changed`, `none`, `unknown`. The distinction
+ * The four states are fixed by the interaction contract (`docs/interaction-trio.md` §2.2, which follows the
+ * browser MCP's `effect`): `navigated`, `changed`, `none`, `unknown`. The distinction
  * that matters most here is `none` versus `changed`: "the control did nothing" and "the page reacted" look
  * the same to a model that only gets a success flag, and a model that reads `none` as success clicks again.
  *
