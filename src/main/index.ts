@@ -37,6 +37,8 @@ import { initPersistence } from './persistence/init'
 import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
 import { registerAdblockIpc } from './ipc/adblock'
 import { registerAgentIpc } from './ipc/agent'
+import { registerAgentOfferIpc } from './ipc/agent-offer'
+import { registerAgentPresenceIpc } from './ipc/agent-presence'
 import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerDataClearIpc } from './ipc/data-clear'
 import { registerDataCountsIpc } from './ipc/data-counts'
@@ -48,6 +50,7 @@ import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
 import { registerGroupsIpc } from './ipc/groups'
 import { registerHistoryIpc } from './ipc/history'
+import { registerImportIpc } from './ipc/import'
 import { registerLoginIpc } from './ipc/login'
 import { registerKeybindingsIpc } from './ipc/keybindings'
 import { registerLayoutIpc } from './ipc/layout'
@@ -73,6 +76,7 @@ import { registerSuggestIpc } from './ipc/suggest'
 import { registerSleepIpc } from './ipc/sleep'
 import { registerSpacesIpc } from './ipc/spaces'
 import { registerTabsIpc } from './ipc/tabs'
+import { registerTestHooksIpc } from './ipc/test-hooks'
 import { registerUpdateIpc } from './ipc/update'
 import { registerToolbarIpc } from './ipc/toolbar'
 import { registerWindowIpc } from './ipc/window'
@@ -108,22 +112,12 @@ import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { ActivityStore } from './activity-store'
-import {
-  ImportCoordinator,
-  type ImportHost,
-  type ImportProfileTarget,
-  type PreparedProfile
-} from './import/coordinator'
+import type { ImportHost, ImportProfileTarget, PreparedProfile } from './import/coordinator'
 import { browserCatalogue } from './import/sources'
-import {
-  acquireImport,
-  importRequestOf,
-  isImportSourceId,
-  planTargetProfiles
-} from './import/run'
+import { planTargetProfiles } from './import/run'
 import type { ArcSidebar } from './import/arc-sidebar'
 import type { SessionWindow } from './import/snss'
-import { runImportTask, stopImportWorker } from './import/worker-client'
+import { stopImportWorker } from './import/worker-client'
 import { UNNAMED_GROUP, type GroupColorId } from '../shared/user-groups'
 import type { ImportRequest, ImportSourceId } from '../shared/import'
 import { DownloadStore, safeDownloadName, safeSavePath, type DownloadRecord, stateFor } from './download-store'
@@ -224,7 +218,6 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true }
   }
 ])
-
 
 /**
  * One window and the things that must die with it.
@@ -870,7 +863,6 @@ const importHost = (): ImportHost => ({
     void suggestions?.learn()
   }
 })
-
 
 /** The settings and space-menu view of the profiles: names, and how many spaces each one has. */
 function profileState(): {
@@ -3763,12 +3755,7 @@ function registerIpc(): void {
   registerTabsIpc({ browserFor, spaces: () => spaces, openPrivateWindow })
   registerGroupsIpc({ browserFor })
   registerOrganizeIpc({ browserFor, agent: () => agent })
-  // Same call as takeOver, so a failure here fails through the same throw path the UI already
-  // renders. Registered only under ASTER_TEST_HOOKS=1: with the variable unset the channel
-  // does not exist and invoke rejects, which is what makes the hook provably absent.
-  if (process.env.ASTER_TEST_HOOKS === '1') {
-    ipcMain.handle('aster:tabs:debugTakeOver', (event, id: number) => browserFor(event)?.takeOverTab(id) ?? null)
-  }
+  registerTestHooksIpc({ browserFor })
 
   registerLayoutIpc({ browserFor })
 
@@ -3805,36 +3792,7 @@ function registerIpc(): void {
    * browser's Local State or a session file. The run is one at a time: a second request answers `busy`
    * instead of copying extension data and cookies over the first.
    */
-  ipcMain.handle('aster:import:sources', () => runImportTask({ type: 'sources' }))
-  ipcMain.handle('aster:import:preview', (_event, choice: unknown) => {
-    if (typeof choice !== 'object' || choice === null) return null
-    if (!('sourceId' in choice) || !isImportSourceId(choice.sourceId)) return null
-    if (!('profileDir' in choice) || typeof choice.profileDir !== 'string') return null
-    const dir = choice.profileDir
-    if (dir === '' || dir === '.' || dir === '..' || /[\\/:]/.test(dir)) return null
-    const sourceRoot = importSourceRoot(choice.sourceId)
-    if (sourceRoot === null) return null
-    return runImportTask({ type: 'preview', sourceRoot, profileDir: dir })
-  })
-  ipcMain.handle('aster:import:run', async (_event, raw: unknown) => {
-    const request = importRequestOf(raw, DEFAULT_PROFILE_ID)
-    if (request === null) return { status: 'refused' as const, message: '导入请求不完整。' }
-    const release = acquireImport()
-    if (release === null) {
-      return { status: 'busy' as const, message: '已经有一个导入在进行，等它完成后再试。' }
-    }
-    try {
-      const result = await new ImportCoordinator(importHost()).run(request)
-      return { status: 'done' as const, result }
-    } catch (error) {
-      return {
-        status: 'refused' as const,
-        message: error instanceof Error ? error.message : String(error)
-      }
-    } finally {
-      release()
-    }
-  })
+  registerImportIpc({ importSourceRoot, importHost })
   /**
    * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
    * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".
@@ -3928,18 +3886,11 @@ function registerIpc(): void {
    */
   registerCpuIpc({ browser: () => browser, windows, app, broadcast })
 
-  ipcMain.handle('aster:agent:presence', (event) => browserFor(event)?.presenceSnapshot() ?? { seq: 0, tabs: {} })
-  ipcMain.handle('aster:agent:runTabs', () => runTabsOffer)
-  ipcMain.handle('aster:agent:closeRunTabs', (_event, replyId: string) => {
-    const offer = runTabsOffer
-    if (offer === null || offer.replyId !== replyId) return { closed: 0, restorable: [] }
-    setRunTabsOffer(null)
-    return browserRouter?.closeRunTabs(offer.tabIds) ?? { closed: 0, restorable: [] }
-  })
-  ipcMain.handle('aster:agent:keepRunTabs', (_event, replyId: string) => {
-    if (runTabsOffer === null || runTabsOffer.replyId !== replyId) return false
-    setRunTabsOffer(null)
-    return true
+  registerAgentPresenceIpc({ browserFor })
+  registerAgentOfferIpc({
+    runTabsOffer: () => runTabsOffer,
+    setRunTabsOffer,
+    browserRouter: () => browserRouter
   })
   registerSignInsIpc({ signIns: () => signIns })
   registerLoginIpc({ browser: () => browser, managerOfTab, webSession: () => webSession })
@@ -3987,7 +3938,6 @@ function registerIpc(): void {
   })
 
   registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
-
 
   registerUpdateIpc({ app })
 
