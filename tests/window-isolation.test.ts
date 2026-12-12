@@ -12,12 +12,14 @@ import test from 'node:test'
 
 const ROOT = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
+/** The composition root plus the window factory it now calls; the window wiring may live in either. */
+const windowSources = (): string => [read('src/main/index.ts'), read('src/main/window/create.ts')].join('\n')
 
 test('a private window is built with its own in-memory partition, not the shared one', () => {
-  const main = read('src/main/index.ts')
+  const main = windowSources()
   assert.match(
     main,
-    /kind === 'private' \? inMemorySessionFor\(privatePartitionFor\(randomUUID\(\)\)\)/,
+    /kind === 'private' \? (?:deps\.)?inMemorySessionFor\((?:deps\.)?privatePartitionFor\((?:deps\.)?(?:randomUUID|newId)\(\)\)\)/,
     'a private window has no session of its own; it would share the regular one'
   )
   assert.match(main, /\.\.\.\(privateSession === null \? \{\} : \{ session: privateSession \}\)/, 'the window shell itself still browses in the default session')
@@ -26,10 +28,10 @@ test('a private window is built with its own in-memory partition, not the shared
 })
 
 test('private and Little windows write no session, no history and no activity', () => {
-  const main = read('src/main/index.ts')
+  const main = windowSources()
   assert.match(main, /manager\.persistSession = context\.kind === 'regular'/, 'every window writes the session file')
   assert.match(main, /manager\.extensionVisible = context\.kind === 'regular'/, 'a private or Little window can reach the extension library')
-  assert.match(main, /kind === 'regular'\s*\?\s*\(entry\) => activity\?\.append\(entry\)\s*:\s*undefined/, 'a private page can be written to the activity log')
+  assert.match(main, /kind === 'regular'\s*\?\s*\(entry\) => (?:deps\.)?activity\(\)\?\.append\(entry\)\s*:\s*undefined/, 'a private page can be written to the activity log')
   assert.match(main, /kind === 'regular'\s*\?\s*\(visit\) =>/, 'a private page can be written to history')
 })
 
@@ -65,7 +67,7 @@ test('a second launch routes its arguments instead of only focusing a window', (
 
 test('a Little Window is centred, transient, and can move into a regular window', () => {
   // The handlers may live in the composition root or in a family file under `src/main/ipc/` (#92).
-  const handlers = [read('src/main/index.ts')]
+  const handlers = [read('src/main/index.ts'), read('src/main/window/create.ts')]
   for (const name of readdirSync(join(ROOT, 'src/main/ipc'))) {
     if (name.endsWith('.ts')) handlers.push(read(`src/main/ipc/${name}`))
   }

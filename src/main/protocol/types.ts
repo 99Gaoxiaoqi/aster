@@ -19,8 +19,8 @@ import type { MediaManager } from '../media-manager'
 import type { PageLanguage } from '../../shared/page-copy'
 import type { SelectionCards } from '../selection-cards'
 import type { SettingsStore } from '../settings-store'
-// The root's `WindowContext` is declared in `index.ts`; the pages need two of its fields, so this file
-// keeps its own narrow view rather than importing the composition root (that would be a cycle).
+// The window factory's `WindowContext` is declared in `window/create.ts`; the pages need two of its
+// fields, so this file keeps its own narrow view rather than importing the factory (that would be a cycle).
 interface WindowSlice {
   readonly win: Electron.BrowserWindow
   readonly browser: BrowserManager

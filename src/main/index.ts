@@ -18,6 +18,7 @@ import { attentionCopy } from './agent-notification-copy'
 import { firstSentence } from '../shared/agent-attention'
 import { offerTabIds, type RunTabsOffer } from '../shared/agent-run-tabs'
 import { WindowRegistry } from './window-registry'
+import { createWindow, type CreateWindowOptions, type WindowContext, type WindowCreateDeps } from './window/create'
 import { appArguments, classifyPath, launchTargets } from './launch-targets'
 import { ExtensionManager } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
@@ -81,12 +82,12 @@ import { registerUpdateIpc } from './ipc/update'
 import { registerToolbarIpc } from './ipc/toolbar'
 import { registerWindowIpc } from './ipc/window'
 import { registerZoomIpc } from './ipc/zoom'
-import { registerShortcuts, type ShortcutBinding } from './shortcuts'
+import { registerShortcuts } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
 import { initSitePermissions } from './site-permissions/init'
 import { sanitizeOverrides, type KeyOverrides } from './keybindings'
-import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind, type WindowOpenTarget } from '../shared/window-model'
+import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowOpenTarget } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
 import { SettingsStore } from './settings-store'
@@ -169,7 +170,7 @@ import { ACTIVITY_WINDOW, filterActivity, normalizeSiteInput } from './activity-
 import { ActivityRuntime } from './activity-runtime'
 import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
-import type { AgentState, PermissionCard, ProviderConfig } from '../shared/types'
+import type { AgentState, ProviderConfig } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -213,26 +214,6 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true }
   }
 ])
-
-/**
- * One window and the things that must die with it.
- *
- * `browser` is the window's tab model. It is stored beside the window rather than in a second map so
- * the registry's kind and the manager can never disagree about which window they describe.
- */
-interface WindowContext {
-  readonly kind: WindowKind
-  readonly win: BrowserWindow
-  browser: BrowserManager
-  /** A private window's own in-memory session; null for every other kind. */
-  readonly privateSession: Electron.Session | null
-  /** The window's keyboard binding; disposed with the window. */
-  shortcuts: ShortcutBinding | null
-  /** Remembered for the frame's first restore; `openInitial` consumes it once. */
-  snapshot: SessionSnapshot | null
-  /** Set before a deliberate destroy, so the close handler runs once. */
-  closing: boolean
-}
 
 /**
  * Every window by kind. `regular()` is the enumeration extensions, agent tools, activity and the
@@ -1049,279 +1030,66 @@ function firstLine(text: string): string {
   return line.length > 60 ? `${line.slice(0, 59)}…` : line
 }
 
-function createWindow(options: {
-  kind: WindowKind
-  state?: WindowState
-  snapshot?: SessionSnapshot | null
-  requested?: { width?: number; height?: number }
-}): WindowContext {
-  const kind = options.kind
-  const savedState = options.state ?? { ...DEFAULT_WINDOW_STATE }
-  // A Little Window is centred on the display under the pointer; a regular or private window returns
-  // where it last was, and the OS places a new one when there is no remembered position.
-  const little =
-    kind === 'little'
-      ? littleWindowBounds(
-          screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
-          options.requested
-        )
-      : null
-  const frameBounds = little ?? {
-    width: savedState.width,
-    height: savedState.height,
-    ...(savedState.x === undefined || savedState.y === undefined ? {} : { x: savedState.x, y: savedState.y })
-  }
-  // A private window's shell and its pages share one in-memory session: a different session for the
-  // chrome would write its storage to disk while the page it shows claimed to be private.
-  const privateSession =
-    kind === 'private' ? inMemorySessionFor(privatePartitionFor(randomUUID())) : null
-  if (privateSession !== null) installInternalProtocols(privateSession)
-
-  const win = new BrowserWindow({
-    ...frameBounds,
-    minWidth: kind === 'little' ? 320 : 1060,
-    minHeight: kind === 'little' ? 240 : 640,
-    show: false,
-    frame: false,
-    backgroundColor: '#f5f5f5', // colour-literal:ok #f5f5f5 --backboard: the window paints before any stylesheet; the light board is neutral near-white
-    title: 'Aster',
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      spellcheck: false,
-      ...(privateSession === null ? {} : { session: privateSession })
-    }
-  })
-
-  let context: WindowContext
-  /** The card this window is showing, so its notification goes when the card does. */
-  let shownCard: PermissionCard | null = null
-  let manager!: BrowserManager
-
-  manager = new BrowserManager(
-    win,
-    (event) => {
-      sendTo(context, event)
-      // Extensions see regular windows only. A private or Little window never reaches this branch.
-      if (event.type === 'tabs' && kind === 'regular') extensionShims?.groupsChanged(event.groups ?? [])
-    },
-    settings?.get().agentTabLimit ?? 20,
-    // A private or Little window writes no history and no activity: the sink is absent, not called and
-    // filtered later, so there is no path on which one could be recorded.
-    kind === 'regular'
-      ? (visit) => {
-          const stores = storesFor(visit.profileId)
-          stores.history.append(visit)
-          // A visit is what keeps a sliding sign-in alive, and a login just now is what puts a site
-          // on the list. Agent tabs are excluded: the agent's own navigation is not the person's use.
-          if (visit.owner === 'user') signIns?.visited(visit.url, visit.title)
-          if (visit.profileId === DEFAULT_PROFILE_ID) {
-            extensionShims?.visited({
-              id: '',
-              title: visit.title,
-              url: visit.url,
-              visitedAt: Date.now(),
-              ...(visit.owner === undefined ? {} : { owner: visit.owner })
-            })
-          }
-        }
-      : undefined,
-    permissions ?? undefined,
-    (card) => {
-      const previous = shownCard
-      shownCard = card
-      // The question that just left the screen is answered as far as the page is concerned, and the
-      // one arriving asks. Both are the state machine's own events, not a state written around it.
-      if (previous !== null) {
-        if (previous.tabId !== undefined) manager.applyPresence(previous.tabId, 'input:answer')
-        agentNotifications.discard(previous.tabId ?? 0)
-      }
-      sendTo(context, { type: 'permission', card })
-      if (card !== null) {
-        const tabId = card.tabId ?? manager.activeTab()?.id
-        if (tabId !== undefined) {
-          if (card.tabId !== undefined) manager.applyPresence(card.tabId, 'input:request')
-          const tab = manager.getTab(tabId)
-          const site = card.site ?? hostOf(card.url ?? '') ?? tab?.title ?? ''
-          agentNotifications.needsYou({
-            tabId,
-            window: win,
-            site,
-            body: card.summary,
-            on: true,
-            show: () => {
-              if (win.isDestroyed()) return
-              if (win.isMinimized()) win.restore()
-              manager.activate(tabId)
-              win.show()
-              win.focus()
-              // The card is still waiting in main; putting it back on screen is all a click may do.
-              sendTo(context, { type: 'permission', card })
-            }
-          })
-        }
-      }
-    },
-    kind === 'regular' ? (entry) => activity?.append(entry) : undefined,
-    // Read at call time, not copied: a pin added in the settings page has to protect its tab immediately,
-    // and a snapshot taken at startup would keep protecting the tabs that used to be pinned.
-    () => spaces?.state().pins.map((pin) => pin.url) ?? []
-  )
-  context = {
-    kind,
-    win,
-    browser: manager,
-    privateSession,
-    shortcuts: null,
-    snapshot: options.snapshot ?? null,
-    closing: false
-  }
-  manager.setMediaWatch(
-    (tabId, webContents, title) => mediaManager?.watchTab(tabId, webContents, title),
-    (tabId, title) => mediaManager?.setTabTitle(tabId, title)
-  )
-  manager.setNetworkLog(networkLog)
-  windows.add(win.id, kind, context)
-  if (kind === 'regular') windowStateByWindow.set(win.id, savedState)
-  if (privateSession !== null) {
-    privateWindowSessions.set(win.id, privateSession)
-    applyBrowserIdentity(privateSession)
-    sitePermissions.installPrivate(privateSession)
-  }
-
-  // Kept at the last normal bounds, so maximizing and restoring within the session does not shrink the
-  // window each time; `getNormalBounds` is the source while maximized, and this is its last answer.
-  let normalBounds: { width: number; height: number; x?: number; y?: number } = {
-    width: savedState.width,
-    height: savedState.height,
-    ...(savedState.x === undefined || savedState.y === undefined ? {} : { x: savedState.x, y: savedState.y })
-  }
-  let stateReady = false
-  let stateTimer: NodeJS.Timeout | undefined
-  const rememberNow = (): void => {
-    clearTimeout(stateTimer)
-    stateTimer = undefined
-    if (kind !== 'regular' || !stateReady || win.isDestroyed()) return
-    const fullscreen = win.isFullScreen()
-    const maximized = !fullscreen && win.isMaximized()
-    if (!fullscreen && !maximized) normalBounds = win.getBounds()
-    windowStateByWindow.set(win.id, { ...normalBounds, maximized, fullscreen })
-    persistence.writeWindowStateList()
-  }
-  const rememberSoon = (): void => {
-    clearTimeout(stateTimer)
-    stateTimer = setTimeout(rememberNow, 400)
-  }
-
-  win.once('ready-to-show', () => {
-    win.show()
-    // Full screen first: `maximize` on a full-screen window is a no-op at best, and the two flags are
-    // separate facts - a window left full screen must not come back merely maximized.
-    if (kind === 'regular' && savedState.fullscreen) win.setFullScreen(true)
-    else if (kind === 'regular' && savedState.maximized) win.maximize()
-    stateReady = true
-    // After the first frame, not before: creating the database measures 138 ms, and on the startup path that is a
-    // slower launch rather than a background job. The store's constructor opens nothing, so this is the first
-    // moment any activity file is touched.
-    if (!migrationStarted) {
-      migrationStarted = true
-      activity?.startMigration()
-    }
-  })
-  win.on('focus', () => windows.touch(win.id))
-  if (kind === 'regular') {
-    win.on('resize', rememberSoon)
-    win.on('move', rememberSoon)
-    win.on('maximize', () => {
-      rememberSoon()
-      sendTo(context, { type: 'window', maximized: true })
-    })
-    win.on('unmaximize', () => {
-      rememberSoon()
-      sendTo(context, { type: 'window', maximized: false })
-    })
-    win.on('enter-full-screen', rememberSoon)
-    win.on('leave-full-screen', rememberSoon)
-  }
-  win.on('closed', () => {
-    windows.remove(win.id)
-    windowStateByWindow.delete(win.id)
-    context.shortcuts?.dispose()
-    if (privateSession !== null) {
-      privateWindowSessions.delete(win.id)
-      // Electron has no "destroy this session": clearing is the observable part of the promise, and
-      // the partition having no `persist:` prefix is what guarantees nothing was written.
-      void privateSession.clearStorageData().catch(() => undefined)
-      void privateSession.clearCache().catch(() => undefined)
-    }
-    if (mainWindow === win) {
-      const next = windows.mostRecentRegular()
-      mainWindow = next?.value.win ?? null
-      browser = next?.value.browser ?? null
-    }
-  })
-  win.on('close', (event) => {
-    if (context.closing) return
-    event.preventDefault()
-    context.closing = true
-    rememberNow()
-    context.browser.close()
-    win.destroy()
-  })
-
-  // Claim the keys here, before any page can swallow them: a renderer-side listener runs after the
-  // page has seen the event, so Ctrl+W would close the tab and the page would act on it too.
-  // Disposed with the window - a listener left holding a destroyed webContents throws on the next
-  // keystroke, and the crash happens somewhere unrelated to the cause.
-  // A Little Window has one button and no browser keys; giving it the table would send every shortcut
-  // into a renderer that has no tabs to act on.
-  if (kind !== 'little') {
-    const quitHold = new QuitHold({
-      warn: (shown) => sendTo(context, { type: 'quit', warning: shown }),
-      quit: () => app.quit(),
-      setTimer: (run, ms) => setTimeout(run, ms),
-      clearTimer: (timer) => clearTimeout(timer as NodeJS.Timeout)
-    })
-    // A window that loses the keyboard cannot hear the key come up; treating that as a release is what
-    // stops the warning outliving the gesture and the timer quitting after the user looked away.
-    win.on('blur', () => quitHold.release())
-    context.shortcuts = registerShortcuts(win, ACTIONS, keyOverrides, (id, phase) => {
-      if (id !== 'app:quit') return false
-      // The menu's Quit and the palette's row quit at once; this branch is only the key. With the warning
-      // switched off, the key is that same deliberate choice.
-      if (settings?.getBehaviour().warnBeforeQuit !== true) {
-        if (phase === 'down') app.quit()
-        return true
-      }
-      if (phase === 'down') quitHold.press()
-      else quitHold.release()
-      return true
-    })
-    // Tabs are WebContentsViews, and a view sees keys only through this window's binder.
-    manager.setShortcutBinder(context.shortcuts)
-  }
-
-  // Two links in the shell (the market's source, the update feed) ask for a new window. Electron's
-  // default would open a second BrowserWindow that inherits this window's webPreferences - including
-  // the preload bridge - and hand `window.aster` to whatever site the link names. The same routing as
-  // a page's link keeps one navigation model and one trust boundary.
-  win.webContents.setWindowOpenHandler((details) => {
-    if (/^https?:\/\//i.test(details.url)) handleWindowOpen(context, details.url, details.disposition)
-    return { action: 'deny' }
-  })
-
-  const devUrl = process.env.ELECTRON_RENDERER_URL
-  if (devUrl) {
-    const base = devUrl.endsWith('/') ? devUrl : `${devUrl}/`
-    void win.loadURL(kind === 'little' ? new URL('little.html', base).toString() : base)
-  } else {
-    void win.loadFile(join(__dirname, kind === 'little' ? '../renderer/little.html' : '../renderer/index.html'))
-  }
-
-  return context
+/**
+ * The dependencies a window needs, wired once. Getters are used for stores that are created later in
+ * bootstrap; the direct references are the registries and objects the composition root already owns.
+ */
+const windowCreateDeps: WindowCreateDeps = {
+  BrowserWindow,
+  BrowserManager,
+  QuitHold,
+  inMemorySessionFor,
+  privatePartitionFor,
+  littleWindowBounds,
+  registerShortcuts,
+  hostOf,
+  applyBrowserIdentity,
+  defaultWindowState: DEFAULT_WINDOW_STATE,
+  defaultProfileId: DEFAULT_PROFILE_ID,
+  actions: ACTIONS,
+  newId: randomUUID,
+  pointerWorkArea: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+  rendererUrl: () => process.env.ELECTRON_RENDERER_URL,
+  paths: {
+    preload: join(__dirname, '../preload/index.js'),
+    renderer: join(__dirname, '../renderer/index.html'),
+    littleRenderer: join(__dirname, '../renderer/little.html')
+  },
+  windows,
+  windowStateByWindow,
+  privateWindowSessions,
+  persistence,
+  agentNotifications,
+  networkLog,
+  sitePermissions,
+  storesFor,
+  settings: () => settings,
+  signIns: () => signIns,
+  extensionShims: () => extensionShims,
+  permissions: () => permissions,
+  activity: () => activity,
+  spaces: () => spaces,
+  mediaManager: () => mediaManager,
+  agentTabLimit: () => settings?.get().agentTabLimit ?? 20,
+  keyOverrides: () => keyOverrides,
+  installInternalProtocols,
+  sendTo,
+  handleWindowOpen,
+  startActivityMigrationOnce: () => {
+    if (migrationStarted) return
+    migrationStarted = true
+    activity?.startMigration()
+  },
+  onMainWindowClosed: (closed) => {
+    if (mainWindow !== closed) return
+    const next = windows.mostRecentRegular()
+    mainWindow = next?.value.win ?? null
+    browser = next?.value.browser ?? null
+  },
+  quitApp: () => app.quit()
 }
+
+const createAppWindow = (options: CreateWindowOptions): WindowContext => createWindow(windowCreateDeps, options)
 
 /** The window a renderer's IPC came from, if it is one of ours. */
 function contextOfWindow(win: BrowserWindow | null): WindowContext | null {
@@ -1510,7 +1278,7 @@ function configureBrowser(context: WindowContext): void {
 
 /** Make a regular window: the browser's normal surface. */
 function openRegularWindow(snapshot?: SessionSnapshot | null, state?: WindowState): WindowContext {
-  const context = createWindow({ kind: 'regular', ...(state === undefined ? {} : { state }), snapshot: snapshot ?? null })
+  const context = createAppWindow({ kind: 'regular', ...(state === undefined ? {} : { state }), snapshot: snapshot ?? null })
   configureBrowser(context)
   if (mainWindow === null || mainWindow.isDestroyed()) {
     mainWindow = context.win
@@ -1521,7 +1289,7 @@ function openRegularWindow(snapshot?: SessionSnapshot | null, state?: WindowStat
 
 /** A private window: one in-memory session, no extension, no history, no session file. */
 function openPrivateWindow(): WindowContext {
-  const context = createWindow({ kind: 'private' })
+  const context = createAppWindow({ kind: 'private' })
   configureBrowser(context)
   openInitial(context)
   return context
@@ -1529,7 +1297,7 @@ function openPrivateWindow(): WindowContext {
 
 /** A Little Window over what the person was doing, centred on the pointer's display. */
 function openLittleWindow(url?: string, requested?: { width?: number; height?: number }): WindowContext {
-  const context = createWindow({
+  const context = createAppWindow({
     kind: 'little',
     snapshot: url === undefined ? null : { tabs: [{ url }], groups: [], activeIndex: 0 },
     ...(requested === undefined ? {} : { requested })

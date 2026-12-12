@@ -16,9 +16,9 @@
  *   both would mean importing the composition root, a cycle the gates reject
  * `createPageCommandListener` is imported directly: it is a leaf module with no route back to the root.
  *
- * The `WindowSlice` below is the part of the root's `WindowContext` these handlers read. It is written
- * here rather than imported because `WindowContext` is local to `src/main/index.ts`; a structural slice
- * keeps that fact visible instead of moving the type out as a side effect of a move.
+ * The `WindowSlice` below is the part of the window factory's `WindowContext` these handlers read. It
+ * is written here because a structural slice keeps this file's needs visible instead of importing the
+ * whole window shape as a side effect of a move.
  *
  * Registration: called from inside `registerIpc()` where these handlers used to sit, in the same
  * synchronous stretch as the first page load.

@@ -273,7 +273,7 @@ function logicLines(text) {
  */
 const FILE_CEILING = 1000
 const GRANDFATHERED = new Map([
-  ['main/index.ts', 2835],
+  ['main/index.ts', 2657],
   ['main/browser-manager.ts', 2572],
   ['agent/index.ts', 2017],
   ['renderer/src/messages.ts', 1980],
@@ -312,7 +312,7 @@ const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootText = readFileSync(compositionRoot, 'utf8')
 const rootTotal = rootText.split(String.fromCharCode(10)).length
 const rootLogic = logicLines(rootText)
-const ROOT_CEILING = 2835
+const ROOT_CEILING = 2657
 gate(
   'composition-root-does-not-grow',
   rootLogic <= ROOT_CEILING,

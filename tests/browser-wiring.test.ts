@@ -18,13 +18,13 @@ import test from 'node:test'
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 
 test('the browser manager receives permission, activity and pins in that order', () => {
-  const source = readFileSync(path.join(REPO_ROOT, 'src/main/index.ts'), 'utf8')
-  const start = source.indexOf('new BrowserManager(')
+  const source = readFileSync(path.join(REPO_ROOT, 'src/main/window/create.ts'), 'utf8')
+  const start = source.indexOf('new deps.BrowserManager(')
   assert.ok(start >= 0, 'the BrowserManager construction moved; update this check')
   const block = source.slice(start, source.indexOf('\n  )', start))
-  const permission = block.indexOf("sendTo(context, { type: 'permission', card })")
-  const activity = block.indexOf('activity?.append(entry)')
-  const pins = block.indexOf('spaces?.state().pins')
+  const permission = block.indexOf("deps.sendTo(context, { type: 'permission', card })")
+  const activity = block.indexOf('deps.activity()?.append(entry)')
+  const pins = block.indexOf('deps.spaces()?.state().pins')
   assert.ok(permission > 0, 'the permission sink is not wired')
   assert.ok(activity > 0, 'the activity sink is not wired')
   assert.ok(pins > 0, 'the pinned-url thunk is not wired')
