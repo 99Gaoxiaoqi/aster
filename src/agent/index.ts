@@ -297,21 +297,19 @@ let selectionRevision = 0
 let engineRefreshPending = false
 /** Set while a Stop is waiting for tool work. Status is already idle then, so the gate needs this. */
 let stopping = false
-/** The non-run operation currently holding the files/selection (card edit, Undo, skill write). */
-let exclusiveAction: ExclusiveAction | null = null
 
-const exclusivityState = (): ExclusivityState => ({ stopping, busy: exclusiveAction !== null })
+const exclusivityState = (): ExclusivityState => ({ stopping, busy: session.exclusiveAction !== null })
 
 /**
  * Hold the exclusivity gate for an action that awaits the filesystem. The lock is set before the
  * first await and released in `finally`, so an edit and a skill generation cannot interleave.
  */
 async function withExclusive<T>(action: ExclusiveAction, run: () => Promise<T>): Promise<T> {
-  exclusiveAction = action
+  session.exclusiveAction = action
   try {
     return await run()
   } finally {
-    if (exclusiveAction === action) exclusiveAction = null
+    if (session.exclusiveAction === action) session.exclusiveAction = null
   }
 }
 /** What the last send was negotiated to; shown only as "adjusted", never written back to the chat. */
@@ -1749,7 +1747,7 @@ async function describeExistingSkills(): Promise<{ text: string; names: string[]
 function beginSkillWrite(): string {
   const conflict = exclusiveWorkConflict(status, 'skill-write', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
-  exclusiveAction = 'skill-write'
+  session.exclusiveAction = 'skill-write'
   endCurrentRun()
   abortController = new AbortController()
   status = 'running'
@@ -1920,7 +1918,7 @@ async function writeSkillFromChat(
   try {
     return await runSkillWrite(chatId, answer, token, schedule)
   } finally {
-    if (exclusiveAction === 'skill-write') exclusiveAction = null
+    if (session.exclusiveAction === 'skill-write') session.exclusiveAction = null
   }
 }
 
@@ -2136,7 +2134,7 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
   try {
     return await runSkillWrite(chatId, text, token)
   } finally {
-    if (exclusiveAction === 'skill-write') exclusiveAction = null
+    if (session.exclusiveAction === 'skill-write') session.exclusiveAction = null
   }
 }
 

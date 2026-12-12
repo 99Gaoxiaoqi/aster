@@ -1,6 +1,7 @@
 import type { StoredWireMessage } from './chat-store'
 import type { AgentMessage } from '../shared/types'
 import type { QueueItem } from './message-queue'
+import type { ExclusiveAction } from './skill-write-gate'
 
 /**
  * The agent session state that used to be a row of `let` bindings at the top of `agent/index.ts`.
@@ -39,5 +40,7 @@ export const session = {
   queue: [] as QueueItem[],
   engineGeneration: 0,
   generationToken: '0' as string,
-  generation: 0
+  generation: 0,
+  /** The non-run operation currently holding the files/selection (card edit, Undo, skill write). */
+  exclusiveAction: null as ExclusiveAction | null
 }
