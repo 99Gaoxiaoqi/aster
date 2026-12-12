@@ -18,7 +18,7 @@
  * stays unverified here - see docs/verification-backlog.md, group I.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
@@ -62,7 +62,13 @@ test('the handler registers an interval, and replaces one before making a new on
   // The second half matters because the watch call now sits in a React effect: StrictMode and
   // re-renders remount effects, and a handler that only `setInterval` would stack a sampler every
   // remount - five a minute, all sampling forever.
-  const main = code(read('src/main/index.ts'))
+  // The family may live in the composition root or in a file under `src/main/ipc/` (#92).
+  const handlers = [code(read('src/main/index.ts'))]
+  const ipcDir = path.join(REPO_ROOT, 'src', 'main', 'ipc')
+  for (const name of readdirSync(ipcDir)) {
+    if (name.endsWith('.ts')) handlers.push(code(readFileSync(path.join(ipcDir, name), 'utf8')))
+  }
+  const main = handlers.join(String.fromCharCode(10))
   // The handler body ends at `return undefined }`, and the first `}` on the way could belong to an
   // object literal inside it - a lazy non-greedy stop at the first `})` truncated the body to two
   // lines and the interval check looked at prose, not code. Anchored instead on the closing shape
