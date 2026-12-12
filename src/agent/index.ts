@@ -17,7 +17,8 @@ import {
 import { negotiateEffort } from '../shared/effort'
 import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
-import { ChatStore, type ChatRecord, type StoredToolCall, type StoredWireMessage } from './chat-store'
+import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
+import { session } from './session-state'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
@@ -121,8 +122,6 @@ type AgentToMain =
 
 
 type NeutralToolCall = StoredToolCall
-
-type WireMessage = StoredWireMessage
 
 interface PendingToolCall {
   id: string
@@ -231,7 +230,6 @@ let chat: ChatRecord | null = null
 let status: AgentState['status'] = 'idle'
 let runtimeError: string | undefined
 let transcript: AgentMessage[] = []
-let wireHistory: WireMessage[] = []
 let abortController: AbortController | null = null
 /**
  * The skill the current turn was started with, or null.
@@ -564,7 +562,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
     rememberSelection(selection)
   }
   transcript = chat?.messages ?? []
-  wireHistory = chat?.wireHistory ?? []
+  session.wireHistory = chat?.wireHistory ?? []
 
   // Started after the provider is known, and never awaited by the caller: a server that hangs on
   // its handshake must not stop the app from having an agent, so the first turn can run without
@@ -723,7 +721,7 @@ function startPrompt(request: PromptRequest): void {
       ...(request.site ? { site: normaliseSite(request.site) } : {})
     }
   ]
-  wireHistory.push({
+  session.wireHistory.push({
     role: 'user',
     content: wireTextFor(request),
     ...(request.images && request.images.length > 0 ? { images: request.images } : {})
@@ -872,7 +870,7 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
     }
     if (plan.changed) {
       const fitted = fitToBudget(
-        wireHistory as unknown as readonly WireMessageLike[],
+        session.wireHistory as unknown as readonly WireMessageLike[],
         contextBudgetTokens,
         contextBudgetChars
       )
@@ -981,7 +979,7 @@ function ensureChat(): ChatRecord {
   if (!chat) {
     chat = chats.create()
     transcript = chat.messages
-    wireHistory = chat.wireHistory
+    session.wireHistory = chat.wireHistory
   }
   return chat
 }
@@ -1005,7 +1003,7 @@ function persistChat(): void {
     // Images are dropped on the way to disk: a screenshot is worth megabytes once base64-encoded, and a
     // chat file that grows that way stops being something you can copy, sync or read. The text notice
     // stays, so a reloaded conversation still says a capture happened.
-    wireHistory: structuredClone(wireHistory).map((message) => {
+    wireHistory: structuredClone(session.wireHistory).map((message) => {
       if (message.role !== 'user' || message.images === undefined) return message
       const { images: _images, ...rest } = message
       return rest
@@ -1047,7 +1045,7 @@ function newChat(): AgentState {
     selectForChat(chat)
   }
   transcript = chat?.messages ?? []
-  wireHistory = chat?.wireHistory ?? []
+  session.wireHistory = chat?.wireHistory ?? []
   queue = []
   runtimeError = undefined
   effortAdjusted = false
@@ -1071,7 +1069,7 @@ function openChat(id: string): AgentState {
   selectionRevision++
   selectForChat(loaded)
   transcript = chat.messages
-  wireHistory = chat.wireHistory
+  session.wireHistory = chat.wireHistory
   queue = []
   runtimeError = undefined
   currentRunStopReason = undefined
@@ -1105,7 +1103,7 @@ function deleteChat(id: string): AgentState {
     selectionRevision++
     selectForChat(chat)
     transcript = chat.messages
-    wireHistory = chat.wireHistory
+    session.wireHistory = chat.wireHistory
     queue = []
     runtimeError = undefined
     currentRunStopReason = undefined
@@ -1145,7 +1143,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   }
   chats.save(chat)
   transcript = chat.messages
-  wireHistory = chat.wireHistory
+  session.wireHistory = chat.wireHistory
   selectionRevision++
   selectForChat(chat)
   queue = []
@@ -1191,7 +1189,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
     }
 
     if (request.toolCalls.length === 0) {
-      wireHistory.push({ role: 'assistant', content: request.content })
+      session.wireHistory.push({ role: 'assistant', content: request.content })
       status = 'idle'
       runtimeError = undefined
       persistChat()
@@ -1209,7 +1207,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
       name: call.name,
       arguments: call.arguments || '{}'
     }))
-    wireHistory.push({
+    session.wireHistory.push({
       role: 'assistant',
       content: request.content,
       ...(wireToolCalls.length > 0 ? { toolCalls: wireToolCalls } : {})
@@ -1259,7 +1257,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
           result,
           ...(helperDetails === undefined ? {} : { details: helperDetails })
         })
-        wireHistory.push({
+        session.wireHistory.push({
           role: 'tool',
           toolCallId: call.id,
           content: JSON.stringify(capture === null ? result : { ...(result as Record<string, unknown>), dataUrl: capture.notice })
@@ -1267,7 +1265,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
         if (capture !== null && capture.image !== undefined) {
           // A user turn with an image, not an image inside the tool result: every provider accepts images in
           // a user turn, while image parts in a tool result are a newer and less uniformly supported shape.
-          wireHistory.push({ role: 'user', content: capture.notice, images: [capture.image] })
+          session.wireHistory.push({ role: 'user', content: capture.notice, images: [capture.image] })
         }
       } catch (error) {
         const messageText = error instanceof Error ? error.message : String(error)
@@ -1276,7 +1274,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
           endedAt: Date.now(),
           text: messageText
         })
-        wireHistory.push({
+        session.wireHistory.push({
           role: 'tool',
           toolCallId: call.id,
           content: JSON.stringify({ error: messageText })
@@ -1358,7 +1356,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
   const prompt = systemPrompt(await skillCatalog(skillsDirectory))
   if (token !== generationToken) throw new Error('Stopped by the user.')
   const result = await engine.completeTurn({
-    history: wireHistory,
+    history: session.wireHistory,
     systemPrompt: prompt,
     tools: engineTools(),
     model: scope.model,
@@ -1778,7 +1776,7 @@ function showChatForSkill(id: string): void {
   selectionRevision++
   selectForChat(loaded)
   transcript = chat.messages
-  wireHistory = chat.wireHistory
+  session.wireHistory = chat.wireHistory
   // The queue belongs to the agent, not to the chat being loaded: a message typed while the skill
   // was being written must still be answered after this run.
 }
