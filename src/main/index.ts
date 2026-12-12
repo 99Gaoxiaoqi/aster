@@ -35,15 +35,15 @@ import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session
 import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
-import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
+ // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
 
 
 
 
-import { registerBookmarksIpc } from './ipc/bookmarks'
-import { registerDataClearIpc } from './ipc/data-clear'
-import { registerDataCountsIpc } from './ipc/data-counts'
-import { registerDataUndoIpc } from './ipc/data-undo'
+
+
+
+
 import { clearedActivity, clearedDownloads } from './cleared-snapshots'
 import { createActivityCommands, type ActivityCommands } from './activity-commands'
 import { createDownloadsCommands, type DownloadsCommands, type DownloadsPageData } from './downloads-commands'
@@ -57,9 +57,9 @@ import { registerCpuIpc } from './ipc/cpu'
 
 import { registerFindIpc } from './ipc/find'
 
-import { registerHistoryIpc } from './ipc/history'
 
-import { registerLoginIpc } from './ipc/login'
+
+
 
 
 import { registerLinkClickIpc } from './ipc/link-click'
@@ -71,20 +71,21 @@ import { registerPermissionIpc } from './ipc/permission'
 
 import { registerPreviewIpc } from './ipc/preview'
 
-import { registerRemoteIpc } from './ipc/remote'
+
 import { makeRootServices } from './ipc/root-services'
 import { assembleWindowTab } from './ipc/assembly/window-tab'
 import { assembleDownloadsMedia } from './ipc/assembly/downloads-media'
 import { assembleAgent } from './ipc/assembly/agent'
 import { assembleSettingsProfiles } from './ipc/assembly/settings-profiles'
 import { assembleExtensions } from './ipc/assembly/extensions'
+import { assembleData } from './ipc/assembly/data'
 
 
-import { registerSearchIpc } from './ipc/search'
+
 import { registerSelectionEventsIpc } from './ipc/selection-events'
 
 
-import { registerSignInsIpc } from './ipc/signins'
+
 import { registerSiteSearchIpc } from './ipc/site-search'
 
 import { registerSiteIpc } from './ipc/site'
@@ -2817,9 +2818,26 @@ function registerIpc(): void {
 
   registerCpuIpc({ browser: () => browser, windows, app, broadcast })
 
-  registerSignInsIpc({ signIns: () => signIns })
-  registerLoginIpc({ browser: () => browser, managerOfTab, webSession: () => webSession })
-  registerActivityIpc({ activity: () => activity, browserFor })
+  assembleData(root, {
+    activity: () => activity,
+    activityRuntime: () => activityRuntime,
+    currentStores,
+    storesFor,
+    profileSessionFor,
+    activeProfileId,
+    historyListRows,
+    mutateBookmarks,
+    downloads: () => downloads,
+    clearedDownloads,
+    clearedActivity,
+    reloadInternalPage,
+    signIns: () => signIns,
+    webSession: () => webSession,
+    search: () => search,
+    settings: () => settings,
+    agent: () => agent,
+    remote: () => remote
+  })
   assembleDownloadsMedia(root, {
     downloads: () => downloads,
     mediaManager: () => mediaManager,
@@ -2842,25 +2860,9 @@ function registerIpc(): void {
 
   registerFindIpc({ browserFor, contextOfEvent })
 
-  registerDataCountsIpc({ profileSessionFor, activeProfileId, currentStores, activity: () => activity })
 
-  registerDataClearIpc({
-    profileSessionFor,
-    activeProfileId,
-    storesFor,
-    activity: () => activity,
-    activityRuntime: () => activityRuntime
-  })
 
-  registerDataUndoIpc({
-    downloads: () => downloads,
-    clearedDownloads,
-    clearedActivity,
-    activity: () => activity,
-    reloadInternalPage
-  })
 
-  registerBookmarksIpc({ currentStores, activeProfileId, mutateBookmarks, broadcast, browserFor })
 
   assembleExtensions(root, {
     extensions: () => extensions,
@@ -2880,10 +2882,7 @@ function registerIpc(): void {
 
   registerSiteSearchIpc({ browserFor, managerOfTab, siteSearch: () => siteSearch })
 
-  registerHistoryIpc({ currentStores, historyListRows })
 
-  registerSearchIpc({ search: () => search, settings: () => settings, agent: () => agent })
-  registerRemoteIpc({ remote: () => remote })
 }
 
 // Windows toasts are attributed by this id; without it the agent's notifications are either
