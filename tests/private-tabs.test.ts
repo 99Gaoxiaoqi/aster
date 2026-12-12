@@ -60,7 +60,7 @@ test('the writers ask first: session restore, history and activity', () => {
 test('the tab says it is private, so the strip can show it', () => {
   const text = source(MANAGER)
   assert.match(text, /private: record\.private/, 'TabInfo does not carry the private flag, so nothing can display it')
-  assert.match(source('src/renderer/src/chrome.tsx'), /tab\.private === true/, 'the tab strip does not render a private mark')
+  assert.match(source('src/renderer/src/tab-row.tsx'), /tab\.private === true/, 'the tab strip does not render a private mark')
 })
 
 test('the action and its channel agree, which is what makes the key work', () => {
