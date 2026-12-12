@@ -25,12 +25,11 @@ const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'u
 const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
 
 test('one installer registers both schemes, once per session', () => {
-  const main = code(read('src/main/index.ts'))
-  const installer = /function installInternalProtocols\(target: Electron\.Session\)[\s\S]*?\n\}/.exec(main)
-  assert.ok(installer !== null, 'installInternalProtocols is missing from src/main/index.ts')
-  assert.match(installer[0], /protocolSessions\.has\(target\)/, 'registering a second time throws, so it must be guarded')
-  assert.match(installer[0], /target\.protocol\.handle\('aster', page\)/)
-  assert.match(installer[0], /target\.protocol\.handle\(ICON_SCHEME, icon\)/, 'a profile page needs its favicons too')
+  const installer = code(read('src/main/protocol/install.ts'))
+  assert.match(installer, /const served = new WeakSet<Session>\(\)/)
+  assert.match(installer, /if \(served\.has\(target\)\) return/, 'registering a second time throws, so it must be guarded')
+  assert.match(installer, /target\.protocol\.handle\('aster', handlers\.page\)/)
+  assert.match(installer, /target\.protocol\.handle\(deps\.iconScheme, handlers\.icon\)/, 'a profile page needs its favicons too')
 })
 
 test('the default session is served at bootstrap', () => {

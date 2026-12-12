@@ -29,22 +29,23 @@ const main = source('src/main/index.ts')
 const manager = source('src/main/browser-manager.ts')
 const host = source('src/main/extensions/host.ts')
 const shims = source('src/main/extensions/shims.ts')
+const extensionSetup = source('src/main/extensions/setup.ts')
 const preload = source('src/preload/extension-shims.ts')
 
 test('extension support starts on the browsing session, before the saved tabs come back', () => {
   const bootstrap = sectionOf(main, 'permissions = new PermissionStore', 'browserRouter = new BrowserRouter')
-  const setupAt = bootstrap.indexOf('await setUpExtensions()')
+  const setupAt = bootstrap.indexOf('await runExtensionSetup()')
   const restoreAt = bootstrap.indexOf('for (const context of regularContexts) openInitial(context)')
   assert.ok(setupAt >= 0, 'extension support is not started during bootstrap')
   assert.ok(restoreAt > setupAt, 'the sink must exist before restored tabs are created')
-  const setup = sectionOf(main, 'async function setUpExtensions', 'const extensionInstallTarget')
-  assert.match(setup, /const target = pageSession\(\)/, 'the browsing session, named once')
+  const setup = extensionSetup
+  assert.match(setup, /const target = deps\.pageSession/, 'the browsing session, named once')
   assert.match(setup, /session: target/, 'the library and the shims get that session')
   assert.doesNotMatch(setup, /privateSessionFor|aster-private/, 'a private session is never passed in')
 })
 
 test('no preload is registered on the private session: extension support is not attached to it', () => {
-  const setup = sectionOf(main, 'async function setUpExtensions', 'const extensionInstallTarget')
+  const setup = extensionSetup
   const registrations = setup.match(/registerPreloadScript/g) ?? []
   assert.equal(registrations.length, 0, 'registration belongs to ExtensionShims.install, and only for the target session')
   const install = sectionOf(shims, 'install(preloadPath: string): void {', 'private static readonly bySession')
@@ -77,7 +78,7 @@ test('a closed private tab is kept out of the list extensions read', () => {
   const stack = sectionOf(manager, 'private rememberClosed(', 'closedStackSnapshot()')
   assert.match(stack, /private: record\.private/, 'the entry remembers what it was')
   assert.match(stack, /profileId: record\.profileId \?\? DEFAULT_PROFILE_ID/, 'the entry remembers its profile')
-  const host = sectionOf(main, 'closedTabs: () =>', 'restoreClosed:')
+  const host = sectionOf(extensionSetup, 'closedTabs: () =>', 'restoreClosed:')
   assert.match(host, /!entry\.private && entry\.profileId === DEFAULT_PROFILE_ID/)
 })
 
