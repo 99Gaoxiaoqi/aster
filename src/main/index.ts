@@ -72,6 +72,7 @@ import { registerPinsIpc } from './ipc/pins'
 import { registerPreviewIpc } from './ipc/preview'
 import { registerProfilesIpc } from './ipc/profiles'
 import { registerRemoteIpc } from './ipc/remote'
+import { makeRootServices } from './ipc/root-services'
 import { registerRoutesIpc } from './ipc/routes'
 import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSearchIpc } from './ipc/search'
@@ -2711,10 +2712,8 @@ function registerIpc(): void {
     userDataDir: () => app.getPath('userData')
   })
 
-  const browserFor = (event: Electron.IpcMainInvokeEvent): BrowserManager | null =>
-    contextOfEvent(event)?.browser ?? browser
-  const windowFor = (event: Electron.IpcMainInvokeEvent): BrowserWindow | null =>
-    contextOfEvent(event)?.win ?? mainWindow
+  const root = makeRootServices({ read: { settings: () => settings, browser: () => browser, agent: () => agent, activityRuntime: () => activityRuntime, siteSearch: () => siteSearch, mainWindow: () => mainWindow }, live: { broadcast, contextOfEvent, managerOfTab, windows } })
+  const { browserFor, windowFor } = root
 
   registerWindowIpc({
     windowFor,
