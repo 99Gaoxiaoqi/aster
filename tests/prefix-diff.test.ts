@@ -114,3 +114,37 @@ test('an edit that is not a prefix insertion is rejected, so the checker cannot 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+
+// The seat's fixture, and the reason this file reads a syntax tree at all. `const { transcript: t } = card`
+// binds `t`; `transcript` there is the property being read. Prefixing the module field on the line above is
+// correct and must pass - a checker that rejects correct edits is not usable on 68 of them.
+test('a renamed destructuring key does not shadow the field: a correct prefix is accepted', () => {
+  const [dir, before, after] = makePair(
+    ['function boot() {', '  transcript.push(1)', '  const { transcript: t } = card', '  void t', '}', ''].join('\n'),
+    ['function boot() {', '  session.transcript.push(1)', '  const { transcript: t } = card', '  void t', '}', ''].join('\n')
+  )
+  try {
+    const result = run([before, after, '--fields', 'transcript'])
+    assert.equal(result.status, 0, `a correct edit must pass:\n${result.text}`)
+    assert.equal((result.text.match(/^SHADOW /gm) ?? []).length, 0, result.text)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// The other direction, and it must stay true: a parameter that IS the name is a local, so the prefix reads
+// the wrong thing. Fixing the key case above must not turn this one green.
+test('a destructured parameter still shadows, so fixing the key case did not disarm the check', () => {
+  const [dir, before, after] = makePair(
+    ['function boot({ status }: { status: string }) {', "  status = 'running'", '}', ''].join('\n'),
+    ['function boot({ status }: { status: string }) {', "  session.status = 'running'", '}', ''].join('\n')
+  )
+  try {
+    const result = run([before, after, '--fields', 'status'])
+    assert.equal(result.status, 1, result.text)
+    assert.match(result.text, /SHADOW line 2: status refers to a local bound by an enclosing function/, result.text)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
