@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { TOOL_FUNCTIONS } from '../src/agent/tools/definitions';
 
 /**
  * A tool that is registered but never mentioned in the system prompt is a tool the model
@@ -13,8 +14,10 @@ import test from 'node:test';
  * against the whole file would prove nothing, because the registry is in that same file;
  * the point is that the names must appear inside the prompt text specifically.
  *
- * The source is read as text on purpose: neither the prompt nor the tool list is
- * exported, and this must not be the reason someone exports them "for the test".
+ * The source is read as text on purpose: the prompt is not exported, and this must not be
+ * the reason someone exports it "for the test". The tool list is imported rather than scraped
+ * since #106 moved it to `agent/tools/definitions.ts`: it moved for a structural reason, not
+ * for this test, and scraping a file it no longer lives in would have been a silent pass.
  */
 // The compiled tests live outside the repository, so the repository path cannot be
 // inferred from __dirname any more. It is passed in explicitly instead of guessed: a
@@ -68,25 +71,12 @@ const extractPrompt = (source: string): string => {
   return source.slice(open + 1, close) + '\n' + source.slice(fnAt, fnEnd);
 };
 
-/** Returns the text between `const TOOL_FUNCTIONS ... = [` and its closing `]`. */
-const extractToolBlock = (source: string): string => {
-  const at = source.indexOf('const TOOL_FUNCTIONS');
-  assert.notEqual(at, -1, 'TOOL_FUNCTIONS declaration not found - did it get renamed?');
-  const open = source.indexOf('[', at);
-  assert.notEqual(open, -1, 'TOOL_FUNCTIONS is not an array literal any more');
-  const close = source.indexOf('\n]', open);
-  assert.notEqual(close, -1, 'could not find the end of the TOOL_FUNCTIONS array');
-  return source.slice(open, close);
-};
-
-const toolNames = (block: string): string[] => [
-  ...new Set([...block.matchAll(/name:\s*'([A-Za-z][A-Za-z0-9_]*)'/g)].map((match) => match[1] ?? '')),
-];
+const toolNames = (): string[] => TOOL_FUNCTIONS.map((tool) => tool.name);
 
 test('the extraction itself is not empty (a check that reads nothing must not pass)', () => {
   const source = readSource();
   const prompt = extractPrompt(source);
-  const names = toolNames(extractToolBlock(source));
+  const names = toolNames();
   assert.ok(prompt.length > 100, `prompt looks empty: ${prompt.length} chars`);
   assert.ok(names.length >= 5, `expected at least 5 registered tools, found ${names.length}`);
   assert.ok(names.includes('fetch_page'), 'fetch_page should be a registered tool');
@@ -95,7 +85,7 @@ test('the extraction itself is not empty (a check that reads nothing must not pa
 test('every registered tool is named in the system prompt', () => {
   const source = readSource();
   const prompt = extractPrompt(source);
-  const missing = toolNames(extractToolBlock(source)).filter((name) => !prompt.includes(name));
+  const missing = toolNames().filter((name) => !prompt.includes(name));
   assert.deepEqual(
     missing,
     [],

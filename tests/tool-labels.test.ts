@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { TOOL_FUNCTIONS } from '../src/agent/tools/definitions';
 
 /**
  * A tool has to be registered in three places to be usable:
  *
- *   1. `TOOL_FUNCTIONS` in `src/agent/index.ts`  - the model can call it
+ *   1. `TOOL_FUNCTIONS` in `src/agent/tools/definitions.ts`  - the model can call it
  *   2. `SYSTEM_PROMPT`  in `src/agent/index.ts`  - the model knows it exists  (agent-prompt.test.ts)
  *   3. `toolLabel()`    in `tool-row-model.ts` - the user sees human words instead of snake_case
  *
@@ -19,31 +20,18 @@ import test from 'node:test';
  * other tool showed `Reading page`. Nobody noticed until an unrelated accessibility change
  * made the card name visible.
  *
- * The source is read as text on purpose: neither the tool list nor `toolLabel` is exported,
- * and exporting production code so that a test can import it would let the test reshape the
- * product. Both sides are extracted by POSITION - searching the whole file for `name ===`
- * would also match unrelated variables in a 400-line component, which is the "the word is
- * there so the thing is there" mistake.
+ * The tool list is imported since #106 moved it to its own module (that export exists for a
+ * structural reason, not for this test). `toolLabel` is still read as text and still extracted
+ * by POSITION: it is not exported, and searching the whole file for `name ===` would also match
+ * unrelated variables, which is the "the word is there so the thing is there" mistake.
  */
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
-const AGENT_SOURCE = path.join(REPO_ROOT, 'src', 'agent', 'index.ts');
 const PANEL_SOURCE = path.join(REPO_ROOT, 'src', 'renderer', 'src', 'tool-row-model.ts');
 
 const readSource = (file: string): string => {
   assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
   assert.ok(existsSync(file), `source not found at ${file}`);
   return readFileSync(file, 'utf8');
-};
-
-/** The `TOOL_FUNCTIONS` array literal, from its opening `[` to the closing `\n]`. */
-const toolBlock = (source: string): string => {
-  const at = source.indexOf('const TOOL_FUNCTIONS');
-  assert.notEqual(at, -1, 'TOOL_FUNCTIONS declaration not found - renamed?');
-  const open = source.indexOf('[', at);
-  assert.notEqual(open, -1, 'TOOL_FUNCTIONS is not an array literal any more');
-  const close = source.indexOf('\n]', open);
-  assert.notEqual(close, -1, 'could not find the end of the TOOL_FUNCTIONS array');
-  return source.slice(open, close);
 };
 
 /** The `toolLabel` function body, from its `{` to the `\n}` that closes it. */
@@ -67,11 +55,11 @@ const names = (block: string, pattern: RegExp): string[] => [
   ...new Set([...block.matchAll(pattern)].map((match) => match[1] ?? '')),
 ];
 
-const registeredTools = (source: string): string[] => names(toolBlock(source), /name:\s*'([a-z][a-z0-9_]*)'/g);
+const registeredTools = (): string[] => TOOL_FUNCTIONS.map((tool) => tool.name);
 const labelledTools = (source: string): string[] => names(labelBlock(source), /name === '([a-z][a-z0-9_]*)'/g);
 
 test('the extraction itself is not empty (a check that reads nothing must not pass)', () => {
-  const tools = registeredTools(readSource(AGENT_SOURCE));
+  const tools = registeredTools();
   const labels = labelledTools(readSource(PANEL_SOURCE));
   assert.ok(tools.length >= 5, `expected at least 5 registered tools, found ${tools.length}`);
   assert.ok(labels.length >= 5, `expected at least 5 labelled tools, found ${labels.length}`);
@@ -79,7 +67,7 @@ test('the extraction itself is not empty (a check that reads nothing must not pa
 });
 
 test('every registered tool has a human label', () => {
-  const tools = registeredTools(readSource(AGENT_SOURCE));
+  const tools = registeredTools();
   const labels = labelledTools(readSource(PANEL_SOURCE));
   const missing = tools.filter((tool) => !labels.includes(tool));
   assert.deepEqual(
@@ -92,7 +80,7 @@ test('every registered tool has a human label', () => {
 test('every label belongs to a registered tool', () => {
   // A label with no tool is dead code: the tool was removed or renamed and the branch was
   // left behind. Same class as a keyframes block nobody animates.
-  const tools = registeredTools(readSource(AGENT_SOURCE));
+  const tools = registeredTools();
   const labels = labelledTools(readSource(PANEL_SOURCE));
   const extra = labels.filter((label) => !tools.includes(label));
   assert.deepEqual(extra, [], `these labels point at tools that are not registered (dead branches): ${extra.join(', ')}`);

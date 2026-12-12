@@ -275,7 +275,7 @@ const FILE_CEILING = 1000
 const GRANDFATHERED = new Map([
   ['main/index.ts', 2953],
   ['main/browser-manager.ts', 2572],
-  ['agent/index.ts', 2375],
+  ['agent/index.ts', 2017],
   ['renderer/src/messages.ts', 1980],
   ['renderer/src/agent-panel.tsx', 1142],
   ['renderer/src/chrome.tsx', 1400]
