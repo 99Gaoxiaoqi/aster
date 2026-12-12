@@ -148,3 +148,37 @@ test('a destructured parameter still shadows, so fixing the key case did not dis
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// Optional chaining is a different node type from a plain member expression, and leaving it out is how a
+// count said 7 where the truth was 9: `chat?.wireHistory` fell through and was counted as a use of the
+// field. Both shapes must be recognised as somebody else's property.
+test('a property reached through optional chaining is not a reference to the field', () => {
+  const [dir, before, after] = makePair(
+    ['const chat = get()', 'wireHistory = chat?.wireHistory ?? []', ''].join('\n'),
+    ['const chat = get()', 'wireHistory = chat?.wireHistory ?? []', ''].join('\n')
+  )
+  try {
+    const report = run([before, '--report-bindings', '--fields', 'wireHistory'])
+    // Two identifiers: the bare left-hand side (a reference - it writes the field) and the one behind `?.`
+    // (another object's property, not a reference). Counting 2 here is the bug this test exists for.
+    assert.match(report.text, /0 nested binding\(s\), 0 module-level binding\(s\), 1 reference\(s\)/, report.text)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// And when someone does prefix it, the message has to name that mistake: a reader told only "not a pure
+// prefix insertion" goes looking at the shape of the line instead of at the property they just renamed.
+test('prefixing another object member is reported as that, not as a malformed edit', () => {
+  const [dir, before, after] = makePair(
+    ['wireHistory = chat?.wireHistory ?? []', ''].join('\n'),
+    ['session.wireHistory = chat?.session.wireHistory ?? []', ''].join('\n')
+  )
+  try {
+    const result = run([before, after, '--fields', 'wireHistory'])
+    assert.equal(result.status, 1, result.text)
+    assert.match(result.text, /the prefix was added before a member of another object/, result.text)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
