@@ -85,8 +85,11 @@ const topLevelVariables = (text: string): string[] => {
   let ast
   try {
     ast = parse(text, { sourceType: 'module', plugins: ['typescript', 'jsx'] })
-  } catch {
-    return []
+  } catch (error) {
+    // Not `return []`: a file that cannot be parsed would then report zero module-level lets, which is
+    // the answer this helper exists to disprove. tsc is already failing on it; this assertion should
+    // fail too rather than go quiet.
+    assert.fail(`could not parse the file it was given: ${String(error)}`)
   }
   const names: string[] = []
   for (const node of ast.program.body) {

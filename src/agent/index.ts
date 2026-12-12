@@ -559,7 +559,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
   mcpConfigPath = input.mcpConfigPath
   void syncMcp(input.mcpConfigPath)
   setRuntimeError(undefined)
-  status = 'idle'
+  session.status = 'idle'
   emitState()
   void refreshEngines(generation, piSupport)
 }
@@ -686,7 +686,7 @@ function startPrompt(request: PromptRequest): void {
   const token = session.generation.toString()
   session.generationToken = token
   abortController = new AbortController()
-  status = 'running'
+  session.status = 'running'
   setRuntimeError(undefined)
   effortAdjusted = false
   ensureChat()
@@ -730,13 +730,13 @@ function startPrompt(request: PromptRequest): void {
     // kept from when the token did not move on a stop; the invariant it names - a recorded reason means the
     // ending is idle, whatever ended the run - is the one worth keeping written down.
     if (currentRunStopReason !== undefined) {
-      status = 'idle'
+      session.status = 'idle'
       setRuntimeError(undefined)
       persistChat()
       emitState()
       return
     }
-    status = 'error'
+    session.status = 'error'
     setRuntimeFailure(error)
     persistChat()
     emitState()
@@ -750,7 +750,7 @@ function continueQueue(): void {
   if (imageProblem !== null) {
     // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
     // instead of starting a turn that would silently lose the attachment.
-    status = 'error'
+    session.status = 'error'
     setRuntimeError(imageProblem)
     persistChat()
     emitState()
@@ -1149,7 +1149,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
 
   while (token === session.generationToken) {
     if (modelTurns++ >= 16) {
-      status = 'error'
+      session.status = 'error'
       setRuntimeError('The task exceeded 16 model/tool rounds. Narrow the request and try again.')
       persistChat()
       emitState()
@@ -1178,7 +1178,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
 
     if (request.toolCalls.length === 0) {
       session.wireHistory.push({ role: 'assistant', content: request.content })
-      status = 'idle'
+      session.status = 'idle'
       setRuntimeError(undefined)
       persistChat()
       emitState()
@@ -1746,7 +1746,7 @@ function beginSkillWrite(): string {
   session.exclusiveAction = 'skill-write'
   endCurrentRun()
   abortController = new AbortController()
-  status = 'running'
+  session.status = 'running'
   setRuntimeError(undefined)
   effortAdjusted = false
   emitState()
@@ -1883,7 +1883,7 @@ async function runSkillWrite(
       startedAt: Date.now(),
       endedAt: Date.now()
     }]
-    status = 'idle'
+    session.status = 'idle'
     setRuntimeError(undefined)
     persistChat()
     emitState()
@@ -1891,7 +1891,7 @@ async function runSkillWrite(
     return currentState()
   } catch (error) {
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
-    status = 'error'
+    session.status = 'error'
     setRuntimeFailure(error)
     persistChat()
     emitState()
