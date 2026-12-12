@@ -33,5 +33,6 @@ import type { AgentMessage } from '../shared/types'
  */
 export const session = {
   wireHistory: [] as StoredWireMessage[],
-  transcript: [] as AgentMessage[]
+  transcript: [] as AgentMessage[],
+  runtimeError: undefined as string | undefined
 }
