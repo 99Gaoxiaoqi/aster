@@ -1,0 +1,293 @@
+#!/usr/bin/env node
+/**
+ * Prove a check can fail.
+ *
+ * A test suite that is green today says nothing about whether it would notice the bug it was written
+ * for. This script answers that question one check at a time, and only that question:
+ *
+ *   green  →  inject one known-bad edit  →  red (and red for the stated reason)  →  restore  →  green
+ *
+ * Usage:
+ *   node scripts/inject-check.mjs               # every check
+ *   node scripts/inject-check.mjs --only C25    # one check
+ *
+ * Output, one line per check:
+ *
+ *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
+ *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
+ *
+ * The five columns are, in order: which check, where the injection lands, the quantity before, the same
+ * quantity after, and whether the bytes came back. `before` and `after` do not share a unit across rows -
+ * each check counts the thing it is about, and the unit is printed on the `#` line above its row:
+ *
+ *   # C22 unit = failing tests (want 0 → 3)
+ *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
+ *
+ * Why the unit is printed rather than assumed: "before=0 after=2" is a claim about a particular command
+ * on a particular tree, and a number without its unit is how two people end up quoting different facts.
+ *
+ * ## What each step is for
+ *
+ * - **exactly one match.** The injection is an exact string replacement, and it must match once. Zero
+ *   matches means the anchor drifted (nothing was changed, and "restored green" would prove nothing);
+ *   two means the edit landed somewhere the author did not intend - the same file can contain
+ *   `pendingRequests` three times. This is the positive control on the edit itself.
+ * - **the diff.** The first three lines around the edit are printed. A match count proves something
+ *   changed; only the diff proves it changed the line you were thinking of.
+ * - **compile before run.** If the injected tree does not compile, the red that follows is a type error,
+ *   not the assertion under test. That is reported as a failure of this harness, not as proof.
+ * - **restored.** The original bytes are written back and checked by sha256 against the bytes read
+ *   before the edit; the same command must then exit 0. A green from a different command proves nothing
+ *   about restoration.
+ *
+ * ## Exit codes
+ *
+ *   0  every check was proven (green → red → restored green)
+ *   1  a check did not behave: it was red before the injection, or stayed green after it
+ *   2  the harness could not make the claim: usage, dirty tree, no match, two matches, compile failure,
+ *      or the bytes did not come back identical
+ *
+ * A tree with uncommitted changes is refused by default: this script writes to tracked files, and if it
+ * dies halfway the recovery step is `git checkout -- <file>`. On a dirty tree that command would throw
+ * away work that is not this script's to touch. `--allow-dirty` overrides it for a tree you own.
+ */
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
+const OUT = path.join(os.tmpdir(), `aster-inject-${process.pid}`)
+
+/**
+ * The two checks this script proves, each with the edit that must turn it red.
+ *
+ * Every `find` is an exact copy of what is on the tree it targets, whitespace included. That is
+ * deliberate: a regex would keep matching after the anchor changed shape, and then the injection would
+ * be editing a line nobody wrote for it.
+ */
+const CHECKS = [
+  {
+    id: 'C22',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-act-timeout.test.ts',
+    unit: 'failing tests',
+    diag: 'act-timeout',
+    want: '0 → 2',
+    find: [
+      '    const settled = await settleWithin(',
+      '      this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),',
+      '      ACT_TIMEOUT_MS',
+      '    )'
+    ],
+    replace: [
+      '    // INJECTED (C22): the dispatch ceiling removed - the call now awaits the page with no deadline.',
+      '    const settled: { value: PageAnswer; timedOut: false } = {',
+      '      value: await this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),',
+      '      timedOut: false',
+      '    }'
+    ]
+  },
+  {
+    id: 'C25',
+    file: 'src/main/media-manager.ts',
+    test: 'tests/webrequest-owners.test.ts',
+    unit: 'webRequest events with exactly one owning module',
+    diag: 'webrequest-owners',
+    want: '6 → 5',
+    find: ['    this.sniffer.install({ webRequest: session.webRequest })'],
+    replace: [
+      '    this.sniffer.install({ webRequest: session.webRequest })',
+      '    // INJECTED (C25): a second module taking an event that index.ts already owns - this replaces',
+      '    // installAdblock\'s onCompleted, so the extension rules would never `forget` a request.',
+      '    session.webRequest.onCompleted(() => undefined)'
+    ]
+  }
+]
+
+const die = (message) => {
+  console.error(`inject-check: ${message}`)
+  process.exit(2)
+}
+
+const usage = () => {
+  console.log('usage: node scripts/inject-check.mjs [--only C22|C25] [--allow-dirty]')
+  console.log('  proves each check by injecting one known-bad edit: green → red → restored green')
+}
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
+
+/**
+ * Compile one test file and run it with the node test runner.
+ *
+ * One file, not the suite: this runs up to six times per invocation, and a four minute suite would make
+ * "one command" something nobody runs. The temp tsconfig extends the real `tsconfig.test.json` and only
+ * narrows `include` - so the compiler options, the strictness and the module kind are the suite's, not
+ * this script's opinion of them.
+ */
+const runTest = (check) => {
+  const out = path.join(OUT, check.id)
+  fs.rmSync(out, { recursive: true, force: true })
+  const config = {
+    extends: path.join(ROOT, 'tsconfig.test.json'),
+    compilerOptions: {
+      outDir: out,
+      rootDir: ROOT,
+      typeRoots: [path.join(ROOT, 'node_modules', '@types')],
+      incremental: false
+    },
+    include: [path.join(ROOT, check.test)]
+  }
+  fs.mkdirSync(out, { recursive: true })
+  const configPath = path.join(out, 'tsconfig.json')
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2))
+
+  const compile = spawnSync(process.execPath, [TSC, '-p', configPath], { cwd: ROOT, encoding: 'utf8' })
+  if (compile.status !== 0) {
+    return {
+      compiled: false,
+      output: `${compile.stdout ?? ''}${compile.stderr ?? ''}`,
+      exit: compile.status
+    }
+  }
+
+  const compiled = path.join(out, check.test.replace(/\.tsx?$/, '.js'))
+  if (!fs.existsSync(compiled)) {
+    return { compiled: false, output: `the compile produced no ${path.relative(out, compiled)}`, exit: null }
+  }
+
+  const run = spawnSync(
+    process.execPath,
+    ['--test', `--test-timeout=${process.env.ASTER_TEST_TIMEOUT_MS ?? '120000'}`, compiled],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, ASTER_REPO_ROOT: ROOT, NODE_PATH: path.join(ROOT, 'node_modules') }
+    }
+  )
+  const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
+  const failing = (output.match(/^not ok /gm) ?? []).length
+  const unit = (output.match(new RegExp(`^# ${check.diag}: .*$`, 'm')) ?? [''])[0]
+  return { compiled: true, output, exit: run.status, failing, unit: unit.replace(/^# /, '').trim() }
+}
+
+/** The number a check is about, read from the diagnostic the test itself printed. */
+const reading = (check, run) => {
+  if (check.id === 'C22') return run.failing
+  const match = /single-owner=(\d+)/.exec(run.unit)
+  if (match === null) die(`C25 ran but printed no single-owner count - the diagnostic line moved:\n${run.output.slice(-2000)}`)
+  return Number(match[1])
+}
+
+const only = () => {
+  const at = process.argv.indexOf('--only')
+  return at < 0 ? null : (process.argv[at + 1] ?? die('--only needs a check id, e.g. --only C25'))
+}
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  usage()
+  process.exit(0)
+}
+
+const wanted = only()
+if (wanted !== null && !CHECKS.some((check) => check.id === wanted)) {
+  die(`no check ${wanted}; this script knows ${CHECKS.map((check) => check.id).join(', ')}`)
+}
+
+process.on('exit', () => {
+  try {
+    fs.rmSync(OUT, { recursive: true, force: true })
+  } catch {
+    // Nothing useful to do while exiting.
+  }
+})
+
+if (!fs.existsSync(TSC)) die(`cannot run: ${path.relative(ROOT, TSC)} is missing (dependencies not installed)`)
+if (!process.argv.includes('--allow-dirty')) {
+  const status = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' })
+  if (status.status !== 0) die('git status failed - refusing to edit a tree I cannot inspect')
+  if ((status.stdout ?? '').trim() !== '') {
+    die(
+      `the tree has uncommitted changes, and this script edits tracked files:\n${status.stdout}` +
+        '\nRestore is `git checkout -- <file>`, which on this tree would discard work that is not mine. ' +
+        'Commit first, or pass --allow-dirty if the tree is yours.'
+    )
+  }
+}
+
+const results = []
+for (const check of CHECKS) {
+  if (wanted !== null && check.id !== wanted) continue
+  const file = path.join(ROOT, check.file)
+  if (!fs.existsSync(file)) die(`${check.file} is not on this tree`)
+
+  console.log(`# C${check.id.slice(1)} unit = ${check.unit} (want ${check.want})`)
+
+  // 1. Green first. A check that is already red cannot be proven by an injection.
+  const before = runTest(check)
+  if (!before.compiled) die(`${check.id} did not compile before any edit, so nothing below would mean anything:\n${before.output.slice(-3000)}`)
+  if (before.exit !== 0 || before.failing !== 0) {
+    console.error(`${check.id} is already red on a clean tree (${before.failing} failing, exit ${before.exit})`)
+    console.error(before.output.slice(-3000))
+    process.exit(1)
+  }
+
+  // 2. Inject. Exactly one match, or the edit is a different edit than the one this check claims.
+  const original = fs.readFileSync(file)
+  const source = original.toString('utf8')
+  // This tree is checked out CRLF (`git ls-files --eol` says w/crlf on both targets). An anchor joined
+  // with plain newlines matches nothing here, and a replacement written with plain newlines would leave
+  // the file with mixed endings - which every byte-window test downstream would then be comparing
+  // against a different tree than it thinks. Both strings follow the file's own ending.
+  const eol = source.includes('\r\n') ? '\r\n' : '\n'
+  const find = check.find.join(eol)
+  const replacement = check.replace.join(eol)
+  const matches = source.split(find).length - 1
+  if (matches !== 1) {
+    die(
+      `${check.id}: the injected anchor matches ${matches} times in ${check.file} (needs exactly 1).\n` +
+        'Zero means the line moved and this check changed nothing; more than one means it would edit a line nobody chose.'
+    )
+  }
+  const at = source.indexOf(find)
+  const line = source.slice(0, at).split('\n').length + (check.id === 'C25' ? 1 : 0)
+  console.log(`# injected at ${check.file}:${line}`)
+  for (const text of check.replace.slice(0, 3)) console.log(`  + ${text}`)
+
+  let red
+  try {
+    fs.writeFileSync(file, source.replace(find, replacement))
+    // 3. Red, for the stated reason. A compile failure is not that reason.
+    red = runTest(check)
+  } finally {
+    // 4. Restore before anything else, including a throw from the assertions below. The original bytes
+    // are held in memory, so this holds even when the run above never finished.
+    fs.writeFileSync(file, original)
+    if (sha256(fs.readFileSync(file)) !== sha256(original)) die(`${check.file} did not come back byte-identical`)
+  }
+  if (!red.compiled) die(`${check.id}: the injected tree did not compile, so the red below is a type error, not the check:\n${red.output.slice(-3000)}`)
+  if (red.exit === 0 || red.failing === 0) {
+    console.error(`${check.id} stayed green with the injection in place - the check does not see what it claims to see`)
+    console.error(red.output.slice(-3000))
+    process.exit(1)
+  }
+  const redLine = (red.output.match(/^not ok .*$/gm) ?? []).slice(0, 1)
+  for (const text of redLine) console.log(`  ${text}`)
+
+  // 5. Green again, same command, same file, bytes verified above.
+  const after = runTest(check)
+  if (!after.compiled || after.exit !== 0 || after.failing !== 0) {
+    console.error(`${check.id} did not come back green after the restore (exit ${after.exit})`)
+    console.error(after.output.slice(-3000))
+    process.exit(2)
+  }
+
+  results.push(
+    `${check.id} | ${check.file}:${line} | before=${reading(check, before)} | after=${reading(check, red)} | restored=green exit=0`
+  )
+}
+
+console.log('')
+for (const line of results) console.log(line)
