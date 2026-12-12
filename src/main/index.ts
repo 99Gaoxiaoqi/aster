@@ -2,7 +2,7 @@ import { BrowserWindow, Notification, app, nativeTheme, net, powerMonitor, proto
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { extname, join, resolve, sep } from 'node:path'
+import { join } from 'node:path'
 
 import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
 import { escapeHtml } from './shared/html'
@@ -12,7 +12,6 @@ import { initDownloadRuntime } from './downloads/install'
 import { createAsterHandler } from './protocol/aster-router'
 import { historySummary } from './history-summary'
 import { applyFontScale, assertFontScaleAnchor } from './page-tokens'
-import { UndoSnapshot } from './undo-snapshot'
 import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
@@ -45,6 +44,12 @@ import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerDataClearIpc } from './ipc/data-clear'
 import { registerDataCountsIpc } from './ipc/data-counts'
 import { registerDataUndoIpc } from './ipc/data-undo'
+import { clearedActivity, clearedDownloads } from './cleared-snapshots'
+import { createActivityCommands, type ActivityCommands } from './activity-commands'
+import { createDownloadsCommands, type DownloadsCommands, type DownloadsPageData } from './downloads-commands'
+import type { ActivityPageData } from './protocol/types'
+import { serveBuiltFile } from './protocol/serve-built'
+import { newtabBlob } from './newtab-blob'
 import { registerDefaultBrowserIpc } from './ipc/default-browser'
 import { registerCpuIpc } from './ipc/cpu'
 import { registerDownloadsIpc } from './ipc/downloads'
@@ -105,7 +110,6 @@ import type { RankedVisit } from './history-rank'
 import { mergeHistoryRows, type HistoryListRow } from './history-import'
 import { loadImportedHistory } from './imported-history-store'
 import { FaviconStore, ICON_SCHEME } from './favicon-store'
-import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES, type ActivityEntry } from './activity-log'
 import { SkillsStore } from './skills-store'
 import { SkillMarket } from './skill-market'
 import { SkillSuggestions } from './skill-suggestions'
@@ -123,12 +127,11 @@ import { openArcSidebar as openArcSidebarIn, openSourceWindows as openSourceWind
 import { prepareImportProfiles as prepareImportProfilesIn, type PrepareImportDeps } from './import/prepare'
 import type { GroupColorId } from '../shared/user-groups'
 import type { ImportRequest, ImportSourceId } from '../shared/import'
-import { DownloadStore, type DownloadRecord } from './download-store'
+import { DownloadStore } from './download-store'
 import { MediaGrantStore } from './media-grants'
 import { MediaManager } from './media-manager'
 import { NetworkLog } from './network-log'
 import { MediaTools } from './media-tools'
-import type { MediaQuality } from '../shared/media'
 import { SpacesStore } from './spaces-store'
 import { ProfileStore } from './profile-store'
 import {
@@ -169,12 +172,9 @@ import type { PageTranslateHost } from './browser-manager'
 import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
 import { RECALL_CSS, renderRecallPage } from './recall-page'
 import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
-import { ACTIVITY_CSS, renderActivityPage, type ActivityView } from './activity-page'
 import { readSiteJobs } from './site-jobs'
-import { ACTIVITY_WINDOW, filterActivity, normalizeSiteInput } from './activity-filter'
 import { ActivityRuntime } from './activity-runtime'
 import { ACTIVITY_WORLD } from './activity-recorder'
-import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import type { AgentState, ProviderConfig } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
@@ -286,20 +286,6 @@ const pageLanguage = (): PageLanguage =>
 let history: HistoryStore | null = null
 /** Site icons: bytes on disk, served through `ICON_SCHEME`. Created once the app is ready. */
 let favicons: FaviconStore | null = null
-/**
- * The rows a clear removed, kept for one undo.
- *
- * One slot per list, not a general history: the undo lives next to the message for five seconds, so
- * the only snapshot that can still be used is the most recent one. Keeping more would be a second
- * history nobody asked for - and the timer below is what stops even this one outliving its toast.
- */
-const CLEAR_UNDO_MS = 5_000
-const undoTimers = {
-  set: (callback: () => void, ms: number): unknown => setTimeout(callback, ms),
-  clear: (handle: unknown): void => clearTimeout(handle as NodeJS.Timeout)
-}
-const clearedDownloads = new UndoSnapshot<DownloadRecord>(CLEAR_UNDO_MS, undoTimers)
-const clearedActivity = new UndoSnapshot<ActivityEntry>(CLEAR_UNDO_MS, undoTimers)
 let siteSearch: SiteSearchStore | null = null
 /** Settings › Agent › Web search: the chosen service and its keys, in a 0600 file of its own. */
 let search: SearchStore | null = null
@@ -2243,234 +2229,40 @@ async function bootstrap(): Promise<void> {
     language: pageLanguage
   })
 
-/**
- * One file out of the built renderer, for a document the aster:// handler serves.
- *
- * The guard is the whole point: the path comes from a url, and `join` would happily walk up out of the
- * directory, so the resolved path has to still be inside it. A missing file is a 404 and not a fallback -
- * a page that quietly gets the wrong script looks like a rendering bug for an hour.
- */
-/**
- * The activity page.
- *
- * It stays in the composition root for now: the page's clear and undo links write through
- * `activityRuntime` and the two `cleared*` snapshots, and those are filled in by bootstrap. Everything
- * it renders comes from `activity-page.ts`; what is here is the data gathering plus the two writes.
- */
-function activityPage(url: URL): Response {
-  const lang = pageLanguage()
-  const copy = pageCopy(lang).activity
-  const requested = url.searchParams.get('view') ?? 'overview'
-  const view: ActivityView =
-    requested === 'threads' || requested === 'notes' || requested === 'log' ? requested : 'overview'
-  let notice = ''
-  const action = url.searchParams.get('action') ?? ''
-  if (action === 'clear') {
-    clearedActivity.keep(activity?.list(MAX_ACTIVITY_ENTRIES) ?? [])
-    activity?.clear()
-    activityRuntime?.clear()
-    notice = copy.noticeCleared
-    broadcast({ type: 'ux', notice: { kind: 'activity-cleared', count: clearedActivity.current.length } })
-  } else if (action === 'retry') {
-    activityRuntime?.retryFailed()
-    notice = copy.retryNotice
-  } else if (action === 'flush') {
-    activityRuntime?.flush()
-    notice = copy.summarizeStarted
-  } else if (action === 'settings') {
-    // Settings is a dialog in the shell, not a document; the page is a WebContentsView and the
-    // shell already owns one action channel for exactly this kind of hand-off.
-    mainWindow?.webContents.send('aster:action', 'settings:open')
-  } else if (action === 'exclude') {
-    const site = normalizeSiteInput(url.searchParams.get('site') ?? '')
-    if (site !== '') {
-      settings?.addActivityExcludedSite(site)
-      // Exclusion covers the past too: a row kept after the user excluded the site would still
-      // be a record of the visit they asked to forget.
-      activity?.forgetSite(site)
-      activityRuntime?.forgetSite(site)
-      notice = fill(copy.excludedNotice, { site })
-    }
+  // The two pages' read and write faces (see protocol/types.ts). Built here, where the stores live:
+  // each page gets a narrow view of them, and the write paths own their own snapshots (cleared-snapshots.ts).
+  const activityData: ActivityPageData = {
+    entries: () => activity?.list(1000) ?? [],
+    overview: () => activityRuntime?.overview(),
+    threads: () => activityRuntime?.threads(),
+    notes: () => activityRuntime?.notes(),
+    observer: () => activityRuntime?.observer.status(),
+    siteJobs: () => readSiteJobs(join(app.getPath('userData'), 'skills'))
   }
-  // The filters come from the url, so the page stays a static document: a link is a filter, and
-  // reloading the page keeps it. `filterActivity` decides; this only reads the two parameters.
-  const kind = url.searchParams.get('kind') ?? ''
-  const query = url.searchParams.get('q') ?? ''
-  // One read, then both numbers from it: the page says "12 条（全部 480 条）", and two reads taken a
-  // moment apart can disagree - the same shape as a count and a list from different instants being
-  // reported as one fact. The window is 300 rows because a page nobody scrolls past that is a log.
-  const all = activity?.list(1000) ?? []
-  const shown = all.slice(0, ACTIVITY_WINDOW)
-  const overview = view === 'overview' ? activityRuntime?.overview() : undefined
-  const threads = view === 'threads' ? activityRuntime?.threads() : undefined
-  const notes = view === 'notes' ? activityRuntime?.notes() : undefined
-  const observer = overview?.observer ?? activityRuntime?.observer.status()
-  const html = renderActivityPage({
-    entries: filterActivity(shown, { kind, query }),
-    filter: { kind, query },
-    total: all.length,
-    window: shown.length,
-    notice,
-    view,
-    overview,
-    threads,
-    notes,
-    observer,
-    siteJobs: readSiteJobs(join(app.getPath('userData'), 'skills')),
-    escape: (value) =>
-      value.replace(/[&<>"']/g, (char) => {
-        const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-        return map[char] ?? char
-      }),
-    style: pageTokens(pageFontScale()) + ACTIVITY_CSS,
-    lang
+  const activityCommands: ActivityCommands = createActivityCommands({
+    activity: () => activity,
+    runtime: () => activityRuntime,
+    settings: () => settings,
+    broadcast,
+    openSettings: () => mainWindow?.webContents.send('aster:action', 'settings:open')
   })
-  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
-}
-
-function serveBuiltFile(root: string, pathname: string): Response {
-  const resolvedRoot = resolve(root)
-  const resolved = resolve(resolvedRoot, `.${pathname}`)
-  if (!resolved.startsWith(resolvedRoot + sep) || !existsSync(resolved)) {
-    return new Response('not found', { status: 404 })
-  }
-  const types: Record<string, string> = {
-    '.js': 'text/javascript; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.json': 'application/json; charset=utf-8',
-    '.svg': 'image/svg+xml',
-    '.woff2': 'font/woff2',
-    '.png': 'image/png'
-  }
-  const ext = extname(resolved).toLowerCase()
-  return new Response(readFileSync(resolved), {
-    headers: {
-      'content-type': types[ext] ?? 'application/octet-stream',
-      // Hashed filenames: safe to cache, and caching is what keeps a new tab from re-downloading the bundle.
-      'cache-control': 'public, max-age=31536000, immutable'
-    }
+  const downloadsData: DownloadsPageData = { rows: () => downloads?.list() ?? [], media: () => mediaManager?.allItems() ?? [] }
+  const downloadsCommands: DownloadsCommands = createDownloadsCommands({
+    downloads: () => downloads,
+    runtime: () => downloadRuntime,
+    media: () => mediaManager,
+    reveal: (path) => shell.showItemInFolder(path),
+    open: (path) => shell.openPath(path),
+    activity: () => activityRuntime,
+    broadcast
   })
-}
-
-/**
- * The downloads page.
- *
- * It stays in the composition root for now: a `?media=…&item=…` link starts a real download through
- * the media manager, and the page is rendered from the download store and the media items. The writing
- * part is what keeps it here; the rendering already lives in `downloads-page.ts`.
- */
-async function downloadsPage(url: URL): Promise<Response> {
-  const action = url.searchParams.get('action')
-  let notice = ''
-  if (action === 'forget') {
-    const id = url.searchParams.get('id') ?? ''
-    const downloadsCopy = pageCopy(pageLanguage()).downloads
-    notice = downloads?.get(id) === undefined ? downloadsCopy.noticeGone : downloadsCopy.noticeForgotten
-    if (downloads?.get(id) !== undefined) {
-      downloads.update(id, { state: 'interrupted', path: '' })
-      const kept = (downloads?.list() ?? []).filter((entry) => entry.id !== id)
-      downloads.clear()
-      for (const entry of [...kept].reverse()) downloads?.upsert(entry)
-    }
-  } else if (action === 'clear') {
-    clearedDownloads.keep(downloads?.list() ?? [])
-    downloads?.clear()
-    notice = pageCopy(pageLanguage()).downloads.noticeCleared
-    broadcast({ type: 'ux', notice: { kind: 'downloads-cleared', count: clearedDownloads.current.length } })
-  } else if (action === 'reveal') {
-    const id = url.searchParams.get('id') ?? ''
-    const row = downloads?.get(id)
-    if (row !== undefined && row.path !== '') {
-      shell.showItemInFolder(row.path)
-      notice = pageCopy(pageLanguage()).downloads.noticeRevealed
-    } else {
-      notice = pageCopy(pageLanguage()).downloads.noticeMissing
-    }
-  } else if (action === 'open') {
-    const id = url.searchParams.get('id') ?? ''
-    const row = downloads?.get(id)
-    if (row !== undefined && row.path !== '') {
-      const problem = await shell.openPath(row.path)
-      const downloadsCopy = pageCopy(pageLanguage()).downloads
-      notice = problem === '' ? downloadsCopy.noticeOpened : fill(downloadsCopy.noticeOpenFailed, { detail: problem })
-    } else {
-      notice = pageCopy(pageLanguage()).downloads.noticeMissing
-    }
-  } else if (action === 'cancel') {
-    const id = url.searchParams.get('id') ?? ''
-    if (downloadRuntime.cancelByUser(id)) {
-      notice = pageCopy(pageLanguage()).downloads.noticeCancelled
-    } else if (mediaManager?.cancel(id) === true) {
-      downloads?.update(id, { state: 'interrupted' })
-      notice = pageCopy(pageLanguage()).downloads.noticeCancelled
-    } else {
-      notice = pageCopy(pageLanguage()).downloads.noticeEnded
-    }
-  } else if (action === 'media') {
-    const tabId = Number(url.searchParams.get('tab'))
-    const itemId = url.searchParams.get('item') ?? ''
-    const raw = url.searchParams.get('quality')
-    const quality: MediaQuality =
-      raw === 'audio' || raw === '1080' || raw === '720' || raw === '480' ? raw : 'best'
-    try {
-      if (mediaManager === null || !Number.isFinite(tabId)) throw new Error('那个页面已经不在了')
-      await mediaManager.downloadItem(tabId, itemId, quality)
-      notice = pageCopy(pageLanguage()).downloads.mediaStarted
-    } catch (error) {
-      notice = fill(pageCopy(pageLanguage()).downloads.mediaFailed, {
-        detail: error instanceof Error ? error.message : String(error)
-      })
-    }
+  const newtabBlobDeps = {
+    windows: () => windows,
+    storesFor,
+    activeProfileId,
+    settings: () => settings,
+    pageFontScale
   }
-  const html = renderDownloadsPage({
-    downloads: downloads?.list() ?? [],
-    media: mediaManager?.allItems() ?? [],
-    notice,
-    escape: (value) =>
-      value.replace(/[&<>"']/g, (char) => {
-        const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-        return map[char] ?? char
-      }),
-    style: pageTokens(pageFontScale()) + DOWNLOADS_CSS,
-    lang: pageLanguage()
-  })
-  return new Response(html, {
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
-  })
-}
-
-/**
- * What the new-tab page is allowed to know.
- *
- * `frequent` is counted here rather than in the page: the page gets one array and draws it. `closed` comes
- * from the manager's stack, which is filled at the only moment the url is still known - the close itself -
- * and lives in memory for one run on purpose: a persisted list would keep offering pages from last week.
- * Either list can be empty, and an empty list makes the model drop that block, which is the rule that a
- * block with nothing in it is not drawn.
- */
-function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title: string; visitCount: number }>; language: string; fontScale: number } {
-  const counts = new Map<string, { url: string; title: string; visitCount: number }>()
-  const profileId = activeProfileId()
-  for (const visit of storesFor(profileId).history.list({ limit: 500 })) {
-    const seen = counts.get(visit.url)
-    if (seen === undefined) counts.set(visit.url, { url: visit.url, title: visit.title || visit.url, visitCount: 1 })
-    else seen.visitCount += 1
-  }
-  const frequent = [...counts.values()].sort((a, b) => b.visitCount - a.visitCount).slice(0, 8)
-  // Private closes are left out, and so is another profile's: the new-tab page is shared with anyone
-  // looking at this profile's window, and a url from a different one would leak that it was visited.
-  return {
-    closed: windows
-      .regular()
-      .flatMap((entry) => entry.value.browser.closedStackSnapshot())
-      .filter((entry) => !entry.private && entry.profileId === profileId),
-    frequent,
-    language: settings?.getLanguage() ?? 'system',
-    // The new-tab page loads the shell's stylesheet, whose fallback is 1. The page cannot read settings
-    // itself (no preload), so the value travels with the blob it already fetches.
-    fontScale: pageFontScale()
-  }
-}
 
   serveInternalRequest = createAsterHandler({
     selectionCards: () => selectionCards,
@@ -2491,12 +2283,14 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     historyPage,
     translatePage,
     recallPage,
-    newtabBlob,
+    newtabBlob: () => newtabBlob(newtabBlobDeps),
     serveBuiltFile,
     escapeHtml,
     unknownInternalPage,
-    activityPage,
-    downloadsPage
+    activityData,
+    activityCommands,
+    downloadsData,
+    downloadsCommands
   })
 
   serveIconRequest = async (request: Request) => {

@@ -184,11 +184,11 @@ test('the new-tab page receives the scale through its blob, before it renders', 
   // The new-tab document has no preload and no main-process style string: it imports the shell's
   // stylesheet, whose fallback is 1. So the scale travels in the blob it already fetches. Without this,
   // it is the one surface that never scales (Noel measured it on `1c89098`).
+  const blobSource = read('src/main/newtab-blob.ts');
+  assert.match(blobSource, /fontScale: deps.pageFontScale()/, 'newtabBlob does not carry the scale');
   const main = read(MAIN);
-  const blobAt = main.indexOf('function newtabBlob(');
-  assert.ok(blobAt !== -1, 'newtabBlob was not found; this check is stale');
-  const blob = main.slice(blobAt, blobAt + 1600);
-  assert.match(blob, /fontScale: pageFontScale\(\)/, 'newtabBlob does not carry the scale');
+  assert.match(main, /newtabBlob: \(\) => newtabBlob\(newtabBlobDeps\)/, 'the root no longer hands the blob its inputs');
+  assert.match(main, /const newtabBlobDeps = {[\s\S]{0,200}pageFontScale/, 'the deps object does not carry the scale lookup');
 
   const page = read('src/renderer/src/newtab.tsx');
   assert.match(page, /readInjectedFontScale\(injected\)/, 'the page does not read the scale from the blob');

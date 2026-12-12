@@ -18,6 +18,11 @@ import type { FaviconStore } from '../favicon-store'
 import type { MediaManager } from '../media-manager'
 import type { PageLanguage } from '../../shared/page-copy'
 import type { SelectionCards } from '../selection-cards'
+import type { ActivityCommands } from '../activity-commands'
+import type { ActivityEntry } from '../activity-log'
+import type { ActivityNote, ActivityOverview, ActivityThread, ObserverStatus } from '../../shared/activity'
+import type { QueuedSiteJob } from '../../shared/site-jobs'
+import type { DownloadsCommands, DownloadsPageData } from '../downloads-commands'
 import type { SettingsStore } from '../settings-store'
 // The window factory's `WindowContext` is declared in `window/create.ts`; the pages need two of its
 // fields, so this file keeps its own narrow view rather than importing the factory (that would be a cycle).
@@ -32,6 +37,22 @@ export interface StoreSlice {
     query(text: string): Array<{ url: string; title: string; addedAt: number }>
     remove(url: string): boolean
   }
+}
+
+/**
+ * The activity page's read face.
+ *
+ * Declared here rather than in the page so the type graph stays a tree: the page imports this file to
+ * learn what it is given, so this file cannot import the page back (#110's gate failure, first try).
+ */
+export interface ActivityPageData {
+  /** Up to 1000 rows: the page shows a window of them and says how many there are in total. */
+  entries: () => readonly ActivityEntry[]
+  overview: () => ActivityOverview | undefined
+  threads: () => ActivityThread[] | undefined
+  notes: () => ActivityNote[] | undefined
+  observer: () => ObserverStatus | undefined
+  siteJobs: () => QueuedSiteJob[]
 }
 
 export interface AsterPageDeps {
@@ -80,10 +101,17 @@ export interface AsterPageDeps {
   serveBuiltFile: (root: string, pathname: string) => Response
   /** The one HTML escaper the root uses; passed in so the pages cannot drift from it. */
   escapeHtml: (value: string) => string
-  /** The activity page: it still writes (clear, undo) and reads the activity runtime, so it stays in the root. */
-  activityPage: (url: URL) => Response
-  /** The downloads page: it can start a media download, so it stays in the root for now. */
-  downloadsPage: (url: URL) => Promise<Response>
+  /**
+   * The activity page's read face: rows and the runtime's views, answered by the root.
+   * Its writes live in `activityCommands`: the page names neither the store nor the runtime.
+   */
+  activityData: ActivityPageData
+  /** The activity page's write face (clear / undo / retry / flush / exclude). */
+  activityCommands: ActivityCommands
+  /** The downloads page's read face: rows plus the media items a `?media=` link can name. */
+  downloadsData: DownloadsPageData
+  /** The downloads page's write face (forget / clear / reveal / open / cancel / media). */
+  downloadsCommands: DownloadsCommands
   /** The appearance token block for a font scale (`pageTokens(pageFontScale())`). */
   pageTokens: (scale: number) => string
   /** The 404 page for an unknown internal address (still built in the composition root). */
