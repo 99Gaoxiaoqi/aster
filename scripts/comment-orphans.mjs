@@ -7,8 +7,10 @@
 //
 // "Immediately following" is literal: a blank line in between means the first block is not reported. That
 // is deliberate, not an oversight - skipping blanks would raise today's count from 54 to 98, and the extra
-// 44 are file-header blocks sitting above the first real declaration (src/main/browser-identity.ts:1 is the
-// shape), which are not orphans. The narrow rule is the one that stays right; the wide one invents work.
+// 44 are module-level blocks sitting above the first real declaration, which are not orphans. 30 of them
+// start on line 1 (src/main/browser-identity.ts:1 is the shape) and 14 have a few lines of module preamble
+// first (src/renderer/src/settings.tsx:35, command-palette.tsx:17). The narrow rule is the one that stays right;
+// the wide one invents work.
 //
 //   node scripts/comment-orphans.mjs [root]                  # list them; exit 1 when any exist
 //   node scripts/comment-orphans.mjs --compare <base> <cand> # what changed between two trees
