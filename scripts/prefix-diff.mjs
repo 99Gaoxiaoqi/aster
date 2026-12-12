@@ -101,7 +101,13 @@ const namePattern = [...fields].sort((a, b) => b.length - a.length).map(escape).
 
 /** Remove the prefix wherever it sits directly before one of the names. */
 const unprefix = (line) =>
-  line.replace(new RegExp(`(?<![A-Za-z0-9_$.])${prefixEscaped}(?=(?:${namePattern})(?![A-Za-z0-9_$]))`, 'g'), '')
+  line
+    // A spread is not a member access: `...session.transcript` must lose its prefix, while
+    // `chat.session.transcript` must not. The dot that opens a spread is itself preceded by a dot,
+    // which is what tells the two apart - and getting this wrong made every `...transcript` line read
+    // as "not a pure prefix insertion" on the first real slice that used one.
+    .replace(new RegExp(`(?<=\\.\\.\\.)${prefixEscaped}`, 'g'), '')
+    .replace(new RegExp(`(?<![A-Za-z0-9_$?.])${prefixEscaped}(?=(?:${namePattern})(?![A-Za-z0-9_$]))`, 'g'), '')
 
 const parseFile = (path) =>
   parse(readFileSync(path, 'utf8').replace(/\r\n/g, '\n'), {
@@ -272,7 +278,7 @@ for (let i = 0; i < limit; i += 1) {
     // Name the likely cause before the generic verdict. A prefix that lands after `.` or `?.` is being
     // put on another object's property, which is a different mistake from editing the line in some
     // other way - and a reader told only "not a pure prefix insertion" goes looking at the wrong thing.
-    if (new RegExp(`(\\?\\.|\\.)\\s*${prefixEscaped}`).test(now)) {
+    if (new RegExp(`(?:\\?\\.|(?<!\\.)\\.)\\s*${prefixEscaped}`).test(now)) {
       violations.push(`${where}: the prefix was added before a member of another object\n    before: ${was.trim()}\n    after:  ${now.trim()}`)
       continue
     }
