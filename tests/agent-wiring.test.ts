@@ -37,7 +37,7 @@ test('runOnce refuses image history before it resolves the endpoint or spawns', 
 test('a run freezes its scope once and every model round reads that scope', () => {
   const source = read('src/agent/index.ts')
   const start = bodyOf(source, 'function startPrompt(request: PromptRequest): void {', 1_000)
-  assert.match(start, /turnScope\(session\.selection,\s*chat\?\.id \?\? 'new'\)/, 'the run scope is created at start')
+  assert.match(start, /turnScope\(session\.selection,\s*session\.chat\?\.id \?\? 'new'\)/, 'the run scope is created at start')
   assert.match(start, /run\(token, scope, runStart\)/, 'the same scope is handed to the run')
 
   const run = bodyOf(source, 'async function run(token: string, scope: TurnScope | null, runStart: number)', 2_000)
