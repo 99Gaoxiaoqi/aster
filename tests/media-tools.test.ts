@@ -99,7 +99,7 @@ test('a transcode install after a core one does not download the downloader agai
   // Stand in for a completed core install: the file exists, so nothing should reach for it again.
   writeFileSync(tools.path('yt-dlp'), 'already here')
   await tools.ensure('core')
-  assert.deepEqual(fetched, [], 'a satisfied core install must fetch nothing')
+  assert.equal(fetched.length, 0, 'a satisfied core install must fetch nothing')
 
   await tools.ensure('transcode').catch(() => undefined)
   const asked = new Set(fetched)
