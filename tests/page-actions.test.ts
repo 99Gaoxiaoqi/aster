@@ -89,7 +89,6 @@ test('a media start that fails still answers with the reason (P3)', async () => 
     media: () => ({ downloadItem: async () => Promise.reject(new Error('那个页面已经不在了')) }) as never,
     reveal: () => undefined,
     open: async () => '',
-    activity: () => null,
     broadcast: () => undefined
   })
   assert.deepEqual(await commands.startMedia(7, 'item-1', 'best'), {
@@ -107,7 +106,6 @@ test('cancel says which of the three things happened', () => {
       }) as never,
     reveal: () => undefined,
     open: async () => '',
-    activity: () => null,
     broadcast: () => undefined
   }
 
@@ -138,7 +136,6 @@ test('downloads clear snapshots the rows before emptying the store', () => {
     media: () => null,
     reveal: () => undefined,
     open: async () => '',
-    activity: () => null,
     broadcast: (event) => calls.push(`broadcast:${JSON.stringify(event)}`)
   })
   assert.deepEqual(commands.clear(), { kind: 'cleared', count: 2 })

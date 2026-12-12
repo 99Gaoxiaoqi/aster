@@ -13,7 +13,6 @@ import type { DownloadRuntime } from './downloads/install'
 import { clearedDownloads } from './cleared-snapshots'
 import type { MediaManager } from './media-manager'
 import type { MediaQuality } from '../shared/media'
-import type { ActivityRuntime } from './activity-runtime'
 
 /** The canvas the page fills: rows plus the media items a `?media=` link can name, read per request. */
 export interface DownloadsPageData {
@@ -59,8 +58,6 @@ export interface DownloadsCommandDeps {
   /** The shell's two file operations, passed in so this module is testable without Electron. */
   reveal: (path: string) => void
   open: (path: string) => Promise<string>
-  /** The activity runtime, so a forgot media row does not leave its progress behind. */
-  activity: () => ActivityRuntime | null
   broadcast: (event: unknown) => void
 }
 
