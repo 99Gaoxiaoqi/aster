@@ -820,15 +820,29 @@ const main = () => {
 
   // Inline `<style>` blocks in the main process. These are whole pages, and they are the
   // half of the interface a stylesheet-only check never sees.
-  const inlineSources = ['src/main/index.ts', 'src/main/bookmarks-page.ts']
+  // The generated pages' stylesheets moved out of `index.ts` in #116: the history page lives in
+  // `protocol/pages/history.ts`, and the palette they share is `protocol/page-tokens.ts`. The list is
+  // explicit rather than a directory walk because each new page must be added on purpose - a walk
+  // would silently scan fewer files the day one moves.
+  const inlineSources = [
+    'src/main/index.ts',
+    'src/main/bookmarks-page.ts',
+    'src/main/protocol/page-tokens.ts',
+    'src/main/protocol/pages/history.ts',
+    'src/main/protocol/pages/translate.ts',
+    'src/main/protocol/pages/recall.ts',
+  ]
     .map((entry) => path.join(ROOT, entry))
     .filter((candidate) => existsSync(candidate))
   // A page module holds only half its stylesheet: `index.ts` prefixes PAGE_TOKENS when it renders it
   // (that is what `bookmarks-route-contract` checks). So a page module's CSS block borrows the table
   // even though the `$ {pageTokens(...)}` prefix lives in another file - without this, every scaled
   // font-size in bookmarks-page.ts reads as "--font-scale, which nothing defines".
-  const tokenSource = inlineSources.find((candidate) => path.basename(candidate) === 'index.ts')
-  const sharedTable = tokenSource === undefined ? null : borrowedTokens(readFileSync(tokenSource, 'utf8')).tokens
+  const tokenSource = inlineSources.find((candidate) => path.basename(candidate) === 'page-tokens.ts')
+  const sharedCss = tokenSource === undefined ? '' : sharedTokenTemplate(readFileSync(tokenSource, 'utf8'))
+  // The token file holds the table and nothing else, so it has no borrow marker of its own: read the
+  // named constant directly instead of asking `borrowedTokens` (which answers "not borrowed" there).
+  const sharedTable = sharedCss === '' ? null : tokenValues(sharedCss)
   const inlineViolations = []
   let inlineBlocks = 0
   let inlineScanned = 0
@@ -844,8 +858,11 @@ const main = () => {
     // A page may prefix the shared constant instead of declaring its own tokens; those definitions
     // live in a different string in the same file, so they are handed to the check here - by name.
     const borrowing = borrowedTokens(text)
-    const shared = borrowing.tokens ?? (relativeSource === 'src/main/index.ts' ? null : sharedTable)
-    if (borrowing.problem !== null) {
+    // A page module is only half its stylesheet: `pageTokens(scale)` lives in `protocol/page-tokens.ts`
+    // now. When that table is available, borrowing it is the expected shape, not a problem; report the
+    // missing-constant problem only when there is no table to borrow.
+    const shared = borrowing.tokens ?? sharedTable
+    if (borrowing.problem !== null && shared === null) {
       inlineBlocks += 1
       inlineViolations.push({
         rule: 'borrowed-tokens',

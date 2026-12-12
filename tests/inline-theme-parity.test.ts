@@ -32,6 +32,10 @@ import test from 'node:test';
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const STYLES = 'src/renderer/src/styles.css';
 const MAIN = 'src/main/index.ts';
+// #116: the palette and the history page moved out of the root. The scan surface is explicit: a page
+// that moves again has to be added here, and a scan that finds fewer blocks than this list says so.
+const TOKENS = 'src/main/protocol/page-tokens.ts';
+const INLINE_PAGES = [MAIN, 'src/main/protocol/pages/history.ts'];
 
 const read = (rel: string): string => {
   assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
@@ -167,10 +171,10 @@ const colourProblems = (css: string): string[] => {
 };
 
 test('the inline pages are found, not remembered', () => {
-  const blocks = inlineBlocks(read(MAIN));
+  const blocks = INLINE_PAGES.flatMap((rel) => inlineBlocks(read(rel)));
 
   // A regex that stops matching would otherwise report "zero blocks, zero problems, pass".
-  assert.equal(blocks.length, 2, `expected 2 inline <style> blocks in ${MAIN}, found ${blocks.length}`);
+  assert.equal(blocks.length, 2, `expected 2 inline <style> blocks across ${INLINE_PAGES.join(', ')}, found ${blocks.length}`);
 
   // There is no "owning" kind left. S1 moved the history page onto the shared constant, and #46 S2b moved
   // the unknown-address page, which was the last block carrying its own palette. The old "exactly one of
@@ -191,7 +195,7 @@ test('the inline pages are found, not remembered', () => {
     );
   }
 
-  const tokens = pageTokensOf(read(MAIN));
+  const tokens = pageTokensOf(read(TOKENS));
   const darkAt = tokens.indexOf('@media (prefers-color-scheme: dark)');
   assert.ok(darkAt > 0, 'PAGE_TOKENS no longer carries a dark block');
   const lightTokens = hexDecls(tokens.slice(0, darkAt));
@@ -213,7 +217,7 @@ test('every inline colour declaration is still a copy of the palette', () => {
   assert.ok(light.size >= 30, `${STYLES} declares only ${light.size} light colour variables - is this still the palette?`);
   assert.ok(dark.size >= 20, `${STYLES} declares only ${dark.size} dark colour variables - the dark palette is gone`);
 
-  const problems = inlineBlocks(read(MAIN)).flatMap((block, index) => {
+  const problems = INLINE_PAGES.flatMap((rel) => inlineBlocks(read(rel))).flatMap((block, index) => {
     if (borrowedBlock(block)) {
       // Its palette is PAGE_TOKENS, checked by the scan in the last test; here it must only not carry
       // colours of its own beside it.
@@ -237,9 +241,9 @@ test('every inline colour declaration is still a copy of the palette', () => {
 });
 
 test('the inline pages declare the scheme they actually paint', () => {
-  const blocks = inlineBlocks(read(MAIN)).filter((block) => !borrowedBlock(block));
+  const blocks = INLINE_PAGES.flatMap((rel) => inlineBlocks(read(rel))).filter((block) => !borrowedBlock(block));
   // The borrowed block inherits the scheme from PAGE_TOKENS; that one has to say `light` instead.
-  assert.match(pageTokensOf(read(MAIN)), /color-scheme\s*:\s*light/, 'PAGE_TOKENS no longer paints light');
+  assert.match(pageTokensOf(read(TOKENS)), /color-scheme\s*:\s*light/, 'PAGE_TOKENS no longer paints light');
   for (const [index, block] of blocks.entries()) {
     const scheme = /color-scheme\s*:\s*([^;}\n]+)/.exec(block);
     assert.ok(scheme !== null, `inline block ${index + 1} in ${MAIN} declares no color-scheme`);
@@ -258,7 +262,7 @@ test('the inline pages declare the scheme they actually paint', () => {
  * scaling", which is both of them, not overlays (they have no `<style>` block in this file).
  */
 test('the inline pages own no palette: each prefixes pageTokens and names no colour', () => {
-  const blocks = inlineBlocks(read(MAIN));
+  const blocks = INLINE_PAGES.flatMap((rel) => inlineBlocks(read(rel)));
   assert.equal(blocks.length, 2, `expected 2 inline <style> blocks in ${MAIN}, found ${blocks.length}`);
 
   for (const [index, block] of blocks.entries()) {
@@ -292,11 +296,11 @@ const tokenNamesOf = (tokens: string): Set<string> =>
  * (`--row-gap: 8px`), and #46's scale reaches the page as a declaration in the shared table, not here.
  */
 test('an inline page does not re-declare a token the shared table owns', () => {
-  const tokens = tokenNamesOf(pageTokensOf(read(MAIN)));
+  const tokens = tokenNamesOf(pageTokensOf(read(TOKENS)));
   assert.ok(tokens.has('--ink') && tokens.has('--font-scale'), 'the token name set did not parse');
 
   const problems: string[] = [];
-  for (const [index, block] of inlineBlocks(read(MAIN)).entries()) {
+  for (const [index, block] of INLINE_PAGES.flatMap((rel) => inlineBlocks(read(rel))).entries()) {
     const body = block.replace(BORROW_PREFIX, '');
     for (const match of body.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
       if (tokens.has(match[1] ?? '')) problems.push(`block ${index + 1} re-declares ${match[1]}`);

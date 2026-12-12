@@ -24,6 +24,8 @@ interface Checker {
   PAGE_FONT_STEPS: string[];
   exportedCssBlocks: (source: string) => CssBlock[];
   borrowedTokens: (source: string) => { tokens: Map<string, string> | null; problem: string | null };
+  sharedTokenTemplate: (source: string, name?: string) => string;
+  tokenValues: (css: string) => Map<string, string>;
   checkCss: (
     css: string,
     lineOffset?: number,
@@ -72,15 +74,18 @@ test('the real bookmarks stylesheet is on the scan surface and is clean today', 
     blocks.some((block) => block.name === 'BOOKMARKS_CSS'),
     'the constant the page actually renders with was not among the blocks',
   );
-  // The page module is only half the stylesheet: `index.ts` prefixes PAGE_TOKENS when it renders this
-  // CSS, and since #46 its font sizes read `var(--font-scale)`, which lives there. Hand the shared table
-  // in, or this check reports every scaled font-size as "nothing defines it".
-  const shared = api.borrowedTokens(readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8'));
-  assert.equal(shared.problem, null, shared.problem ?? '');
+  // The page module is only half the stylesheet: `pageTokens(scale)` prefixes it when it renders, and
+  // since #46 its font sizes read `var(--font-scale)`, which lives in the shared table. #116 moved that
+  // table to `protocol/page-tokens.ts`; hand it in, or every scaled font-size reads as undefined.
+  const table = api.sharedTokenTemplate(
+    readFileSync(path.join(REPO_ROOT, 'src', 'main', 'protocol', 'page-tokens.ts'), 'utf8'),
+  );
+  assert.ok(table.length > 0, 'PAGE_TOKENS was not found in protocol/page-tokens.ts');
+  const tokens = api.tokenValues(table);
   const violations = blocks.flatMap((block) =>
     api.checkCss(block.css, block.line - 1, {
       fontSteps: api.PAGE_FONT_STEPS,
-      ...(shared.tokens === null ? {} : { tokens: shared.tokens }),
+      tokens,
     }).violations,
   );
   assert.deepEqual(violations, [], `bookmarks CSS has colour literals: ${JSON.stringify(violations)}`);

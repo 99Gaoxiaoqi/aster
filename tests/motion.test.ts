@@ -104,7 +104,7 @@ test('the internal pages declare the motion vocabulary once, and the values are 
   for (const step of durations) {
     const found = motionDeclarations(`--motion-${step}`)
     assert.equal(found.length, 1, `--motion-${step} must be declared once under src/main, found ${found.length}`)
-    assert.equal(found[0].file, 'src/main/index.ts', `--motion-${step} is declared in ${found[0].file}; the vocabulary lives in PAGE_TOKENS only`)
+    assert.equal(found[0].file, 'src/main/protocol/page-tokens.ts', `--motion-${step} is declared in ${found[0].file}; the vocabulary lives in PAGE_TOKENS only`)
     assert.equal(
       found[0].value,
       `${MOTION_MS[step]}ms`,
@@ -122,7 +122,7 @@ test('the internal pages declare the motion vocabulary once, and the values are 
   for (const name of ['--motion-off', '--motion-ease', '--motion-ease-in']) {
     const found = motionDeclarations(name)
     assert.equal(found.length, 1, `${name} must be declared once under src/main, found ${found.length}`)
-    assert.equal(found[0].file, 'src/main/index.ts', `${name} is declared in ${found[0].file}; the vocabulary lives in PAGE_TOKENS only`)
+    assert.equal(found[0].file, 'src/main/protocol/page-tokens.ts', `${name} is declared in ${found[0].file}; the vocabulary lives in PAGE_TOKENS only`)
     assert.equal(found[0].value, tokenValue(shell, name), `${name} in a page is ${found[0].value}, the shell says ${tokenValue(shell, name)}`)
   }
 });
