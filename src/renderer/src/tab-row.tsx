@@ -3,8 +3,8 @@ const CloseIcon = () => (
 )
 
 import type { TabInfo } from '../../shared/types'
-import { TabAccess } from './store'
-import { TabPresence } from './store'
+import type { TabAccess } from './store'
+import type { TabPresence } from './store'
 import { useRef } from 'react'
 import { tabLabel } from './tab-label'
 import { useTranslate } from './use-i18n'
