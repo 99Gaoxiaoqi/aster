@@ -26,9 +26,21 @@ import type { SourceIo } from './sources'
 /** Chrome's `urls` table, capped at the same limit the history import uses. */
 export const HISTORY_LIMIT = 5000
 
-/** Bookmarks an import would add: `http(s)` urls survive, everything else is the source's internals. */
-export const countBookmarks = (text: string | null): number =>
-  text === null ? 0 : parseBookmarks(text).bookmarks.length
+/**
+ * Bookmarks an import would add: `http(s)` urls survive, everything else is the source's internals.
+ *
+ * The count comes with the reason it is zero. A missing file is a zero with nothing to say; a file that
+ * exists and cannot be parsed is a zero that must be *reported*, because "this profile has no bookmarks"
+ * and "this profile's bookmarks could not be read" are two different sentences to the person choosing
+ * what to import. Flattening them here is what made the panel answer both with "nothing to import".
+ */
+export const countBookmarks = (text: string | null): { count: number; problems: string[] } => {
+  if (text === null) return { count: 0, problems: [] }
+  const parsed = parseBookmarks(text)
+  // `readable` is the distinction that matters: a readable file can still have skipped urls (the
+  // browser's own internal pages), and those are not the same thing as a file we could not open.
+  return { count: parsed.readable ? parsed.bookmarks.length : 0, problems: parsed.readable ? [] : parsed.problems }
+}
 
 export interface CookiePreviewCounts {
   /** Sites with at least one importable cookie. */
@@ -114,7 +126,13 @@ export const previewProfile = async (
 
   const staging = makeStaging()
   try {
-    await tryCount('bookmarks', () => countBookmarks(io.readText(`${profile}\\Bookmarks`)))
+    // Bookmarks are the one category whose reader can say "found it, cannot read it": its problems
+    // join the list the panel renders, and the count stays absent rather than becoming a 0.
+    await tryCount('bookmarks', () => {
+      const result = countBookmarks(io.readText(`${profile}\Bookmarks`))
+      problems.push(...result.problems.map((problem) => `bookmarks: ${problem}`))
+      return result.count
+    })
     await tryCount('tabs', () => {
       // Arc keeps its open tabs in its sidebar, not in the last session; count those when they exist.
       const arc = readArcSidebar(`${sourceRoot}\\${profileDir}`, profileDir, io)

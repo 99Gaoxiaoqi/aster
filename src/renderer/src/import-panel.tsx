@@ -21,7 +21,8 @@ import {
   type ImportSourceId,
   type ImportSourceInfo
 } from '../../shared/import'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
+import { previewBusyLabel, previewOutcome, unreadableSentence, unreadableSentenceEn } from './copy/import-preview'
 
 type Busy = 'idle' | 'sources' | 'preview' | 'run'
 
@@ -54,7 +55,9 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
   const [selectedProfiles, setSelectedProfiles] = useState<Set<string>>(new Set())
   const [categories, setCategories] = useState<Set<ImportCategory>>(new Set(ALL_CATEGORIES))
   const [previews, setPreviews] = useState<Record<string, ImportPreviewCounts>>({})
-  const [previewProblems, setPreviewProblems] = useState<string[]>([])
+  // Per profile, so a row can say "could not read it" instead of "nothing to import". The flat list the
+  // panel renders below is derived from this, not kept as a second copy.
+  const [previewIssues, setPreviewIssues] = useState<Record<string, string[]>>({})
   const [result, setResult] = useState<ImportRunResult | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<Busy>('sources')
@@ -94,7 +97,7 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
       setSourceId(next.id)
       setSelectedProfiles(new Set(next.profiles[0] === undefined ? [] : [next.profiles[0].dir]))
       setPreviews({})
-      setPreviewProblems([])
+      setPreviewIssues({})
       setResult(null)
       setNotice(null)
     },
@@ -123,25 +126,25 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
     if (source === null || selectedProfiles.size === 0) return
     setBusy('preview')
     setNotice(null)
-    setPreviewProblems([])
+    setPreviewIssues({})
     const gathered: Record<string, ImportPreviewCounts> = {}
-    const problems: string[] = []
+    const issues: Record<string, string[]> = {}
     try {
       for (const dir of selectedProfiles) {
         try {
           const answer = await api.preview({ sourceId: source.id, profileDir: dir })
           if (answer === null) {
-            problems.push(`${dir}: ${t('import.previewUnavailable')}`)
+            issues[dir] = [t('import.previewUnavailable')]
             continue
           }
           gathered[dir] = answer.counts
-          problems.push(...answer.problems.map((problem) => `${dir}: ${problem}`))
+          if (answer.problems.length > 0) issues[dir] = answer.problems
         } catch (error) {
-          problems.push(`${dir}: ${(error as Error).message}`)
+          issues[dir] = [(error as Error).message]
         }
       }
       setPreviews(gathered)
-      setPreviewProblems(problems)
+      setPreviewIssues(issues)
     } finally {
       setBusy('idle')
     }
@@ -176,6 +179,11 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
     }
   }, [api, categories, onImported, selectedProfiles, source, t])
 
+  const language = useLanguage()
+  const flatIssues = useMemo(
+    () => Object.entries(previewIssues).flatMap(([dir, list]) => list.map((problem) => `${dir}: ${problem}`)),
+    [previewIssues]
+  )
   const planned = useMemo(() => {
     if (Object.keys(previews).length === 0) return null
     let total = 0
@@ -258,7 +266,7 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
               onClick={() => void run()}
               disabled={busy !== 'idle' || selectedProfiles.size === 0 || categories.size === 0}
             >
-              {busy === 'run' ? t('import.running') : t('import.runButton')}
+              {busy === 'run' ? t('import.running') : busy === 'preview' ? previewBusyLabel(language) : t('import.runButton')}
             </button>
           </div>
           {planned !== null ? <p style={small}>{t('import.previewTotal', { count: planned })}</p> : null}
@@ -270,18 +278,27 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
                   ? `${t(`import.category.${category}`)} ${categoryCount(counts, category)} ${t('import.sites')}`
                   : `${t(`import.category.${category}`)} ${categoryCount(counts, category)}`
             )
+            // Three facts, three sentences: counted / empty / could not be read. The third one used to be
+            // rendered as the second, which is the whole of #48.
+            const outcome = previewOutcome(previewIssues[dir] ?? [], parts.length > 0)
+            const unreadable = language === 'zh-CN' ? unreadableSentence(previewIssues[dir] ?? []) : unreadableSentenceEn(previewIssues[dir] ?? [])
             return (
               <p key={dir} style={small}>
-                {profile?.name ?? dir}: {parts.length === 0 ? t('import.previewNothing') : parts.join(' · ')}
+                {profile?.name ?? dir}:{' '}
+                {outcome === 'unreadable'
+                  ? unreadable
+                  : outcome === 'empty'
+                    ? t('import.previewNothing')
+                    : parts.join(' · ')}
                 {counts.appBoundCookies !== undefined
                   ? ` · ${t('import.previewAppBound', { count: counts.appBoundCookies })}`
                   : ''}
               </p>
             )
           })}
-          {previewProblems.length > 0 ? (
+          {flatIssues.length > 0 ? (
             <ul style={list}>
-              {previewProblems.slice(0, 6).map((problem) => (
+              {flatIssues.slice(0, 6).map((problem) => (
                 <li key={problem}>{problem}</li>
               ))}
             </ul>
