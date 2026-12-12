@@ -70,12 +70,13 @@ test('② a prefix that lands on a shadowed name is reported, and names the righ
   try {
     const result = run([before, after, '--fields', 'chat,status,transcript,provider'])
     assert.equal(result.status, 1, `a shadowed prefix must fail the run:\n${result.text}`)
-    assert.equal((result.text.match(/^SHADOW /gm) ?? []).length, 3, result.text)
-    // 每条消息必须说**这一行用到的那个名字**：第一版报的是"作用域里第一个被声明的名字"，
-    // 于是 transcript 那行被告知有一个局部 status —— 检测对、消息错，读的人会去修错的地方。
-    assert.match(result.text, /transcript is destructured in this scope/, result.text)
-    assert.match(result.text, /a local status is declared in this scope/, result.text)
-    assert.doesNotMatch(result.text, /line 4: a local status/, 'line 4 uses transcript, not status')
+    // 一条，不是三条。旧的正则版在这里报 3：它把 `status = 'idle'`（模块级赋值）也算成影子，
+    // 因为那个函数里有一个局部 `const status` —— 但那一行在函数外面，模块级的 status 就是模块级的。
+    // 这正是席位说的洞二方向：块扫描把"名字出现在同一块里"当成了"这一行绑定到它"。
+    // 换成语法树之后只剩真正的那一条：line 4 的 transcript 是解构出来的局部。
+    assert.equal((result.text.match(/^SHADOW /gm) ?? []).length, 1, result.text)
+    assert.match(result.text, /line 4: transcript refers to a local bound by an enclosing function/, result.text)
+    assert.doesNotMatch(result.text, /line 9:/, 'line 9 is module level: a local inside the function does not shadow it')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
