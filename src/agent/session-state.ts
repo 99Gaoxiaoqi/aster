@@ -1,4 +1,5 @@
 import type { StoredWireMessage } from './chat-store'
+import type { AgentMessage } from '../shared/types'
 
 /**
  * The agent session state that used to be a row of `let` bindings at the top of `agent/index.ts`.
@@ -31,5 +32,6 @@ import type { StoredWireMessage } from './chat-store'
  * each small enough to read, each revertible on its own.
  */
 export const session = {
-  wireHistory: [] as StoredWireMessage[]
+  wireHistory: [] as StoredWireMessage[],
+  transcript: [] as AgentMessage[]
 }

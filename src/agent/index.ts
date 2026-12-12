@@ -229,7 +229,6 @@ let chats: ChatStore | null = null
 let chat: ChatRecord | null = null
 let status: AgentState['status'] = 'idle'
 let runtimeError: string | undefined
-let transcript: AgentMessage[] = []
 let abortController: AbortController | null = null
 /**
  * The skill the current turn was started with, or null.
@@ -561,7 +560,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
     }).selection
     rememberSelection(selection)
   }
-  transcript = chat?.messages ?? []
+  session.transcript = chat?.messages ?? []
   session.wireHistory = chat?.wireHistory ?? []
 
   // Started after the provider is known, and never awaited by the caller: a server that hangs on
@@ -704,12 +703,12 @@ function startPrompt(request: PromptRequest): void {
   // The whole run - every model/tool round - uses the pair that was current when it started.
   // A later discovery answer may change the selection for the next run, never this one.
   const scope = selection === null ? null : turnScope(selection, chat?.id ?? 'new')
-  if (chat && chat.name === 'New chat' && transcript.length === 0) {
+  if (chat && chat.name === 'New chat' && session.transcript.length === 0) {
     chat = { ...chat, name: request.text.trim().slice(0, 80) }
   }
-  const runStart = transcript.length
-  transcript = [
-    ...transcript,
+  const runStart = session.transcript.length
+  session.transcript = [
+    ...session.transcript,
     {
       id: crypto.randomUUID(),
       role: 'user',
@@ -874,8 +873,8 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
         contextBudgetTokens,
         contextBudgetChars
       )
-      transcript = [
-        ...transcript,
+      session.transcript = [
+        ...session.transcript,
         {
           id: crypto.randomUUID(),
           role: 'assistant',
@@ -978,7 +977,7 @@ function ensureChat(): ChatRecord {
   if (!chats) throw new Error('Chat storage is not configured.')
   if (!chat) {
     chat = chats.create()
-    transcript = chat.messages
+    session.transcript = chat.messages
     session.wireHistory = chat.wireHistory
   }
   return chat
@@ -986,7 +985,7 @@ function ensureChat(): ChatRecord {
 
 function persistChat(): void {
   if (!chats || !chat) return
-  const messages = transcript.map((message) => {
+  const messages = session.transcript.map((message) => {
     if (message.role !== 'tool' || typeof message.result !== 'object' || message.result === null || Array.isArray(message.result)) {
       return message
     }
@@ -1044,7 +1043,7 @@ function newChat(): AgentState {
     }
     selectForChat(chat)
   }
-  transcript = chat?.messages ?? []
+  session.transcript = chat?.messages ?? []
   session.wireHistory = chat?.wireHistory ?? []
   queue = []
   runtimeError = undefined
@@ -1068,7 +1067,7 @@ function openChat(id: string): AgentState {
   chat = loaded
   selectionRevision++
   selectForChat(loaded)
-  transcript = chat.messages
+  session.transcript = chat.messages
   session.wireHistory = chat.wireHistory
   queue = []
   runtimeError = undefined
@@ -1102,7 +1101,7 @@ function deleteChat(id: string): AgentState {
     chat = next ?? chats.create()
     selectionRevision++
     selectForChat(chat)
-    transcript = chat.messages
+    session.transcript = chat.messages
     session.wireHistory = chat.wireHistory
     queue = []
     runtimeError = undefined
@@ -1142,7 +1141,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
     ...(source.effort === undefined ? {} : { effort: source.effort })
   }
   chats.save(chat)
-  transcript = chat.messages
+  session.transcript = chat.messages
   session.wireHistory = chat.wireHistory
   selectionRevision++
   selectForChat(chat)
@@ -1174,8 +1173,8 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
     if (token !== generationToken) return
 
     if (request.content.trim()) {
-      transcript = [
-        ...transcript,
+      session.transcript = [
+        ...session.transcript,
         {
           id: crypto.randomUUID(),
           role: 'assistant',
@@ -1225,7 +1224,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
         status: 'running',
         startedAt: Date.now()
       }
-      transcript = [...transcript, message]
+      session.transcript = [...session.transcript, message]
       emitState()
 
       try {
@@ -1293,7 +1292,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
  */
 function learnAfterRun(runStart: number): void {
   if (!siteLearning || skillsDirectory === '') return
-  const messages = transcript.slice(runStart)
+  const messages = session.transcript.slice(runStart)
   if (messages.length === 0) return
   void learnFromRun({
     skillsDir: skillsDirectory,
@@ -1334,8 +1333,8 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
     if (token !== generationToken) return
     if (streaming.id === null) {
       streaming.id = crypto.randomUUID()
-      transcript = [
-        ...transcript,
+      session.transcript = [
+        ...session.transcript,
         {
           id: streaming.id,
           role: 'assistant',
@@ -1346,7 +1345,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
       ]
     } else {
       const id = streaming.id
-      transcript = transcript.map((message) =>
+      session.transcript = session.transcript.map((message) =>
         message.id === id ? { ...message, text: message.text + delta } : message
       )
     }
@@ -1367,7 +1366,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
     signal: abortController?.signal ?? new AbortController().signal,
     onText
   })
-  if (streaming.id !== null) transcript = transcript.filter((message) => message.id !== streaming.id)
+  if (streaming.id !== null) session.transcript = session.transcript.filter((message) => message.id !== streaming.id)
   return result
 }
 
@@ -1775,7 +1774,7 @@ function showChatForSkill(id: string): void {
   chat = loaded
   selectionRevision++
   selectForChat(loaded)
-  transcript = chat.messages
+  session.transcript = chat.messages
   session.wireHistory = chat.wireHistory
   // The queue belongs to the agent, not to the chat being loaded: a message typed while the skill
   // was being written must still be answered after this run.
@@ -1809,7 +1808,7 @@ async function runSkillWrite(
       if (text === '') throw new Error('模型没有写出问题，请重试。')
       const suggested = typeof fields.suggested === 'string' ? fields.suggested.trim() : ''
       showChatForSkill(record.id)
-      transcript = [...transcript, {
+      session.transcript = [...session.transcript, {
         id: crypto.randomUUID(),
         role: 'assistant',
         text: '',
@@ -1879,7 +1878,7 @@ async function runSkillWrite(
     })
     if (!skillWriteIsCurrent(token, generationToken)) return currentState()
     const { folder, previous, content, renamed } = written
-    transcript = [...transcript, {
+    session.transcript = [...session.transcript, {
       id: crypto.randomUUID(),
       role: 'assistant',
       text: '',
@@ -2124,12 +2123,12 @@ async function saveSkillFile(name: string, content: string): Promise<void> {
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
   const conflict = exclusiveWorkConflict(status, 'skill-write', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
-  const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
+  const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
   if (message === undefined) throw new Error('这个问题已经不在对话里了。')
   const text = answer.trim()
   if (text === '') throw new Error('先填一个答案。')
   if (!chat) throw new Error('Chat storage is not configured.')
-  transcript = [...transcript, {
+  session.transcript = [...session.transcript, {
     id: crypto.randomUUID(),
     role: 'user',
     text,
@@ -2155,7 +2154,7 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
   const conflict = exclusiveWorkConflict(status, 'skill-edit', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   return withExclusive('skill-edit', async () => {
-    const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
+    const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
     if (message === undefined || typeof message.result !== 'object' || message.result === null) {
       throw new Error('这张卡片已经不在对话里了。')
     }
@@ -2163,7 +2162,7 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
     if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可编辑的技能。')
     if (content.trim() === '') throw new Error('技能不能是空的。')
     await saveSkillFile(card.name, content)
-    transcript = transcript.map((entry) =>
+    session.transcript = session.transcript.map((entry) =>
       entry.id === messageId ? { ...entry, result: { ...card, content, edited: true } } : entry
     )
     persistChat()
@@ -2252,7 +2251,7 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
   const conflict = exclusiveWorkConflict(status, 'skill-undo', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   return withExclusive('skill-undo', async () => {
-    const message = transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
+    const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
     if (message === undefined || typeof message.result !== 'object' || message.result === null) {
       throw new Error('这张卡片已经不在对话里了。')
     }
@@ -2291,7 +2290,7 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
     } else if (plan.kind === 'restore') {
       await saveSkillFile(card.name, plan.content)
     }
-    transcript = transcript.map((entry) =>
+    session.transcript = session.transcript.map((entry) =>
       entry.id === messageId ? { ...entry, result: { ...card, undone: true } } : entry
     )
     persistChat()
@@ -2360,7 +2359,7 @@ function updateToolMessage(
   id: string,
   patch: Partial<Pick<AgentMessage, 'status' | 'endedAt' | 'result' | 'text' | 'details'>>
 ): void {
-  transcript = transcript.map((message) => (message.id === id ? { ...message, ...patch } : message))
+  session.transcript = session.transcript.map((message) => (message.id === id ? { ...message, ...patch } : message))
 }
 
 /** Give the turns that already stopped a reason, once the outcome of the stop is known. */
@@ -2369,13 +2368,13 @@ function markStopReason(reason: SkillStopReason): void {
   // archive. Writing only to the messages was the bug: at the ceiling the assistant is still running, so
   // the copy landed on a tool call and the card saw an error instead.
   currentRunStopReason = reason
-  transcript = transcript.map((message) =>
+  session.transcript = session.transcript.map((message) =>
     message.status === 'stopped' ? { ...message, stopReason: reason } : message
   )
 }
 
 function markStopped(): void {
-  transcript = transcript.map((message) =>
+  session.transcript = session.transcript.map((message) =>
     message.status === 'running' ? { ...message, status: 'stopped', endedAt: Date.now() } : message
   )
 }
@@ -2405,7 +2404,7 @@ function currentState(): AgentState {
     ...(chat ? { chatId: chat.id } : {}),
     ...(chat ? { chatName: chat.name } : {}),
     ...(runtimeError ? { error: runtimeError } : {}),
-    messages: structuredClone(transcript)
+    messages: structuredClone(session.transcript)
   }
 }
 
