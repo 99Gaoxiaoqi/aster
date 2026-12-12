@@ -10,6 +10,13 @@
  *   skills             the stored market address and hidden sites
  *   skillsWrite        a changed market address refetches the market and rebroadcasts its view
  *
+ * And four more channels that used to sit in the root under their own prefixes, because they answer the
+ * same question - "settings was written, who has to hear about it" - and not because the names looked
+ * alike:
+ *   aster:proxy:read / write           a saved proxy is re-applied to every session
+ *   aster:behaviour:read / write       the quick-look link mode reaches pages that are already open
+ *   aster:firstrun:done                one-way: the wizard says it is done, nothing to un-say
+ *
  * Does not own: what a setting is, its defaults, or how it is stored (`settings-store.ts`); the
  * language table; the market's refresh policy (`skill-market.ts`); the menu's construction
  * (`app-menu/`). Every handler here reads a value or forwards a write and then announces it - none of
@@ -29,7 +36,7 @@
 
 import { ipcMain } from 'electron'
 
-import type { AppearanceSettings } from '../../shared/types'
+import type { AppearanceSettings, BehaviourSettings, ProxySettings } from '../../shared/types'
 import type { SkillMarket } from '../skill-market'
 import type { SettingsStore } from '../settings-store'
 
@@ -42,6 +49,10 @@ export interface SettingsIpcDeps {
   broadcast: (event: unknown) => void
   /** Rebuilds the native application menu with the current language. */
   appMenu: { install: () => void }
+  /** Re-applies a saved proxy to every session (default, page and private). */
+  applyProxyToSessions: (proxy: ReturnType<SettingsStore['getProxy']>) => void
+  /** The live windows, whose page views keep the quick-look link mode. */
+  windows: { all(): Array<{ value: { browser: { refreshLinkMode(): void } } }> }
 }
 
 export function registerSettingsIpc(deps: SettingsIpcDeps): void {
@@ -75,5 +86,28 @@ ipcMain.handle('aster:settings:skillsWrite', (_event, patch: { skillsMarketUrl?:
       })
     }
     return saved
+})
+
+ipcMain.handle('aster:firstrun:done', () => deps.settings()?.markFirstRunDone() ?? false)
+
+ipcMain.handle('aster:proxy:read', () => deps.settings()?.getProxy() ?? null)
+
+ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
+  const saved = deps.settings()?.setProxy(patch) ?? null
+  if (saved !== null) {
+    deps.applyProxyToSessions(saved ?? undefined)
+  }
+  return saved
+})
+
+ipcMain.handle('aster:behaviour:read', () => deps.settings()?.getBehaviour() ?? null)
+
+ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => {
+  const saved = deps.settings()?.setBehaviour(patch) ?? null
+  // The page preload keeps this one as a boolean; a change has to reach pages that are already open.
+  if (patch.openLinksInQuickLook !== undefined) {
+    for (const entry of deps.windows.all()) entry.value.browser.refreshLinkMode()
+  }
+  return saved
 })
 }
