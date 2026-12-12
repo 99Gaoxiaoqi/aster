@@ -2253,7 +2253,6 @@ async function bootstrap(): Promise<void> {
     media: () => mediaManager,
     reveal: (path) => shell.showItemInFolder(path),
     open: (path) => shell.openPath(path),
-    activity: () => activityRuntime,
     broadcast
   })
   const newtabBlobDeps = {
