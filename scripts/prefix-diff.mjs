@@ -27,6 +27,9 @@
  * broke it with two six-line fixtures: `function boot({ status })` was silently accepted (the parameter
  * is destructured, so no `const status` exists to find), and `const { transcript: t } = card` was
  * rejected (the name is a property key there, not a binding, so a correct edit was called wrong).
+ * The first is fixed here. The second was still wrong in the first version of this file - the flag that
+ * marks a destructuring pattern leaked from the object down to its keys, so the key was recorded as a
+ * binding. It is fixed now, and both fixtures are tests.
  * Both are consequences of matching text instead of bindings, and there is no end to that list: the
  * shape of the language is not a regular expression. `typescript` here is 7.0.2, the native build,
  * whose JS entry exports `version` and nothing else - no `createSourceFile` - so the parser is
@@ -133,8 +136,13 @@ const classify = (ast, wanted) => {
       const collect = (pattern) => {
         if (!isNode(pattern)) return
         if (pattern.type === 'Identifier') ownScope.add(pattern.name)
+        // Same rule as the walker: a non-computed property key is a name, not a binding. `const { transcript: t }`
+        // binds `t` only - if the key were collected here, `transcript` would look local to this function
+        // and every correct prefix on the module field would be rejected.
+        const isObject = pattern.type === 'ObjectProperty' || pattern.type === 'ObjectMethod'
         for (const key of Object.keys(pattern)) {
           if (key === 'loc' || key === 'leadingComments' || key === 'trailingComments') continue
+          if (isObject && key === 'key' && pattern.computed !== true) continue
           const value = pattern[key]
           if (Array.isArray(value)) for (const item of value) collect(item)
           else if (isNode(value)) collect(value)
