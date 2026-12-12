@@ -29,7 +29,7 @@ import {
   type MediaTabItem,
   type MediaToolsState
 } from '../shared/media'
-import type { DownloadStore } from './download-store'
+import type { DownloadState, DownloadStore } from './download-store'
 import { reviewCommand, riskFolder, tildePath, type CommandReview } from './media-args'
 import type { MediaGrantStore } from './media-grants'
 import { MediaSniffer } from './media-sniffer'
@@ -202,6 +202,17 @@ const DEFAULT_CHOICES: MediaProbe['choices'] = [
   { id: 'h480', ext: 'mp4' },
   { id: 'audio', ext: 'm4a' }
 ]
+
+/**
+ * What a run that ended before finishing should leave on its row.
+ *
+ * Only one of these is the person's doing. Quitting the app stops every run too (`stopAll` marks them
+ * all cancelled), and a row that then says "cancelled" would claim a click that never happened - so
+ * the shutdown case keeps the state it always had. Kept as a function of one boolean so it can be
+ * tested without a yt-dlp process: `spawn` is a direct import here, and driving a real child is a
+ * different kind of test.
+ */
+export const endStateOf = (stopped: boolean): DownloadState => (stopped ? 'interrupted' : 'cancelled')
 
 /**
  * The media of every regular tab, and the external programs that fetch the pieces a plain download
@@ -837,8 +848,11 @@ export class MediaManager {
     })
     this.runs.delete(id)
     if (cookies !== null) await rm(cookies, { force: true }).catch(() => undefined)
-    if (this.stopped || this.cancelled.delete(id)) {
-      downloads.update(id, { state: 'interrupted' })
+    // Two different ways a run can end without finishing, and the row has to say which: `stopAll` at
+    // quit also puts every id in `cancelled`, so the set alone cannot tell them apart - `stopped` can.
+    const asked = this.cancelled.delete(id)
+    if (this.stopped || asked) {
+      downloads.update(id, { state: endStateOf(this.stopped) })
       throw new Error('cancelled')
     }
     if (code !== 0) {
