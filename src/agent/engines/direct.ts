@@ -9,6 +9,7 @@
 import type { ProviderConfig } from '../../shared/types'
 import { providerEndpoint } from '../../shared/provider-endpoint'
 import { DIRECT_EFFORT_LEVELS, inheritCapabilities, OMITTED_IMAGE_NOTICE, withConfiguredModel } from '../../shared/engines'
+import { classifyEngineSay, endpointHostOf, engineSayOf, type EngineFailure } from '../../shared/engine-failure'
 import { discoverProviderModels } from '../model-discovery'
 import { fitToBudget, type WireMessageLike } from '../context-budget'
 import type { StoredWireMessage } from '../chat-store'
@@ -153,7 +154,33 @@ export const createDirectEngine = (provider: ProviderConfig): AgentEngine => {
 }
 
 const failureText = async (response: Response): Promise<string> =>
-  (await response.text().catch(() => '')).slice(0, 1_000) || response.statusText
+  (await response.text().catch(() => '')) || response.statusText
+
+/**
+ * A rejected response, as the two facts the renderer needs.
+ *
+ * The message is kept for logs and for anything that only knows how to print a string; the structured
+ * half is what the panel shows, because it can name the engine, the model, the status and the host
+ * beside the engine's own words instead of flattening all of that into `503`.
+ */
+export class EngineFailureError extends Error {
+  readonly failure: EngineFailure
+  constructor(failure: EngineFailure) {
+    super(`Provider returned ${failure.status ?? '?'}: ${failure.engineSay}`)
+    this.failure = failure
+  }
+}
+
+const providerFailure = async (response: Response, model: string): Promise<EngineFailureError> => {
+  const engineSay = engineSayOf(await failureText(response))
+  return new EngineFailureError({
+    code: classifyEngineSay(engineSay),
+    status: response.status,
+    endpointHost: endpointHostOf(response.url),
+    model,
+    engineSay
+  })
+}
 
 const streamOpenAi = async (
   provider: ProviderConfig,
@@ -229,9 +256,7 @@ const streamOpenAi = async (
     signal: request.signal
   })
 
-  if (!response.ok) {
-    throw new Error(`Provider returned ${response.status}: ${await failureText(response)}`)
-  }
+  if (!response.ok) throw await providerFailure(response, request.model)
   if (!response.body) throw new Error('The provider returned no response stream.')
 
   let content = ''
@@ -316,9 +341,7 @@ const streamAnthropic = async (
     signal: request.signal
   })
 
-  if (!response.ok) {
-    throw new Error(`Provider returned ${response.status}: ${await failureText(response)}`)
-  }
+  if (!response.ok) throw await providerFailure(response, request.model)
   if (!response.body) throw new Error('The provider returned no response stream.')
 
   let content = ''

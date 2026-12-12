@@ -102,7 +102,7 @@ test('a stop ends the run, records why, and is not published as an error', () =>
   // moved only one of them left the aborted turn's rejection coming back as a failure of that turn.
   assert.match(stopFn, /endCurrentRun\(\)/, 'the stop has to move the token, not only the counter')
   assert.match(stopFn, /markStopReason\('user'\)/, 'a stop the person pressed records why the run ended')
-  assert.match(stopFn, /runtimeError = stopRuntimeError\(outcome\)/, 'one place decides which stop is an error')
+  assert.match(stopFn, /setRuntimeError\(stopRuntimeError\(outcome\)\)/, 'one place decides which stop is an error')
   assert.doesNotMatch(
     stopFn,
     /runtimeError = describeStop\(/,

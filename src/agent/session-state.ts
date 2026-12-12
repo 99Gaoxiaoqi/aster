@@ -4,6 +4,7 @@ import type { QueueItem } from './message-queue'
 import type { ExclusiveAction } from './skill-write-gate'
 import type { ChatRecord, ChatStore } from './chat-store'
 import type { EngineSelection } from '../shared/engines'
+import type { EngineFailure } from '../shared/engine-failure'
 
 /**
  * The agent session state that used to be a row of `let` bindings at the top of `agent/index.ts`.
@@ -39,6 +40,8 @@ export const session = {
   wireHistory: [] as StoredWireMessage[],
   transcript: [] as AgentMessage[],
   runtimeError: undefined as string | undefined,
+  /** The structured half of the same moment: cause, model, status, host. Set and cleared with runtimeError. */
+  runtimeFailure: undefined as EngineFailure | undefined,
   queue: [] as QueueItem[],
   engineGeneration: 0,
   generationToken: '0' as string,
