@@ -2,6 +2,7 @@ import type { StoredWireMessage } from './chat-store'
 import type { AgentMessage } from '../shared/types'
 import type { QueueItem } from './message-queue'
 import type { ExclusiveAction } from './skill-write-gate'
+import type { ChatStore } from './chat-store'
 
 /**
  * The agent session state that used to be a row of `let` bindings at the top of `agent/index.ts`.
@@ -42,5 +43,11 @@ export const session = {
   generationToken: '0' as string,
   generation: 0,
   /** The non-run operation currently holding the files/selection (card edit, Undo, skill write). */
-  exclusiveAction: null as ExclusiveAction | null
+  exclusiveAction: null as ExclusiveAction | null,
+  /**
+   * Null until the composition root wires storage. Seventeen readers branch on that null, and seventeen
+   * more assume it is set - so the initial value is the contract, and the order that fills it is the
+   * second half of the same contract.
+   */
+  chats: null as ChatStore | null
 }

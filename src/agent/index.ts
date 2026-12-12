@@ -225,7 +225,6 @@ let provider: ProviderSettings | null = null
 /** The configure in flight, so a prompt arriving during startup waits for the provider instead of failing. */
 let configuring: Promise<void> | null = null
 let skillsDirectory = ''
-let chats: ChatStore | null = null
 let chat: ChatRecord | null = null
 let status: AgentState['status'] = 'idle'
 let abortController: AbortController | null = null
@@ -397,7 +396,7 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'tabOwners') {
       // Read the live chat files, not the open chat only: a restored tab may belong to any conversation.
       // Owner vocabulary is defined by ownerForChat/ownerForAgent; this is the live-set side.
-      result = [...(chats?.list().map((entry) => ownerForChat(entry.id)) ?? []), ownerForAgent(process.pid)]
+      result = [...(session.chats?.list().map((entry) => ownerForChat(entry.id)) ?? []), ownerForAgent(process.pid)]
     } else if (message.method === 'chatNew') {
       result = newChat()
     } else if (message.method === 'chatOpen') {
@@ -439,7 +438,7 @@ function rememberSelection(next: EngineSelection | null): void {
     model: next.model,
     ...(next.effort ? { effort: next.effort } : {})
   }
-  chats?.save(chat)
+  session.chats?.save(chat)
 }
 
 /** Resolve the open chat's stored pair against the current catalog and adopt it. */
@@ -488,7 +487,7 @@ function selectForChat(record: ChatRecord): void {
 async function configure(input: AgentConfiguration): Promise<void> {
   // Set this before provider validation: `tabOwners` must answer at startup even when the install
   // has no provider yet, so restored tabs can be reconciled without inventing a pid or chat list.
-  chats = new ChatStore(input.chatsDirectory)
+  session.chats = new ChatStore(input.chatsDirectory)
   const baseUrl = input.provider.baseUrl.trim().replace(/\/+$/, '')
   if (!/^https?:\/\//.test(baseUrl)) throw new Error('Provider base URL must be http(s).')
   if (!input.provider.model.trim()) throw new Error('A model id is required.')
@@ -501,13 +500,13 @@ async function configure(input: AgentConfiguration): Promise<void> {
   }
   skillsDirectory = input.skillsDirectory
   if (!chat) {
-    chat = chats.latest() ?? chats.create()
+    chat = session.chats.latest() ?? session.chats.create()
     chat.messages = chat.messages.map((message) =>
       message.status === 'running'
         ? { ...message, status: 'stopped', ...(message.endedAt ? {} : { endedAt: Date.now() }) }
         : message
     )
-    chats.save(chat)
+    session.chats.save(chat)
   }
 
   agentModels = input.agentModels ?? null
@@ -884,7 +883,7 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
         }
       ]
     }
-    chats?.save(chat)
+    session.chats?.save(chat)
   }
   // A successful switch is also the global answer to "which engine am I on": the next new chat starts
   // here, with this model. Recording it on success (not on the click) means a refused switch changes
@@ -967,9 +966,9 @@ async function stop(
 }
 
 function ensureChat(): ChatRecord {
-  if (!chats) throw new Error('Chat storage is not configured.')
+  if (!session.chats) throw new Error('Chat storage is not configured.')
   if (!chat) {
-    chat = chats.create()
+    chat = session.chats.create()
     session.transcript = chat.messages
     session.wireHistory = chat.wireHistory
   }
@@ -977,7 +976,7 @@ function ensureChat(): ChatRecord {
 }
 
 function persistChat(): void {
-  if (!chats || !chat) return
+  if (!session.chats || !chat) return
   const messages = session.transcript.map((message) => {
     if (message.role !== 'tool' || typeof message.result !== 'object' || message.result === null || Array.isArray(message.result)) {
       return message
@@ -1008,13 +1007,13 @@ function persistChat(): void {
     else delete next.effort
   }
   chat = next
-  chats.save(chat)
+  session.chats.save(chat)
 }
 
 function listChats(): ChatSummary[] {
   ensureChat()
   persistChat()
-  return chats?.list() ?? []
+  return session.chats?.list() ?? []
 }
 
 function newChat(): AgentState {
@@ -1026,13 +1025,13 @@ function newChat(): AgentState {
   // that inheritance for the `''` case, which is every settings file written before the default existed.
   const inherited = chat === null ? null : storedPair(chat)
   persistChat()
-  chat = chats?.create() ?? null
+  chat = session.chats?.create() ?? null
   selectionRevision++
   if (chat) {
     const start = newChatSelection(engineCatalog, defaultEngine, lastUsedModels, inherited)
     if (start !== null) {
       chat = { ...chat, ...start }
-      chats?.save(chat)
+      session.chats?.save(chat)
     }
     selectForChat(chat)
   }
@@ -1053,9 +1052,9 @@ function newChat(): AgentState {
 function openChat(id: string): AgentState {
   const conflict = exclusiveWorkConflict(status, 'switch-chat', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
-  if (!chats) throw new Error('Chat storage is not configured.')
+  if (!session.chats) throw new Error('Chat storage is not configured.')
   persistChat()
-  const loaded = chats.load(id)
+  const loaded = session.chats.load(id)
   if (!loaded) throw new Error('That chat does not exist.')
   chat = loaded
   selectionRevision++
@@ -1072,11 +1071,11 @@ function openChat(id: string): AgentState {
 }
 
 function renameChat(id: string, name: string): AgentState {
-  if (!chats) throw new Error('Chat storage is not configured.')
+  if (!session.chats) throw new Error('Chat storage is not configured.')
   const trimmed = name.trim()
   if (!trimmed) throw new Error('A chat name cannot be empty.')
   if (chat?.id === id) chat = { ...chat, name: trimmed }
-  const renamed = chats.rename(id, trimmed)
+  const renamed = session.chats.rename(id, trimmed)
   if (!renamed) throw new Error('That chat does not exist.')
   if (chat?.id === id) chat = renamed
   emitState()
@@ -1085,13 +1084,13 @@ function renameChat(id: string, name: string): AgentState {
 
 function deleteChat(id: string): AgentState {
   if (status === 'running' && chat?.id === id) throw new Error('Stop the current run before deleting this chat.')
-  if (!chats) throw new Error('Chat storage is not configured.')
-  chats.delete(id)
+  if (!session.chats) throw new Error('Chat storage is not configured.')
+  session.chats.delete(id)
   forgetChatCliSessions(engines.keys(), id)
   if (chat?.id === id) {
-    const remaining = chats.list()
-    const next = remaining[0] ? chats.load(remaining[0].id) : null
-    chat = next ?? chats.create()
+    const remaining = session.chats.list()
+    const next = remaining[0] ? session.chats.load(remaining[0].id) : null
+    chat = next ?? session.chats.create()
     selectionRevision++
     selectForChat(chat)
     session.transcript = chat.messages
@@ -1117,14 +1116,14 @@ function deleteChat(id: string): AgentState {
  */
 function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   if (status === 'running') throw new Error('Stop the current reply before branching.')
-  if (!chats) throw new Error('Chat storage is not configured.')
+  if (!session.chats) throw new Error('Chat storage is not configured.')
   persistChat()
-  const source = input.chatId === undefined || input.chatId === chat?.id ? chat : chats.load(input.chatId)
+  const source = input.chatId === undefined || input.chatId === chat?.id ? chat : session.chats.load(input.chatId)
   if (!source) throw new Error('That chat does not exist.')
   const cut = branchCut(source.messages, source.wireHistory, input.messageId)
   if (cut === null) throw new Error('That reply is not a point in this conversation.')
 
-  const created = chats.create(source.name === 'New chat' ? 'New chat' : `${source.name} · 分支`)
+  const created = session.chats.create(source.name === 'New chat' ? 'New chat' : `${source.name} · 分支`)
   chat = {
     ...created,
     messages: cut.messages,
@@ -1133,7 +1132,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
     ...(source.model === undefined ? {} : { model: source.model }),
     ...(source.effort === undefined ? {} : { effort: source.effort })
   }
-  chats.save(chat)
+  session.chats.save(chat)
   session.transcript = chat.messages
   session.wireHistory = chat.wireHistory
   selectionRevision++
@@ -1760,9 +1759,9 @@ function beginSkillWrite(): string {
 /** Bring the chat a skill belongs to on screen without the running guard `openChat` rightly has. */
 function showChatForSkill(id: string): void {
   if (chat?.id === id) return
-  if (!chats) throw new Error('Chat storage is not configured.')
+  if (!session.chats) throw new Error('Chat storage is not configured.')
   persistChat()
-  const loaded = chats.load(id)
+  const loaded = session.chats.load(id)
   if (loaded === null) throw new Error('找不到这段对话。')
   chat = loaded
   selectionRevision++
@@ -1779,8 +1778,8 @@ async function runSkillWrite(
   token: string,
   schedule?: SkillSchedule
 ): Promise<AgentState> {
-  if (!chats) throw new Error('Chat storage is not configured.')
-  const record = chats.load(chatId)
+  if (!session.chats) throw new Error('Chat storage is not configured.')
+  const record = session.chats.load(chatId)
   if (record === null) throw new Error('找不到这段对话。')
   try {
     const existing = await describeExistingSkills()
@@ -1912,8 +1911,8 @@ async function writeSkillFromChat(
   answer?: string,
   schedule?: SkillSchedule
 ): Promise<AgentState> {
-  if (!chats) throw new Error('Chat storage is not configured.')
-  if (chats.load(chatId) === null) throw new Error('找不到这段对话。')
+  if (!session.chats) throw new Error('Chat storage is not configured.')
+  if (session.chats.load(chatId) === null) throw new Error('找不到这段对话。')
   const token = beginSkillWrite()
   try {
     return await runSkillWrite(chatId, answer, token, schedule)
@@ -1937,11 +1936,11 @@ const OFFER_SYSTEM =
 
 /** What the offer writer reads of one occurrence: the ask, and the answer it got. */
 function occurrenceEvidence(chatIds: readonly string[], text: string): string {
-  if (chats === null) return ''
+  if (session.chats === null) return ''
   const wanted = normaliseRequest(text)
   const parts: string[] = []
   for (const chatId of chatIds.slice(0, 3)) {
-    const record = chats.load(chatId)
+    const record = session.chats.load(chatId)
     if (record === null) continue
     const lines: string[] = []
     for (let index = 0; index < record.messages.length; index += 1) {
