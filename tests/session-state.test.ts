@@ -43,7 +43,12 @@ const SCALAR_FIELDS = [
   'selection',
   'selectionProvisional',
   'selectionRevision',
-  'chat'
+  'chat',
+  'engines',
+  'engineCatalog',
+  'unavailableEngines',
+  'piSupportKnown',
+  'cliProbeRetries'
 ] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 /** The two halves of one fact, written only by `runtime-error.ts` - see the exception in ②. */
@@ -103,6 +108,18 @@ const topLevelVariables = (text: string): string[] => {
   return names
 }
 
+// An initial value that *is* a function. TypeScript can wrap it (`const f = (() => 1) as F`), so the
+// wrapper is unwrapped rather than missed: a check that only looks at the top node would let a cast hide a
+// function and re-break the case this narrowing exists for.
+const isFunctionValue = (node: unknown): boolean => {
+  if (node === null || typeof node !== 'object') return false
+  const candidate = node as { type?: string; expression?: unknown }
+  if (candidate.type === 'TSAsExpression' || candidate.type === 'TSSatisfiesExpression' || candidate.type === 'TSNonNullExpression') {
+    return isFunctionValue(candidate.expression)
+  }
+  return candidate.type === 'ArrowFunctionExpression' || candidate.type === 'FunctionExpression'
+}
+
 const topLevelDeclarations = (text: string, name: string): Array<{ name: string; line: number }> => {
   let ast
   try {
@@ -119,6 +136,14 @@ const topLevelDeclarations = (text: string, name: string): Array<{ name: string;
     if (declaration.type !== 'VariableDeclaration') continue
     for (const declarator of declaration.declarations) {
       if (declarator.id.type === 'Identifier' && declarator.id.name === name) {
+        // This counts one *state* under this name, not one *identifier* under it. Three rules, and each one
+        // is a reading that a name-only test got wrong:
+        //   const/export const + a function initial value  -> not a ledger. `src/agent/engines.ts` exports
+        //     `engineCatalog` as an arrow function; counting it made this assertion fire on a collision.
+        //   let/var + a function initial value            -> still a ledger, because it can be reassigned.
+        //   const + state, an object literal, or a snapshot -> still a ledger. That is exactly the
+        //     `const engineCatalog = session.engineCatalog` shape this assertion exists to catch.
+        if (declaration.kind === 'const' && isFunctionValue(declarator.init)) continue
         // The line number matters: a failure that says only "somewhere in this file" turns a reading into a
         // grep for the person who has to act on it.
         found.push({ name, line: declarator.loc?.start.line ?? 0 })

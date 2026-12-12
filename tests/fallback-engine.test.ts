@@ -124,7 +124,7 @@ test('main publishes the record beside the boolean, and the panel renders it', (
   // The boolean and the record are one fact in one branch; publishing one without the other is half a sentence.
   assert.match(
     agent,
-    /session\.selectionProvisional \? \{ selectionProvisional: true, \.\.\.provisionalFrom\(engineCatalog, session\.chat/,
+    /session\.selectionProvisional \? \{ selectionProvisional: true, \.\.\.provisionalFrom\(session\.engineCatalog, session\.chat/,
     'the state stopped publishing the record next to the boolean'
   )
   const note = read('src/agent/fallback-note.ts')

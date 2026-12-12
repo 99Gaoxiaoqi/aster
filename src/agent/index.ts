@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { skillDirectory, skillFilePath, skillId } from '../main/skill-path'
 import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
-import type { EngineInfo, EngineModelInfo, EngineSelection } from '../shared/engines'
+import type { EngineModelInfo, EngineSelection } from '../shared/engines'
 import {
   DEFAULT_ENGINE_ID,
   DIRECT_ENGINE,
@@ -39,7 +39,6 @@ import {
   buildEngineSet,
   catalogWithModels,
   probePiEngine,
-  type AgentEngine,
   type CliHost,
   type ToolFunctionSpec
 } from './engine'
@@ -266,14 +265,9 @@ let rpcId = 0
 /** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
 let stateRevision = 0
 /** The runners this process can use. Rebuilt when the provider changes. */
-let engines = new Map<string, AgentEngine>()
-let engineCatalog: EngineInfo[] = []
 /** CLIs that exist but could not answer `--version`; the catalog hides them, the composer names them. */
-let unavailableEngines: NonNullable<AgentState['unavailableEngines']> = []
 /** The last pi probe answer, so a manual re-check does not have to reload the ESM modules. */
-let piSupportKnown: { available: boolean; problem?: string } = { available: false }
 /** How many automatic re-probes the current failure has spent. Reset by any clean look. */
-let cliProbeRetries = 0
 /** Bumped by every configure; a discovery answer from an older provider is dropped. */
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
 let agentModels: AgentModelsSettings | null = null
@@ -388,8 +382,8 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'refreshEngines') {
       // The one re-ask entry: a person who just installed a CLI must not wait out a cached answer.
       forgetCliEngines()
-      cliProbeRetries = 0
-      await refreshEngines(session.engineGeneration, piSupportKnown, { fresh: true })
+      session.cliProbeRetries = 0
+      await refreshEngines(session.engineGeneration, session.piSupportKnown, { fresh: true })
       result = currentState()
     } else if (message.method === 'tabOwners') {
       // Read the live chat files, not the open chat only: a restored tab may belong to any conversation.
@@ -442,7 +436,7 @@ function rememberSelection(next: EngineSelection | null): void {
 /** Resolve the open chat's stored pair against the current catalog and adopt it. */
 function applyEngineSelectionFromChat(): void {
   if (session.chat === null) return
-  const resolved = resolveStoredSelection(engineCatalog, storedPair(session.chat))
+  const resolved = resolveStoredSelection(session.engineCatalog, storedPair(session.chat))
   if (resolved.selection === null) return
   session.selection = resolved.selection
   session.selectionProvisional = (storedPair(session.chat).engineId ?? '') !== '' && !resolved.matched
@@ -471,8 +465,8 @@ function applyPendingEngineRefresh(): void {
 function selectForChat(record: ChatRecord): void {
   engineRefreshPending = false
   const wanted = storedPair(record)
-  const resolved = resolveStoredSelection(engineCatalog, wanted)
-  const fallback = resolveStoredSelection(engineCatalog, {
+  const resolved = resolveStoredSelection(session.engineCatalog, wanted)
+  const fallback = resolveStoredSelection(session.engineCatalog, {
     engineId: DEFAULT_ENGINE_ID,
     model: provider?.model ?? ''
   })
@@ -532,20 +526,20 @@ async function configure(input: AgentConfiguration): Promise<void> {
       : null
 
   const piSupport = await probePiEngine()
-  piSupportKnown = piSupport
+  session.piSupportKnown = piSupport
   // A new provider or key is a new question; an answer cached for the previous account must not
   // become this account's model list.
   forgetDiscoveredModels()
   const built = await buildEngineSet(provider, piSupport, cliHost === null ? {} : { cliHost })
-  engines = built.engines
-  engineCatalog = built.catalog
+  session.engines = built.engines
+  session.engineCatalog = built.catalog
   const generation = ++session.engineGeneration
   session.selectionProvisional = false
   engineRefreshPending = false
   if (session.chat) {
     selectForChat(session.chat)
   } else {
-    session.selection = resolveStoredSelection(engineCatalog, {
+    session.selection = resolveStoredSelection(session.engineCatalog, {
       engineId: DEFAULT_ENGINE_ID,
       model: provider.model
     }).selection
@@ -589,8 +583,8 @@ async function refreshEngines(
   const revisionAtStart = session.selectionRevision
   const [launches, directModels, piModels] = await Promise.all([
     cliHost === null ? Promise.resolve<CliLaunch[]>([]) : probeCliEngines(options).catch(() => []),
-    engines.get(DIRECT_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([]),
-    engines.get(PI_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([])
+    session.engines.get(DIRECT_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([]),
+    session.engines.get(PI_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([])
   ])
   if (generation !== session.engineGeneration || !provider) return
   // Without a host there is no process to run a CLI, so no CLI is advertised either.
@@ -599,22 +593,22 @@ async function refreshEngines(
   const discovered = new Map<string, readonly EngineModelInfo[]>()
   if (directModels.length > 0) discovered.set(DIRECT_ENGINE, directModels)
   if (piModels.length > 0) discovered.set(PI_ENGINE, piModels)
-  engines = rebuilt.engines
-  engineCatalog = catalogWithModels(rebuilt.facts, discovered)
+  session.engines = rebuilt.engines
+  session.engineCatalog = catalogWithModels(rebuilt.facts, discovered)
   // A found-but-failed CLI is retried twice on its own (10 s, then 30 s) and then left alone: the
   // reason goes to the UI so the person can act, and the process stops spawning commands in the dark.
   const failed = launches.some((launch) => launch.failure !== undefined)
-  if (failed && cliProbeRetries < 2) {
-    const delay = cliProbeRetries === 0 ? 10_000 : 30_000
-    cliProbeRetries += 1
+  if (failed && session.cliProbeRetries < 2) {
+    const delay = session.cliProbeRetries === 0 ? 10_000 : 30_000
+    session.cliProbeRetries += 1
     setTimeout(() => {
       if (generation !== session.engineGeneration) return
       void refreshEngines(generation, piSupport, { fresh: true })
     }, delay).unref()
   } else if (!failed) {
-    cliProbeRetries = 0
+    session.cliProbeRetries = 0
   }
-  unavailableEngines = unusableEngines(launches)
+  session.unavailableEngines = unusableEngines(launches)
   if (session.selectionRevision === revisionAtStart && session.chat !== null) {
     if (session.status === 'running' || session.status === 'starting') {
       // The run owns the pair it started with (see `run`); changing the global underneath it would
@@ -637,7 +631,7 @@ async function refreshEngines(
 function beginPrompt(request: PromptRequest): { accepted: boolean; queued: boolean } {
   if (!provider) throw new Error('Configure a model provider first.')
   if (!request.text.trim()) throw new Error('The prompt is empty.')
-  const imageProblem = imageInputProblem(engineCatalog, session.selection, request.images?.length ?? 0)
+  const imageProblem = imageInputProblem(session.engineCatalog, session.selection, request.images?.length ?? 0)
   if (imageProblem !== null) throw new Error(imageProblem)
   if (session.status === 'running' || session.status === 'starting') {
     const added = enqueueMessage(session.queue, request)
@@ -747,7 +741,7 @@ function startPrompt(request: PromptRequest): void {
 /** Start the oldest queued message, if the agent is idle. Called only after a reply finished. */
 function continueQueue(): void {
   if (session.status !== 'idle' || session.queue.length === 0) return
-  const imageProblem = imageInputProblem(engineCatalog, session.selection, session.queue[0]?.request.images?.length ?? 0)
+  const imageProblem = imageInputProblem(session.engineCatalog, session.selection, session.queue[0]?.request.images?.length ?? 0)
   if (imageProblem !== null) {
     // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
     // instead of starting a turn that would silently lose the attachment.
@@ -813,7 +807,7 @@ function sendNowHost(): SendNowHost<AgentState> {
  * chat record - the divider is a display message, not a second history.
  */
 function switchEngine(input: { engineId: string; model: string; effort?: string | null }): AgentState {
-  const plan = planEngineSwitch(engineCatalog, session.selection?.engineId, input, session.status)
+  const plan = planEngineSwitch(session.engineCatalog, session.selection?.engineId, input, session.status)
   if (!plan.ok) {
     throw new Error(
       plan.reason === 'running'
@@ -825,7 +819,7 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
             : 'That engine does not exist.'
     )
   }
-  const target = engineById(engineCatalog, input.engineId)!
+  const target = engineById(session.engineCatalog, input.engineId)!
   const model = target.models.find((entry) => entry.id === input.model)!
   const queuedImages = session.queue.reduce((count, item) => count + (item.request.images?.length ?? 0), 0)
   const imageProblem = imageInputProblem([target], { engineId: target.id }, queuedImages)
@@ -1026,7 +1020,7 @@ function newChat(): AgentState {
   session.chat = session.chats?.create() ?? null
   session.selectionRevision++
   if (session.chat) {
-    const start = newChatSelection(engineCatalog, defaultEngine, lastUsedModels, inherited)
+    const start = newChatSelection(session.engineCatalog, defaultEngine, lastUsedModels, inherited)
     if (start !== null) {
       session.chat = { ...session.chat, ...start }
       session.chats?.save(session.chat)
@@ -1084,7 +1078,7 @@ function deleteChat(id: string): AgentState {
   if (session.status === 'running' && session.chat?.id === id) throw new Error('Stop the current run before deleting this chat.')
   if (!session.chats) throw new Error('Chat storage is not configured.')
   session.chats.delete(id)
-  forgetChatCliSessions(engines.keys(), id)
+  forgetChatCliSessions(session.engines.keys(), id)
   if (session.chat?.id === id) {
     const remaining = session.chats.list()
     const next = remaining[0] ? session.chats.load(remaining[0].id) : null
@@ -1312,9 +1306,9 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
   // The run froze this before its first round. Reading `selection` again here is what let a discovery
   // answer mix engines/models between tool rounds.
   if (!scope) throw new Error('Configure a model provider first.')
-  const engine = engines.get(scope.engineId)
+  const engine = session.engines.get(scope.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, { engineId: scope.engineId, model: scope.model })
+  const modelInfo = modelInfoOf(session.engineCatalog, { engineId: scope.engineId, model: scope.model })
   const decision = negotiateEffort(scope.effort, modelInfo?.effortLevels ?? [])
   effortAdjusted = decision.adjusted
 
@@ -1536,14 +1530,14 @@ async function skillWriterTurn(
   // Settings › Agent › Models points this job at its own runner; an empty choice - and any choice
   // whose engine or model has since gone - follows the conversation, which is the upgrade default.
   const job = resolveJobSelection(
-    engineCatalog,
+    session.engineCatalog,
     session.selection,
     agentModels?.background ?? { engineId: '', model: '' }
   )
   if (!job) throw new Error('The selected engine is not available.')
-  const engine = engines.get(job.engineId)
+  const engine = session.engines.get(job.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, job)
+  const modelInfo = modelInfoOf(session.engineCatalog, job)
   const decision = negotiateEffort(job.effort, modelInfo?.effortLevels ?? [])
   const request = [
     'You turn a finished conversation into one reusable skill. The skill is a Markdown instruction',
@@ -1611,14 +1605,14 @@ async function activityInterpret(input: {
 }): Promise<{ text: string; model: string }> {
   if (!provider || !session.selection) throw new Error('Configure a model provider first.')
   const job = resolveJobSelection(
-    engineCatalog,
+    session.engineCatalog,
     session.selection,
     agentModels?.background ?? { engineId: '', model: '' }
   )
   if (!job) throw new Error('The selected engine is not available.')
-  const engine = engines.get(job.engineId)
+  const engine = session.engines.get(job.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, job)
+  const modelInfo = modelInfoOf(session.engineCatalog, job)
   // "minimal" is a request for the lowest level this model offers, not a promise it has that
   // level: negotiation picks the lowest supported one when the ladder starts higher.
   const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
@@ -1654,11 +1648,11 @@ async function activityInterpret(input: {
  */
 async function organizeTabs(input: { system: string; prompt: string }): Promise<{ text: string; model: string }> {
   if (!provider || !session.selection) throw new Error('Configure a model provider first.')
-  const job = resolveJobSelection(engineCatalog, session.selection, agentModels?.background ?? { engineId: '', model: '' })
+  const job = resolveJobSelection(session.engineCatalog, session.selection, agentModels?.background ?? { engineId: '', model: '' })
   if (!job) throw new Error('The selected engine is not available.')
-  const engine = engines.get(job.engineId)
+  const engine = session.engines.get(job.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, job)
+  const modelInfo = modelInfoOf(session.engineCatalog, job)
   const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
   const conversationId = `organize-${crypto.randomUUID()}`
   forgetCliSession(job.engineId, conversationId)
@@ -1692,14 +1686,14 @@ async function organizeTabs(input: { system: string; prompt: string }): Promise<
 async function selectionTurn(request: SelectionTaskRequest): Promise<{ text: string; model: string }> {
   if (!provider || !session.selection) throw new Error('Configure a model provider first.')
   const job = resolveJobSelection(
-    engineCatalog,
+    session.engineCatalog,
     session.selection,
     agentModels?.background ?? { engineId: '', model: '' }
   )
   if (!job) throw new Error('The selected engine is not available.')
-  const engine = engines.get(job.engineId)
+  const engine = session.engines.get(job.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, job)
+  const modelInfo = modelInfoOf(session.engineCatalog, job)
   const decision = negotiateEffort('low', modelInfo?.effortLevels ?? [])
   const prompt = selectionTaskPrompt(request)
   const conversationId = `selection-${crypto.randomUUID()}`
@@ -1977,11 +1971,11 @@ const OFFER_WRITE_TIMEOUT_MS = 60_000
 /** One background turn on the background model, the runner Settings › Agent › Models points at. */
 async function offerWriterTurn(prompt: string): Promise<unknown> {
   if (!provider || !session.selection) throw new Error('Configure a model provider first.')
-  const job = resolveJobSelection(engineCatalog, session.selection, agentModels?.background ?? { engineId: '', model: '' })
+  const job = resolveJobSelection(session.engineCatalog, session.selection, agentModels?.background ?? { engineId: '', model: '' })
   if (!job) throw new Error('The selected engine is not available.')
-  const engine = engines.get(job.engineId)
+  const engine = session.engines.get(job.engineId)
   if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(engineCatalog, job)
+  const modelInfo = modelInfoOf(session.engineCatalog, job)
   const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
   const conversationId = `offer-${crypto.randomUUID()}`
   forgetCliSession(job.engineId, conversationId)
@@ -2299,10 +2293,10 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
 const delegatePort: DelegatePort = {
   offeredTools: () => offeredTools(),
   executeTool: (name, args, context) => executeTool(name, args, context),
-  engineCatalog: () => engineCatalog,
+  engineCatalog: () => session.engineCatalog,
   selection: () => session.selection,
   subagentModel: () => agentModels?.subagent ?? null,
-  engines: () => engines,
+  engines: () => session.engines,
   runSubagents // 注入的理由同 executeTool：它会起真引擎，测试里不能有
 }
 
@@ -2374,7 +2368,7 @@ function emitState(): void {
 }
 
 function currentState(): AgentState {
-  const currentEngine = session.selection ? engineById(engineCatalog, session.selection.engineId) : undefined
+  const currentEngine = session.selection ? engineById(session.engineCatalog, session.selection.engineId) : undefined
   return {
     status: session.status,
     revision: ++stateRevision,
@@ -2384,13 +2378,13 @@ function currentState(): AgentState {
     // One branch, two names: the id is the selection's, the name is only there when the catalog still has it.
     ...(session.selection ? { engineId: session.selection.engineId, ...(currentEngine ? { engineName: currentEngine.name } : {}) } : {}),
     // A stand-in is published with the pair it stood in for: the boolean says that, the record says what.
-    ...(session.selectionProvisional ? { selectionProvisional: true, ...provisionalFrom(engineCatalog, session.chat, provider?.model ?? '') } : {}),
+    ...(session.selectionProvisional ? { selectionProvisional: true, ...provisionalFrom(session.engineCatalog, session.chat, provider?.model ?? '') } : {}),
     ...(session.selection?.effort ? { effort: session.selection.effort } : {}),
     ...(runningSkill() === null ? {} : { runningSkill: runningSkill() as string }),
     ...(currentRunStopReason === undefined ? {} : { runStopReason: currentRunStopReason }),
     ...(effortAdjusted ? { effortAdjusted: true } : {}),
-    engines: structuredClone(engineCatalog),
-    ...(unavailableEngines.length === 0 ? {} : { unavailableEngines: structuredClone(unavailableEngines) }),
+    engines: structuredClone(session.engineCatalog),
+    ...(session.unavailableEngines.length === 0 ? {} : { unavailableEngines: structuredClone(session.unavailableEngines) }),
     queue: summarizeQueue(session.queue),
     ...(session.chat ? { chatId: session.chat.id, chatName: session.chat.name } : {}),
     ...runtimeErrorFields(),
