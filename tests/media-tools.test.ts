@@ -37,7 +37,7 @@ test('an asset whose digest does not match its pinned release is not installed',
     platform: 'win32',
     arch: 'x64'
   })
-  await assert.rejects(tools.ensure(), /failed its release check/)
+  await assert.rejects(tools.ensure('transcode'), /failed its release check/)
   assert.equal(existsSync(path.join(dir, 'yt-dlp.exe')), false, 'a mismatched binary must never be runnable')
   assert.equal(readdirSync(dir).filter((name) => name.endsWith('.download')).length, 0, 'the temp file is removed')
   assert.equal(tools.state().ready, false)
@@ -53,7 +53,7 @@ test('a server error installs nothing and reports why', async () => {
     platform: 'win32',
     arch: 'x64'
   })
-  await assert.rejects(tools.ensure(), /503/)
+  await assert.rejects(tools.ensure('transcode'), /503/)
   assert.equal(existsSync(path.join(dir, 'yt-dlp.exe')), false)
 })
 

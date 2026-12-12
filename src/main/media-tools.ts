@@ -218,7 +218,7 @@ export class MediaTools {
    * video streams or when stream details have to be inspected. Paying for those on first launch was the
    * old behaviour; it made everyone wait for a capability most first downloads never use.
    */
-  ensure(need: MediaNeed = 'transcode'): Promise<void> {
+  ensure(need: MediaNeed): Promise<void> {
     const wanted = TOOLS.filter((tool) => need === 'transcode' || tool === 'yt-dlp')
     if (wanted.every((tool) => existsSync(this.path(tool)))) return Promise.resolve()
     // One install at a time; a second caller with a wider need waits for the same run and then asks again,
