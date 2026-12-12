@@ -55,6 +55,30 @@ const read = (relative: string): string => {
   return found.text
 }
 
+
+/**
+ * Names declared at the top level of a module: `Program.body`, including `export const`.
+ *
+ * A function-local declaration is in some other node's body, which is why it does not appear here - the
+ * distinction the two text-based attempts could not make.
+ */
+const topLevelDeclarations = (text: string, name: string): string[] => {
+  let ast
+  try {
+    ast = parse(text, { sourceType: 'module', plugins: ['typescript', 'jsx'] })
+  } catch {
+    return [] // a file this parser cannot read cannot declare our field either; tsc will have something to say
+  }
+  const found: string[] = []
+  for (const node of ast.program.body) {
+    const declaration = node.type === 'ExportNamedDeclaration' && node.declaration != null ? node.declaration : node
+    if (declaration.type !== 'VariableDeclaration') continue
+    for (const declarator of declaration.declarations) {
+      if (declarator.id.type === 'Identifier' && declarator.id.name === name) found.push(name)
+    }
+  }
+  return found
+}
 const index = read('src/agent/index.ts')
 const shell = read('src/agent/session-state.ts')
 
@@ -69,17 +93,18 @@ test('① the shell has exactly one importer, and it is index.ts', () => {
 
 test('② every field is declared once, in the shell, and no longer as a let in index.ts', () => {
   for (const field of ALL_FIELDS) {
-    // Column zero only: a top-level declaration in these files starts at the left margin, so a local
-    // `const queue = ...` inside a function (there are two in this repository) is not a second ledger.
-    // Without this, ② fired on the first field whose name is also an ordinary local variable.
-    const declarations = sources.flatMap((entry) =>
-      entry.text
-        .split('\n')
-        .map((line, at) => ({ line, at: at + 1, file: entry.file }))
-        .filter((row) => new RegExp(`^(export\\s+)?(let|const|var)\\s+${field}\\b`).test(row.line))
-    )
+    // Ask the parser what is at the top level, rather than matching text.
+    //
+    // Two text versions came before this and both were wrong in opposite directions. `^\s*(let|const|var)`
+    // counted a `const queue = ...` inside a function as a second ledger - two such locals exist in this
+    // repository. Anchoring at column zero fixed that and introduced an assumption instead: leading
+    // whitespace is not syntax, so a top-level declaration written with indentation is still top-level,
+    // and the anchored pattern misses it silently. `Program.body` has neither problem.
+    const declarations = sources
+      .filter((entry) => entry.text.includes(field))
+      .flatMap((entry) => topLevelDeclarations(entry.text, field).map((name) => `${entry.file}:${name}`))
     assert.deepEqual(
-      declarations.map((row) => `${row.file}:${row.at}`),
+      declarations,
       [],
       `${field} is a property of the shell now; a let anywhere else is a second ledger`
     )
