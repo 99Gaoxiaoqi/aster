@@ -81,8 +81,10 @@ ipcMain.on(SELECTION_EVENT_CHANNEL, (event, payload: unknown) => {
       // the same reason the text rules do - a page can post an action itself.
       const target = message.target ?? null
       if (target?.password === true) return refuse('password-target')
-      if (manager === null || manager === undefined || deps.selectionCards() === null) return refuse('cards-not-ready')
-      deps.selectionCards()!.begin({
+      // One read into a local: the null check and the call must see the same overlay.
+      const cards = deps.selectionCards()
+      if (manager === null || manager === undefined || cards === null) return refuse('cards-not-ready')
+      cards.begin({
         manager,
         tabId,
         kind: message.action,
