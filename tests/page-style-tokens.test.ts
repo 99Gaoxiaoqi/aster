@@ -31,6 +31,16 @@ const read = (rel: string): string => {
   return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 };
 
+/** The composition root plus every `aster://` page file (#102). */
+const pageCorpus = (): string => {
+  const parts = [read(MAIN)];
+  const dir = path.join(REPO_ROOT, 'src', 'main', 'protocol', 'pages');
+  for (const name of fs.readdirSync(dir)) {
+    if (name.endsWith('.ts')) parts.push(fs.readFileSync(path.join(dir, name), 'utf8'));
+  }
+  return parts.join(String.fromCharCode(10));
+};
+
 /** The constant's body, matched by name: a decoy `:root` template cannot be picked by position. */
 const constantOf = (source: string): string => {
   const match = /const PAGE_TOKENS = `([\s\S]*?)`/.exec(source);
@@ -155,7 +165,7 @@ test('only the substituter reads the constant: no page interpolates it directly'
 });
 
 test('the scale is substituted per render, not captured once', () => {
-  const source = read(MAIN);
+  const source = pageCorpus();
   // A value read at module load would freeze the page at whatever the setting was on startup.
   assert.match(source, /const pageFontScale = \(\): number => settings\?\.getAppearance\(\)\.fontScale \?\? 1/);
   assert.match(source, /const pageTokens = \(scale: number\): string => applyFontScale\(PAGE_TOKENS, scale\)/);
@@ -163,7 +173,10 @@ test('the scale is substituted per render, not captured once', () => {
   // Every generated page's style goes through it. Counting call sites is the point: adding a page that
   // spells `PAGE_TOKENS` itself is the failure above, and dropping one of these replacements is a page
   // that silently stops scaling.
-  const sites = (source.match(/pageTokens\(pageFontScale\(\)\)/g) ?? []).length;
+  // Every generated page's style goes through it. Two spellings count now that pages take the token
+  // helper through their deps object (#102): `pageTokens(...)` in the root and `deps.pageTokens(...)`
+  // in a page file.
+  const sites = (source.match(/(?:deps\.)?pageTokens\((?:deps\.)?pageFontScale\(\)\)/g) ?? []).length;
   assert.equal(sites, 10, `expected 10 pageTokens(pageFontScale()) call sites, found ${sites}`);
 });
 
