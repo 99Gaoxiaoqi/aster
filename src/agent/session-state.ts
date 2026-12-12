@@ -36,5 +36,6 @@ export const session = {
   wireHistory: [] as StoredWireMessage[],
   transcript: [] as AgentMessage[],
   runtimeError: undefined as string | undefined,
-  queue: [] as QueueItem[]
+  queue: [] as QueueItem[],
+  engineGeneration: 0
 }

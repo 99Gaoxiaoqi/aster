@@ -276,7 +276,6 @@ let piSupportKnown: { available: boolean; problem?: string } = { available: fals
 /** How many automatic re-probes the current failure has spent. Reset by any clean look. */
 let cliProbeRetries = 0
 /** Bumped by every configure; a discovery answer from an older provider is dropped. */
-let engineGeneration = 0
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
 let agentModels: AgentModelsSettings | null = null
 /** The engine new chats start on; `''` means nobody chose, so new chats keep inheriting. */
@@ -396,7 +395,7 @@ async function receive(message: MainToAgent): Promise<void> {
       // The one re-ask entry: a person who just installed a CLI must not wait out a cached answer.
       forgetCliEngines()
       cliProbeRetries = 0
-      await refreshEngines(engineGeneration, piSupportKnown, { fresh: true })
+      await refreshEngines(session.engineGeneration, piSupportKnown, { fresh: true })
       result = currentState()
     } else if (message.method === 'tabOwners') {
       // Read the live chat files, not the open chat only: a restored tab may belong to any conversation.
@@ -546,7 +545,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
   const built = await buildEngineSet(provider, piSupport, cliHost === null ? {} : { cliHost })
   engines = built.engines
   engineCatalog = built.catalog
-  const generation = ++engineGeneration
+  const generation = ++session.engineGeneration
   selectionProvisional = false
   engineRefreshPending = false
   if (chat) {
@@ -599,10 +598,10 @@ async function refreshEngines(
     engines.get(DIRECT_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([]),
     engines.get(PI_ENGINE)?.listModels().catch(() => []) ?? Promise.resolve([])
   ])
-  if (generation !== engineGeneration || !provider) return
+  if (generation !== session.engineGeneration || !provider) return
   // Without a host there is no process to run a CLI, so no CLI is advertised either.
   const rebuilt = await buildEngineSet(provider, piSupport, cliHost === null ? {} : { cli: launches, cliHost })
-  if (generation !== engineGeneration) return
+  if (generation !== session.engineGeneration) return
   const discovered = new Map<string, readonly EngineModelInfo[]>()
   if (directModels.length > 0) discovered.set(DIRECT_ENGINE, directModels)
   if (piModels.length > 0) discovered.set(PI_ENGINE, piModels)
@@ -615,7 +614,7 @@ async function refreshEngines(
     const delay = cliProbeRetries === 0 ? 10_000 : 30_000
     cliProbeRetries += 1
     setTimeout(() => {
-      if (generation !== engineGeneration) return
+      if (generation !== session.engineGeneration) return
       void refreshEngines(generation, piSupport, { fresh: true })
     }, delay).unref()
   } else if (!failed) {
