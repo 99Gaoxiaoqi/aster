@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import { parse } from '@babel/parser'
 import { session } from '../src/agent/session-state'
 
 /**
@@ -30,7 +31,9 @@ import { session } from '../src/agent/session-state'
 const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
-const FIELDS = ['wireHistory', 'transcript'] as const
+const ARRAY_FIELDS = ['wireHistory', 'transcript'] as const
+const SCALAR_FIELDS = ['runtimeError'] as const
+const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 
 const walk = (dir: string, out: string[] = []): string[] => {
   for (const entry of readdirSync(dir)) {
@@ -65,7 +68,7 @@ test('① the shell has exactly one importer, and it is index.ts', () => {
 })
 
 test('② every field is declared once, in the shell, and no longer as a let in index.ts', () => {
-  for (const field of FIELDS) {
+  for (const field of ALL_FIELDS) {
     const declarations = sources.flatMap((entry) =>
       entry.text
         .split('\n')
@@ -77,14 +80,14 @@ test('② every field is declared once, in the shell, and no longer as a let in 
       [],
       `${field} is a property of the shell now; a let anywhere else is a second ledger`
     )
-    const properties = shell.split('\n').filter((line) => new RegExp(`^\\s*${field}:\\s*\\[`).test(line))
+    const properties = shell.split('\n').filter((line) => new RegExp(`^\\s*${field}:`).test(line))
     assert.equal(properties.length, 1, `${field}: expected one property initialiser in the shell, found ${properties.length}`)
     assert.match(index, new RegExp(`session\\.${field}`), `index.ts must reach ${field} through the shell`)
   }
 })
 
 test('③ writing through the shell keeps the array identity it was given', () => {
-  for (const field of FIELDS) {
+  for (const field of ARRAY_FIELDS) {
     const before = session[field] as unknown[]
     assert.ok(Array.isArray(before), `${field} starts as an array`)
     const marker = { role: 'user', content: `identity probe ${field}` } as unknown as (typeof before)[number]
@@ -95,5 +98,45 @@ test('③ writing through the shell keeps the array identity it was given', () =
     assert.equal((session[field] as unknown[]).at(-1), marker, `${field}: the value pushed must survive the round trip`)
     ;(session[field] as unknown[]).pop()
     assert.equal((session[field] as unknown[]).length, before.length, `${field}: the probe is removed again`)
+  }
+})
+
+// A scalar has no reference identity, so the assertion above would be vacuously true if it were applied
+// here - the seat caught that before this field moved. What does have teeth for a scalar is that the value
+// put in is the value read back, including `undefined`, which is the value this field holds most of the
+// time and the one a `?? default` or a `|| fallback` in a future setter would quietly replace.
+test('③-b a scalar field returns the value it was given, undefined included', () => {
+  for (const field of SCALAR_FIELDS) {
+    const original = session[field]
+    session[field] = 'probe' as never
+    assert.equal(session[field], 'probe', `${field}: the value written must come back unchanged`)
+    session[field] = undefined as never
+    assert.equal(session[field], undefined, `${field}: undefined must survive too, not become a default`)
+    session[field] = original as never
+  }
+})
+
+// Function members are not state and do not belong in the shell: moving a function in turns a call into a
+// method, which is a different change with a different reading. Cheap to check, so it cannot drift in.
+test('④ the shell holds state only, no functions', () => {
+  // Text matching was the first attempt and it missed `get runtimeErrorSafe() {}` entirely: no arrow, no
+  // `function` keyword, and the shell still passed. Asking the parser what each property IS removes the
+  // question of which spellings I remembered to list.
+  const inner = shell.slice(shell.indexOf('export const session = {'))
+  const object = parse(`(${inner.slice(inner.indexOf('{'))})`, { sourceType: 'module', plugins: ['typescript'] })
+  const literal = object.program.body[0]
+  assert.ok(literal !== undefined && literal.type === 'ExpressionStatement', 'the shell object literal must parse')
+  const properties = literal.expression.type === 'ObjectExpression' ? literal.expression.properties : []
+  for (const property of properties) {
+    assert.equal(
+      property.type,
+      'ObjectProperty',
+      `${property.type} belongs in the shell only as plain state; a method or accessor turns a read into a call`
+    )
+    const value = property.type === 'ObjectProperty' ? property.value : undefined
+    assert.ok(
+      value !== undefined && !/Function|Arrow/.test(value.type),
+      'a function member does not belong in the shell: moving it in changes a call into a method'
+    )
   }
 })
