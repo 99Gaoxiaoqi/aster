@@ -64,5 +64,8 @@ export const session = {
   engineCatalog: [] as EngineInfo[],
   unavailableEngines: [] as NonNullable<AgentState['unavailableEngines']>,
   piSupportKnown: { available: false } as { available: boolean; problem?: string },
-  cliProbeRetries: 0
+  cliProbeRetries: 0,
+  stateRevision: 0,
+  /** The last MCP server problem, or null. Published in the state snapshot so the screen can say which server failed. */
+  mcpProblem: null as string | null
 }
