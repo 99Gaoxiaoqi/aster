@@ -36,7 +36,7 @@ import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
 import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
-import { registerAdblockIpc } from './ipc/adblock'
+
 
 
 
@@ -54,7 +54,7 @@ import { newtabBlob } from './newtab-blob'
 import { registerCpuIpc } from './ipc/cpu'
 
 
-import { registerExtensionsIpc } from './ipc/extensions'
+
 import { registerFindIpc } from './ipc/find'
 
 import { registerHistoryIpc } from './ipc/history'
@@ -77,6 +77,7 @@ import { assembleWindowTab } from './ipc/assembly/window-tab'
 import { assembleDownloadsMedia } from './ipc/assembly/downloads-media'
 import { assembleAgent } from './ipc/assembly/agent'
 import { assembleSettingsProfiles } from './ipc/assembly/settings-profiles'
+import { assembleExtensions } from './ipc/assembly/extensions'
 
 
 import { registerSearchIpc } from './ipc/search'
@@ -2834,7 +2835,6 @@ function registerIpc(): void {
    */
 
 
-  registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
 
 
   // `keyOverrides` stays the root's variable: the startup load and every new window's binder read it.
@@ -2862,18 +2862,20 @@ function registerIpc(): void {
 
   registerBookmarksIpc({ currentStores, activeProfileId, mutateBookmarks, broadcast, browserFor })
 
-  registerExtensionsIpc({
+  assembleExtensions(root, {
     extensions: () => extensions,
-    browser: () => browser,
-    contextOfEvent,
-    browserFor,
     pageSession,
     webSessionPartition: () => webSessionPartition,
     defaultSession: electronSession.defaultSession,
     extensionState,
     reportExtensionResult,
     settleExtensionPrompt,
-    extensionInstallTarget
+    extensionInstallTarget,
+    adblock: () => adblock,
+    subscriptions: () => subscriptions,
+    blockedTotal,
+    blockedCounts,
+    syncSubscriptions
   })
 
   registerSiteSearchIpc({ browserFor, managerOfTab, siteSearch: () => siteSearch })
