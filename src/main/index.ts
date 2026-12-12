@@ -3789,8 +3789,6 @@ function registerIpc(): void {
     applyProxyToSessions,
     windows
   })
-  // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
-  // boolean would let a renderer un-answer a question that has been answered.
 
   /**
    * Importing from another browser: detection, preview and the run.
