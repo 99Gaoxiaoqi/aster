@@ -275,8 +275,6 @@ let searchConfig: SearchConfig | null = null
 let cliHost: CliHost | null = null
 /** The tools the CLI turn currently running may execute. Empty outside a turn. */
 let cliAllowedTools: readonly string[] = []
-/** What runs now, but is not the pair the chat asked for; discovery may still replace it. */
-/** Bumped by every explicit selection change; a discovery answer only applies when it has not. */
 /** A discovery answer that arrived during a run; applied when the agent is idle again. */
 let engineRefreshPending = false
 /** Set while a Stop is waiting for tool work. Status is already idle then, so the gate needs this. */
@@ -2148,11 +2146,6 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
 }
 
 /**
- * Undo a save: restore the snapshot that was there, or remove what was created. A file changed by
- * something other than this card is left alone and said so. A failed delete or restore throws before
- * the card is marked undone - "undone" is a claim about the file, not about the attempt.
- */
-/**
  * Stop whatever is using `name`, so the file can go away.
  *
  * Shared by Undo and by the skills page's delete: one rule, one place (the last time three write paths
@@ -2223,6 +2216,11 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
 
 const SKILL_REMOVAL_STOP_MS = 2_000
 
+/**
+ * Undo a save: restore the snapshot that was there, or remove what was created. A file changed by
+ * something other than this card is left alone and said so. A failed delete or restore throws before
+ * the card is marked undone - "undone" is a claim about the file, not about the attempt.
+ */
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
   const conflict = exclusiveWorkConflict(session.status, 'skill-undo', exclusivityState())
   if (conflict !== null) throw new Error(conflict)

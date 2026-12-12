@@ -58,7 +58,9 @@ export const session = {
   chats: null as ChatStore | null,
   status: 'idle' as AgentState['status'],
   selection: null as EngineSelection | null,
+  /** What runs now, but is not the pair the chat asked for; discovery may still replace it. */
   selectionProvisional: false,
+  /** Bumped by every explicit selection change; a discovery answer only applies when it has not. */
   selectionRevision: 0,
   chat: null as ChatRecord | null,
   /** The runners this process can use. Rebuilt when the provider changes. */
