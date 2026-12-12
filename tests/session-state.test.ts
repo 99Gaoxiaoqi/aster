@@ -32,7 +32,7 @@ const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
 const ARRAY_FIELDS = ['wireHistory', 'transcript', 'queue'] as const
-const SCALAR_FIELDS = ['runtimeError', 'engineGeneration', 'generationToken', 'generation'] as const
+const SCALAR_FIELDS = ['runtimeError', 'engineGeneration', 'generationToken', 'generation', 'exclusiveAction'] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 
 const walk = (dir: string, out: string[] = []): string[] => {
