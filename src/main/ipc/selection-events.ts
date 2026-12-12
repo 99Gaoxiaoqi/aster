@@ -4,11 +4,12 @@
  * Owns: the `SELECTION_EVENT_CHANNEL` listener and its `SELECTION_PLACE_CHANNEL` replies. The page end is
  * `src/preload/page-selection.ts`.
  *
- * **Why this one is registered at module load, not from `registerIpc()`:** it is the only channel whose
- * registration point predates the composition root. Making that a fact instead of a habit is the point
- * of this file: the call site in `src/main/index.ts` stays at module scope, exactly where the listener
- * used to sit, so this move changes no timing. Nothing is captured at registration either - every field
- * below is a getter or a module-level function, read per event.
+ * **Registration used to be at module scope** (a top-level `ipcMain.on(...)` in `src/main/index.ts`).
+ * Nothing depended on that: every field below is a getter or a module-level function read per event, so
+ * nothing is captured at registration time. It is now called from inside `registerIpc()` with the other
+ * families - a few hundred lines later in the same synchronous stretch of `bootstrap()`, and before any
+ * renderer script can run, because a window's `loadURL` is asynchronous and `registerIpc()` returns in
+ * the same task that opened it.
  *
  * Two rules are enforced here rather than in the page: the placement is computed by the shared model from
  * the viewport main knows, and the tab is found from the sender rather than from the payload. A page can
@@ -20,7 +21,7 @@
  *   managerOfContents / broadcast       the root's own lookups
  *   pageLanguage                        reads the language setting; the bar's labels are localized
  *
- * Registration: `registerSelectionEventsIpc(...)` is called from module scope in `src/main/index.ts`.
+ * Registration: called from inside `registerIpc()` in `src/main/index.ts`, with the other families.
  */
 
 import { ipcMain } from 'electron'

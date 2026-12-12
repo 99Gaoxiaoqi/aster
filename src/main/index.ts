@@ -276,6 +276,24 @@ const agentRun = new AgentRunTracker()
 const agentNotifications = new AgentNotifications(() => attentionCopy(pageLanguage()))
 /** The tabs the last run opened, waiting under its reply. */
 let runTabsOffer: RunTabsOffer | null = null
+/**
+ * Says each selection-bar refusal exactly once per process.
+ *
+ * A bar that never appears looks the same whether the message was dropped or nothing was selected, so a
+ * refusal has to be visible. It is not a per-event log: the same reason repeating every mousemove would be
+ * noise, and noise is what makes a real line invisible.
+ */
+const selectionRefusals = (() => {
+  const seen = new Set<string>()
+  return {
+    note: (reason: string): void => {
+      if (seen.has(reason)) return
+      seen.add(reason)
+      console.warn(`[selection] bar request ignored: ${reason}`)
+    }
+  }
+})()
+
 /** The selection result cards' state; constructed in bootstrap where a model turn can be answered. */
 let selectionCards: SelectionCards | null = null
 let settings: SettingsStore | null = null
@@ -2827,24 +2845,6 @@ async function bootstrap(): Promise<void> {
   })
 
 /**
- * Says each selection-bar refusal exactly once per process.
- *
- * A bar that never appears looks the same whether the message was dropped or nothing was selected, so a
- * refusal has to be visible. It is not a per-event log: the same reason repeating every mousemove would be
- * noise, and noise is what makes a real line invisible.
- */
-const selectionRefusals = (() => {
-  const seen = new Set<string>()
-  return {
-    note: (reason: string): void => {
-      if (seen.has(reason)) return
-      seen.add(reason)
-      console.warn(`[selection] bar request ignored: ${reason}`)
-    }
-  }
-})()
-
-/**
  * One file out of the built renderer, for a document the aster:// handler serves.
  *
  * The guard is the whole point: the path comes from a url, and `join` would happily walk up out of the
@@ -2907,15 +2907,6 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
     fontScale: pageFontScale()
   }
 }
-
-registerSelectionEventsIpc({
-  selectionRefusals,
-  managerOfContents,
-  settings: () => settings,
-  broadcast,
-  selectionCards: () => selectionCards,
-  pageLanguage
-})
 
   serveInternalRequest = async (request: Request) => {
     const url = new URL(request.url)
@@ -3722,6 +3713,14 @@ function registerIpc(): void {
   registerPageIpc({ browserFor, contextOfEvent })
 
   registerLinkClickIpc({ settings: () => settings, managerOfContents })
+  registerSelectionEventsIpc({
+    selectionRefusals,
+    managerOfContents,
+    settings: () => settings,
+    broadcast,
+    selectionCards: () => selectionCards,
+    pageLanguage
+  })
   registerRoutesIpc({ settings: () => settings, browser: () => browser })
   registerSpacesIpc({ spaces: () => spaces, broadcast, profileState })
   registerProfilesIpc({ profiles: () => profiles, profileState, broadcast, remote: () => remote, removeProfile })

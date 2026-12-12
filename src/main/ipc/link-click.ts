@@ -1,9 +1,20 @@
 /**
  * The quick-look link-click IPC family: a page says a link was clicked, main decides whether to open it.
  *
- * Owns: the `LINK_CLICK_CHANNEL` listener. It is an event, not a request: the page cannot ask a question
- * here and get an answer, which is why it is `ipcMain.on`. The channel name is written in
- * `shared/quick-look` and is the same one the page preload posts to.
+ * Owns: the `LINK_CLICK_CHANNEL` listener.
+ *
+ * **Why `on` and not `handle`:** the page posts and walks away - there is nothing to answer, and a
+ * channel with no reply cannot be mistaken for a permission check. A `handle` here would mean the page
+ * waits for a decision it is not asking for.
+ *
+ * **Who sends it:** `src/preload/page.ts`, and only when the quick-look setting is on. Main reads the
+ * setting again rather than trusting that, because a page can post to the channel without going
+ * through its own preload.
+ *
+ * **What breaks if this listener is removed:** quick-look link clicks stop opening the floating card.
+ * Nothing throws - the page keeps posting into a channel nobody listens on - so the failure is silent.
+ * That silence is why the reason lives here and not in a test: the suite's only red would come from the
+ * dead-code gates, which say nothing about whether the feature works.
  *
  * The tab is resolved from the sender, never from the payload: a page may put anything in a payload, and
  * "which tab is this" is a fact only the process that owns the view can answer.
