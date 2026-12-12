@@ -58,29 +58,30 @@ import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
 
 import { registerHistoryIpc } from './ipc/history'
-import { registerImportIpc } from './ipc/import'
+
 import { registerLoginIpc } from './ipc/login'
-import { registerKeybindingsIpc } from './ipc/keybindings'
-import { registerLayoutIpc } from './ipc/layout'
+
+
 import { registerLinkClickIpc } from './ipc/link-click'
 
 
 
 import { registerPageIpc } from './ipc/page'
 import { registerPermissionIpc } from './ipc/permission'
-import { registerPinsIpc } from './ipc/pins'
+
 import { registerPreviewIpc } from './ipc/preview'
-import { registerProfilesIpc } from './ipc/profiles'
+
 import { registerRemoteIpc } from './ipc/remote'
 import { makeRootServices } from './ipc/root-services'
 import { assembleWindowTab } from './ipc/assembly/window-tab'
 import { assembleDownloadsMedia } from './ipc/assembly/downloads-media'
 import { assembleAgent } from './ipc/assembly/agent'
-import { registerRoutesIpc } from './ipc/routes'
+import { assembleSettingsProfiles } from './ipc/assembly/settings-profiles'
+
 
 import { registerSearchIpc } from './ipc/search'
 import { registerSelectionEventsIpc } from './ipc/selection-events'
-import { registerSettingsIpc } from './ipc/settings'
+
 
 import { registerSignInsIpc } from './ipc/signins'
 import { registerSiteSearchIpc } from './ipc/site-search'
@@ -88,13 +89,13 @@ import { registerSiteSearchIpc } from './ipc/site-search'
 import { registerSiteIpc } from './ipc/site'
 import { registerSuggestIpc } from './ipc/suggest'
 import { registerSleepIpc } from './ipc/sleep'
-import { registerSpacesIpc } from './ipc/spaces'
+
 
 import { registerTestHooksIpc } from './ipc/test-hooks'
 
-import { registerToolbarIpc } from './ipc/toolbar'
 
-import { registerZoomIpc } from './ipc/zoom'
+
+
 import { registerShortcuts } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -2715,7 +2716,6 @@ function registerIpc(): void {
   })
   registerTestHooksIpc({ browserFor })
 
-  registerLayoutIpc({ browserFor })
 
   assembleAgent(root, {
     skills: () => skills,
@@ -2739,16 +2739,27 @@ function registerIpc(): void {
   })
 
   registerPermissionIpc({ browserFor })
-  registerSettingsIpc({
+  assembleSettingsProfiles(root, {
     settings: () => settings,
     market: () => market,
-    broadcast,
     appMenu,
     applyProxyToSessions,
-    windows
+    profiles: () => profiles,
+    profileState,
+    remote: () => remote,
+    removeProfile,
+    spaces: () => spaces,
+    keyOverrides: () => keyOverrides,
+    setKeyOverrides: (next) => {
+      keyOverrides = next
+    },
+    app,
+    toolbarStore: () => toolbarStore,
+    zoomStore: () => zoomStore,
+    importSourceRoot,
+    importHost
   })
 
-  registerImportIpc({ importSourceRoot, importHost })
   /**
    * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
    * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".
@@ -2771,10 +2782,6 @@ function registerIpc(): void {
     selectionCards: () => selectionCards,
     pageLanguage
   })
-  registerRoutesIpc({ settings: () => settings, browser: () => browser })
-  registerSpacesIpc({ spaces: () => spaces, broadcast, profileState })
-  registerProfilesIpc({ profiles: () => profiles, profileState, broadcast, remote: () => remote, removeProfile })
-  registerPinsIpc({ spaces: () => spaces })
   // Whether a tab is signed in, answered from the cookies of the session that tab actually uses - and answered
   // with the evidence, not just a badge: the only way a person can tell a wrong verdict from a right one is to
   // see what it was decided on.
@@ -2832,14 +2839,6 @@ function registerIpc(): void {
 
   // `keyOverrides` stays the root's variable: the startup load and every new window's binder read it.
   // The setter below is a direct assignment, so the read after it sees the new table.
-  registerKeybindingsIpc({
-    keyOverrides: () => keyOverrides,
-    setKeyOverrides: (next) => {
-      keyOverrides = next
-    },
-    windows,
-    app
-  })
 
   registerFindIpc({ browserFor, contextOfEvent })
 
@@ -2876,8 +2875,6 @@ function registerIpc(): void {
     settleExtensionPrompt,
     extensionInstallTarget
   })
-  registerZoomIpc({ browserFor, zoomStore: () => zoomStore })
-  registerToolbarIpc({ toolbarStore: () => toolbarStore })
 
   registerSiteSearchIpc({ browserFor, managerOfTab, siteSearch: () => siteSearch })
 
