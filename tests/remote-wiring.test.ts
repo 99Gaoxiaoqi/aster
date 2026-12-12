@@ -7,7 +7,7 @@
  * both sides exist and nothing connects them.
  */
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 
 const source = (path: string): string => readFileSync(path, 'utf8')
@@ -43,11 +43,18 @@ test('every remote channel is both invoked by the preload and handled by main', 
     assert.ok(main.includes(`handle('${channel}'`), `${channel}: nothing serves it`)
   }
   // A channel name that exists in a family file nobody calls serves nothing. The scan above only
-  // proves the name is written somewhere; this proves the file it lives in is registered.
+  // proves the name is written somewhere; this proves the file it lives in is registered. Since
+  // #114 the call may sit in an assembly, so "registered" means: the root calls that assembly.
+  const root = source('src/main/index.ts')
+  const wired = [root]
+  for (const match of root.matchAll(/assemble([A-Za-z]+)\(/g)) {
+    const file = `src/main/ipc/assembly/${match[1].replace(/[A-Z]/g, (c, i) => (i === 0 ? c.toLowerCase() : `-${c.toLowerCase()}`))}.ts`
+    if (existsSync(file)) wired.push(source(file))
+  }
   assert.match(
-    source('src/main/index.ts'),
+    wired.join('\n'),
     /registerRemoteIpc\(\{/,
-    'the remote family is not called from the composition root - a file nobody imports serves no channel'
+    'the remote family is not called from the root or from an assembly the root calls - a file nobody imports serves no channel'
   )
   // The renderer bridge is a hand-written copy; a member missing there is a type error, not a runtime
   // one, but the copy is what the component imports, so it is asserted too.

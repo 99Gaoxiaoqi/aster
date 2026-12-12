@@ -11,6 +11,8 @@
  *   cookies   Electron's session - the only place a cookie count exists
  *   cache     Electron's session - the only place a cache size exists
  *
+ * A count of 0 has to mean "there was nothing", which is why this never estimates.
+ *
  * A failed read answers 0, not a throw: a count is a hint about cost, and a session that cannot be
  * asked should not take the whole Data page down with it. `megabytes` is a leaf import.
  *

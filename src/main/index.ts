@@ -35,15 +35,15 @@ import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session
 import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
-import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
-import { registerAdblockIpc } from './ipc/adblock'
-import { registerAgentIpc } from './ipc/agent'
-import { registerAgentOfferIpc } from './ipc/agent-offer'
-import { registerAgentPresenceIpc } from './ipc/agent-presence'
-import { registerBookmarksIpc } from './ipc/bookmarks'
-import { registerDataClearIpc } from './ipc/data-clear'
-import { registerDataCountsIpc } from './ipc/data-counts'
-import { registerDataUndoIpc } from './ipc/data-undo'
+ // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
+
+
+
+
+
+
+
+
 import { clearedActivity, clearedDownloads } from './cleared-snapshots'
 import { createActivityCommands, type ActivityCommands } from './activity-commands'
 import { createDownloadsCommands, type DownloadsCommands, type DownloadsPageData } from './downloads-commands'
@@ -51,49 +51,53 @@ import type { ActivityPageData } from './protocol/types'
 import { serveBuiltFile } from './protocol/serve-built'
 import { newtabBlob } from './newtab-blob'
 
-import { registerCpuIpc } from './ipc/cpu'
-
-import { registerDraftIpc } from './ipc/draft'
-import { registerExtensionsIpc } from './ipc/extensions'
-import { registerFindIpc } from './ipc/find'
-
-import { registerHistoryIpc } from './ipc/history'
-import { registerImportIpc } from './ipc/import'
-import { registerLoginIpc } from './ipc/login'
-import { registerKeybindingsIpc } from './ipc/keybindings'
-import { registerLayoutIpc } from './ipc/layout'
-import { registerLinkClickIpc } from './ipc/link-click'
-import { registerMcpIpc } from './ipc/mcp'
 
 
-import { registerPageIpc } from './ipc/page'
-import { registerPermissionIpc } from './ipc/permission'
-import { registerPinsIpc } from './ipc/pins'
-import { registerPreviewIpc } from './ipc/preview'
-import { registerProfilesIpc } from './ipc/profiles'
-import { registerRemoteIpc } from './ipc/remote'
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import { makeRootServices } from './ipc/root-services'
 import { assembleWindowTab } from './ipc/assembly/window-tab'
 import { assembleDownloadsMedia } from './ipc/assembly/downloads-media'
-import { registerRoutesIpc } from './ipc/routes'
-import { registerScheduledIpc } from './ipc/scheduled'
-import { registerSearchIpc } from './ipc/search'
-import { registerSelectionEventsIpc } from './ipc/selection-events'
-import { registerSettingsIpc } from './ipc/settings'
-import { registerSettingsAgentIpc } from './ipc/settings-agent'
-import { registerSignInsIpc } from './ipc/signins'
-import { registerSiteSearchIpc } from './ipc/site-search'
-import { registerSkillsIpc } from './ipc/skills'
-import { registerSiteIpc } from './ipc/site'
-import { registerSuggestIpc } from './ipc/suggest'
-import { registerSleepIpc } from './ipc/sleep'
-import { registerSpacesIpc } from './ipc/spaces'
+import { assembleAgent } from './ipc/assembly/agent'
+import { assembleSettingsProfiles } from './ipc/assembly/settings-profiles'
+import { assembleExtensions } from './ipc/assembly/extensions'
+import { assembleData } from './ipc/assembly/data'
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 import { registerTestHooksIpc } from './ipc/test-hooks'
 
-import { registerToolbarIpc } from './ipc/toolbar'
 
-import { registerZoomIpc } from './ipc/zoom'
+
+
 import { registerShortcuts } from './shortcuts'
 import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
@@ -2701,19 +2705,6 @@ async function bootstrap(): Promise<void> {
 
 function registerIpc(): void {
 
-  registerSkillsIpc({
-    skills: () => skills,
-    recorder: () => recorder,
-    recordingWindows: () => recordingWindows,
-    agent: () => agent,
-    suggestions: () => suggestions,
-    market: () => market,
-    settings: () => settings,
-    contextOfEvent,
-    broadcast,
-    userDataDir: () => app.getPath('userData')
-  })
-
   const root = makeRootServices({ read: { settings: () => settings, browser: () => browser, agent: () => agent, activityRuntime: () => activityRuntime, siteSearch: () => siteSearch, mainWindow: () => mainWindow }, live: { broadcast, contextOfEvent, managerOfTab, windows } })
   const { browserFor } = root
 
@@ -2723,188 +2714,101 @@ function registerIpc(): void {
     app,
     spaces: () => spaces,
     openPrivateWindow,
-    agent: () => agent
+    agent: () => agent,
+    managerOfContents,
+    selectionRefusals,
+    selectionCards: () => selectionCards,
+    pageLanguage,
+    sendTo
   })
   registerTestHooksIpc({ browserFor })
 
-  registerLayoutIpc({ browserFor })
-
-  // The agent family lives in `ipc/agent.ts` (#92). The four run-tab offer channels below used to sit
-  // under the `aster:agent:` prefix too, but their owner is the offer (`runTabsOffer` + `setRunTabsOffer`
-  // + `agentRun`, closing through `browserRouter`), not the host; they keep the prefix by history and
-  // move with the offer family when it gets its own file.
-  // Everything here is registered in one synchronous stretch with the first page load, so no handler
-  // can be missing when a renderer first invokes - see the note above `registerIpc`.
-  registerAgentIpc({
+  assembleAgent(root, {
+    skills: () => skills,
+    recorder: () => recorder,
+    recordingWindows: () => recordingWindows,
     agent: () => agent,
-    browserFor,
-    browserRouter: () => browserRouter,
+    suggestions: () => suggestions,
+    market: () => market,
     settings: () => settings,
+    contextOfEvent,
     broadcast,
     userDataDir: () => app.getPath('userData'),
+    browserRouter: () => browserRouter,
     reconcileRestoredTabOwners,
-    setRunTabsOffer,
-    agentRun
-  })
-
-  registerMcpIpc({ agent: () => agent })
-
-  registerDraftIpc({ app })
-  registerPermissionIpc({ browserFor })
-  registerSettingsIpc({
-    settings: () => settings,
-    market: () => market,
-    broadcast,
-    appMenu,
-    applyProxyToSessions,
-    windows
-  })
-
-  registerImportIpc({ importSourceRoot, importHost })
-  /**
-   * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
-   * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".
-   */
-  /**
-   * Print, view-source and devtools all need the page *on screen*, which only main knows how to
-   * find. The listener lives in its own module so the refusal cases can be tested without Electron;
-   * this call is the whole of the wiring.
-   */
-  // The channel name is written here rather than passed in: the wiring gate reads literals, and a
-  // channel it cannot see is a channel it cannot prove is handled.
-  registerPageIpc({ browserFor, contextOfEvent })
-
-  registerLinkClickIpc({ settings: () => settings, managerOfContents })
-  registerSelectionEventsIpc({
-    selectionRefusals,
-    managerOfContents,
-    settings: () => settings,
-    broadcast,
-    selectionCards: () => selectionCards,
-    pageLanguage
-  })
-  registerRoutesIpc({ settings: () => settings, browser: () => browser })
-  registerSpacesIpc({ spaces: () => spaces, broadcast, profileState })
-  registerProfilesIpc({ profiles: () => profiles, profileState, broadcast, remote: () => remote, removeProfile })
-  registerPinsIpc({ spaces: () => spaces })
-  // Whether a tab is signed in, answered from the cookies of the session that tab actually uses - and answered
-  // with the evidence, not just a badge: the only way a person can tell a wrong verdict from a right one is to
-  // see what it was decided on.
-  // The panel's initial read, and the push that keeps it current. Both carry a sequence number: a snapshot that
-  // arrives after a newer push must not overwrite it, which is exactly what happens when a panel opens while
-  // the agent is changing state.
-  /**
-   * Sleeping idle background tabs. The plan and every skip reason come from tab-sleep; this handler only
-   * gathers the facts, executes the plan, and reports what happened - `slept` and `skipped` are counted
-   * separately because "0 slept" alone cannot be told from "the planner is broken".
-   */
-
-  // The family is typed against the slice it reads; `sendTo` takes the full context it came from.
-  registerSleepIpc({
-    contextOfEvent,
-    browser: () => browser,
-    sendTo: (context, event) => sendTo(context as WindowContext, event)
-  })
-
-  /** One page's first screen for the hover card, captured on demand and kept in main's small cache. */
-  /**
-   * What can honestly be said about the connection a tab is on.
-   *
-   * The certificate and Chromium's verdict are read here and turned into a value in site-trust; the renderer
-   * draws it. `SiteTrust`'s `unknown` branch has no `secure` field, so "we could not tell" cannot be rendered
-   * as a padlock without narrowing the type first.
-   */
-  registerSuggestIpc()
-  
-  registerSiteIpc({ managerOfTab })
-  registerPreviewIpc({ managerOfTab })
-
-  registerCpuIpc({ browser: () => browser, windows, app, broadcast })
-
-  registerAgentPresenceIpc({ browserFor })
-  registerAgentOfferIpc({
     runTabsOffer: () => runTabsOffer,
     setRunTabsOffer,
-    browserRouter: () => browserRouter
+    agentRun,
+    app,
+    activityRuntime: () => activityRuntime,
+    scheduled: () => scheduled
   })
-  registerSignInsIpc({ signIns: () => signIns })
-  registerLoginIpc({ browser: () => browser, managerOfTab, webSession: () => webSession })
-  registerActivityIpc({ activity: () => activity, browserFor })
+
+  assembleSettingsProfiles(root, {
+    settings: () => settings,
+    market: () => market,
+    appMenu,
+    applyProxyToSessions,
+    profiles: () => profiles,
+    profileState,
+    remote: () => remote,
+    removeProfile,
+    spaces: () => spaces,
+    keyOverrides: () => keyOverrides,
+    setKeyOverrides: (next) => {
+      keyOverrides = next
+    },
+    app,
+    toolbarStore: () => toolbarStore,
+    zoomStore: () => zoomStore,
+    importSourceRoot,
+    importHost
+  })
+
+  assembleData(root, {
+    activity: () => activity,
+    activityRuntime: () => activityRuntime,
+    currentStores,
+    storesFor,
+    profileSessionFor,
+    activeProfileId,
+    historyListRows,
+    mutateBookmarks,
+    downloads: () => downloads,
+    clearedDownloads,
+    clearedActivity,
+    reloadInternalPage,
+    signIns: () => signIns,
+    webSession: () => webSession,
+    search: () => search,
+    settings: () => settings,
+    agent: () => agent,
+    remote: () => remote
+  })
   assembleDownloadsMedia(root, {
     downloads: () => downloads,
     mediaManager: () => mediaManager,
     app,
     shell
   })
-  /**
-   * What clearing would cost, read now rather than remembered.
-   *
-   * The cache size and the cookie count are the two that can only be read from Electron, so both
-   * are here; the two file-backed counts come from their stores. A count of 0 has to mean "there
-   * was nothing", which is why this never estimates.
-   */
 
-
-  registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
-
-
-  // `keyOverrides` stays the root's variable: the startup load and every new window's binder read it.
-  // The setter below is a direct assignment, so the read after it sees the new table.
-  registerKeybindingsIpc({
-    keyOverrides: () => keyOverrides,
-    setKeyOverrides: (next) => {
-      keyOverrides = next
-    },
-    windows,
-    app
-  })
-
-  registerFindIpc({ browserFor, contextOfEvent })
-
-  registerDataCountsIpc({ profileSessionFor, activeProfileId, currentStores, activity: () => activity })
-
-  registerDataClearIpc({
-    profileSessionFor,
-    activeProfileId,
-    storesFor,
-    activity: () => activity,
-    activityRuntime: () => activityRuntime
-  })
-
-  registerDataUndoIpc({
-    downloads: () => downloads,
-    clearedDownloads,
-    clearedActivity,
-    activity: () => activity,
-    reloadInternalPage
-  })
-
-  registerBookmarksIpc({ currentStores, activeProfileId, mutateBookmarks, broadcast, browserFor })
-
-  registerExtensionsIpc({
+  assembleExtensions(root, {
     extensions: () => extensions,
-    browser: () => browser,
-    contextOfEvent,
-    browserFor,
     pageSession,
     webSessionPartition: () => webSessionPartition,
     defaultSession: electronSession.defaultSession,
     extensionState,
     reportExtensionResult,
     settleExtensionPrompt,
-    extensionInstallTarget
+    extensionInstallTarget,
+    adblock: () => adblock,
+    subscriptions: () => subscriptions,
+    blockedTotal,
+    blockedCounts,
+    syncSubscriptions
   })
-  registerZoomIpc({ browserFor, zoomStore: () => zoomStore })
-  registerToolbarIpc({ toolbarStore: () => toolbarStore })
-  registerSettingsAgentIpc({ settings: () => settings, agent: () => agent, activityRuntime: () => activityRuntime })
 
-  registerScheduledIpc({ scheduled: () => scheduled })
-  registerSiteSearchIpc({ browserFor, managerOfTab, siteSearch: () => siteSearch })
 
-  registerHistoryIpc({ currentStores, historyListRows })
-
-  registerSearchIpc({ search: () => search, settings: () => settings, agent: () => agent })
-  registerRemoteIpc({ remote: () => remote })
 }
 
 // Windows toasts are attributed by this id; without it the agent's notifications are either
