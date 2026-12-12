@@ -226,7 +226,6 @@ let provider: ProviderSettings | null = null
 let configuring: Promise<void> | null = null
 let skillsDirectory = ''
 let chat: ChatRecord | null = null
-let status: AgentState['status'] = 'idle'
 let abortController: AbortController | null = null
 /**
  * The skill the current turn was started with, or null.
@@ -260,7 +259,7 @@ let currentRunStopReason: SkillStopReason | undefined
  * to be zero, so it would show up as a defect in the run card rather than as the new status it really is.
  * Fix that by making `stop()` accept `starting`, not by narrowing this.
  */
-const runningSkill = (): string | null => (status === 'running' || status === 'starting' ? currentRunSkill : null)
+const runningSkill = (): string | null => (session.status === 'running' || session.status === 'starting' ? currentRunSkill : null)
 let rpcId = 0
 /** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
 let stateRevision = 0
@@ -456,7 +455,7 @@ function applyEngineSelectionFromChat(): void {
  * chosen something since (that choice cleared the flag), and never applied mid-run.
  */
 function applyPendingEngineRefresh(): void {
-  if (!engineRefreshPending || status === 'running' || status === 'starting') return
+  if (!engineRefreshPending || session.status === 'running' || session.status === 'starting') return
   engineRefreshPending = false
   applyEngineSelectionFromChat()
   emitState()
@@ -562,7 +561,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
   mcpConfigPath = input.mcpConfigPath
   void syncMcp(input.mcpConfigPath)
   session.runtimeError = undefined
-  status = 'idle'
+  session.status = 'idle'
   emitState()
   void refreshEngines(generation, piSupport)
 }
@@ -618,7 +617,7 @@ async function refreshEngines(
   }
   unavailableEngines = unusableEngines(launches)
   if (selectionRevision === revisionAtStart && chat !== null) {
-    if (status === 'running' || status === 'starting') {
+    if (session.status === 'running' || session.status === 'starting') {
       // The run owns the pair it started with (see `run`); changing the global underneath it would
       // still change the header mid-answer. Apply the answer once the run is idle again.
       engineRefreshPending = true
@@ -641,7 +640,7 @@ function beginPrompt(request: PromptRequest): { accepted: boolean; queued: boole
   if (!request.text.trim()) throw new Error('The prompt is empty.')
   const imageProblem = imageInputProblem(engineCatalog, selection, request.images?.length ?? 0)
   if (imageProblem !== null) throw new Error(imageProblem)
-  if (status === 'running' || status === 'starting') {
+  if (session.status === 'running' || session.status === 'starting') {
     const added = enqueueMessage(session.queue, request)
     session.queue = added.items
     emitState()
@@ -689,7 +688,7 @@ function startPrompt(request: PromptRequest): void {
   const token = session.generation.toString()
   session.generationToken = token
   abortController = new AbortController()
-  status = 'running'
+  session.status = 'running'
   session.runtimeError = undefined
   effortAdjusted = false
   ensureChat()
@@ -733,13 +732,13 @@ function startPrompt(request: PromptRequest): void {
     // kept from when the token did not move on a stop; the invariant it names - a recorded reason means the
     // ending is idle, whatever ended the run - is the one worth keeping written down.
     if (currentRunStopReason !== undefined) {
-      status = 'idle'
+      session.status = 'idle'
       session.runtimeError = undefined
       persistChat()
       emitState()
       return
     }
-    status = 'error'
+    session.status = 'error'
     session.runtimeError = error instanceof Error ? error.message : String(error)
     persistChat()
     emitState()
@@ -748,12 +747,12 @@ function startPrompt(request: PromptRequest): void {
 
 /** Start the oldest queued message, if the agent is idle. Called only after a reply finished. */
 function continueQueue(): void {
-  if (status !== 'idle' || session.queue.length === 0) return
+  if (session.status !== 'idle' || session.queue.length === 0) return
   const imageProblem = imageInputProblem(engineCatalog, selection, session.queue[0]?.request.images?.length ?? 0)
   if (imageProblem !== null) {
     // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
     // instead of starting a turn that would silently lose the attachment.
-    status = 'error'
+    session.status = 'error'
     session.runtimeError = imageProblem
     persistChat()
     emitState()
@@ -776,13 +775,13 @@ function sendNowHost(): SendNowHost<AgentState> {
     setQueue: (items) => {
       session.queue = items
     },
-    status: () => status,
+    status: () => session.status,
     beginStop: () => {
       // The one place a stop is written outside `stop()`, because send-now takes the message over without
       // going through the skill flow. It ends the run the same way, or the reply it replaced keeps running.
       endCurrentRun()
       abortController?.abort()
-      status = 'idle'
+      session.status = 'idle'
       stopping = true
       markStopped()
       return session.generation
@@ -815,7 +814,7 @@ function sendNowHost(): SendNowHost<AgentState> {
  * chat record - the divider is a display message, not a second history.
  */
 function switchEngine(input: { engineId: string; model: string; effort?: string | null }): AgentState {
-  const plan = planEngineSwitch(engineCatalog, selection?.engineId, input, status)
+  const plan = planEngineSwitch(engineCatalog, selection?.engineId, input, session.status)
   if (!plan.ok) {
     throw new Error(
       plan.reason === 'running'
@@ -927,7 +926,7 @@ const inflight = new Map<string, Promise<unknown>>()
 async function stop(
   options: { deferEmit?: boolean } = {}
 ): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-to-stop' | 'gave-up'; text: string }> {
-  if (status !== 'running') {
+  if (session.status !== 'running') {
     const outcome = await stopWithin([])
     return { stopped: false, status: outcome.status, text: describeStop(outcome) }
   }
@@ -936,7 +935,7 @@ async function stop(
   // so the aborted turn's rejection came back through the run's catch and was published as a failure.
   endCurrentRun()
   abortController?.abort()
-  status = 'idle'
+  session.status = 'idle'
   markStopped()
   // A stop the person pressed has a reason like any other. Only on this path: `deferEmit` belongs to the
   // skill removal, whose caller records the real reason after the await and publishes one state - writing
@@ -1017,7 +1016,7 @@ function listChats(): ChatSummary[] {
 }
 
 function newChat(): AgentState {
-  if (status === 'running') throw new Error('Stop the current run before starting a new chat.')
+  if (session.status === 'running') throw new Error('Stop the current run before starting a new chat.')
   ensureChat()
   // With a global default engine, that choice wins: every new chat starts there, not on whatever the
   // previous one happened to be. A user who started a CLI conversation and presses New chat expects
@@ -1043,14 +1042,14 @@ function newChat(): AgentState {
   // A new chat has nothing to attend to: `status` and `error` are cleared together, the way `openChat`
   // already did. Clearing only the error left the head reading "needs attention" over a chat that had not
   // run anything, and a stop reason from the previous conversation is not this one's to inherit.
-  status = 'idle'
+  session.status = 'idle'
   currentRunStopReason = undefined
   emitState()
   return currentState()
 }
 
 function openChat(id: string): AgentState {
-  const conflict = exclusiveWorkConflict(status, 'switch-chat', exclusivityState())
+  const conflict = exclusiveWorkConflict(session.status, 'switch-chat', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   if (!session.chats) throw new Error('Chat storage is not configured.')
   persistChat()
@@ -1065,7 +1064,7 @@ function openChat(id: string): AgentState {
   session.runtimeError = undefined
   currentRunStopReason = undefined
   effortAdjusted = false
-  status = 'idle'
+  session.status = 'idle'
   emitState()
   return currentState()
 }
@@ -1083,7 +1082,7 @@ function renameChat(id: string, name: string): AgentState {
 }
 
 function deleteChat(id: string): AgentState {
-  if (status === 'running' && chat?.id === id) throw new Error('Stop the current run before deleting this chat.')
+  if (session.status === 'running' && chat?.id === id) throw new Error('Stop the current run before deleting this chat.')
   if (!session.chats) throw new Error('Chat storage is not configured.')
   session.chats.delete(id)
   forgetChatCliSessions(engines.keys(), id)
@@ -1099,7 +1098,7 @@ function deleteChat(id: string): AgentState {
     session.runtimeError = undefined
     currentRunStopReason = undefined
     effortAdjusted = false
-    status = 'idle'
+    session.status = 'idle'
   }
   emitState()
   return currentState()
@@ -1115,7 +1114,7 @@ function deleteChat(id: string): AgentState {
  * which would be history the copy does not contain.
  */
 function branchChat(input: { messageId: string; chatId?: string }): AgentState {
-  if (status === 'running') throw new Error('Stop the current reply before branching.')
+  if (session.status === 'running') throw new Error('Stop the current reply before branching.')
   if (!session.chats) throw new Error('Chat storage is not configured.')
   persistChat()
   const source = input.chatId === undefined || input.chatId === chat?.id ? chat : session.chats.load(input.chatId)
@@ -1141,7 +1140,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   session.runtimeError = undefined
   currentRunStopReason = undefined
   effortAdjusted = false
-  status = 'idle'
+  session.status = 'idle'
   emitState()
   return currentState()
 }
@@ -1152,14 +1151,14 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
 
   while (token === session.generationToken) {
     if (modelTurns++ >= 16) {
-      status = 'error'
+      session.status = 'error'
       session.runtimeError = 'The task exceeded 16 model/tool rounds. Narrow the request and try again.'
       persistChat()
       emitState()
       return
     }
 
-    status = 'running'
+    session.status = 'running'
     emitState()
     const request = await streamCompletion(token, scope)
     if (token !== session.generationToken) return
@@ -1181,7 +1180,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
 
     if (request.toolCalls.length === 0) {
       session.wireHistory.push({ role: 'assistant', content: request.content })
-      status = 'idle'
+      session.status = 'idle'
       session.runtimeError = undefined
       persistChat()
       emitState()
@@ -1744,12 +1743,12 @@ async function describeExistingSkills(): Promise<{ text: string; names: string[]
  * while one is running is refused at `beginSkillWrite` rather than answering over the top of it.
  */
 function beginSkillWrite(): string {
-  const conflict = exclusiveWorkConflict(status, 'skill-write', exclusivityState())
+  const conflict = exclusiveWorkConflict(session.status, 'skill-write', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   session.exclusiveAction = 'skill-write'
   endCurrentRun()
   abortController = new AbortController()
-  status = 'running'
+  session.status = 'running'
   session.runtimeError = undefined
   effortAdjusted = false
   emitState()
@@ -1810,7 +1809,7 @@ async function runSkillWrite(
         startedAt: Date.now(),
         endedAt: Date.now()
       }]
-      status = 'idle'
+      session.status = 'idle'
       persistChat()
       emitState()
       continueQueue()
@@ -1886,7 +1885,7 @@ async function runSkillWrite(
       startedAt: Date.now(),
       endedAt: Date.now()
     }]
-    status = 'idle'
+    session.status = 'idle'
     session.runtimeError = undefined
     persistChat()
     emitState()
@@ -1894,7 +1893,7 @@ async function runSkillWrite(
     return currentState()
   } catch (error) {
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
-    status = 'error'
+    session.status = 'error'
     session.runtimeError = error instanceof Error ? error.message : String(error)
     persistChat()
     emitState()
@@ -2113,7 +2112,7 @@ async function saveSkillFile(name: string, content: string): Promise<void> {
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(status, 'skill-write', exclusivityState())
+  const conflict = exclusiveWorkConflict(session.status, 'skill-write', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
   if (message === undefined) throw new Error('这个问题已经不在对话里了。')
@@ -2143,7 +2142,7 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
  * `card.previous`, and Undo writes that, never `content` back again.
  */
 async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(status, 'skill-edit', exclusivityState())
+  const conflict = exclusiveWorkConflict(session.status, 'skill-edit', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   return withExclusive('skill-edit', async () => {
     const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
@@ -2240,7 +2239,7 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
 const SKILL_REMOVAL_STOP_MS = 2_000
 
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(status, 'skill-undo', exclusivityState())
+  const conflict = exclusiveWorkConflict(session.status, 'skill-undo', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
   return withExclusive('skill-undo', async () => {
     const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
@@ -2378,7 +2377,7 @@ function emitState(): void {
 function currentState(): AgentState {
   const currentEngine = selection ? engineById(engineCatalog, selection.engineId) : undefined
   return {
-    status,
+    status: session.status,
     revision: ++stateRevision,
     configured: providerConfigured(provider),
     providerLabel: provider ? safeHost(provider.baseUrl) : '',

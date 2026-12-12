@@ -1,5 +1,5 @@
 import type { StoredWireMessage } from './chat-store'
-import type { AgentMessage } from '../shared/types'
+import type { AgentMessage, AgentState } from '../shared/types'
 import type { QueueItem } from './message-queue'
 import type { ExclusiveAction } from './skill-write-gate'
 import type { ChatStore } from './chat-store'
@@ -49,5 +49,6 @@ export const session = {
    * more assume it is set - so the initial value is the contract, and the order that fills it is the
    * second half of the same contract.
    */
-  chats: null as ChatStore | null
+  chats: null as ChatStore | null,
+  status: 'idle' as AgentState['status']
 }
