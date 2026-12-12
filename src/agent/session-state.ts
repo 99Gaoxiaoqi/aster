@@ -18,8 +18,11 @@ import type { StoredWireMessage } from './chat-store'
  * ## Why the import face is pinned to one
  *
  * A writable object that anyone can import is a writable object that anyone can write. `index.ts` is
- * currently the only importer, and a test asserts that count, because "one more module imported it" is
- * exactly the change that would not show up in any behavioural test.
+ * currently the only importer; `tests/session-state.test.ts` pins that count, pins the field being
+ * declared once in this file and nowhere else, and pins the array identity so that a future change to a
+ * getter returning a copy fails there rather than splitting the state in silence. Those three are source
+ * text and runtime assertions, not hand readings - the hand readings taken while writing this slice
+ * would have been gone by the next morning.
  *
  * ## What is not here yet
  *
