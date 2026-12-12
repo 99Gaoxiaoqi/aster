@@ -174,6 +174,17 @@ const classify = (ast, wanted) => {
     }
     if (node.type === 'Identifier' && wanted.has(node.name)) {
       const name = node.name
+      // A property of another object is not a reference to the field: `chat?.wireHistory` and
+      // `chat.wireHistory` both read someone else's member. Optional chaining is a different node type
+      // (`OptionalMemberExpression`), and forgetting it is how the first count of this said 7 where the
+      // real number was 9 - the two lines with `?.` fell through and were counted as uses of the field.
+      const isOtherMember =
+        parent !== undefined &&
+        parent !== null &&
+        (parent.type === 'MemberExpression' || parent.type === 'OptionalMemberExpression') &&
+        parent.property === node &&
+        parent.computed !== true
+      if (isOtherMember) return
       // `inFunction` is what separates the two kinds of binding, and the distinction is the whole
       // point: the module-level `let generation = 0` is the declaration being MOVED, while
       // `const generation = ++engineGeneration` inside a function is a local that the prefix must not
@@ -258,6 +269,13 @@ for (let i = 0; i < limit; i += 1) {
     continue
   }
   if (unprefix(now) !== was) {
+    // Name the likely cause before the generic verdict. A prefix that lands after `.` or `?.` is being
+    // put on another object's property, which is a different mistake from editing the line in some
+    // other way - and a reader told only "not a pure prefix insertion" goes looking at the wrong thing.
+    if (new RegExp(`(\\?\\.|\\.)\\s*${prefixEscaped}`).test(now)) {
+      violations.push(`${where}: the prefix was added before a member of another object\n    before: ${was.trim()}\n    after:  ${now.trim()}`)
+      continue
+    }
     violations.push(`${where}: not a pure prefix insertion\n    before: ${was.trim()}\n    after:  ${now.trim()}`)
     continue
   }
