@@ -12,14 +12,7 @@
  */
 import { selectionCopy, type SelectionLanguage } from '../shared/selection-copy'
 import { SELECTION_CARD_URL, type SelectionCardData } from '../shared/selection-card'
-
-const escapeHtml = (value: string): string =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+import { escapeHtml } from './shared/html'
 
 const CARD_CSS = `
   :root { color-scheme: light dark; }
