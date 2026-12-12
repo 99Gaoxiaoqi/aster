@@ -225,3 +225,20 @@ test('⑤ the generation port member and beginStop read the shell at call time',
   assert.equal(found.filter((kind) => kind === 'port-wrong').length, 0, 'a port member that captures the value instead of reading it')
   assert.equal(found.filter((kind) => kind === 'return').length, 1, 'beginStop must return the shell value')
 })
+
+// ③-null: `chats` is null until the composition root wires storage, and seventeen of the readers branch on
+// that null. Give it a default - `new ChatStore(...)` or `?? new ChatStore()` - and every one of those
+// branches stops being reachable, with nothing red anywhere. That is the only way this field can die quietly,
+// so the initial value is asserted rather than described.
+test('③-null the storage field starts as a literal null, not a convenience instance', () => {
+  const inner = shell.slice(shell.indexOf('export const session = {'))
+  const object = parse(`(${inner.slice(inner.indexOf('{'))})`, { sourceType: 'module', plugins: ['typescript'] })
+  const literal = object.program.body[0]
+  assert.ok(literal !== undefined && literal.type === 'ExpressionStatement', 'the shell must parse')
+  const properties = literal.expression.type === 'ObjectExpression' ? literal.expression.properties : []
+  const chats = properties.find((property) => property.type === 'ObjectProperty' && property.key.type === 'Identifier' && property.key.name === 'chats')
+  assert.ok(chats !== undefined && chats.type === 'ObjectProperty', 'the shell must declare chats')
+  // `null as ChatStore | null` wraps the literal in a TSAsExpression; strip it before judging.
+  const value = chats.type === 'ObjectProperty' && chats.value.type === 'TSAsExpression' ? chats.value.expression : chats.value
+  assert.equal(value.type, 'NullLiteral', `chats must start as null, found ${value.type}`)
+})
