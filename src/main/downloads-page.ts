@@ -35,11 +35,28 @@ export interface DownloadsPageOptions {
   lang?: PageLanguage
 }
 
+/**
+ * The label for one row's state.
+ *
+ * Written as a total switch on purpose: a state added to `DownloadState` and forgotten here is a
+ * compile error, not a row that silently borrows the label above it. Every previous version of this
+ * function ended in a fallback, and a fallback is where the wrong sentence hides.
+ */
 const stateLabel = (state: DownloadRecord['state'], copy: PageCopy['downloads']): string => {
-  if (state === 'done') return copy.done
-  if (state === 'failed') return copy.failed
-  if (state === 'interrupted') return copy.interrupted
-  return copy.running
+  switch (state) {
+    case 'done':
+      return copy.done
+    case 'failed':
+      return copy.failed
+    case 'interrupted':
+      return copy.interrupted
+    case 'cancelled':
+      return copy.cancelled
+    case 'running':
+      return copy.running
+  }
+  const unhandled: never = state
+  throw new Error(`a download row state has no label: ${String(unhandled)}`)
 }
 
 /**

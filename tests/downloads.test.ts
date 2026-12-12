@@ -19,6 +19,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import {
+  DOWNLOAD_STATES,
   DownloadStore,
   MAX_DOWNLOADS,
   formatBytes,
@@ -47,9 +48,11 @@ const row = (over: Partial<DownloadRecord> = {}): DownloadRecord => ({
 const escape = (value: string): string =>
   value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char)
 
-test('every state Electron reports maps to one of the four the page renders', () => {
+test('every state Electron reports maps to one the listener can store', () => {
   assert.equal(stateFor('progressing'), 'running')
   assert.equal(stateFor('completed'), 'done')
+  // Electron's `cancelled` covers two different facts, and this function only sees the event, not who
+  // caused it: the listener splits it afterwards. Anything nobody asked for keeps `failed`.
   assert.equal(stateFor('cancelled'), 'failed')
   assert.equal(stateFor('interrupted'), 'interrupted')
   // A state this build has never heard of must not become a row nothing knows how to draw.
@@ -309,3 +312,38 @@ test('the page shows when a download started, and offers the actions its state a
   assert.ok(running.includes('取消'), 'a running download cannot be cancelled');
   assert.ok(!running.includes('打开文件'), 'a running download offers to open a file that is not there yet');
 });
+
+test('a row the person cancelled says so, and does not borrow the interrupted sentence', () => {
+  // The two states differ in what the row invites: `interrupted` offers a retry, `cancelled` must not,
+  // because the person is the one who stopped it. If the label mapping ever falls back, this is where
+  // the wrong sentence shows up - a cancelled row reading "已中断" is the bug this test exists for.
+  const html = renderDownloadsPage({
+    downloads: [row({ id: 'c', filename: 'c.zip', state: 'cancelled', receivedBytes: 40, totalBytes: 100 })],
+    notice: '',
+    escape,
+    style: DOWNLOADS_CSS
+  })
+  assert.ok(html.includes('已取消'), 'a cancelled download is not labelled')
+  assert.ok(!html.includes('已中断'), 'a cancelled download is labelled as interrupted')
+  assert.ok(!html.includes('40%'), 'a cancelled download still shows progress it will never reach')
+
+  const english = renderDownloadsPage({
+    downloads: [row({ id: 'c', filename: 'c.zip', state: 'cancelled' })],
+    notice: '',
+    escape,
+    style: DOWNLOADS_CSS,
+    lang: 'en'
+  })
+  assert.ok(english.includes('Cancelled'))
+  assert.ok(!english.includes('Interrupted'))
+})
+
+test('the loader accepts a stored cancelled row, and still refuses a state it does not know', () => {
+  const stored = (state: string): unknown => [
+    { id: 'a', filename: 'a.zip', url: 'https://e.test/a', receivedBytes: 1, totalBytes: 2, state, path: '', startedAt: 1 }
+  ]
+  assert.equal(sanitizeDownloads(stored('cancelled')).length, 1, 'a saved cancelled row must survive a restart')
+  assert.equal(sanitizeDownloads(stored('sideways')).length, 0)
+  // Every state the type allows has to be in the loader's list, or a row silently disappears at load.
+  assert.deepEqual([...DOWNLOAD_STATES].sort(), ['cancelled', 'done', 'failed', 'interrupted', 'running'])
+})

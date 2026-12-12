@@ -26,13 +26,14 @@ export interface DownloadsPageData {
  * Each value is the page's whole input contract:
  *
  *   gone         the row was already absent; the page says so instead of "forgotten"
- *   forgotten    the row was marked interrupted, taken out of the store and put back minus that row
+ *   forgotten    the row left the list; a run that was still arriving was stopped first, so nothing
+ *                keeps writing bytes to a row nobody can see
  *   cleared      the list was emptied and an undo snapshot kept; `count` is how many rows can come back
  *   revealed     the shell opened the file's folder
  *   missing      there is no row, or it has no path on disk: nothing was opened
  *   opened       the shell opened the file, and it reported no problem
  *   openFailed   the shell refused; `detail` is its own sentence, shown as-is
- *   cancelled    a live run (or a media run) was stopped and the row is marked interrupted
+ *   cancelled    a live run was stopped by the person, and it is now `cancelled`, not `interrupted`
  *   ended        nothing was running, so there was nothing to cancel
  *   mediaStarted the media manager accepted the request; the row appears when the download begins
  *   mediaFailed  it refused; `detail` is the reason and the page shows it (the #84 sentence)
@@ -76,7 +77,13 @@ export function createDownloadsCommands(deps: DownloadsCommandDeps): DownloadsCo
     forget(id) {
       const row = deps.downloads()?.get(id)
       if (row === undefined) return { kind: 'gone' }
-      deps.downloads()?.update(id, { state: 'interrupted', path: '' })
+      // Forgetting a row that is still arriving used to leave the bytes running: the row left the list,
+      // the `DownloadItem` did not stop, and the file kept growing with nothing left to click. Stop it
+      // first. The cancel lands as `cancelled` - the person's own action - and the row then leaves like
+      // any other, because forgetting is about the list and cancelling is about the download.
+      if (row.state === 'running') {
+        if (deps.runtime()?.cancelByUser(id) !== true) deps.media()?.cancel(id)
+      }
       const kept = (deps.downloads()?.list() ?? []).filter((entry) => entry.id !== id)
       deps.downloads()?.clear()
       for (const entry of [...kept].reverse()) deps.downloads()?.upsert(entry)

@@ -58,6 +58,7 @@ export interface PageCopy {
     readonly done: string
     readonly failed: string
     readonly interrupted: string
+    readonly cancelled: string
     readonly running: string
     readonly openFile: string
     readonly reveal: string
@@ -250,6 +251,7 @@ const zh: PageCopy = {
     done: '已完成',
     failed: '失败',
     interrupted: '已中断',
+    cancelled: '已取消',
     running: '进行中',
     openFile: '打开文件',
     reveal: '打开所在文件夹',
@@ -440,6 +442,7 @@ const en: PageCopy = {
     done: 'Done',
     failed: 'Failed',
     interrupted: 'Interrupted',
+    cancelled: 'Cancelled',
     running: 'In progress',
     openFile: 'Open file',
     reveal: 'Show in folder',

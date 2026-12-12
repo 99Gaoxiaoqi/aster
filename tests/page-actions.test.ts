@@ -142,3 +142,81 @@ test('downloads clear snapshots the rows before emptying the store', () => {
   assert.deepEqual(calls, ['clear', 'broadcast:{"type":"ux","notice":{"kind":"downloads-cleared","count":2}}'])
   assert.equal(clearedDownloads.current.length, 2)
 })
+
+/** A store whose every write is recorded, so "in what order" is observable and not inferred. */
+const recordingStore = (rows: Array<{ id: string; state: string }>, calls: string[]) => {
+  let current = [...rows]
+  return {
+    get: (id: string) => current.find((entry) => entry.id === id),
+    list: () => current,
+    update: (id: string, patch: { state?: string }) => {
+      calls.push(`update:${id}:${patch.state ?? ''}`)
+      return undefined
+    },
+    clear: () => {
+      calls.push('clear')
+      current = []
+    },
+    upsert: (entry: { id: string; state: string }) => {
+      calls.push(`upsert:${entry.id}`)
+      current = [entry, ...current]
+      return entry
+    }
+  }
+}
+
+test('forgetting a finished row only removes it, and writes no other state (P1)', () => {
+  const calls: string[] = []
+  const commands = createDownloadsCommands({
+    downloads: () => recordingStore([{ id: 'a', state: 'done' }], calls) as never,
+    runtime: () => ({ cancelByUser: () => false }) as never,
+    media: () => null,
+    reveal: () => undefined,
+    open: async () => '',
+    broadcast: () => undefined
+  })
+
+  assert.deepEqual(commands.forget('a'), { kind: 'forgotten' })
+  // The old path wrote `interrupted` before removing the row, which meant a forgotten download was
+  // briefly recorded as "stopped by something that was not you" - and that is what the page then read.
+  assert.deepEqual(calls.filter((call) => call.startsWith('update:')), [])
+  assert.equal(calls.includes('clear'), true)
+})
+
+test('forgetting a row that is still arriving stops the download first (P3)', () => {
+  const calls: string[] = []
+  const commands = createDownloadsCommands({
+    downloads: () => recordingStore([{ id: 'a', state: 'running' }], calls) as never,
+    runtime: () =>
+      ({
+        cancelByUser: (id: string) => {
+          calls.push(`cancel:${id}`)
+          return true
+        }
+      }) as never,
+    media: () => null,
+    reveal: () => undefined,
+    open: async () => '',
+    broadcast: () => undefined
+  })
+
+  assert.deepEqual(commands.forget('a'), { kind: 'forgotten' })
+  // The order is the whole point: without the cancel, the row leaves the list while the bytes keep
+  // landing, and nothing on screen can stop them any more.
+  assert.deepEqual(calls.slice(0, 2), ['cancel:a', 'clear'])
+})
+
+test('forgetting a media row that is still arriving stops that run too', () => {
+  const calls: string[] = []
+  const commands = createDownloadsCommands({
+    downloads: () => recordingStore([{ id: 'm', state: 'running' }], calls) as never,
+    runtime: () => ({ cancelByUser: () => false }) as never,
+    media: () => ({ cancel: (id: string) => (calls.push(`media.cancel:${id}`), true) }) as never,
+    reveal: () => undefined,
+    open: async () => '',
+    broadcast: () => undefined
+  })
+
+  assert.deepEqual(commands.forget('m'), { kind: 'forgotten' })
+  assert.deepEqual(calls.slice(0, 2), ['media.cancel:m', 'clear'])
+})
