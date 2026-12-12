@@ -38,7 +38,10 @@ const SCALAR_FIELDS = [
   'generationToken',
   'generation',
   'exclusiveAction',
-  'status'
+  'status',
+  'selection',
+  'selectionProvisional',
+  'selectionRevision'
 ] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 
