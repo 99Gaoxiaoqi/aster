@@ -2390,8 +2390,7 @@ function currentState(): AgentState {
     engines: structuredClone(engineCatalog),
     ...(unavailableEngines.length === 0 ? {} : { unavailableEngines: structuredClone(unavailableEngines) }),
     queue: summarizeQueue(session.queue),
-    ...(session.chat ? { chatId: session.chat.id } : {}),
-    ...(session.chat ? { chatName: session.chat.name } : {}),
+    ...(session.chat ? { chatId: session.chat.id, chatName: session.chat.name } : {}),
     ...runtimeErrorFields(),
     messages: structuredClone(session.transcript)
   }
