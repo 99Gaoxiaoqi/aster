@@ -89,8 +89,9 @@ export function initDownloadRuntime(deps: DownloadRuntimeDeps): DownloadRuntime 
           totalBytes: item.getTotalBytes(),
           // A cancel the user asked for is not the same fact as a download the server cut off, even
           // though Electron reports both as `cancelled`. The page should not call the user's own click
-          // a failure.
-          state: final === 'failed' && cancelledByUser.has(id) ? 'interrupted' : final,
+          // a failure, and it should not offer to retry it either - so the person's cancel gets its own
+          // state instead of borrowing `interrupted`.
+          state: final === 'failed' && cancelledByUser.has(id) ? 'cancelled' : final,
           path: state === 'completed' ? item.getSavePath() : ''
         })
         cancelledByUser.delete(id)

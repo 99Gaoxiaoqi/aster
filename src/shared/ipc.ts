@@ -143,6 +143,16 @@ export interface BookmarkEntry {
   suspectEncoding?: boolean
 }
 
+/**
+ * The state of one download, declared once.
+ *
+ * `cancelled` means the person stopped it: the cancel link on the downloads page, or forgetting a row
+ * that was still arriving. Nothing else may produce it - a dropped connection, a full disk, a killed
+ * process and a timeout are all `interrupted`, because the page offers those a retry and offering a
+ * retry for something the person just chose to stop is a lie that invites the wrong click.
+ */
+export type DownloadState = 'running' | 'done' | 'failed' | 'interrupted' | 'cancelled'
+
 /** One download row. The list lives in main; this is the part the chrome can render. */
 export interface DownloadRow {
   id: string
@@ -150,7 +160,7 @@ export interface DownloadRow {
   url: string
   receivedBytes: number
   totalBytes: number
-  state: 'running' | 'done' | 'failed' | 'interrupted'
+  state: DownloadState
   path: string
   startedAt: number
 }

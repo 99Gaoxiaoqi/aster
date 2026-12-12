@@ -21,6 +21,10 @@
  *   interrupted download can be resumed by starting again, and calling it a failure teaches the user
  *   to distrust the list.
  *
+ *   Cancelled is not interrupted either. The two used to be one state, and the list then offered a
+ *   retry for a download the person had just chosen to stop. Only a user action writes `cancelled`;
+ *   `interrupted` keeps meaning "stopped by something that was not you".
+ *
  *   The list is bounded. `MAX_DOWNLOADS` rows, oldest dropped first. A browser that keeps every
  *   download it ever made is a memory leak wearing a history feature.
  */
@@ -29,8 +33,12 @@ import { existsSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 
 import { readJsonFile, writeJsonFileAtomic } from './store-file'
+import type { DownloadState } from '../shared/ipc'
 
-export type DownloadState = 'running' | 'done' | 'failed' | 'interrupted'
+export type { DownloadState }
+
+/** Every state a row may hold, in one place: the loader's whitelist reads this, not a second literal. */
+export const DOWNLOAD_STATES: readonly DownloadState[] = ['running', 'done', 'failed', 'interrupted', 'cancelled']
 
 export interface DownloadRecord {
   readonly id: string
@@ -187,16 +195,14 @@ export const sanitizeDownloads = (raw: unknown): DownloadRecord[] => {
     if (typeof row.receivedBytes !== 'number' || !Number.isFinite(row.receivedBytes)) continue
     if (typeof row.totalBytes !== 'number' || !Number.isFinite(row.totalBytes)) continue
     if (typeof row.startedAt !== 'number' || !Number.isFinite(row.startedAt)) continue
-    if (row.state !== 'running' && row.state !== 'done' && row.state !== 'failed' && row.state !== 'interrupted') {
-      continue
-    }
+    if (!DOWNLOAD_STATES.includes(row.state as DownloadState)) continue
     clean.push({
       id: row.id,
       filename: row.filename,
       url: row.url,
       receivedBytes: Math.max(0, row.receivedBytes),
       totalBytes: Math.max(0, row.totalBytes),
-      state: row.state,
+      state: row.state as DownloadState,
       path: typeof row.path === 'string' ? row.path : '',
       startedAt: row.startedAt
     })

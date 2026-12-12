@@ -54,6 +54,7 @@ import type { LocalManifest } from './manifest'
 import { recentlyClosed, closedTabOf, type ClosedTab } from './sessions'
 import { OffscreenDocuments } from './offscreen'
 import { PROXY_DEFAULTS } from '../proxy'
+import { chromeDownloadView } from '../download-chrome-view'
 import { proxyConfigOf, proxySettingsOf } from './chrome-proxy'
 import { launchWebAuthFlow } from './web-auth'
 
@@ -612,24 +613,9 @@ export class ExtensionShims {
   }
 
   private chromeDownload(row: DownloadRecord): Record<string, unknown> {
-    const state =
-      row.state === 'done' ? 'complete' : row.state === 'running' ? 'in_progress' : 'interrupted'
-    return {
-      id: this.numericDownloadId(row.id),
-      url: row.url,
-      filename: row.path || row.filename,
-      state,
-      paused: false,
-      canResume: state === 'interrupted',
-      bytesReceived: row.receivedBytes,
-      totalBytes: row.totalBytes,
-      fileSize: row.state === 'done' ? row.receivedBytes : 0,
-      startTime: new Date(row.startedAt).toISOString(),
-      exists: row.path !== '',
-      incognito: false,
-      danger: 'safe',
-      byExtensionId: undefined
-    }
+    // The mapping itself (three Chrome states from five of ours, and what a cancelled row means to an
+    // extension) lives in `download-chrome-view.ts`, where it can be tested without Electron.
+    return { ...chromeDownloadView(row, this.numericDownloadId(row.id)) }
   }
 
   private downloads(caller: Caller, method: string, args: unknown[]): unknown {
