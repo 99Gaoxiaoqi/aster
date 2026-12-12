@@ -113,11 +113,9 @@ test('the debug channel uses the same call as the real take-over', () => {
   // If the hook had its own path, a failure there would prove nothing about the real one: the
   // session would be exercising test code, not product code.
   const main = mainSources();
-  const line = /ipcMain\.handle\('aster:tabs:debugTakeOver',\s*\([^)]*\)\s*=>\s*([^)]*?)??\s*\)\s*$/m.exec(main);
   const handler = [...main.matchAll(/ipcMain\.handle\('aster:tabs:debugTakeOver'[^\n]*/g)].map((match) => match[0]);
   assert.equal(handler.length, 1, `expected one debugTakeOver registration, found ${handler.length}`);
   assert.match(handler[0], /takeOverTab\(/, 'debugTakeOver must call the real takeOverTab, not a copy of its logic');
-  assert.ok(line === null || true, 'regex kept for readability of the failure message');
 });
 
 test('a hook channel outside the root still refuses when the flag is off', () => {
