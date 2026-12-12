@@ -51,7 +51,10 @@ test('readSkill returns the file, and refuses an unset folder loudly', async () 
     writeFileSync(join(root, 'alpha', 'SKILL.md'), skillFile('alpha', 'Does the alpha thing.'))
     assert.match(await readSkill(root, 'alpha'), /Does the alpha thing\./)
     await assert.rejects(readSkill('', 'alpha'), /not configured/)
-    await assert.rejects(readSkill(root, 'missing'), 'a missing skill must reject, not resolve to empty')
+    // 第二个参数在 assert.rejects 里是**失败时显示的 message**，不是匹配器：
+    // 写成字符串只保证"抛了点什么"，路径拼错抛 ENOENT 也会过，而那正是实现 bug。
+    // 断 ENOENT = 断"因为不存在而拒绝"，这才是这条用例要说的事。
+    await assert.rejects(readSkill(root, 'missing'), /ENOENT/, 'a missing skill must reject because it is missing')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
