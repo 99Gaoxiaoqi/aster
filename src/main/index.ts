@@ -1,10 +1,14 @@
-import { BrowserWindow, Notification, app, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Notification, app, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 
 import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
+import { escapeHtml } from './shared/html'
+import { initInternalProtocolInstaller } from './protocol/install'
+import { initBroadcast } from './boot/broadcast'
+import { initDownloadRuntime } from './downloads/install'
 import { createAsterHandler } from './protocol/aster-router'
 import { historySummary } from './history-summary'
 import { applyFontScale, assertFontScaleAnchor } from './page-tokens'
@@ -22,10 +26,10 @@ import { createWindow, type CreateWindowOptions, type WindowContext, type Window
 import { appArguments, classifyPath, launchTargets } from './launch-targets'
 import { ExtensionManager } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
+import { setUpExtensions } from './extensions/setup'
 import { DnrManager } from './extensions/dnr/manager'
 import { protectedFromExtensions } from './extensions/protected-pages'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
-import { removeStorePackage, setupExtensionSupport } from './extensions/host'
 import type { ExtensionPrompt, ExtensionResult, ExtensionState } from '../shared/extensions'
 import type { InstallTarget } from './extensions/install'
 import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session'
@@ -112,13 +116,14 @@ import { BookmarkStore } from './bookmark-store'
 import { ActivityStore } from './activity-store'
 import type { ImportHost, ImportProfileTarget, PreparedProfile } from './import/coordinator'
 import { browserCatalogue } from './import/sources'
-import { planTargetProfiles } from './import/run'
 import type { ArcSidebar } from './import/arc-sidebar'
 import type { SessionWindow } from './import/snss'
 import { stopImportWorker } from './import/worker-client'
-import { UNNAMED_GROUP, type GroupColorId } from '../shared/user-groups'
+import { openArcSidebar as openArcSidebarIn, openSourceWindows as openSourceWindowsIn, type OpenArcSidebarDeps } from './import/open-windows'
+import { prepareImportProfiles as prepareImportProfilesIn, type PrepareImportDeps } from './import/prepare'
+import type { GroupColorId } from '../shared/user-groups'
 import type { ImportRequest, ImportSourceId } from '../shared/import'
-import { DownloadStore, safeDownloadName, safeSavePath, type DownloadRecord, stateFor } from './download-store'
+import { DownloadStore, type DownloadRecord } from './download-store'
 import { MediaGrantStore } from './media-grants'
 import { MediaManager } from './media-manager'
 import { NetworkLog } from './network-log'
@@ -317,26 +322,20 @@ const pageSession = (): Electron.Session => webSession ?? electronSession.defaul
  */
 let serveInternalRequest: ((request: Request) => Promise<Response>) | null = null
 let serveIconRequest: ((request: Request) => Promise<Response>) | null = null
-/** Sessions already served; a second `protocol.handle` for one scheme throws, and every call is a no-op. */
-const protocolSessions = new WeakSet<Electron.Session>()
-
 /**
- * Serve the app's own pages in `target`.
+ * Serve the app's own pages in every session a tab can be created in.
  *
- * Called for every session a tab can be created in, before that session loads anything: the default one at
- * bootstrap, the page session (a partition in a split layout), the shared private session, each private
- * window's own in-memory session, and each profile's partition as it is made. Registering on the default
- * session alone is the bug this exists to prevent.
+ * The handler names are assigned during bootstrap; the installer reads them when a session is first
+ * served, so a session made before bootstrap fails loudly instead of receiving a stale null.
  */
-function installInternalProtocols(target: Electron.Session): void {
-  if (protocolSessions.has(target)) return
-  const page = serveInternalRequest
-  const icon = serveIconRequest
-  if (page === null || icon === null) throw new Error('the internal protocol handlers are not installed yet')
-  protocolSessions.add(target)
-  target.protocol.handle('aster', page)
-  target.protocol.handle(ICON_SCHEME, icon)
-}
+const installInternalProtocols = initInternalProtocolInstaller({
+  handlers: () => {
+    const page = serveInternalRequest
+    const icon = serveIconRequest
+    return page === null || icon === null ? null : { page, icon }
+  },
+  iconScheme: ICON_SCHEME
+})
 let skills: SkillsStore | null = null
 let market: SkillMarket | null = null
 let suggestions: SkillSuggestions | null = null
@@ -402,13 +401,13 @@ let mediaManager: MediaManager | null = null
  * webContents when that window makes a tab. It exists before any window, so the sink is never missing.
  */
 const networkLog = new NetworkLog()
-/**
- * The `DownloadItem` behind a running row. The store keeps plain data; cancel needs the live object,
- * and the page is an `aster://` document with no other way to reach it.
- */
-const liveDownloads = new Map<string, DownloadItem>()
 /** The row the next `will-download` belongs to, when an extension started it (see startExtensionDownload). */
 let pendingDownloadId: string | null = null
+const takePendingDownloadId = (): string | null => {
+  const id = pendingDownloadId
+  pendingDownloadId = null
+  return id
+}
 
 /**
  * Start a download an extension asked for, as the browser's own session, and name the row in advance.
@@ -427,77 +426,6 @@ function startExtensionDownload(url: string): string | null {
   }
   return id
 }
-/** Paths chosen in this session but not yet on disk, so two parallel downloads cannot pick the same name. */
-const reservedDownloadPaths = new Set<string>()
-
-/**
- * One download list for the whole browser, fed by every profile's session.
- *
- * Downloads are deliberately not per profile: a file lands in one folder on this computer, and the
- * downloads page is where a person looks for it regardless of which space started it. Attaching the
- * listener per session is what makes that true; the listener body is one function so a profile's session
- * cannot drift into a second, differently shaped row.
- */
-function installDownloadListener(browsingSession: Electron.Session): void {
-  browsingSession.on('will-download', (_event, item) => {
-    // An extension's `downloads.download` names the row before the item exists; anything else gets a
-    // fresh id. One pending id, consumed once, is enough because the call is synchronous with the event.
-    const id = pendingDownloadId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    pendingDownloadId = null
-    // The system Downloads folder, and no save-as dialog: the event handler is the only place
-    // `setSavePath` can be called before Electron asks, and asking is the thing being avoided.
-    // `safeSavePath` is what stops the server's filename from choosing a directory.
-    const saveTarget = safeSavePath(app.getPath('downloads'), item.getFilename(), (candidate) =>
-      existsSync(candidate) || reservedDownloadPaths.has(candidate)
-    )
-    reservedDownloadPaths.add(saveTarget)
-    item.setSavePath(saveTarget)
-
-    const row: DownloadRecord = {
-      id,
-      filename: safeDownloadName(item.getFilename()),
-      url: item.getURL(),
-      receivedBytes: 0,
-      totalBytes: item.getTotalBytes(),
-      state: 'running',
-      path: '',
-      startedAt: Date.now()
-    }
-    liveDownloads.set(id, item)
-    downloads?.upsert(row)
-    extensionShims?.downloadsChanged()
-    item.on('updated', (_event, state) => {
-      downloads?.update(id, {
-        receivedBytes: item.getReceivedBytes(),
-        totalBytes: item.getTotalBytes(),
-        state: stateFor(state)
-      })
-      extensionShims?.downloadsChanged()
-    })
-    item.once('done', (_event, state) => {
-      liveDownloads.delete(id)
-      reservedDownloadPaths.delete(saveTarget)
-      const final = stateFor(state)
-      downloads?.update(id, {
-        receivedBytes: item.getReceivedBytes(),
-        totalBytes: item.getTotalBytes(),
-        // A cancel the user asked for is not the same fact as a download the server cut off, even
-        // though Electron reports both as `cancelled`. The page should not call the user's own click
-        // a failure.
-        state: final === 'failed' && cancelledByUser.has(id) ? 'interrupted' : final,
-        path: state === 'completed' ? item.getSavePath() : ''
-      })
-      cancelledByUser.delete(id)
-      extensionShims?.downloadsChanged()
-      // One toast per arrival, not a row update nobody is looking at: a download belongs to the
-      // browser, and the person who started it is usually reading another page by the time it lands.
-      if (final === 'done') broadcast({ type: 'ux', notice: { kind: 'download-done', name: row.filename } })
-    })
-  })
-}
-
-/** Ids the user cancelled. `cancelled` and "the server dropped it" both arrive as `cancelled`. */
-const cancelledByUser = new Set<string>()
 let spaces: SpacesStore | null = null
 let profiles: ProfileStore | null = null
 /** Remote access (Settings › Remote access): the MCP server, the tunnel, and the key. */
@@ -567,7 +495,7 @@ function profileSessionFor(profileId: string): Electron.Session {
   applyBrowserIdentity(madeSession)
   installAdblock(nextProfileBucket++, madeSession, null)
   sitePermissions.install(madeSession, profileId)
-  installDownloadListener(madeSession)
+  downloadRuntime.installListener(madeSession)
   mediaManager?.installSession(madeSession)
   const proxy = settings?.getProxy()
   if (proxy !== undefined) void madeSession.setProxy(toElectronProxy(proxy)).catch(() => undefined)
@@ -630,16 +558,6 @@ function importSourceRoot(id: ImportSourceId): string | null {
   return browser !== undefined && existsSync(join(browser.root, 'Local State')) ? browser.root : null
 }
 
-/** A new profile's name that does not collide with an existing one; the source's name is the input. */
-function uniqueProfileName(base: string): string {
-  const used = new Set((profiles?.list() ?? []).map((profile) => profile.name))
-  const trimmed = base.trim() || '导入'
-  if (!used.has(trimmed)) return trimmed
-  let number = 2
-  while (used.has(`${trimmed} ${number}`)) number += 1
-  return `${trimmed} ${number}`
-}
-
 /** Keep the space's already-saved urls and append the imported ones, rather than replacing the list. */
 function rememberImportedTabs(spaceId: string, urls: readonly string[], activeAt: number): void {
   if (urls.length === 0) return
@@ -649,113 +567,27 @@ function rememberImportedTabs(spaceId: string, urls: readonly string[], activeAt
   spaces?.remember(spaceId, merged, Math.max(0, kept.length + activeAt))
 }
 
-/**
- * Open source windows as this browser's tabs.
- *
- * Chrome's groups become this build's groups (names and colours kept), pinned tabs stay pinned, and the
- * selected tab is selected. The first source window reuses the window on screen when the profile matches;
- * every other one gets a window of its own, because a source window is a window. All tabs are created for
- * the target profile explicitly: a profile is a session, and a tab cannot change session afterwards.
- */
-function openSourceWindows(
+const importOpenDeps: OpenArcSidebarDeps = {
+  activeProfileId,
+  ensureRegularWindow,
+  openRegularWindow,
+  rememberImportedTabs,
+  groupColors: IMPORT_GROUP_COLORS,
+  spaces: () => spaces,
+  arcSpaceColours: ARC_SPACE_COLOURS
+}
+
+const openSourceWindows = (
   sourceWindows: readonly SessionWindow[],
   profileId: string,
   spaceId: string | null
-): number {
-  let opened = 0
-  const spaceUrls: string[] = []
-  let spaceActive = 0
-  for (const [index, sourceWindow] of sourceWindows.entries()) {
-    const reuse = index === 0 && profileId === activeProfileId()
-    const context = reuse ? ensureRegularWindow() : openRegularWindow()
-    const groupIds = new Map<string, string>()
-    const urls: string[] = []
-    const tabIds: number[] = []
-    for (const tab of sourceWindow.tabs) {
-      let groupId = ''
-      if (!tab.pinned && tab.group !== undefined) {
-        const known = groupIds.get(tab.group.key)
-        if (known !== undefined) groupId = known
-        else {
-          const made = context.browser.createGroup(
-            tab.group.title || UNNAMED_GROUP,
-            IMPORT_GROUP_COLORS[tab.group.colorIndex] ?? 'sky'
-          )
-          if (made !== null) {
-            groupId = made.id
-            groupIds.set(tab.group.key, made.id)
-          }
-        }
-      }
-      const created = context.browser.createTab(
-        {
-          url: tab.url,
-          active: false,
-          ...(tab.pinned ? { pinned: true } : {}),
-          ...(groupId === '' ? {} : { groupId })
-        },
-        profileId
-      )
-      urls.push(created.url)
-      tabIds.push(created.id)
-    }
-    const activeIndex = Math.min(Math.max(0, sourceWindow.activeIndex), Math.max(0, tabIds.length - 1))
-    const activeTab = tabIds[activeIndex]
-    if (activeTab !== undefined) context.browser.activate(activeTab)
-    if (sourceWindow === sourceWindows[0]) spaceActive = spaceUrls.length + activeIndex
-    spaceUrls.push(...urls)
-    opened += tabIds.length
-    if (!reuse) {
-      context.win.show()
-      context.win.focus()
-    }
-  }
-  // One space holds every imported window's urls: remembering per window would leave only the last one.
-  if (spaceId !== null && spaceUrls.length > 0) rememberImportedTabs(spaceId, spaceUrls, spaceActive)
-  return opened
-}
+): number => openSourceWindowsIn(importOpenDeps, sourceWindows, profileId, spaceId)
 
-/**
- * Arc's sidebar as spaces: each space's pinned tabs above the divider stay pinned, its Today tabs open
- * below, and the Favorites every space shares open pinned in the first one. The first space reuses the
- * target profile's space when the import made one; the rest become spaces of the same profile.
- */
-function openArcSidebar(sidebar: ArcSidebar, profileId: string, spaceId: string | null): number {
-  const context = profileId === activeProfileId() ? ensureRegularWindow() : openRegularWindow()
-  const arcSpaces = sidebar.spaces.length > 0
-    ? sidebar.spaces
-    : [{ name: 'Arc', pinned: [], today: sidebar.favorites }]
-  let opened = 0
-  for (const [index, arcSpace] of arcSpaces.entries()) {
-    const made =
-      index === 0 && spaceId !== null
-        ? { id: spaceId, name: '' }
-        : spaces?.create(
-            arcSpace.name || `空间 ${index + 1}`,
-            ARC_SPACE_COLOURS[index % ARC_SPACE_COLOURS.length] ?? 'sky',
-            profileId
-          )
-    const urls: string[] = []
-    const pinned = index === 0 ? [...sidebar.favorites, ...arcSpace.pinned] : arcSpace.pinned
-    for (const tab of pinned) {
-      const created = context.browser.createTab({ url: tab.url, active: false, pinned: true }, profileId)
-      urls.push(created.url)
-      opened += 1
-    }
-    for (const tab of arcSpace.today) {
-      const created = context.browser.createTab({ url: tab.url, active: false }, profileId)
-      urls.push(created.url)
-      opened += 1
-    }
-    const madeId = made === undefined || made === null ? null : made.id
-    if (madeId !== null && urls.length > 0) rememberImportedTabs(madeId, urls, 0)
-  }
-  if (profileId !== activeProfileId()) {
-    context.win.show()
-    context.win.focus()
-  }
-  return opened
-}
+const openArcSidebar = (
+  sidebar: ArcSidebar,
+  profileId: string,
+  spaceId: string | null
+): number => openArcSidebarIn(importOpenDeps, sidebar, profileId, spaceId)
 
 /** One Aster profile, as the import writes into it. */
 function importTargetFor(profileId: string, profileName: string, spaceId: string | null): ImportProfileTarget {
@@ -782,72 +614,16 @@ function importTargetFor(profileId: string, profileName: string, spaceId: string
   }
 }
 
-/**
- * Turn a request into target profiles. The first source profile goes to Default; every later one gets a
- * new profile named after it. Running out of profile slots is a per-profile problem, not a failed run:
- * the other profiles still import, and this one's categories say skipped with the reason.
- */
-async function prepareImportProfiles(request: ImportRequest): Promise<PreparedProfile[]> {
-  const plan = planTargetProfiles(request.profiles, DEFAULT_PROFILE_ID)
-  const prepared: PreparedProfile[] = []
-  let createdAny = false
-  for (const [index, target] of plan.entries()) {
-    const choice = request.profiles[index]
-    if (choice === undefined) continue
-    const categories = [...choice.categories]
-    let profileId = target.targetProfileId ?? DEFAULT_PROFILE_ID
-    let profileName = ''
-    if (target.kind === 'create') {
-      const base = target.profileName
-      const pinned =
-        choice.targetProfileId === undefined || profiles?.has(choice.targetProfileId) !== true
-          ? undefined
-          : profiles?.get(choice.targetProfileId)
-      const existing =
-        pinned ??
-        profiles?.list().find((profile) => profile.id !== DEFAULT_PROFILE_ID && profile.name === base)
-      const made = existing ?? profiles?.create(uniqueProfileName(base)) ?? null
-      if (made === null) {
-        prepared.push({
-          entry: {
-            sourceDir: target.sourceDir,
-            targetProfileId: '',
-            targetProfileName: base,
-            categories
-          },
-          target: null,
-          problem: '配置文件数量已到上限，这一份没有导入。'
-        })
-        continue
-      }
-      profileId = made.id
-      profileName = made.name
-      createdAny = createdAny || existing === undefined
-    } else {
-      profileName = profiles?.get(profileId)?.name ?? DEFAULT_PROFILE_ID
-    }
-    // A profile brought before keeps its first space: a retry fills the same place instead of adding a
-    // second empty space next to it. Default has no dedicated import space, so its imported tabs go into
-    // Default's first space (the one on screen when there is one).
-    const existingSpace =
-      profileId === DEFAULT_PROFILE_ID
-        ? spaces?.state().spaces.find((space) => space.profileId === DEFAULT_PROFILE_ID)
-        : spaces?.state().spaces.find((space) => space.profileId === profileId)
-    const spaceId =
-      existingSpace?.id ?? spaces?.create(profileName, 'sky', profileId).id ?? null
-    prepared.push({
-      entry: {
-        sourceDir: target.sourceDir,
-        targetProfileId: profileId,
-        targetProfileName: profileName,
-        categories
-      },
-      target: importTargetFor(profileId, profileName, spaceId)
-    })
-  }
-  if (createdAny) broadcast({ type: 'profiles', profiles: profileState() })
-  return prepared
+const prepareImportDeps: PrepareImportDeps = {
+  profiles: () => profiles,
+  spaces: () => spaces,
+  importTargetFor,
+  broadcast: (event) => broadcast(event),
+  profileState
 }
+
+const prepareImportProfiles = (request: ImportRequest): Promise<PreparedProfile[]> =>
+  prepareImportProfilesIn(prepareImportDeps, request)
 
 const importHost = (): ImportHost => ({
   sourceRoot: importSourceRoot,
@@ -1621,9 +1397,15 @@ function syncThemeSurface(): void {
   }
 }
 
-function broadcast(event: unknown): void {
-  for (const entry of windows.all()) sendTo(entry.value, event)
-}
+const broadcast = initBroadcast({ windows, sendTo })
+const downloadRuntime = initDownloadRuntime({
+  downloads: () => downloads,
+  extensionShims: () => extensionShims,
+  takePendingDownloadId,
+  newDownloadId: () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  downloadsFolder: () => app.getPath('downloads'),
+  broadcast
+})
 
 /** How long an install waits for an answer before it is treated as a refusal. */
 const EXTENSION_PROMPT_TIMEOUT_MS = 120_000
@@ -1699,179 +1481,40 @@ const reportExtensionResult = (result: ExtensionResult): void => {
  * preload is registered on it, and no extension is loaded in it. Chrome's incognito behaves the same
  * way by default, and nothing in this build offers to turn extensions on for a private page.
  */
-async function setUpExtensions(): Promise<void> {
-  if (browser === null) return
-  const target = pageSession()
-  const extensionsPath = join(app.getPath('userData'), 'Extensions')
-  const manager = new ExtensionManager(
-    join(app.getPath('userData'), 'extensions.json'),
-    { extensions: target.extensions },
-    {
-      changed: () => {
-        extensionShims?.extensionsChanged()
-        broadcastExtensionState()
-      },
-      removed: () => extensionShims?.extensionsChanged(),
-      removeStorePackage: removeStorePackage(target, extensionsPath)
-    }
-  )
-  const shims = new ExtensionShims({
-    session: target,
-    manager,
-    ...(dnr === null ? {} : { dnr: { call: (id, method, args) => dnr!.call(id, method, args) } }),
-    bookmarks: () => bookmarks?.list() ?? [],
-    addBookmark: (url, title) => bookmarks?.add(url, title) ?? null,
-    renameBookmark: (url, title) => bookmarks?.rename(url, title) ?? null,
-    removeBookmark: (url) => bookmarks?.remove(url) ?? false,
-    history: () => history?.all() ?? [],
-    addVisit: (url) => history?.append({ title: '', url }),
-    removeVisits: (match) => history?.removeWhere(match) ?? 0,
-    clearHistory: () => history?.clear(),
-    // A private page's url stays out of extension reach: the closed stack outlives the tab, and an
-    // extension listing recently closed tabs is exactly the reader that would otherwise publish it.
-    closedTabs: () =>
-      (browser?.closedStackSnapshot() ?? [])
-        .filter((entry) => !entry.private && entry.profileId === DEFAULT_PROFILE_ID)
-        .map((entry) => ({ url: entry.url, title: entry.title, closedAt: entry.closedAt })),
-    restoreClosed: (url) => {
-      browser?.createTab({ url, active: true })
-      browser?.forgetClosed(url)
+const runExtensionSetup = (): Promise<void> =>
+  setUpExtensions({
+    browser: () => browser,
+    mainWindow: () => mainWindow,
+    pageSession: pageSession(),
+    userDataDir: app.getPath('userData'),
+    preloadShimPath: join(__dirname, '../preload/extension-shims.js'),
+    dnr,
+    bookmarks,
+    history,
+    downloads,
+    settings,
+    startExtensionDownload,
+    liveDownload: (id) => downloadRuntime.live(id),
+    applyProxyToSessions,
+    askExtensionPrompt,
+    reportExtensionResult,
+    broadcastExtensionState,
+    extensionShims: () => extensionShims,
+    installingExtension: () => installingExtension,
+    setInstallingExtension: (value) => {
+    installingExtension = value
     },
-    tabs: {
-      forWebContents: (id) => browser?.tabForWebContents(id) ?? null,
-      // Extensions live in Default's session, so they see Default's tabs only. A page from another
-      // profile is not a tab an extension may name, list or observe - that isolation is the point.
-      list: () =>
-        (browser?.listTabs() ?? []).filter(
-          (tab) => (tab.profileId ?? DEFAULT_PROFILE_ID) === DEFAULT_PROFILE_ID
-        ),
-      groups: () => browser?.listGroups() ?? [],
-      visible: (id) => browser?.groupVisible(id) ?? false,
-      createGroup: (name, color) => browser?.createGroup(name, color) ?? null,
-      assignGroup: (ids, groupId) => browser?.assignGroup(ids, groupId) ?? false,
-      renameGroup: (id, name) => browser?.renameGroup(id, name) ?? [],
-      setGroupColor: (id, color) => browser?.setGroupColor(id, color) ?? [],
-      setGroupCollapsed: (id, collapsed) => browser?.setGroupCollapsed(id, collapsed) ?? []
+    setExtensions: (value) => {
+    extensions = value
     },
-    windowId: () => mainWindow?.id ?? 0,
-    ...(settings === null
-      ? {}
-      : {
-          proxy: {
-            get: () => settings!.getProxy(),
-            set: (next) => {
-              const saved = settings!.setProxy(next)
-              // Applying on this path too: an extension's choice that only reached the file would
-              // look saved and change nothing until the next restart.
-              applyProxyToSessions(saved)
-              return saved
-            }
-          }
-        }),
-    downloads: {
-      list: () => downloads?.list() ?? [],
-      get: (id) => downloads?.get(id),
-      start: (url) => startExtensionDownload(url),
-      pause: (id) => {
-        const item = liveDownloads.get(id)
-        if (item === undefined) return false
-        item.pause()
-        return true
-      },
-      resume: (id) => {
-        const item = liveDownloads.get(id)
-        if (item === undefined) return false
-        item.resume()
-        return true
-      },
-      cancel: (id) => {
-        const item = liveDownloads.get(id)
-        if (item === undefined) return false
-        item.cancel()
-        return true
-      },
-      remove: (id) => downloads?.remove(id) ?? false
-    }
+    setExtensionShims: (value) => {
+    extensionShims = value
+    },
+    setExtensionError: (value) => {
+    extensionError = value
+    },
+    setExtensionTabs
   })
-  extensions = manager
-  extensionShims = shims
-  // Snapshot before any extension loads, so the first real change is the first event they hear:
-  // groups and downloads that already existed are not news to an extension that just started.
-  shims.groupsChanged(browser.listGroups(), true)
-  shims.downloadsChanged(true)
-  if (process.env.ASTER_TEST_HOOKS === '1') {
-    // A service worker's console is otherwise invisible in main. Off by default, like every other
-    // test hook in this build: it exists so a runtime check can read what an extension printed.
-    target.serviceWorkers.on('console-message', (_event, details) => {
-      console.log(`[extension-sw] ${details.message}`)
-    })
-  }
-  try {
-    const library = await setupExtensionSupport({
-      session: target,
-      extensionsPath,
-      manager,
-      shims,
-      shimPreload: join(__dirname, '../preload/extension-shims.js'),
-      confirm: askExtensionPrompt,
-      failed: (result) => {
-        installingExtension = null
-        reportExtensionResult(result)
-      },
-      started: (id, name) => {
-        installingExtension = { id, name }
-        broadcastExtensionState()
-      },
-      createTab: async (details) => {
-        const tab = browser?.createTab({
-          ...(details.url === undefined ? {} : { url: details.url }),
-          active: details.active ?? true
-        })
-        const contents = tab === undefined ? null : browser?.webContentsOf(tab.id) ?? null
-        if (contents === null || contents === undefined || mainWindow === null) {
-          throw new Error('The tab could not be opened.')
-        }
-        return [contents, mainWindow]
-      },
-      selectTab: (contents) => {
-        const id = browser?.tabIdOfWebContents(contents.id)
-        if (id !== null && id !== undefined) browser?.activate(id)
-      },
-      removeTab: (contents) => {
-        const id = browser?.tabIdOfWebContents(contents.id)
-        if (id !== null && id !== undefined) browser?.closeTab(id)
-      },
-      windowOf: (window) => (mainWindow !== null && window === mainWindow ? mainWindow : undefined)
-    })
-    setExtensionTabs({
-      addTab: (contents, window) => library.addTab(contents, window),
-      removeTab: (contents) => library.removeTab(contents),
-      selectTab: (contents) => library.selectTab(contents),
-      tabClosed: () => extensionShims?.closedChanged()
-    })
-    // The store library loads and unloads extensions by itself (an install from the page, an update):
-    // settings has to hear about those, and `chrome.management` listeners get onInstalled/onUninstalled.
-    target.extensions.on('extension-loaded', (_event, extension) => {
-      // The store library gives no completion callback, so the extension arriving is the completion.
-      if (installingExtension !== null && installingExtension.id === extension.id) {
-        const name = installingExtension.name
-        installingExtension = null
-        reportExtensionResult({ code: 'added', name })
-      }
-      extensionShims?.extensionsChanged()
-      broadcastExtensionState()
-    })
-    target.extensions.on('extension-unloaded', () => {
-      extensionShims?.extensionsChanged()
-      broadcastExtensionState()
-    })
-  } catch (error) {
-    // Extensions failing to start must not be a browser that will not open; it is said in settings.
-    extensionError = error instanceof Error ? error.message : String(error)
-    console.error('[extensions] support could not start', error)
-  }
-  broadcastExtensionState()
-}
 
 /** The install target the IPC handlers share: one window, one manager, one Extensions folder. */
 const extensionInstallTarget = async (
@@ -1962,15 +1605,6 @@ ${pageTokens(pageFontScale())}
 </main>
 </body>
 </html>`
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
 }
 
 /**
@@ -2764,12 +2398,7 @@ async function downloadsPage(url: URL): Promise<Response> {
     }
   } else if (action === 'cancel') {
     const id = url.searchParams.get('id') ?? ''
-    const item = liveDownloads.get(id)
-    if (item !== undefined) {
-      // Recorded before `cancel()`: the done event can arrive in the same tick, and by then the
-      // difference between a user's cancel and a dropped connection is no longer visible.
-      cancelledByUser.add(id)
-      item.cancel()
+    if (downloadRuntime.cancelByUser(id)) {
       notice = pageCopy(pageLanguage()).downloads.noticeCancelled
     } else if (mediaManager?.cancel(id) === true) {
       downloads?.update(id, { state: 'interrupted' })
@@ -2917,7 +2546,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   }
   console.log(`[session] layout=${layout.layout} web=${layout.web}`)
   // One downloads list for every session: the browsing one now, each profile's as it is made.
-  installDownloadListener(pageSession())
+  downloadRuntime.installListener(pageSession())
   // The plan's sessions, not two hardcoded ones. `handlerGaps` in session-partition names what a session
   // needs; installing into a hand-written list is how a new session ends up without its handlers.
   const pageSessions = [pageSession(), privateSessionFor()]
@@ -3011,7 +2640,7 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   // Before the session is restored: restored tabs are created by BrowserManager, and each one has to
   // reach the extension library as it exists. A setup that failed leaves extension support off, which
   // settings reports; the browser itself keeps working.
-  await setUpExtensions()
+  await runExtensionSetup()
   // The recorder is not a second navigation listener: the manager already sees every load, and a step is what
   // `recordStep` says it is. Connecting them here keeps both modules free of each other's vocabulary.
   recorder = new SkillRecorderSession()

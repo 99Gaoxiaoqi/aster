@@ -17,6 +17,10 @@
  * `<canvas>` or a shadow root is invisible to it.
  */
 
+import { escapeHtml } from './shared/html'
+
+export { escapeHtml }
+
 /** The minimum before a result is worth showing; below this it is a page with no article. */
 export const MIN_READER_CHARS = 400
 export const MAX_READER_CHARS = 60_000
@@ -113,9 +117,6 @@ export const readable = (raw: unknown): { ok: true; value: ReaderResult } | { ok
     }
   }
 }
-
-const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-export const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char)
 
 /** The reader page. Paragraphs, headings, and the original link; nothing else to get in the way. */
 export const renderReaderPage = (input: ReaderResult, style: string): string => {
