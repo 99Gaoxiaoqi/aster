@@ -291,7 +291,7 @@ export class MediaManager {
     const entry = this.tabs.get(tabId)
     const title = entry?.title ?? url
     try {
-      await this.tools.ensure()
+      await this.tools.ensure('core')
     } catch {
       return { title, analyzed: false, choices: DEFAULT_CHOICES }
     }
@@ -485,7 +485,7 @@ export class MediaManager {
     const command = [program, ...args].join(' ')
     const allowed = await this.authorize(tabId, program, command, review.risks)
     if (!allowed) throw new Error('The user declined; nothing ran.')
-    await this.tools.ensure()
+    await this.tools.ensure('core')
     const session = tabId === undefined ? null : this.tabs.get(tabId)?.webContents.session ?? null
     const urls = args.filter((argument) => /^https?:\/\//i.test(argument))
     let cookies: string | null = null
@@ -687,7 +687,7 @@ export class MediaManager {
     tabId: number,
     choice: MediaChoiceId
   ): Promise<string> {
-    await this.tools.ensure()
+    await this.tools.ensure('core')
     const entry = this.tabs.get(tabId)
     if (entry === undefined) throw new Error('That tab has closed.')
     const session = entry.webContents.session
