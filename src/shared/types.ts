@@ -1,4 +1,4 @@
-import type { EngineInfo } from './engines'
+import type { EngineInfo, FallbackFrom } from './engines'
 import type { ExtensionResult, ExtensionState } from './extensions'
 import type { ShellPage } from './pages'
 import type { SkillSuggestionsView } from './skill-suggestions'
@@ -439,6 +439,12 @@ export interface AgentState {
    * the person believe the stored choice is what ran.
    */
   selectionProvisional?: boolean
+  /**
+   * The pair that could not run, as data: which runner, its name, which model, and which of the three
+   * ways it was unavailable. Present exactly when `selectionProvisional` is - the boolean says that
+   * something fell back, this says what.
+   */
+  fallbackFrom?: FallbackFrom
   /** The stored effort preference (not the negotiated level). */
   effort?: string
   /** The last send was run at a level other than the stored one. */

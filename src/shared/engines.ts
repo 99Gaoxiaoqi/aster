@@ -469,3 +469,67 @@ export const planEngineSwitch = (
   if (!engine.models.some((model) => model.id === target.model)) return { ok: false, reason: 'unknown-model' }
   return { ok: true, changed: currentEngineId !== undefined && currentEngineId !== target.engineId }
 }
+
+// ---------------------------------------------------------------- why the reply is not on the stored pair
+
+/**
+ * What the conversation asked for, and what of it could not run - the pair behind
+ * `selectionProvisional`.
+ *
+ * Kept as data rather than a sentence: the panel words it, per language, and the wording changed once
+ * already (it used to say "CLI 未就绪" and never named the engine the person had chosen). A boolean
+ * could only ever say "not the one you asked for"; the reader needs to know *which* one, and whether
+ * the engine is missing, broken, or merely offers a different model now.
+ */
+export interface FallbackFrom {
+  /** The runner the conversation stored. */
+  engineId: string
+  /** The catalog's name for it, when the catalog still has it. */
+  engineName?: string
+  /** The model it stored. */
+  model: string
+  /**
+   * `engine-missing`   the catalog does not ship this runner any more (or never detected it)
+   * `engine-unavailable` it is in the catalog but cannot run right now (needs config, failed to load)
+   * `model-gone`        the runner can run, but the model it stored is no longer offered
+   */
+  why: 'engine-missing' | 'engine-unavailable' | 'model-gone'
+}
+
+/**
+ * Which of the three it is, or null when the stored pair is fine and nothing fell back.
+ *
+ * Three answers, not one, because they lead the reader to three different actions: detect/install,
+ * configure/fix the CLI, or pick another model. Collapsing them into "switched" is the failure this
+ * exists to prevent - and it is what the boolean alone did.
+ *
+ * The null case matters as much: a function that always names a cause will name one for a conversation
+ * that never fell back, which is a sentence about something that did not happen.
+ */
+export const fallbackReason = (
+  engines: readonly EngineInfo[],
+  stored: Pick<FallbackFrom, 'engineId' | 'model'>
+): FallbackFrom['why'] | null => {
+  if (stored.engineId.trim() === '') return null
+  const asked = engineById(engines, stored.engineId)
+  if (asked === undefined) return 'engine-missing'
+  if (asked.state !== 'ready') return 'engine-unavailable'
+  if (!asked.models.some((model) => model.id === stored.model)) return 'model-gone'
+  return null
+}
+
+/** The stored pair, worded for the panel - catalog name when there is one, the id otherwise. */
+export const fallbackFromOf = (
+  engines: readonly EngineInfo[],
+  stored: Pick<FallbackFrom, 'engineId' | 'model'>
+): FallbackFrom | null => {
+  const why = fallbackReason(engines, stored)
+  if (why === null) return null
+  const asked = engineById(engines, stored.engineId)
+  return {
+    engineId: stored.engineId,
+    ...(asked === undefined ? {} : { engineName: asked.name }),
+    model: stored.model,
+    why
+  }
+}

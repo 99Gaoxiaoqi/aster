@@ -16,6 +16,7 @@ import {
 } from '../shared/engines'
 import { negotiateEffort } from '../shared/effort'
 import { runtimeErrorFields, setRuntimeError, setRuntimeFailure } from './runtime-error'
+import { provisionalFrom } from './fallback-note'
 import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
@@ -2380,9 +2381,10 @@ function currentState(): AgentState {
     configured: providerConfigured(provider),
     providerLabel: provider ? safeHost(provider.baseUrl) : '',
     model: session.selection?.model ?? provider?.model ?? '',
-    ...(session.selection ? { engineId: session.selection.engineId } : {}),
-    ...(currentEngine ? { engineName: currentEngine.name } : {}),
-    ...(session.selectionProvisional ? { selectionProvisional: true } : {}),
+    // One branch, two names: the id is the selection's, the name is only there when the catalog still has it.
+    ...(session.selection ? { engineId: session.selection.engineId, ...(currentEngine ? { engineName: currentEngine.name } : {}) } : {}),
+    // A stand-in is published with the pair it stood in for: the boolean says that, the record says what.
+    ...(session.selectionProvisional ? { selectionProvisional: true, ...provisionalFrom(engineCatalog, session.chat, provider?.model ?? '') } : {}),
     ...(session.selection?.effort ? { effort: session.selection.effort } : {}),
     ...(runningSkill() === null ? {} : { runningSkill: runningSkill() as string }),
     ...(currentRunStopReason === undefined ? {} : { runStopReason: currentRunStopReason }),
