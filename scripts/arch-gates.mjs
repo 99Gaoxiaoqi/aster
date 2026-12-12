@@ -312,7 +312,7 @@ const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootText = readFileSync(compositionRoot, 'utf8')
 const rootTotal = rootText.split(String.fromCharCode(10)).length
 const rootLogic = logicLines(rootText)
-const ROOT_CEILING = 2201
+const ROOT_CEILING = 2194
 gate(
   'composition-root-does-not-grow',
   rootLogic <= ROOT_CEILING,
