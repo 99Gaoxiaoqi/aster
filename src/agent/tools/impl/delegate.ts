@@ -16,7 +16,7 @@ import { MAX_TRANSCRIPT_CHARS } from '../../context-budget'
 import { parseSkill, type StepTarget } from '../../../main/skill-recorder'
 import { matchRef, type MatchNode } from '../../skill-target'
 import { replaySkill, type ReplayOutcome } from '../../skill-replay'
-import { runSubagents } from '../../subagents'
+import type { runSubagents as runSubagentsFn } from '../../subagents'
 import type { AgentEngine } from '../../engines/contract'
 import type { ToolFunction } from '../definitions'
 
@@ -28,6 +28,8 @@ export interface DelegatePort {
   selection(): EngineSelection | null
   subagentModel(): { engineId: string; model: string } | null
   engines(): ReadonlyMap<string, AgentEngine>
+  // Injected for the same reason executeTool is: it spawns real engines, and a test cannot have one.
+  runSubagents: typeof runSubagentsFn
 }
 
 /** What `replay_skill` needs: one file to read, one dispatch to act through. */
@@ -88,7 +90,7 @@ export async function runDelegate(
     .filter((tool) => HELPER_TOOLS.has(tool.name))
     .map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
   const callId = context?.callId ?? `delegate-${Date.now()}`
-  const outcome = await runSubagents({
+  const outcome = await port.runSubagents({
     tasks,
     callId,
     ...(context?.signal === undefined ? {} : { signal: context.signal }),

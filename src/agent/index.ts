@@ -63,7 +63,7 @@ import type { OfferedSkill } from '../shared/skill-offer'
 import {
   type SubagentDetails
 } from '../shared/agent-subagents'
-import { stopSubagent } from './subagents'
+import { runSubagents, stopSubagent } from './subagents'
 import { TOOL_FUNCTIONS, type ToolFunction } from './tools/definitions'
 import { listSkills, readSkill, skillCatalog } from './tools/impl/skills-catalog'
 import { HELPER_TOOLS, runDelegate, runSkillReplay, type DelegatePort, type ReplayPort, type ToolContext } from './tools/impl/delegate'
@@ -2315,7 +2315,8 @@ const delegatePort: DelegatePort = {
   engineCatalog: () => engineCatalog,
   selection: () => selection,
   subagentModel: () => agentModels?.subagent ?? null,
-  engines: () => engines
+  engines: () => engines,
+  runSubagents // 注入的理由同 executeTool：它会起真引擎，测试里不能有
 }
 
 const replayPort: ReplayPort = {
