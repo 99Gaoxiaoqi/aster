@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -215,6 +215,65 @@ test('an equivalent move keeps the number equal and stays green', () => {
     const run = runGate(dir)
     assert.equal(run.status, 0, `an equal count must stay green:\n${run.output}`)
     assert.doesNotMatch(ceilingGate(run)?.detail ?? '', /grew/, `nothing grew here:\n${run.output}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+// 族边界：同一个目录下的模块不许互相 import。`ipc/tabs.ts` 直接 import `ipc/skills.ts` 的内部函数，
+// 闸不会红，下一个人就会照着做——这条闸管的就是"照着做"之前的那个瞬间。
+// 三条各看一件事：
+//   ① 值 import 同目录兄弟 ⇒ 红（而且只有这一条闸红）
+//   ② `import type` 同目录兄弟 ⇒ 绿（类型被擦除，不产生运行时耦合）
+//   ③ 白名单里的条目已经不存在 ⇒ 红（清单等于现实，不是只覆盖现实）
+function siblingGate(run: GateRun): GateResult | undefined {
+  return run.gates.find((r) => r.name === 'no-sibling-imports')
+}
+
+test('a module may not import its sibling', () => {
+  const dir = makeFixture()
+  try {
+    mkdirSync(join(dir, 'src', 'main', 'ipc'), { recursive: true })
+    writeFileSync(join(dir, 'src', 'main', 'ipc', 'skills.ts'), 'export const skills = 1\n')
+    writeFileSync(join(dir, 'src', 'main', 'ipc', 'tabs.ts'), "import { skills } from './skills'\n\nexport const tabs = skills\n")
+
+    const run = runGate(dir)
+    assert.notEqual(run.status, 0, `a sibling import must be red:\n${run.output}`)
+    assert.deepEqual(run.failed, ['no-sibling-imports'], `only the sibling gate may fail here:\n${run.output}`)
+    assert.match(siblingGate(run)?.detail ?? '', /main\/ipc\/tabs\.ts -> \.\/skills/, run.output)
+    // 每个族的计数都要出现在输出里：只报总数时，读的人不知道是哪个族在溶解。
+    assert.match(siblingGate(run)?.detail ?? '', /main\/ipc=1, main\/protocol\/pages=0/, run.output)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a type-only sibling import is allowed, because it is erased', () => {
+  const dir = makeFixture()
+  try {
+    mkdirSync(join(dir, 'src', 'main', 'ipc'), { recursive: true })
+    writeFileSync(join(dir, 'src', 'main', 'ipc', 'types.ts'), 'export type Row = { id: number }\n')
+    writeFileSync(join(dir, 'src', 'main', 'ipc', 'tabs.ts'), "import type { Row } from './types'\n\nexport const tabs: Row = { id: 1 }\n")
+
+    const run = runGate(dir)
+    assert.equal(run.status, 0, `import type must stay green:\n${run.output}`)
+    assert.match(siblingGate(run)?.detail ?? '', /main\/ipc=0/, run.output)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a whitelist entry for an import that is gone is named for deletion', () => {
+  const dir = makeFixture()
+  try {
+    // 清单等于现实：条目留着而那个 import 已经不存在，和少了条目一样是谎。
+    const script = join(dir, 'arch-gates.mjs')
+    const text = readFileSync(script, 'utf8')
+    writeFileSync(script, text.replace('const KNOWN_SIBLING_IMPORTS = []', "const KNOWN_SIBLING_IMPORTS = ['main/ipc/tabs.ts -> ./skills']"))
+
+    const run = runGate(dir)
+    assert.notEqual(run.status, 0, `a stale whitelist line must be red:\n${run.output}`)
+    assert.deepEqual(run.failed, ['no-sibling-imports'], `only the sibling gate may fail here:\n${run.output}`)
+    assert.match(siblingGate(run)?.detail ?? '', /known sibling import\(s\) gone, delete the line\(s\): main\/ipc\/tabs\.ts -> \.\/skills/, run.output)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

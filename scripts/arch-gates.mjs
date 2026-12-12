@@ -319,6 +319,78 @@ gate(
   `src/main/index.ts ${rootLogic} logic lines, ${rootTotal} total (ceiling ${ROOT_CEILING} logic)`
 )
 
+/**
+ * Family boundaries: modules in the same directory may not import each other.
+ *
+ * A family is a directory the composition root hands `deps` to (`ipc/*`, `protocol/pages/*`). Two
+ * modules in one family importing each other is the first sign the boundary dissolved: the next
+ * reader cannot tell which one owns the state, and the third one imports both. What they need to share
+ * belongs in that directory's `shared.ts` or one level up - never sideways.
+ *
+ * Type-only imports are allowed: `import type` is erased, so it couples nothing at runtime and a
+ * family's public types have to live somewhere.
+ *
+ * The list below must equal reality, not merely cover it. An entry for an import that no longer exists
+ * is a hole - the day someone writes it again the gate calls it "known" - so fixing one fails this
+ * gate until its line is deleted, in the same commit. Measured on 2026-12-12: both families are at
+ * zero, because `deps` injection is what makes them independent. The list starts empty for that
+ * reason, not because nobody looked.
+ */
+const FAMILY_DIRS = ['main/ipc', 'main/protocol/pages']
+const KNOWN_SIBLING_IMPORTS = []
+
+// `import type ... from './x'` is erased; `import { type A, type B } from './x'` is too, as long as
+// every specifier is marked. A side-effect import (`import './x'`) has no `from` and is a value edge.
+const IMPORT_CLAUSE = /(^|\n)[ \t]*import\s+([\s\S]*?)\s+from\s*['"]([^'"]+)['"]/g
+const SIDE_EFFECT_ONLY = /(^|\n)[ \t]*import\s*['"]([^'"]+)['"]/g
+function isTypeOnly(clause) {
+  const trimmed = clause.trim()
+  if (trimmed.startsWith('type ')) return true
+  const named = trimmed.match(/^\{([\s\S]*)\}$/)
+  if (named === null) return false
+  const specifiers = named[1]
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+  return specifiers.length > 0 && specifiers.every((part) => part.startsWith('type '))
+}
+
+const siblingImports = []
+for (const family of FAMILY_DIRS) {
+  const dir = join(SRC, family)
+  if (!existsSync(dir)) continue
+  for (const file of sourceFiles(dir)) {
+    const text = readFileSync(file, 'utf8')
+    const here = dirname(file)
+    const record = (spec) => {
+      if (!spec.startsWith('.')) return
+      if (dirname(resolve(here, spec)) !== here) return
+      siblingImports.push(`${rel(file)} -> ${spec}`)
+    }
+    IMPORT_CLAUSE.lastIndex = 0
+    let match
+    while ((match = IMPORT_CLAUSE.exec(text))) if (!isTypeOnly(match[2])) record(match[3])
+    SIDE_EFFECT_ONLY.lastIndex = 0
+    while ((match = SIDE_EFFECT_ONLY.exec(text))) record(match[2])
+  }
+}
+siblingImports.sort()
+const knownSiblings = [...KNOWN_SIBLING_IMPORTS].sort()
+const freshSiblings = siblingImports.filter((entry) => !knownSiblings.includes(entry))
+const staleSiblings = knownSiblings.filter((entry) => !siblingImports.includes(entry))
+const perFamily = FAMILY_DIRS.map((family) => `${family}=${siblingImports.filter((e) => e.startsWith(`${family}/`)).length}`)
+gate(
+  'no-sibling-imports',
+  freshSiblings.length === 0 && staleSiblings.length === 0,
+  [
+    freshSiblings.length > 0 ? `new sibling import(s): ${freshSiblings.join(' | ')}` : null,
+    staleSiblings.length > 0 ? `known sibling import(s) gone, delete the line(s): ${staleSiblings.join(' | ')}` : null,
+    `known=${knownSiblings.length}, ${perFamily.join(', ')}`
+  ]
+    .filter((part) => part !== null)
+    .join('; ')
+)
+
 if (process.argv.includes('--json')) {
   console.log(JSON.stringify(results, null, 2))
 } else {
