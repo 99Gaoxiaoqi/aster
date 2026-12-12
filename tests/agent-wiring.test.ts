@@ -79,7 +79,7 @@ test('skill save and Undo go through the card planner and the staleness token', 
   const source = read('src/agent/index.ts')
   const write = bodyOf(source, 'async function runSkillWrite(', 2_500)
   assert.match(write, /savedSkillCard\(folder, previous, content\)/, 'the card action comes from the folder')
-  assert.match(write, /skillWriteIsCurrent\(token, generationToken\)/, 'a stale write publishes nothing')
+  assert.match(write, /skillWriteIsCurrent\(token, session\.generationToken\)/, 'a stale write publishes nothing')
   const undo = bodyOf(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000)
   assert.match(undo, /planSkillUndo\(/, 'Undo uses the tested plan')
 })
