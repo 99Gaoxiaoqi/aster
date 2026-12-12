@@ -273,7 +273,7 @@ function logicLines(text) {
  */
 const FILE_CEILING = 1000
 const GRANDFATHERED = new Map([
-  ['main/index.ts', 2953],
+  ['main/index.ts', 2835],
   ['main/browser-manager.ts', 2572],
   ['agent/index.ts', 2375],
   ['renderer/src/messages.ts', 1980],
@@ -304,15 +304,15 @@ gate(
 )
 
 /**
- * The composition root stays a composition root. `src/main/index.ts` is the assembly line: 135 imports
- * and 2,953 logic lines today. The gate holds the line at today's number so extraction can only move it
+ * The composition root stays a composition root. `src/main/index.ts` is the assembly line: 156 imports
+ * and 2,835 logic lines today. The gate holds the line at today's number so extraction can only move it
  * down. Same measurement as above: a comment added to explain an assembly step is not growth.
  */
 const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootText = readFileSync(compositionRoot, 'utf8')
 const rootTotal = rootText.split(String.fromCharCode(10)).length
 const rootLogic = logicLines(rootText)
-const ROOT_CEILING = 2953
+const ROOT_CEILING = 2835
 gate(
   'composition-root-does-not-grow',
   rootLogic <= ROOT_CEILING,
