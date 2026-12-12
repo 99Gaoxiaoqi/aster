@@ -7,10 +7,10 @@
  * What each check is for - every one of them fails on a shape this file exists to prevent:
  *
  *   R1 "a getter, not a snapshot". Every member below except four is a module-level `let` in the root:
- *      assigned during `bootstrap()`, and `browser` is reassigned on window close and on window create.
- *      A face built from values would hand the assemblies `null` (it is constructed before bootstrap
- *      assigns anything) or a dead manager. So the source is reassigned *after* construction and read
- *      back through the face.
+ *      assigned during `bootstrap()`, and `browser` is reassigned when the primary window closes and
+ *      when a new one is created. A face built from values would answer the manager of a window that
+ *      has since closed. So the source is reassigned *after* construction and read back through the
+ *      face.
  *   R2 "one derivation, not six". `browserFor`/`windowFor` are the `?? browser` / `?? mainWindow`
  *      fallbacks. If they were not here, each assembly would write its own copy, and the copy inside a
  *      `create<Family>` call would capture the root's `let` at construction time.

@@ -17,11 +17,13 @@
  *
  * Why not an object of values: every source below except `broadcast`, `contextOfEvent`,
  * `managerOfTab` and `windows` is a module-level `let` in the root that is assigned during
- * `bootstrap()` and reassigned later - `browser` is replaced on window close and on window create.
- * A snapshot taken where this file is constructed would capture `null` for all of them (construction
- * happens before `bootstrap` assigns anything) and a snapshot taken inside `registerIpc()` would go
- * stale for `browser`. So the five `read` entries are thunks and the returned object exposes them as
- * getters: `makeRootServices` is called once, the values are read at every use.
+ * `bootstrap()` and reassigned later - `browser` is replaced when the primary window closes and when a
+ * new one is created (`index.ts`, `onMainWindowClosed` and `openRegularWindow`). A snapshot taken inside
+ * `registerIpc()` would be right for a moment and then stale: the assemblies would keep serving the
+ * manager of a window that has since closed. A snapshot at module scope would be worse - that runs
+ * before `bootstrap` assigns anything, so every member would be `null`. So the five `read` entries are
+ * thunks and the returned object exposes them as getters: `makeRootServices` is called once, the values
+ * are read at every use.
  *
  * Does not own: the lifecycle of anything it exposes. It reads the root; it never constructs, starts
  * or tears down a store. Nothing here may import `../index` - that would close a cycle, and the
