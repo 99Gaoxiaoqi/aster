@@ -43,6 +43,7 @@ import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerDataClearIpc } from './ipc/data-clear'
 import { registerDataCountsIpc } from './ipc/data-counts'
 import { registerDataUndoIpc } from './ipc/data-undo'
+import { registerDefaultBrowserIpc } from './ipc/default-browser'
 import { registerCpuIpc } from './ipc/cpu'
 import { registerDownloadsIpc } from './ipc/downloads'
 import { registerDraftIpc } from './ipc/draft'
@@ -3899,31 +3900,7 @@ function registerIpc(): void {
    * to be http(s): a `file:` url here would read the local disk on behalf of a text field.
    */
 
-  /**
-   * Is this app the default browser, and if not, let the system ask.
-   *
-   * Windows lets no application make itself the default: the best an app can do is open Settings at its
-   * own page and then read the answer back from the registry. So the reply distinguishes "already" from
-   * "I opened the page" - reporting the second as success is how a setting menu becomes a lie.
-   */
-  ipcMain.handle('aster:defaultBrowser:status', () => {
-    if (process.platform !== 'win32') return { answer: 'unknown' as const, detail: '这个平台还没有实现判定' }
-    try {
-      // Electron asks the OS directly (measured 0ms on this machine); the old `reg query`
-      // subprocess blocked the main event loop for ~0.5s on every settings open.
-      return { answer: app.isDefaultProtocolClient('https') ? ('yes' as const) : ('no' as const), detail: '' }
-    } catch {
-      return { answer: 'unknown' as const, detail: '读不到系统关联' }
-    }
-  })
-
-  ipcMain.handle('aster:defaultBrowser:open', () => {
-    if (process.platform !== 'win32') return { opened: false }
-    // The documented scheme: it opens Settings at this app's default-apps page. It cannot select the
-    // app, and pretending otherwise would be the same lie as a fake success above.
-    void shell.openExternal(`ms-settings:defaultapps?registeredAppUser=${encodeURIComponent(app.getName())}`)
-    return { opened: true }
-  })
+  registerDefaultBrowserIpc({ app, shell })
 
   registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
 

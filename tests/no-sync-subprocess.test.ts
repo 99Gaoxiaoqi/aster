@@ -32,7 +32,15 @@ test('the main process does not gain a new synchronous subprocess', () => {
 })
 
 test('default-browser status does not spawn reg', () => {
-  const source = readFileSync(path.join(MAIN, 'index.ts'), 'utf8')
+  // The family may live in the composition root or in a file under `src/main/ipc/` (#92). Reading only
+  // `index.ts` would make this pass by finding nothing once the handler moves.
+  const ipcDir = path.join(MAIN, 'ipc')
+  const source = [
+    readFileSync(path.join(MAIN, 'index.ts'), 'utf8'),
+    ...readdirSync(ipcDir)
+      .filter((name) => name.endsWith('.ts'))
+      .map((name) => readFileSync(path.join(ipcDir, name), 'utf8'))
+  ].join(String.fromCharCode(10))
   const start = source.indexOf("ipcMain.handle('aster:defaultBrowser:status'")
   assert.ok(start > 0, 'the default-browser status handler moved')
   const end = source.indexOf('\n  })', start)
