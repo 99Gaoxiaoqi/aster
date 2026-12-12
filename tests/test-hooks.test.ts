@@ -46,6 +46,21 @@ const readSource = (file: string): string => {
   return readFileSync(file, 'utf8');
 };
 
+/**
+ * The composition root plus every family file under `src/main/ipc/`.
+ *
+ * A hook channel may move into its own family (#92); a check that reads only `index.ts` would then
+ * report "the hook is gone" for a file that registers it one directory away.
+ */
+const mainSources = (): string => {
+  const parts = [readSource(MAIN)];
+  const dir = path.join(REPO_ROOT, 'src', 'main', 'ipc');
+  for (const name of readdirSync(dir)) {
+    if (name.endsWith('.ts')) parts.push(readSource(path.join(dir, name)));
+  }
+  return parts.join(String.fromCharCode(10));
+};
+
 /** Index of the brace that closes the block opened by the first `{` at or after `from`. */
 const matchingBrace = (source: string, from: number): number => {
   const open = source.indexOf('{', from);
@@ -80,7 +95,7 @@ test('the flag is spelled in exactly one way, and the renderer learns it from th
 });
 
 test('the debug channel is registered only inside the guarded block', () => {
-  const main = readSource(MAIN);
+  const main = mainSources();
   const registration = main.indexOf("ipcMain.handle('aster:tabs:debugTakeOver'");
   assert.notEqual(registration, -1, 'debugTakeOver is not registered at all - the hook is gone (update this test if that is intended)');
 
@@ -97,7 +112,7 @@ test('the debug channel is registered only inside the guarded block', () => {
 test('the debug channel uses the same call as the real take-over', () => {
   // If the hook had its own path, a failure there would prove nothing about the real one: the
   // session would be exercising test code, not product code.
-  const main = readSource(MAIN);
+  const main = mainSources();
   const line = /ipcMain\.handle\('aster:tabs:debugTakeOver',\s*\([^)]*\)\s*=>\s*([^)]*?)??\s*\)\s*$/m.exec(main);
   const handler = [...main.matchAll(/ipcMain\.handle\('aster:tabs:debugTakeOver'[^\n]*/g)].map((match) => match[0]);
   assert.equal(handler.length, 1, `expected one debugTakeOver registration, found ${handler.length}`);
