@@ -3,6 +3,7 @@ import type { AgentMessage, AgentState } from '../shared/types'
 import type { QueueItem } from './message-queue'
 import type { ExclusiveAction } from './skill-write-gate'
 import type { ChatStore } from './chat-store'
+import type { EngineSelection } from '../shared/engines'
 
 /**
  * The agent session state that used to be a row of `let` bindings at the top of `agent/index.ts`.
@@ -50,5 +51,8 @@ export const session = {
    * second half of the same contract.
    */
   chats: null as ChatStore | null,
-  status: 'idle' as AgentState['status']
+  status: 'idle' as AgentState['status'],
+  selection: null as EngineSelection | null,
+  selectionProvisional: false,
+  selectionRevision: 0
 }
