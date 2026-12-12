@@ -48,7 +48,9 @@ const SCALAR_FIELDS = [
   'engineCatalog',
   'unavailableEngines',
   'piSupportKnown',
-  'cliProbeRetries'
+  'cliProbeRetries',
+  'stateRevision',
+  'mcpProblem'
 ] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 /** The two halves of one fact, written only by `runtime-error.ts` - see the exception in ②. */

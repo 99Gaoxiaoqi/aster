@@ -215,8 +215,8 @@ function systemPrompt(catalog: string): string {
       ].join('\n')
     )
   }
-  if (mcpProblem !== null) {
-    lines.push(`\nNote: part of the MCP configuration could not be read (${mcpProblem}). If a tool you expect is missing, tell the user instead of guessing.`)
+  if (session.mcpProblem !== null) {
+    lines.push(`\nNote: part of the MCP configuration could not be read (${session.mcpProblem}). If a tool you expect is missing, tell the user instead of guessing.`)
   }
   return lines.join('\n')
 }
@@ -263,7 +263,6 @@ let currentRunStopReason: SkillStopReason | undefined
 const runningSkill = (): string | null => (session.status === 'running' || session.status === 'starting' ? currentRunSkill : null)
 let rpcId = 0
 /** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
-let stateRevision = 0
 /** The runners this process can use. Rebuilt when the provider changes. */
 /** CLIs that exist but could not answer `--version`; the catalog hides them, the composer names them. */
 /** The last pi probe answer, so a manual re-check does not have to reload the ESM modules. */
@@ -307,7 +306,6 @@ async function withExclusive<T>(action: ExclusiveAction, run: () => Promise<T>):
 let effortAdjusted = false
 /** Messages waiting behind the running reply, oldest first. */
 const mcp = new McpHost()
-let mcpProblem: string | null = null
 let mcpConfigPath: string | undefined
 const pendingBrowser = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
 
@@ -353,10 +351,10 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'sendNow') {
       result = await runSendQueuedNow(sendNowHost(), message.params.id)
     } else if (message.method === 'mcpStates') {
-      result = { states: mcp.states(), problem: mcpProblem }
+      result = { states: mcp.states(), problem: session.mcpProblem }
     } else if (message.method === 'mcpReload') {
       await syncMcp(mcpConfigPath)
-      result = { states: mcp.states(), problem: mcpProblem }
+      result = { states: mcp.states(), problem: session.mcpProblem }
     } else if (message.method === 'writeSkill') {
       result = await writeSkillFromChat(message.params.chatId, undefined, message.params.schedule)
     } else if (message.method === 'offerSkill') {
@@ -1441,20 +1439,20 @@ function browserCall(method: string, args: unknown): Promise<unknown> {
 async function syncMcp(configPath: string | undefined): Promise<void> {
   if (configPath === undefined || configPath.trim() === '') {
     mcp.stopAll()
-    mcpProblem = null
+    session.mcpProblem = null
     return
   }
   try {
     const text = await readFile(configPath, 'utf8')
     const parsed = sanitizeMcpConfig(JSON.parse(text))
-    mcpProblem =
+    session.mcpProblem =
       parsed.problems.length === 0
         ? null
         : parsed.problems.map((problem) => `第 ${problem.index + 1} 项：${problem.reason}`).join('；')
     await mcp.sync(parsed.servers)
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    mcpProblem = code === 'ENOENT' ? null : `读取 mcp.json 失败：${(error as Error).message}`
+    session.mcpProblem = code === 'ENOENT' ? null : `读取 mcp.json 失败：${(error as Error).message}`
     mcp.stopAll()
   }
 }
@@ -2371,7 +2369,7 @@ function currentState(): AgentState {
   const currentEngine = session.selection ? engineById(session.engineCatalog, session.selection.engineId) : undefined
   return {
     status: session.status,
-    revision: ++stateRevision,
+    revision: ++session.stateRevision,
     configured: providerConfigured(provider),
     providerLabel: provider ? safeHost(provider.baseUrl) : '',
     model: session.selection?.model ?? provider?.model ?? '',
