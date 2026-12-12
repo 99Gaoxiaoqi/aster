@@ -13,7 +13,9 @@ import { join } from 'node:path'
 import type { AsterPageDeps } from '../types'
 
 export function newtabPage(url: URL, deps: AsterPageDeps): Response | Promise<Response> {
-  const rendererRoot = join(__dirname, '../renderer')
+  // The built renderer directory comes from the composition root: a relative `__dirname` would point
+  // at `protocol/pages/`, one level deeper than the old inline branch did.
+  const rendererRoot = deps.rendererRoot
   if (url.pathname.startsWith('/assets/')) return deps.serveBuiltFile(rendererRoot, url.pathname)
   const shell = join(rendererRoot, 'newtab.html')
   if (!existsSync(shell)) {
