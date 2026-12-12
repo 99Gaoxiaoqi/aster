@@ -50,9 +50,9 @@ import { createDownloadsCommands, type DownloadsCommands, type DownloadsPageData
 import type { ActivityPageData } from './protocol/types'
 import { serveBuiltFile } from './protocol/serve-built'
 import { newtabBlob } from './newtab-blob'
-import { registerDefaultBrowserIpc } from './ipc/default-browser'
+
 import { registerCpuIpc } from './ipc/cpu'
-import { registerDownloadsIpc } from './ipc/downloads'
+
 import { registerDraftIpc } from './ipc/draft'
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
@@ -64,7 +64,7 @@ import { registerKeybindingsIpc } from './ipc/keybindings'
 import { registerLayoutIpc } from './ipc/layout'
 import { registerLinkClickIpc } from './ipc/link-click'
 import { registerMcpIpc } from './ipc/mcp'
-import { registerMediaIpc } from './ipc/media'
+
 
 import { registerPageIpc } from './ipc/page'
 import { registerPermissionIpc } from './ipc/permission'
@@ -74,6 +74,7 @@ import { registerProfilesIpc } from './ipc/profiles'
 import { registerRemoteIpc } from './ipc/remote'
 import { makeRootServices } from './ipc/root-services'
 import { assembleWindowTab } from './ipc/assembly/window-tab'
+import { assembleDownloadsMedia } from './ipc/assembly/downloads-media'
 import { registerRoutesIpc } from './ipc/routes'
 import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSearchIpc } from './ipc/search'
@@ -89,7 +90,7 @@ import { registerSleepIpc } from './ipc/sleep'
 import { registerSpacesIpc } from './ipc/spaces'
 
 import { registerTestHooksIpc } from './ipc/test-hooks'
-import { registerUpdateIpc } from './ipc/update'
+
 import { registerToolbarIpc } from './ipc/toolbar'
 
 import { registerZoomIpc } from './ipc/zoom'
@@ -2829,8 +2830,12 @@ function registerIpc(): void {
   registerSignInsIpc({ signIns: () => signIns })
   registerLoginIpc({ browser: () => browser, managerOfTab, webSession: () => webSession })
   registerActivityIpc({ activity: () => activity, browserFor })
-  registerDownloadsIpc({ downloads: () => downloads, browserFor })
-  registerMediaIpc({ mediaManager: () => mediaManager, browserFor })
+  assembleDownloadsMedia(root, {
+    downloads: () => downloads,
+    mediaManager: () => mediaManager,
+    app,
+    shell
+  })
   /**
    * What clearing would cost, read now rather than remembered.
    *
@@ -2839,11 +2844,9 @@ function registerIpc(): void {
    * was nothing", which is why this never estimates.
    */
 
-  registerDefaultBrowserIpc({ app, shell })
 
   registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
 
-  registerUpdateIpc({ app })
 
   // `keyOverrides` stays the root's variable: the startup load and every new window's binder read it.
   // The setter below is a direct assignment, so the read after it sees the new table.
