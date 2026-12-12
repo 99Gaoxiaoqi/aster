@@ -50,13 +50,13 @@ import { createDownloadsCommands, type DownloadsCommands, type DownloadsPageData
 import type { ActivityPageData } from './protocol/types'
 import { serveBuiltFile } from './protocol/serve-built'
 import { newtabBlob } from './newtab-blob'
-import { registerDefaultBrowserIpc } from './ipc/default-browser'
+
 import { registerCpuIpc } from './ipc/cpu'
-import { registerDownloadsIpc } from './ipc/downloads'
+
 import { registerDraftIpc } from './ipc/draft'
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
-import { registerGroupsIpc } from './ipc/groups'
+
 import { registerHistoryIpc } from './ipc/history'
 import { registerImportIpc } from './ipc/import'
 import { registerLoginIpc } from './ipc/login'
@@ -64,14 +64,17 @@ import { registerKeybindingsIpc } from './ipc/keybindings'
 import { registerLayoutIpc } from './ipc/layout'
 import { registerLinkClickIpc } from './ipc/link-click'
 import { registerMcpIpc } from './ipc/mcp'
-import { registerMediaIpc } from './ipc/media'
-import { registerOrganizeIpc } from './ipc/organize'
+
+
 import { registerPageIpc } from './ipc/page'
 import { registerPermissionIpc } from './ipc/permission'
 import { registerPinsIpc } from './ipc/pins'
 import { registerPreviewIpc } from './ipc/preview'
 import { registerProfilesIpc } from './ipc/profiles'
 import { registerRemoteIpc } from './ipc/remote'
+import { makeRootServices } from './ipc/root-services'
+import { assembleWindowTab } from './ipc/assembly/window-tab'
+import { assembleDownloadsMedia } from './ipc/assembly/downloads-media'
 import { registerRoutesIpc } from './ipc/routes'
 import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSearchIpc } from './ipc/search'
@@ -85,11 +88,11 @@ import { registerSiteIpc } from './ipc/site'
 import { registerSuggestIpc } from './ipc/suggest'
 import { registerSleepIpc } from './ipc/sleep'
 import { registerSpacesIpc } from './ipc/spaces'
-import { registerTabsIpc } from './ipc/tabs'
+
 import { registerTestHooksIpc } from './ipc/test-hooks'
-import { registerUpdateIpc } from './ipc/update'
+
 import { registerToolbarIpc } from './ipc/toolbar'
-import { registerWindowIpc } from './ipc/window'
+
 import { registerZoomIpc } from './ipc/zoom'
 import { registerShortcuts } from './shortcuts'
 import { QuitHold } from './quit-hold'
@@ -2711,24 +2714,17 @@ function registerIpc(): void {
     userDataDir: () => app.getPath('userData')
   })
 
-  const browserFor = (event: Electron.IpcMainInvokeEvent): BrowserManager | null =>
-    contextOfEvent(event)?.browser ?? browser
-  const windowFor = (event: Electron.IpcMainInvokeEvent): BrowserWindow | null =>
-    contextOfEvent(event)?.win ?? mainWindow
+  const root = makeRootServices({ read: { settings: () => settings, browser: () => browser, agent: () => agent, activityRuntime: () => activityRuntime, siteSearch: () => siteSearch, mainWindow: () => mainWindow }, live: { broadcast, contextOfEvent, managerOfTab, windows } })
+  const { browserFor } = root
 
-  registerWindowIpc({
-    windowFor,
-    contextOfEvent,
+  assembleWindowTab(root, {
     openNewRegularWindow,
-    // The family is typed against the slice it reads; the value it passes is the full context that
-    // `contextOfEvent` returned, so the widening back to `WindowContext` is exact.
-    moveLittleToRegular: (context) => moveLittleToRegular(context as WindowContext),
-    app
+    moveLittleToRegular,
+    app,
+    spaces: () => spaces,
+    openPrivateWindow,
+    agent: () => agent
   })
-
-  registerTabsIpc({ browserFor, spaces: () => spaces, openPrivateWindow })
-  registerGroupsIpc({ browserFor })
-  registerOrganizeIpc({ browserFor, agent: () => agent })
   registerTestHooksIpc({ browserFor })
 
   registerLayoutIpc({ browserFor })
@@ -2834,8 +2830,12 @@ function registerIpc(): void {
   registerSignInsIpc({ signIns: () => signIns })
   registerLoginIpc({ browser: () => browser, managerOfTab, webSession: () => webSession })
   registerActivityIpc({ activity: () => activity, browserFor })
-  registerDownloadsIpc({ downloads: () => downloads, browserFor })
-  registerMediaIpc({ mediaManager: () => mediaManager, browserFor })
+  assembleDownloadsMedia(root, {
+    downloads: () => downloads,
+    mediaManager: () => mediaManager,
+    app,
+    shell
+  })
   /**
    * What clearing would cost, read now rather than remembered.
    *
@@ -2844,11 +2844,9 @@ function registerIpc(): void {
    * was nothing", which is why this never estimates.
    */
 
-  registerDefaultBrowserIpc({ app, shell })
 
   registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
 
-  registerUpdateIpc({ app })
 
   // `keyOverrides` stays the root's variable: the startup load and every new window's binder read it.
   // The setter below is a direct assignment, so the read after it sees the new table.
