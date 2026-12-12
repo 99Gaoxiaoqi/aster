@@ -17,7 +17,7 @@
  * knows how to look for: one of those that appears in no list was not found, and that is a fact only
  * the search can supply - the catalog simply has no row for it.
  */
-import type { EngineInfo } from './engines'
+import type { EngineInfo, EngineReasonCode } from './engines'
 import { CLAUDE_ENGINE, CODEX_ENGINE } from './engines'
 
 export type EngineSettingsState = 'ready' | 'needs-config' | 'missing' | 'unusable'
@@ -29,6 +29,14 @@ export interface EngineSettingsRow {
   state: EngineSettingsState
   /** Why it is not ready, verbatim from the agent. Absent for `ready`, and for `missing` (nothing said anything). */
   reason?: string
+  /**
+   * Why one of the in-app runners is not ready - our own reason, as a code.
+   *
+   * It travels through this row because the row is what the panel renders: leaving the code behind in
+   * the catalog would make the renderer's `reasonCode` branch dead, and a dead branch that compiles is
+   * how "we localised it" gets reported without a single Chinese sentence reaching the screen.
+   */
+  reasonCode?: EngineReasonCode
   /** The installed CLI's version, when the search reported one. */
   version?: string
   /** How many models the engine offers. A ready engine offering none cannot start a turn. */
@@ -78,6 +86,7 @@ export const engineSettingsRows = (input: EngineSettingsInput): EngineSettingsRo
             ? 'needs-config'
             : 'unusable',
       ...(engine.reason === undefined || engine.reason.trim() === '' ? {} : { reason: engine.reason }),
+      ...(engine.reasonCode === undefined ? {} : { reasonCode: engine.reasonCode }),
       ...(engine.version === undefined ? {} : { version: engine.version }),
       models: engine.models.length
     })
