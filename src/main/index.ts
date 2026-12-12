@@ -1,17 +1,13 @@
-import { BrowserWindow, Notification, app, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
+import { BrowserWindow, Notification, app, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session as electronSession, shell, type DownloadItem } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 
-import { placeSelectionBar, selectionBarSize } from '../shared/selection-bar-model'
 import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
 import { historySummary } from './history-summary'
 import { applyFontScale, assertFontScaleAnchor } from './page-tokens'
 import { UndoSnapshot } from './undo-snapshot'
-import { SELECTION_EVENT_CHANNEL, SELECTION_PLACE_CHANNEL, selectionEventOf } from '../shared/selection-protocol'
-import { selectionCopy } from '../shared/selection-copy'
-import { writeRefusal } from '../shared/selection-write'
 import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
@@ -55,6 +51,7 @@ import { registerImportIpc } from './ipc/import'
 import { registerLoginIpc } from './ipc/login'
 import { registerKeybindingsIpc } from './ipc/keybindings'
 import { registerLayoutIpc } from './ipc/layout'
+import { registerLinkClickIpc } from './ipc/link-click'
 import { registerMcpIpc } from './ipc/mcp'
 import { registerMediaIpc } from './ipc/media'
 import { registerOrganizeIpc } from './ipc/organize'
@@ -67,6 +64,7 @@ import { registerRemoteIpc } from './ipc/remote'
 import { registerRoutesIpc } from './ipc/routes'
 import { registerScheduledIpc } from './ipc/scheduled'
 import { registerSearchIpc } from './ipc/search'
+import { registerSelectionEventsIpc } from './ipc/selection-events'
 import { registerSettingsIpc } from './ipc/settings'
 import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerSignInsIpc } from './ipc/signins'
@@ -94,7 +92,6 @@ import { SettingsStore } from './settings-store'
 import { SearchStore } from './search-store'
 import { BEHAVIOUR_DEFAULTS } from './settings-rules'
 import { renderQuickLookControls } from './quick-look-controls'
-import { LINK_CLICK_CHANNEL, linkClickReportOf } from '../shared/quick-look'
 import { AuditLog, AUDIT_LOG_FILE } from './audit-log'
 import { RemoteAccess } from './remote-access'
 import { RemoteSecretStore } from './remote-secrets'
@@ -2911,95 +2908,14 @@ function newtabBlob(): { closed: unknown[]; frequent: Array<{ url: string; title
   }
 }
 
-  // The selection bar, page half arrives here (see src/preload/page-selection.ts for the page end).
-  //
-  // Two rules are enforced here rather than in the page: the placement is computed by the shared model from
-  // the viewport main knows, and the tab is found from the sender rather than from the payload. A page can
-  // put any tab id it likes in a message; it cannot choose which webContents sent it.
-  ipcMain.on(SELECTION_EVENT_CHANNEL, (event, payload: unknown) => {
-    const refuse = (reason: string): void => {
-      selectionRefusals.note(reason)
-      if (!event.sender.isDestroyed()) event.sender.send(SELECTION_PLACE_CHANNEL, { kind: 'ignored', reason })
-    }
-    const manager = managerOfContents(event.sender.id)
-    const tabId = manager?.tabIdOfWebContents(event.sender.id) ?? null
-    if (tabId === null) return refuse(manager === null ? 'browser-not-ready' : 'tab-not-found')
-    const message = selectionEventOf(payload)
-    if (message === null) return refuse('payload-rejected')
-    const pageHost = (() => {
-      try {
-        return new URL(manager?.webContentsOf(tabId)?.getURL() ?? '').hostname.replace(/^www\./, '')
-      } catch {
-        return ''
-      }
-    })()
-    if (message.kind === "action") {
-      if (message.action === 'hide-site') {
-        if (pageHost !== '') {
-          settings?.hideSelectionSite(pageHost)
-          broadcast({ type: 'settings', settings: settings?.publicPath() })
-        }
-        if (!event.sender.isDestroyed()) event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
-        return
-      }
-      if (message.action === 'explain' || message.action === 'ask' || message.action === 'rewrite') {
-        // A password field has no bar in the first place; this repeats the rule at the boundary for
-        // the same reason the text rules do - a page can post an action itself.
-        const target = message.target ?? null
-        if (target?.password === true) return refuse('password-target')
-        if (manager === null || manager === undefined || selectionCards === null) return refuse('cards-not-ready')
-        selectionCards.begin({
-          manager,
-          tabId,
-          kind: message.action,
-          text: message.text,
-          rect: message.rect ?? { x: 0, y: 0, width: 1, height: 1 },
-          target
-        })
-        return
-      }
-      manager?.selectionAction(tabId, message.action, message.text)
-      return
-    }
-    if (message.kind === "clear") {
-      event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
-      return
-    }
-    // A site where the eye button was used has no bar, before any geometry is computed.
-    if (pageHost !== '' && settings?.getSkillsSettings().hiddenSelectionSites.includes(pageHost)) {
-      event.sender.send(SELECTION_PLACE_CHANNEL, { kind: "clear" })
-      return
-    }
-    const viewport = manager?.viewportOf(tabId) ?? null
-    if (viewport === null) return refuse('tab-went-away')
-    const copy = selectionCopy(pageLanguage())
-    const target = message.target ?? null
-    const canWrite = writeRefusal(target) === null
-    const actions = [
-      { id: 'copy', label: copy.actions.copy, text: message.text },
-      { id: 'translate', label: copy.actions.translate, title: copy.actions.translateTitle, text: message.text },
-      { id: 'explain', label: copy.actions.explain, title: copy.actions.explainTitle, text: message.text },
-      { id: 'ask', label: copy.actions.ask, title: copy.actions.askTitle, text: message.text },
-      ...(canWrite
-        ? [{ id: 'rewrite', label: copy.actions.rewrite, title: copy.actions.rewriteTitle, text: message.text }]
-        : []),
-      { id: 'hide-site', label: copy.actions.hideSite, title: copy.actions.hideSiteTitle }
-    ]
-    const placement = placeSelectionBar(
-      message.rect,
-      viewport,
-      selectionBarSize(
-        actions.map((action) => action.label),
-        Math.max(1, viewport.width - 2 * 8)
-      )
-    )
-    event.sender.send(SELECTION_PLACE_CHANNEL, {
-      kind: "place",
-      x: placement.left,
-      y: placement.top,
-      actions
-    })
-  })
+registerSelectionEventsIpc({
+  selectionRefusals,
+  managerOfContents,
+  settings: () => settings,
+  broadcast,
+  selectionCards: () => selectionCards,
+  pageLanguage
+})
 
   serveInternalRequest = async (request: Request) => {
     const url = new URL(request.url)
@@ -3791,13 +3707,6 @@ function registerIpc(): void {
     windows
   })
 
-  /**
-   * Importing from another browser: detection, preview and the run.
-   *
-   * Detection and preview are read in the Node worker, so opening Welcome never blocks on another
-   * browser's Local State or a session file. The run is one at a time: a second request answers `busy`
-   * instead of copying extension data and cookies over the first.
-   */
   registerImportIpc({ importSourceRoot, importHost })
   /**
    * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
@@ -3812,21 +3721,7 @@ function registerIpc(): void {
   // channel it cannot see is a channel it cannot prove is handled.
   registerPageIpc({ browserFor, contextOfEvent })
 
-  /**
-   * A page reported a click on a link, because its preload was told the setting is on.
-   *
-   * The tab is resolved from the sender, never from the payload: a page may put anything in a payload,
-   * and "which tab is this" is a fact only the process that owns the view can answer.
-   */
-  ipcMain.on(LINK_CLICK_CHANNEL, (event, payload: unknown) => {
-    if (settings?.getBehaviour().openLinksInQuickLook !== true) return
-    const report = linkClickReportOf(payload)
-    if (report === null) return
-    const manager = managerOfContents(event.sender.id)
-    const tabId = manager?.tabIdOfWebContents(event.sender.id) ?? null
-    if (tabId === null) return
-    manager?.openQuickLookFromClick(tabId, report.url, report.rect)
-  })
+  registerLinkClickIpc({ settings: () => settings, managerOfContents })
   registerRoutesIpc({ settings: () => settings, browser: () => browser })
   registerSpacesIpc({ spaces: () => spaces, broadcast, profileState })
   registerProfilesIpc({ profiles: () => profiles, profileState, broadcast, remote: () => remote, removeProfile })
@@ -3858,21 +3753,11 @@ function registerIpc(): void {
    * draws it. `SiteTrust`'s `unknown` branch has no `secure` field, so "we could not tell" cannot be rendered
    * as a padlock without narrowing the type first.
    */
-  /**
-   * The search engine's suggestions for what the address bar has typed.
-   *
-   * Bounded by the module's own timeout, and it answers [] rather than throwing: the address bar shows local
-   * results first, and a suggestion service that is slow or down must not turn into an error on that line.
-   */
   registerSuggestIpc()
   
   registerSiteIpc({ managerOfTab })
   registerPreviewIpc({ managerOfTab })
 
-  /**
-   * Watching for a page that eats CPU. Only pages that stay above the threshold are reported, and a page that
-   * recovers is reported as recovered - an alarm nobody can cancel is a banner the person learns to ignore.
-   */
   registerCpuIpc({ browser: () => browser, windows, app, broadcast })
 
   registerAgentPresenceIpc({ browserFor })
@@ -3892,12 +3777,6 @@ function registerIpc(): void {
    * The cache size and the cookie count are the two that can only be read from Electron, so both
    * are here; the two file-backed counts come from their stores. A count of 0 has to mean "there
    * was nothing", which is why this never estimates.
-   */
-  /**
-   * Ask the feed whether there is something newer.
-   *
-   * The url comes from the renderer so the field can be edited without a restart, and it is required
-   * to be http(s): a `file:` url here would read the local disk on behalf of a text field.
    */
 
   registerDefaultBrowserIpc({ app, shell })
