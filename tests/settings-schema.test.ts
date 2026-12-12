@@ -83,7 +83,6 @@ const COMPLETE: Settings = {
   remoteHostname: '',
   remoteAutoOffHours: 24,
   translate: {
-    display: 'replace',
     always: ['example.com'],
     never: ['bank.test']
   }
@@ -246,4 +245,19 @@ test('a wrong value and a missing field in the same block are reported as differ
   assert.ok(reason.includes('newTabUrl'), reason)
   assert.equal(reason.includes('homepageUrl'), false, 'a completion is not a repair')
   assert.ok(report.missing.includes('appearance.homepageUrl'))
+})
+test('the translate block stores the two site lists and nothing else', () => {
+  // P2 of #25, stated as a key list rather than a mood: `display` promised a bilingual mode that no
+  // code ever drew, and a settings file keeps promising it to everyone who reads the schema afterwards.
+  const translate = SETTINGS_SCHEMA.translate
+  assert.deepEqual(Object.keys(translate.default ?? {}).sort(), ['always', 'never'])
+})
+
+test('a file written by the older build loses only the retired key, and says nothing about it', () => {
+  // P3: this key exists on machines in the wild. Reading must not fail, and must not warn - a warning
+  // about a field nobody can act on is noise on every launch.
+  const older = { ...structuredClone(COMPLETE), translate: { display: 'bilingual', always: ['example.com'], never: [] } }
+  const { value, report } = readSettings(older as unknown)
+  assert.deepEqual(value.translate, { always: ['example.com'], never: [] })
+  assert.equal(reportIsQuiet(report), true, 'the retired key turned into a repair report')
 })

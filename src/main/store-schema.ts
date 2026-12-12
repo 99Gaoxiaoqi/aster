@@ -48,6 +48,16 @@ export interface FieldSpec {
    */
   parse?: (raw: unknown) => unknown
   /**
+   * For `custom`: keys this build has **retired** inside that block.
+   *
+   * A field that is deleted from the code is still sitting in every saved file, and the parser drops it -
+   * which the report would otherwise call an unknown key, on every launch, forever, for every person who
+   * ever saved settings. Naming the key here says "we wrote this, we stopped writing it, this is not a
+   * finding": it disappears from the value and from the log. Without it, deleting a field is never
+   * actually finished.
+   */
+  retired?: readonly string[]
+  /**
    * For `stringArray`: how many entries to keep.
    * An over-long list is truncated rather than rejected; the entries that survive are still real.
    */
@@ -182,6 +192,11 @@ const readField = (
         // that matters. A key the file did mention with a different value is a repair.
         else if (!had && has) filled.push(key)
         else if (!sameValue(before[key], after[key])) changed.push(key)
+      }
+      const retired = new Set(spec.retired ?? [])
+      for (let index = dropped.length - 1; index >= 0; index--) {
+        const key = dropped[index] as string
+        if (retired.has(key)) dropped.splice(index, 1)
       }
       const parts: string[] = []
       if (changed.length > 0) parts.push(`fields ${changed.join(', ')}`)
