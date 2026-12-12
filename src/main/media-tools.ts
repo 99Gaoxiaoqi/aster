@@ -237,20 +237,40 @@ export class MediaTools {
       await mkdir(this.dir, { recursive: true })
       const missing = TOOLS.filter((tool) => !existsSync(this.path(tool)))
       if (missing.length === 0) return
-      let done = 0
-      for (const tool of missing) {
-        this.progress(tool, done, 0)
-        const version = await this.fetchTool(tool, specs[tool], (received) =>
-          this.progress(tool, done + received, 0)
-        )
-        this.versions = { ...this.versions, [tool]: version }
-        done += 1
+      // The three downloads are independent, so they run together: the wait is the slowest tool, not the sum.
+      // A failure is recorded against the tool that produced it and the other two still land, which is what
+      // makes a retry a retry of one tool - `ensure()` recomputes `missing` from the disk every time.
+      const received = new Map<MediaToolName, number>()
+      const reportBytes = (tool: MediaToolName, bytes: number): void => {
+        received.set(tool, bytes)
+        let total = 0
+        for (const value of received.values()) total += value
+        this.progress(tool, total, 0)
       }
+      const results = await Promise.allSettled(
+        missing.map((tool) =>
+          this.fetchTool(tool, specs[tool], (bytes) => reportBytes(tool, bytes)).then((version) => {
+            this.versions = { ...this.versions, [tool]: version }
+            return tool
+          })
+        )
+      )
       this.installing = null
+      const failed = results.flatMap((result, index) =>
+        result.status === 'rejected' ? [{ tool: missing[index], reason: result.reason }] : []
+      )
+      if (failed.length > 0) {
+        const named = failed.map((entry) => entry.tool).join(', ')
+        const first = failed[0]?.reason
+        const reason = first instanceof Error ? first.message : String(first)
+        this.error = `${named}: ${reason}`
+        this.publish()
+        throw new Error(this.error, { cause: first })
+      }
       this.publish()
     } catch (error) {
       this.installing = null
-      this.error = error instanceof Error ? error.message : String(error)
+      this.error = this.error ?? (error instanceof Error ? error.message : String(error))
       this.publish()
       throw new Error(this.error, { cause: error })
     }
