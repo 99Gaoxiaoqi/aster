@@ -917,8 +917,14 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skills-button:disabled { color: var(--ink-faint); }
 /* The row above changes on hover and these did not: on one page, a list item answered the pointer and
    the buttons next to it did not, which reads as "this control is dead". Same token as the row, so the
-   page has one hover colour rather than two that drift. */
-.skills-button:hover:not(:disabled) { background: var(--wash); }
+   page has one hover colour rather than two that drift.
+
+   `:not(.primary)` is load-bearing, not tidiness: this selector is three classes deep, so it outranks
+   `.primary`'s single class and repainted the filled action as a grey one on hover - the button stopped
+   looking like the page's main action exactly while the pointer was on it. Measured in a real window:
+   background went from `rgb(13,106,196)` to `rgba(0,0,0,0.03)` when the pointer arrived. The filled
+   button keeps its own feedback (`.primary:hover` brightens it). */
+.skills-button:not(.primary):hover:not(:disabled) { background: var(--wash); }
 .skills-list-item { display: flex; flex-direction: column; gap: 4px; }
 .skills-item-actions { display: flex; gap: 4px; padding: 0 8px 4px; }
 .skills-action { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }

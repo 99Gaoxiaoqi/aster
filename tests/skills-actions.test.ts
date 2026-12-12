@@ -37,9 +37,22 @@ test('the three skills controls answer the pointer the way the rows above them d
   assert.match(row, /var\(--wash\)/, 'the row hover changed its colour token, so the buttons below are stale')
 
   // Same token, not merely "some rule exists": one page with two hover colours drifts apart quietly.
-  for (const selector of ['.skills-button:hover:not(:disabled)', '.skills-action:hover:not(:disabled)']) {
+  // The button rule excludes `.primary`, and that exclusion is the difference between "the main action
+  // answers the pointer" and "the main action stops being the main action while you point at it" - the
+  // three-class selector outranks `.primary`'s single class, which repainted the filled button grey.
+  for (const selector of ['.skills-button:not(.primary):hover:not(:disabled)', '.skills-action:hover:not(:disabled)']) {
     assert.match(block(text, selector), /var\(--wash\)/, `${selector} does not use the row's hover token`)
   }
+  assert.match(block(text, '.primary:hover:not(:disabled)'), /filter: brightness/, 'the filled button lost its own pointer feedback')
+  // No rule may repaint a primary button's background on hover: it has one fill, and hover brightens it.
+  // Comments carry the word `primary` too, and a comment is not a selector: strip them before scanning,
+  // or this check reports prose as a rule (which is how it failed the first time it ran).
+  const bare = text.replace(/\/\*[\s\S]*?\*\//g, '')
+  const repaints = [...bare.matchAll(/([^{}]*:hover[^{}]*)\{([^}]*)\}/g)].filter(([, selector, body]) => {
+    const reachesPrimary = selector.split(',').some((part) => /primary/.test(part) && !/:not\(\s*\.primary\s*\)/.test(part))
+    return reachesPrimary && /background:/.test(body)
+  })
+  assert.deepEqual(repaints.map(([, selector]) => selector.trim().split(String.fromCharCode(10)).pop()?.trim()), [], 'a hover rule repaints a primary button background')
   // The active tab must not look like a second selection while hovered.
   const tab = block(text, '.skills-tab:not(.active):hover')
   assert.match(tab, /var\(--wash\)/)
