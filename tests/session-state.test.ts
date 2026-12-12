@@ -62,19 +62,26 @@ const read = (relative: string): string => {
  * A function-local declaration is in some other node's body, which is why it does not appear here - the
  * distinction the two text-based attempts could not make.
  */
-const topLevelDeclarations = (text: string, name: string): string[] => {
+const topLevelDeclarations = (text: string, name: string): Array<{ name: string; line: number }> => {
   let ast
   try {
     ast = parse(text, { sourceType: 'module', plugins: ['typescript', 'jsx'] })
   } catch {
-    return [] // a file this parser cannot read cannot declare our field either; tsc will have something to say
+    // A file this parser cannot read is a file tsc and the architecture gates are already failing on, and
+    // this assertion does not repeat their work. Written down because a silent `[]` looks like deliberate
+    // leniency, and the next reader deserves to know it is a division of labour rather than a choice.
+    return []
   }
-  const found: string[] = []
+  const found: Array<{ name: string; line: number }> = []
   for (const node of ast.program.body) {
     const declaration = node.type === 'ExportNamedDeclaration' && node.declaration != null ? node.declaration : node
     if (declaration.type !== 'VariableDeclaration') continue
     for (const declarator of declaration.declarations) {
-      if (declarator.id.type === 'Identifier' && declarator.id.name === name) found.push(name)
+      if (declarator.id.type === 'Identifier' && declarator.id.name === name) {
+        // The line number matters: a failure that says only "somewhere in this file" turns a reading into a
+        // grep for the person who has to act on it.
+        found.push({ name, line: declarator.loc?.start.line ?? 0 })
+      }
     }
   }
   return found
@@ -102,7 +109,7 @@ test('② every field is declared once, in the shell, and no longer as a let in 
     // and the anchored pattern misses it silently. `Program.body` has neither problem.
     const declarations = sources
       .filter((entry) => entry.text.includes(field))
-      .flatMap((entry) => topLevelDeclarations(entry.text, field).map((name) => `${entry.file}:${name}`))
+      .flatMap((entry) => topLevelDeclarations(entry.text, field).map((found) => `${entry.file}:${found.line}`))
     assert.deepEqual(
       declarations,
       [],
