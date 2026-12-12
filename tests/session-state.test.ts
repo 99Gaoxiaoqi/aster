@@ -32,7 +32,14 @@ const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
 const ARRAY_FIELDS = ['wireHistory', 'transcript', 'queue'] as const
-const SCALAR_FIELDS = ['runtimeError', 'engineGeneration', 'generationToken', 'generation', 'exclusiveAction'] as const
+const SCALAR_FIELDS = [
+  'runtimeError',
+  'engineGeneration',
+  'generationToken',
+  'generation',
+  'exclusiveAction',
+  'status'
+] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 
 const walk = (dir: string, out: string[] = []): string[] => {
@@ -241,4 +248,17 @@ test('③-null the storage field starts as a literal null, not a convenience ins
   // `null as ChatStore | null` wraps the literal in a TSAsExpression; strip it before judging.
   const value = chats.type === 'ObjectProperty' && chats.value.type === 'TSAsExpression' ? chats.value.expression : chats.value
   assert.equal(value.type, 'NullLiteral', `chats must start as null, found ${value.type}`)
+})
+
+// ⑥ The status field reaches the renderer through `currentState()`, and there it cannot be a shorthand: an
+// object shorthand can only name a binding in scope, so `{ status }` became `{ status: session.status }`.
+// That expansion makes the *key* part of the cross-process protocol - the renderer looks for `status`. Rename
+// it, or collapse it back to a shorthand, and the value still has the right type while the field silently
+// stops arriving.
+//
+// This is a text assertion, not an AST one like ⑤, and that is a deliberate downgrade I want visible: it pins
+// the exact line rather than the property's shape. It is weaker, and it is enough for the failure above.
+test('⑥ the state snapshot still sends the key called status, reading from the shell', () => {
+  const occurrences = index.split('\n').filter((line) => /^\s*status: session\.status,\s*$/.test(line))
+  assert.equal(occurrences.length, 1, `expected one "status: session.status," in the snapshot, found ${occurrences.length}`)
 })
