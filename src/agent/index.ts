@@ -1,6 +1,5 @@
-import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { SKILL_FILE_NAME, skillDirectory, skillFilePath, skillId } from '../main/skill-path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { skillDirectory, skillFilePath, skillId } from '../main/skill-path'
 import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
 import type { EngineInfo, EngineModelInfo, EngineSelection } from '../shared/engines'
 import {
@@ -35,7 +34,7 @@ import { selectionTaskPrompt } from './selection-task'
 import type { SelectionTaskRequest } from '../shared/selection-card'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
-import { buildSkillCatalog, summarizeSkill } from './skill-catalog'
+import { summarizeSkill } from './skill-catalog'
 import { fitToBudget, MAX_TRANSCRIPT_CHARS, type WireMessageLike } from './context-budget'
 import {
   buildEngineSet,
@@ -72,6 +71,7 @@ import {
 } from '../shared/agent-subagents'
 import { runSubagents, stopSubagent } from './subagents'
 import { TOOL_FUNCTIONS, type ToolFunction } from './tools/definitions'
+import { listSkills, readSkill, skillCatalog } from './tools/impl/skills-catalog'
 
 interface UtilityPort {
   on(event: 'message', listener: (event: { data: unknown }) => void): void
@@ -1360,7 +1360,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
     emitState()
   }
 
-  const prompt = systemPrompt(await skillCatalog())
+  const prompt = systemPrompt(await skillCatalog(skillsDirectory))
   if (token !== generationToken) throw new Error('Stopped by the user.')
   const result = await engine.completeTurn({
     history: wireHistory,
@@ -1744,10 +1744,10 @@ async function selectionTurn(request: SelectionTaskRequest): Promise<{ text: str
 
 /** Existing skills, one line each, so the writer can choose to update rather than duplicate. */
 async function describeExistingSkills(): Promise<{ text: string; names: string[] }> {
-  const entries = await listSkills().catch(() => [])
+  const entries = await listSkills(skillsDirectory).catch(() => [])
   const lines: string[] = []
   for (const entry of entries) {
-    const content = await readSkill(entry.name).catch(() => '')
+    const content = await readSkill(skillsDirectory, entry.name).catch(() => '')
     const description = parseSkillFile(content).meta.description ?? summarizeSkill(content, 100)
     lines.push(`- ${entry.name}${description === '' ? '' : `: ${description}`}`)
   }
@@ -1848,13 +1848,13 @@ async function runSkillWrite(
     const written = await changeSkills(skillsDirectory!, async () => {
       // Listed inside the lock, so the choice is made against the folder as it is now, not as it was when
       // the prompt was built.
-      const onDisk = (await listSkills().catch(() => [])).map((entry) => entry.name)
+      const onDisk = (await listSkills(skillsDirectory).catch(() => [])).map((entry) => entry.name)
       const plan = planSkillFolder({ declared, name, existing: onDisk }, suggestionSkillName)
       const folder = plan.id
       // Only a declared replacement has anything to keep: a new folder's Undo deletes it, and a snapshot of
       // somebody else's skill would make Undo overwrite it.
       const previous = plan.mode === 'replace'
-        ? await readSkill(folder).catch((error: unknown) => {
+        ? await readSkill(skillsDirectory, folder).catch((error: unknown) => {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
             throw error
           })
@@ -2268,7 +2268,7 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
     // Undo means "I do not want this", and a run still using it would read a file that is about to go.
     // Stopping first is what keeps that from arriving as an ENOENT after the click.
     await stopSkillRuns(card.name)
-    const current = await readSkill(card.name).catch((error: unknown) => {
+    const current = await readSkill(skillsDirectory, card.name).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
       throw error
     })
@@ -2396,7 +2396,7 @@ async function runDelegate(args: Record<string, unknown>, context: ToolContext |
 async function runSkillReplay(args: Record<string, unknown>): Promise<unknown> {
   const name = String(args.name ?? '')
   if (name === '') throw new Error('replay_skill needs the name of a saved skill.')
-  const steps = parseSkill(await readSkill(name))
+  const steps = parseSkill(await readSkill(skillsDirectory, name))
   if (steps === null || steps.length === 0) {
     throw new Error(`The skill "${name}" has no replay block, or its block has no steps.`)
   }
@@ -2460,8 +2460,8 @@ async function executeTool(name: string, args: Record<string, unknown>, context?
     throw new Error(`${name} is not available to a helper.`)
   }
   if (name === 'delegate') return runDelegate(args, context)
-  if (name === 'list_skills') return listSkills()
-  if (name === 'read_skill') return { name: String(args.name), content: await readSkill(String(args.name)) }
+  if (name === 'list_skills') return listSkills(skillsDirectory)
+  if (name === 'read_skill') return { name: String(args.name), content: await readSkill(skillsDirectory, String(args.name)) }
   if (name === 'replay_skill') return runSkillReplay(args)
   if (name.startsWith('mcp__')) {
     // External tool. Its failures are returned as text rather than thrown, so the model can read
@@ -2486,62 +2486,6 @@ async function executeTool(name: string, args: Record<string, unknown>, context?
   return browserCall(name, args)
 }
 
-/**
- * The skills as a prompt fragment, with one line of summary each.
- * 
- * Read per turn rather than cached: a skill the user saved a minute ago should be usable in the next
- * message, and the read is a handful of small files.
- */
-async function skillCatalog(): Promise<string> {
-  if (!skillsDirectory) return ''
-  try {
-    const entries = await listSkills()
-    const catalog = []
-    for (const entry of entries) {
-      let content = ''
-      try {
-        content = await readSkill(entry.name)
-      } catch {
-        content = ''
-      }
-      catalog.push({ name: entry.name, summary: summarizeSkill(content) })
-    }
-    return buildSkillCatalog(catalog)
-  } catch {
-    // A directory that cannot be read is not a reason to fail a turn: the prompt simply has no catalog,
-    // and `read_skill` still works by name.
-    return ''
-  }
-}
-
-async function listSkills(): Promise<Array<{ name: string; file: string; updatedAt: number }>> {
-  if (!skillsDirectory) return []
-  const entries = await readdir(skillsDirectory, { withFileTypes: true })
-  const skills = []
-  for (const entry of entries) {
-    // A skill is a folder holding SKILL.md; a stray Markdown file is what the store migrates, not a skill.
-    if (!entry.isDirectory()) continue
-    const file = join(skillsDirectory, entry.name, SKILL_FILE_NAME)
-    let stats
-    try {
-      stats = await stat(file)
-    } catch {
-      continue
-    }
-    skills.push({
-      name: entry.name,
-      file: `${entry.name}/${SKILL_FILE_NAME}`,
-      updatedAt: stats.mtimeMs
-    })
-  }
-  return skills.sort((left, right) => left.name.localeCompare(right.name))
-}
-
-async function readSkill(name: string): Promise<string> {
-  if (!skillsDirectory) throw new Error('Local skills are not configured.')
-  // `skillId` refuses the separators itself, so the path cannot leave the folder by construction.
-  return readFile(skillFilePath(skillsDirectory, name), 'utf8')
-}
 
 function updateToolMessage(
   id: string,
