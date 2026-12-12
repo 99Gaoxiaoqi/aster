@@ -60,8 +60,30 @@ const deps = {
   serveBuiltFile: () => new Response('built', { headers: { 'content-type': 'text/javascript' } }),
   escapeHtml,
   unknownInternalPage: () => '<unknown/>',
-  activityPage: () => new Response('<activity/>'),
-  downloadsPage: async () => new Response('<downloads/>')
+  activityData: {
+    entries: () => [],
+    overview: () => undefined,
+    threads: () => undefined,
+    notes: () => undefined,
+    observer: () => undefined,
+    siteJobs: () => []
+  },
+  activityCommands: {
+    clear: () => ({ kind: 'cleared', count: 0 }),
+    retry: () => ({ kind: 'retried' }),
+    flush: () => ({ kind: 'flushed' }),
+    openSettings: () => ({ kind: 'settingsOpened' }),
+    exclude: (site: string) => ({ kind: 'excluded', site })
+  },
+  downloadsData: { rows: () => [], media: () => [] },
+  downloadsCommands: {
+    forget: () => ({ kind: 'gone' }),
+    clear: () => ({ kind: 'cleared', count: 0 }),
+    reveal: async () => ({ kind: 'missing' }),
+    open: async () => ({ kind: 'missing' }),
+    cancel: () => ({ kind: 'ended' }),
+    startMedia: async () => ({ kind: 'mediaStarted' })
+  }
 }
 
 const URLs = [

@@ -3,9 +3,11 @@
  *
  * Why the prefix covers three files instead of one: see the head of `data-counts.ts`.
  *
- * The snapshots are not filled here: `clearedDownloads` and `clearedActivity` are kept by the clear
- * paths that own them (`aster:downloads:*` and the activity clear), with a TTL that expires with the
- * toast. This channel only asks one of them to put its rows back, and there are three outcomes:
+ * The snapshots are not filled here: `clearedDownloads` and `clearedActivity` live in
+ * `cleared-snapshots.ts` and are filled by the clear paths that own them (`downloads-commands.ts`,
+ * `activity-commands.ts`), with a TTL that expires with the toast.
+ *
+ * This channel only asks one of them to put its rows back, and there are three outcomes:
  *   nothing to restore        false, and the snapshot is left alone (it may expire on its own)
  *   restore returned 0        false, and the snapshot is re-armed: the toast's retry must still work
  *   restored                  true, and the snapshot is dropped (one undo per clear)

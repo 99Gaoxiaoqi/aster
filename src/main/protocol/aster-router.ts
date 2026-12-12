@@ -17,7 +17,9 @@
  */
 import type { AsterPageDeps, AsterRoute } from './types'
 
+import { activityPageRoute } from './pages/activity'
 import { builtFilePage } from './pages/built-file'
+import { downloadsPageRoute } from './pages/downloads'
 import { bookmarksPage } from './pages/bookmarks'
 import { errorPage } from './pages/error'
 import { historyPageRoute } from './pages/history'
@@ -49,8 +51,8 @@ export const ASTER_ROUTES: readonly AsterRoute[] = [
   { path: '/reader', handle: readerPage },
   { path: '/translate', handle: translatePageRoute },
   { path: '/recall', handle: recallPageRoute },
-  { path: '/activity', handle: (url, deps) => deps.activityPage(url) },
-  { path: '/downloads', handle: (url, deps) => deps.downloadsPage(url) },
+  { path: '/activity', handle: activityPageRoute },
+  { path: '/downloads', handle: downloadsPageRoute },
   // `aster://newtab/assets/...` is the built renderer under the new-tab host. It sits before the
   // `/newtab` row because the old code checked the prefix inside the new-tab branch, before rendering.
   { path: '/assets', handle: builtFilePage, prefix: true, host: 'newtab' },
