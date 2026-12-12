@@ -44,6 +44,10 @@ export const session = {
   generation: 0,
   /** The non-run operation currently holding the files/selection (card edit, Undo, skill write). */
   exclusiveAction: null as ExclusiveAction | null,
-  /** Null until the composition root wires storage; 36 readers branch on null, so the initial value is the contract. */
+  /**
+   * Null until the composition root wires storage. Seventeen readers branch on that null, and seventeen
+   * more assume it is set - so the initial value is the contract, and the order that fills it is the
+   * second half of the same contract.
+   */
   chats: null as ChatStore | null
 }
