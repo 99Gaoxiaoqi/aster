@@ -37,9 +37,9 @@ import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
 import { registerActivityIpc } from './ipc/activity' // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
 import { registerAdblockIpc } from './ipc/adblock'
-import { registerAgentIpc } from './ipc/agent'
-import { registerAgentOfferIpc } from './ipc/agent-offer'
-import { registerAgentPresenceIpc } from './ipc/agent-presence'
+
+
+
 import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerDataClearIpc } from './ipc/data-clear'
 import { registerDataCountsIpc } from './ipc/data-counts'
@@ -53,7 +53,7 @@ import { newtabBlob } from './newtab-blob'
 
 import { registerCpuIpc } from './ipc/cpu'
 
-import { registerDraftIpc } from './ipc/draft'
+
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
 
@@ -63,7 +63,7 @@ import { registerLoginIpc } from './ipc/login'
 import { registerKeybindingsIpc } from './ipc/keybindings'
 import { registerLayoutIpc } from './ipc/layout'
 import { registerLinkClickIpc } from './ipc/link-click'
-import { registerMcpIpc } from './ipc/mcp'
+
 
 
 import { registerPageIpc } from './ipc/page'
@@ -75,15 +75,16 @@ import { registerRemoteIpc } from './ipc/remote'
 import { makeRootServices } from './ipc/root-services'
 import { assembleWindowTab } from './ipc/assembly/window-tab'
 import { assembleDownloadsMedia } from './ipc/assembly/downloads-media'
+import { assembleAgent } from './ipc/assembly/agent'
 import { registerRoutesIpc } from './ipc/routes'
-import { registerScheduledIpc } from './ipc/scheduled'
+
 import { registerSearchIpc } from './ipc/search'
 import { registerSelectionEventsIpc } from './ipc/selection-events'
 import { registerSettingsIpc } from './ipc/settings'
-import { registerSettingsAgentIpc } from './ipc/settings-agent'
+
 import { registerSignInsIpc } from './ipc/signins'
 import { registerSiteSearchIpc } from './ipc/site-search'
-import { registerSkillsIpc } from './ipc/skills'
+
 import { registerSiteIpc } from './ipc/site'
 import { registerSuggestIpc } from './ipc/suggest'
 import { registerSleepIpc } from './ipc/sleep'
@@ -2701,19 +2702,6 @@ async function bootstrap(): Promise<void> {
 
 function registerIpc(): void {
 
-  registerSkillsIpc({
-    skills: () => skills,
-    recorder: () => recorder,
-    recordingWindows: () => recordingWindows,
-    agent: () => agent,
-    suggestions: () => suggestions,
-    market: () => market,
-    settings: () => settings,
-    contextOfEvent,
-    broadcast,
-    userDataDir: () => app.getPath('userData')
-  })
-
   const root = makeRootServices({ read: { settings: () => settings, browser: () => browser, agent: () => agent, activityRuntime: () => activityRuntime, siteSearch: () => siteSearch, mainWindow: () => mainWindow }, live: { broadcast, contextOfEvent, managerOfTab, windows } })
   const { browserFor } = root
 
@@ -2729,27 +2717,27 @@ function registerIpc(): void {
 
   registerLayoutIpc({ browserFor })
 
-  // The agent family lives in `ipc/agent.ts` (#92). The four run-tab offer channels below used to sit
-  // under the `aster:agent:` prefix too, but their owner is the offer (`runTabsOffer` + `setRunTabsOffer`
-  // + `agentRun`, closing through `browserRouter`), not the host; they keep the prefix by history and
-  // move with the offer family when it gets its own file.
-  // Everything here is registered in one synchronous stretch with the first page load, so no handler
-  // can be missing when a renderer first invokes - see the note above `registerIpc`.
-  registerAgentIpc({
+  assembleAgent(root, {
+    skills: () => skills,
+    recorder: () => recorder,
+    recordingWindows: () => recordingWindows,
     agent: () => agent,
-    browserFor,
-    browserRouter: () => browserRouter,
+    suggestions: () => suggestions,
+    market: () => market,
     settings: () => settings,
+    contextOfEvent,
     broadcast,
     userDataDir: () => app.getPath('userData'),
+    browserRouter: () => browserRouter,
     reconcileRestoredTabOwners,
+    runTabsOffer: () => runTabsOffer,
     setRunTabsOffer,
-    agentRun
+    agentRun,
+    app,
+    activityRuntime: () => activityRuntime,
+    scheduled: () => scheduled
   })
 
-  registerMcpIpc({ agent: () => agent })
-
-  registerDraftIpc({ app })
   registerPermissionIpc({ browserFor })
   registerSettingsIpc({
     settings: () => settings,
@@ -2821,12 +2809,6 @@ function registerIpc(): void {
 
   registerCpuIpc({ browser: () => browser, windows, app, broadcast })
 
-  registerAgentPresenceIpc({ browserFor })
-  registerAgentOfferIpc({
-    runTabsOffer: () => runTabsOffer,
-    setRunTabsOffer,
-    browserRouter: () => browserRouter
-  })
   registerSignInsIpc({ signIns: () => signIns })
   registerLoginIpc({ browser: () => browser, managerOfTab, webSession: () => webSession })
   registerActivityIpc({ activity: () => activity, browserFor })
@@ -2896,9 +2878,7 @@ function registerIpc(): void {
   })
   registerZoomIpc({ browserFor, zoomStore: () => zoomStore })
   registerToolbarIpc({ toolbarStore: () => toolbarStore })
-  registerSettingsAgentIpc({ settings: () => settings, agent: () => agent, activityRuntime: () => activityRuntime })
 
-  registerScheduledIpc({ scheduled: () => scheduled })
   registerSiteSearchIpc({ browserFor, managerOfTab, siteSearch: () => siteSearch })
 
   registerHistoryIpc({ currentStores, historyListRows })
