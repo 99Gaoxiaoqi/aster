@@ -691,7 +691,7 @@ function startPrompt(request: PromptRequest): void {
   currentRunSkill = request.skill ?? null
   currentRunStopReason = undefined
   const token = generation.toString()
-  generationToken = token
+  session.generationToken = token
   abortController = new AbortController()
   status = 'running'
   session.runtimeError = undefined
@@ -730,7 +730,7 @@ function startPrompt(request: PromptRequest): void {
     // is therefore attributed to the stop and not to the run - deliberate: the person asked for the run to
     // end, and a turn unwinding mid-flight reports failure by construction. An error that was already in
     // hand before the stop still reaches the branch below, because the reason is written after it.
-    if (token !== generationToken) return
+    if (token !== session.generationToken) return
     // A run stopped because its skill was deleted ends here with the engine's abort message ("This
     // operation was aborted"). That is not a failure to report: the person asked for the delete, and the
     // card says so from `runStopReason`. Error text is left for runs that failed on their own. The check is
@@ -899,7 +899,6 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
 }
 
 // Captured synchronously before the async run starts.
-let generationToken = '0'
 
 /**
  * End whatever run is current, so that every guard inside it starts answering "not mine".
@@ -910,7 +909,7 @@ let generationToken = '0'
  */
 function endCurrentRun(): void {
   generation++
-  generationToken = generation.toString()
+  session.generationToken = generation.toString()
 }
 
 /**
@@ -1155,7 +1154,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
   if (!provider) throw new Error('Configure a model provider first.')
   let modelTurns = 0
 
-  while (token === generationToken) {
+  while (token === session.generationToken) {
     if (modelTurns++ >= 16) {
       status = 'error'
       session.runtimeError = 'The task exceeded 16 model/tool rounds. Narrow the request and try again.'
@@ -1167,7 +1166,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
     status = 'running'
     emitState()
     const request = await streamCompletion(token, scope)
-    if (token !== generationToken) return
+    if (token !== session.generationToken) return
 
     if (request.content.trim()) {
       session.transcript = [
@@ -1210,7 +1209,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
     })
 
     for (const call of request.toolCalls) {
-      if (token !== generationToken) return
+      if (token !== session.generationToken) return
       const messageId = crypto.randomUUID()
       const message: AgentMessage = {
         id: messageId,
@@ -1327,7 +1326,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
 
   const streaming: { id: string | null } = { id: null }
   const onText = (delta: string): void => {
-    if (token !== generationToken) return
+    if (token !== session.generationToken) return
     if (streaming.id === null) {
       streaming.id = crypto.randomUUID()
       session.transcript = [
@@ -1350,7 +1349,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
   }
 
   const prompt = systemPrompt(await skillCatalog(skillsDirectory))
-  if (token !== generationToken) throw new Error('Stopped by the user.')
+  if (token !== session.generationToken) throw new Error('Stopped by the user.')
   const result = await engine.completeTurn({
     history: session.wireHistory,
     systemPrompt: prompt,
@@ -1758,7 +1757,7 @@ function beginSkillWrite(): string {
   session.runtimeError = undefined
   effortAdjusted = false
   emitState()
-  return generationToken
+  return session.generationToken
 }
 
 /** Bring the chat a skill belongs to on screen without the running guard `openChat` rightly has. */
@@ -1788,13 +1787,13 @@ async function runSkillWrite(
   if (record === null) throw new Error('找不到这段对话。')
   try {
     const existing = await describeExistingSkills()
-    if (!skillWriteIsCurrent(token, generationToken)) return currentState()
+    if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
     const signal = abortController?.signal ?? new AbortController().signal
     const conversationId = skillConversationId(record.id)
     const response = await skillWriterTurn(conversationForSkill(record.messages), existing.text, conversationId, signal, answer)
     // Stop may have landed while the model was answering. A stopped write publishes nothing: no card,
     // no error, no status flip - `stop()` already said what happened.
-    if (!skillWriteIsCurrent(token, generationToken)) return currentState()
+    if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
     const card = response !== null && typeof response === 'object' && !Array.isArray(response)
       ? (response as Record<string, unknown>)
       : null
@@ -1873,7 +1872,7 @@ async function runSkillWrite(
       await saveSkillFile(folder, content)
       return { folder, previous, content, renamed: plan.mode === 'create' && plan.renamed }
     })
-    if (!skillWriteIsCurrent(token, generationToken)) return currentState()
+    if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
     const { folder, previous, content, renamed } = written
     session.transcript = [...session.transcript, {
       id: crypto.randomUUID(),
@@ -1898,7 +1897,7 @@ async function runSkillWrite(
     continueQueue()
     return currentState()
   } catch (error) {
-    if (!skillWriteIsCurrent(token, generationToken)) return currentState()
+    if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
     status = 'error'
     session.runtimeError = error instanceof Error ? error.message : String(error)
     persistChat()
