@@ -18,6 +18,7 @@ import type { EngineInfo } from '../../shared/engines'
 import { FIRST_ENGINE_MENU_PAGE, menuModelsEngine, menuOtherEngines, modelRowTag, type EngineMenuPage } from '../../shared/engine-menu'
 import { engineLabel, engineModelLine, modelLabel } from './engine-label'
 import { EngineMark } from './engine-mark'
+import { FallbackNote } from './engine-fallback'
 import { groupModelsByBrand } from '../../shared/engine-brand'
 import { coversHost } from '../../shared/skill-file'
 import {
@@ -1282,11 +1283,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
               </button>
             </div>
           </div>
-          {agent.selectionProvisional ? (
-            <p className="selection-provisional">
-              {t('agent.selectionProvisional', { engine: currentEngineLabel, model: currentModelLabel })}
-            </p>
-          ) : null}
+          {agent.fallbackFrom === undefined ? null : <FallbackNote engines={agent.engines ?? []} from={agent.fallbackFrom} running={`${currentEngineLabel} · ${currentModelLabel}`} />}
         </div>
         {composerError ? <p className="chat-error">{composerError}</p> : null}
       </div>
