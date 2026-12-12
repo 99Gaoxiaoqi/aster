@@ -37,6 +37,5 @@ export const session = {
   transcript: [] as AgentMessage[],
   runtimeError: undefined as string | undefined,
   queue: [] as QueueItem[],
-  engineGeneration: 0,
-  generationToken: '0' as string
+  engineGeneration: 0
 }
