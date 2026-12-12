@@ -95,6 +95,9 @@ const ASSETS: Partial<Record<string, PlatformAssets>> = {
 
 const TOOLS: readonly MediaToolName[] = ['yt-dlp', 'ffmpeg', 'ffprobe']
 
+/** What a caller needs installed: everything, or just the downloader. */
+export type MediaNeed = 'core' | 'transcode'
+
 const specsFor = (platform: NodeJS.Platform, arch: string): Record<MediaToolName, ToolSpec> | null => {
   const assets = ASSETS[`${platform}-${arch}`]
   if (assets === undefined || assets.ffmpeg === '') return null
@@ -204,13 +207,32 @@ export class MediaTools {
     this.listener = listener
   }
 
-  /** Install whatever is missing. One install at a time; every caller shares it. */
-  ensure(): Promise<void> {
-    if (this.ready) return Promise.resolve()
-    this.pending ??= this.install().finally(() => {
+  /**
+   * Which tools a caller actually needs.
+   *
+   * `core` is yt-dlp: it fetches, lists formats and downloads an original stream. That is what the first
+   * install has to be, because it is 23.6 MB instead of 82.7 MB - the difference between about ten seconds
+   * and about thirty-four on a measured 2.4 MB/s link (#115).
+   *
+   * `transcode` adds ffmpeg and ffprobe, which only matter once a download has to merge separate audio and
+   * video streams or when stream details have to be inspected. Paying for those on first launch was the
+   * old behaviour; it made everyone wait for a capability most first downloads never use.
+   */
+  ensure(need: MediaNeed = 'transcode'): Promise<void> {
+    const wanted = TOOLS.filter((tool) => need === 'transcode' || tool === 'yt-dlp')
+    if (wanted.every((tool) => existsSync(this.path(tool)))) return Promise.resolve()
+    // One install at a time; a second caller with a wider need waits for the same run and then asks again,
+    // which is why the pending promise is not keyed by `need`: two installs writing the same directory
+    // would race on the same temporary names.
+    this.pending ??= this.install(need).finally(() => {
       this.pending = null
     })
-    return this.pending
+    if (need === 'transcode') return this.pending
+    return this.pending.then(() => {
+      // The install that was already running may have been the narrower one; ask once more for ours.
+      if (wanted.every((tool) => existsSync(this.path(tool)))) return undefined
+      return this.ensure(need)
+    })
   }
 
   private publish(): void {
@@ -225,7 +247,7 @@ export class MediaTools {
     this.publish()
   }
 
-  private async install(): Promise<void> {
+  private async install(need: MediaNeed): Promise<void> {
     const specs = this.specs
     if (specs === null) {
       this.error = 'Video downloads are not available on this system.'
@@ -235,7 +257,9 @@ export class MediaTools {
     this.error = undefined
     try {
       await mkdir(this.dir, { recursive: true })
-      const missing = TOOLS.filter((tool) => !existsSync(this.path(tool)))
+      const missing = TOOLS.filter(
+        (tool) => (need === 'transcode' || tool === 'yt-dlp') && !existsSync(this.path(tool))
+      )
       if (missing.length === 0) return
       // The three downloads are independent, so they run together: the wait is the slowest tool, not the sum.
       // A failure is recorded against the tool that produced it and the other two still land, which is what

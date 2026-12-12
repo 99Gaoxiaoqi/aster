@@ -291,7 +291,7 @@ export class MediaManager {
     const entry = this.tabs.get(tabId)
     const title = entry?.title ?? url
     try {
-      await this.tools.ensure()
+      await this.tools.ensure('core')
     } catch {
       return { title, analyzed: false, choices: DEFAULT_CHOICES }
     }
@@ -476,7 +476,9 @@ export class MediaManager {
   async runCommand(
     tabId: number | undefined,
     program: 'yt-dlp' | 'ffmpeg' | 'ffprobe',
-    input: readonly string[]
+    input: readonly string[],
+    /** Set on the retry so a download that still wants a transcoder cannot loop. */
+    retried = false
   ): Promise<{ code: number | null; stdout: string; stderr: string; command: string }> {
     const downloads = this.host.downloadsFolder()
     const args = input[0] === program ? input.slice(1) : [...input]
@@ -485,7 +487,7 @@ export class MediaManager {
     const command = [program, ...args].join(' ')
     const allowed = await this.authorize(tabId, program, command, review.risks)
     if (!allowed) throw new Error('The user declined; nothing ran.')
-    await this.tools.ensure()
+    await this.tools.ensure('core')
     const session = tabId === undefined ? null : this.tabs.get(tabId)?.webContents.session ?? null
     const urls = args.filter((argument) => /^https?:\/\//i.test(argument))
     let cookies: string | null = null
@@ -554,6 +556,19 @@ export class MediaManager {
         .filter((entry) => entry.startsWith('ERROR:'))
         .at(-1)
       if (line !== undefined) stderr = line.replace(/^ERROR:\s*/, '')
+    }
+    // A download that needs separate audio and video merged only discovers that halfway through, so this is
+    // where the transcoder gets installed - not at launch. One retry, never a loop: a second failure means
+    // something else is wrong and belongs in the error the caller already reports.
+    const wantsTranscoder =
+      program === 'yt-dlp' &&
+      code !== 0 &&
+      !retried &&
+      !this.tools.ready &&
+      /ffmpeg|ffprobe|merg/i.test(`${stdout}\n${stderr}`)
+    if (wantsTranscoder) {
+      await this.tools.ensure('transcode')
+      return this.runCommand(tabId, program, input, true)
     }
     return { code, stdout, stderr, command }
   }
@@ -687,7 +702,7 @@ export class MediaManager {
     tabId: number,
     choice: MediaChoiceId
   ): Promise<string> {
-    await this.tools.ensure()
+    await this.tools.ensure('core')
     const entry = this.tabs.get(tabId)
     if (entry === undefined) throw new Error('That tab has closed.')
     const session = entry.webContents.session
