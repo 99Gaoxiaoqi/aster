@@ -7,9 +7,16 @@
 //
 //   node scripts/comment-orphans.mjs          # list them; exit 1 when any exist
 //
-// The rule is deliberately narrow: it reports two documentation blocks with nothing between them, and never
-// guesses whether a comment "matches" the declaration under it. A comment above the wrong function with a
-// blank line in between is outside what this can see - that is a review question, not a reading.
+// This is a **reading, not a gate**. The tree carries 54 of these today (scripts/check-tokens.mjs alone has
+// 447 lines of block comments), so wiring it into the suite as a must-be-green check would report red on a
+// correct tree forever, and a check that cannot be green gets deleted rather than fixed. Run it, read the
+// number, fix what the number names. It leaves the "must be green" set only after the count is zero.
+//
+// Green means one thing: **this shape is absent**. It does not mean every comment owns its declaration.
+// The rule is deliberately narrow - it reports two documentation blocks with nothing between them, and
+// never guesses whether a comment "matches" the declaration under it. A comment sitting above the wrong
+// function with a blank line in between is outside what this can see; that is a review question, and
+// reading "no output" as "all comments are attributed" is how a reading turns into a false clearance.
 import fs from 'node:fs'
 import path from 'node:path'
 
