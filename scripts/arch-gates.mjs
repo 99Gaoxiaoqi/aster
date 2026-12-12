@@ -305,14 +305,14 @@ gate(
 
 /**
  * The composition root stays a composition root. `src/main/index.ts` is the assembly line: 162 imports
- * and 2,202 logic lines today. The gate holds the line at today's number so extraction can only move it
+ * and 2,201 logic lines today. The gate holds the line at today's number so extraction can only move it
  * down. Same measurement as above: a comment added to explain an assembly step is not growth.
  */
 const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootText = readFileSync(compositionRoot, 'utf8')
 const rootTotal = rootText.split(String.fromCharCode(10)).length
 const rootLogic = logicLines(rootText)
-const ROOT_CEILING = 2202
+const ROOT_CEILING = 2201
 gate(
   'composition-root-does-not-grow',
   rootLogic <= ROOT_CEILING,
