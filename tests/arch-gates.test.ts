@@ -3,7 +3,7 @@ import test from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 // The repository is handed to the tests by scripts/run-tests.mjs. Working it out from cwd would still
 // point at *a* real directory when the run happens somewhere else, and then the gates would be checking
@@ -45,7 +45,7 @@ test('the tree typechecks', () => {
 // can only be the cycle - not a fixture that fails for its own reasons.
 
 type GateResult = { name: string; ok: boolean; detail: string }
-type GateRun = { status: number | null; output: string; cycle: GateResult | undefined; failed: string[] }
+type GateRun = { status: number | null; output: string; gates: GateResult[]; cycle: GateResult | undefined; failed: string[] }
 type CycleStyle = 'multiline' | 'dynamic' | 'side-effect'
 
 /** A minimal tree the gate can read: one small src/, and the script under test copied in beside it. */
@@ -89,6 +89,7 @@ function runGate(dir: string): GateRun {
   return {
     status: run.status,
     output,
+    gates: results,
     cycle: results.find((r) => r.name === 'no-new-import-cycles'),
     failed: results.filter((r) => !r.ok).map((r) => r.name)
   }
@@ -122,3 +123,99 @@ for (const [style, label] of [
     }
   })
 }
+
+// 冻结的是"逻辑行"，不是总行：注释是"下一次改动不必重新踩坑"的凭证，把说明算成熵，就会用闸挡住
+// 我们自己花钱买来的东西（199af75 给一条点击路径写了 13 行说明，闸就红了）。下面三条各看一件事：
+//   ① 注释再多也不涨（总行早过 1,000 也不涨）
+//   ② 冻结文件能加说明、不能加逻辑
+//   ③ 文件掉到线下之后，清单里的名字要点出来该删了
+const FROZEN = join('src', 'renderer', 'src', 'chrome.tsx')
+const FROZEN_CEILING = 1400
+
+/** `count` 行逻辑 + `comments` 行注释：两个数分开给，测试才有东西可断言。 */
+function writeSource(dir: string, relPath: string, logic: number, comments: number): void {
+  const target = join(dir, relPath)
+  mkdirSync(dirname(target), { recursive: true })
+  const lines: string[] = []
+  for (let i = 0; i < logic; i += 1) lines.push(`export const value${i} = ${i}`)
+  for (let i = 0; i < comments; i += 1) lines.push(`// why this is the way it is, part ${i}`)
+  writeFileSync(target, `${lines.join('\n')}\n`)
+}
+
+function ceilingGate(run: GateRun): GateResult | undefined {
+  return run.gates.find((r) => r.name === 'no-file-above-ceiling')
+}
+
+test('comments are free even when the raw line count passes the ceiling', () => {
+  const dir = makeFixture()
+  try {
+    // 1,000 行逻辑 + 300 行注释 = 1,301 行原文。按总行量它会红，按逻辑行它在线上。
+    writeSource(dir, join('src', '__explained.ts'), 1000, 300)
+    const run = runGate(dir)
+    assert.equal(run.status, 0, `comments must not count as growth:\n${run.output}`)
+    assert.match(ceilingGate(run)?.detail ?? '', /ceiling 1000 logic lines/, `the gate must say what it counts:\n${run.output}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a frozen file may be explained, not grown', () => {
+  const dir = makeFixture()
+  try {
+    writeSource(dir, FROZEN, FROZEN_CEILING, 0)
+    const clean = runGate(dir)
+    assert.equal(clean.status, 0, `the fixture at the frozen number must be green:\n${clean.output}`)
+
+    // 10 行注释：总行数已经越过冻结值，逻辑行没动。
+    writeSource(dir, FROZEN, FROZEN_CEILING, 10)
+    const explained = runGate(dir)
+    assert.equal(explained.status, 0, `ten comment lines must be free:\n${explained.output}`)
+
+    // 1 行逻辑：这正是闸该拦的那一行。
+    writeSource(dir, FROZEN, FROZEN_CEILING + 1, 10)
+    const grown = runGate(dir)
+    assert.notEqual(grown.status, 0, `one logic line must be red:\n${grown.output}`)
+    assert.deepEqual(grown.failed, ['no-file-above-ceiling'], `only the ceiling gate may fail here:\n${grown.output}`)
+    // 两个数都要出现在报错里：只报一个数时，读的人看不出它到底在比哪个。
+    assert.match(ceilingGate(grown)?.detail ?? '', /grew 1400->1401 logic lines \(1412 total\)/, grown.output)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a frozen file that fell under the ceiling is named for deletion', () => {
+  const dir = makeFixture()
+  try {
+    writeSource(dir, FROZEN, 900, 0)
+    const run = runGate(dir)
+    assert.equal(run.status, 0, `a file under the ceiling is still green:\n${run.output}`)
+    // 清单等于现实：名字留着而文件已经不需要它，和少了名字一样是谎。
+    // 报错里同时会出现 main/index.ts：它也在冻结清单里，而 fixture 那个装配根只有一行。这两处是已知的
+    // 双源（ROOT_CEILING 与清单各管一半），所以这里只钉住"被测的那个名字出现过"。
+    assert.match(ceilingGate(run)?.detail ?? '', /drop from list: [^)]*renderer\/src\/chrome\.tsx/, run.output)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+test('an equivalent move keeps the number equal and stays green', () => {
+  const dir = makeFixture()
+  try {
+    // f469733 是真实样本：把根上的一段搬进族文件，总行 −1、逻辑行不变，闸必须是绿的。
+    // 这条钉住的是 `<=` 而不是 `<`：谁把"只减不增"改成"必须变小"，等价搬迁立刻被判红，
+    // 然后下一步就是给闸加豁免——判据跟着数走的第一种死法。
+    writeSource(dir, FROZEN, FROZEN_CEILING, 0)
+    assert.equal(runGate(dir).status, 0, 'the fixture at the frozen number must be green')
+
+    // 内容全换、行数不变：搬家之后就是这个形状。
+    const target = join(dir, FROZEN)
+    const moved: string[] = []
+    for (let i = 0; i < FROZEN_CEILING; i += 1) moved.push(`export const moved${i} = value${i}`)
+    writeFileSync(target, `${moved.join('\n')}\n`)
+
+    const run = runGate(dir)
+    assert.equal(run.status, 0, `an equal count must stay green:\n${run.output}`)
+    assert.doesNotMatch(ceilingGate(run)?.detail ?? '', /grew/, `nothing grew here:\n${run.output}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
