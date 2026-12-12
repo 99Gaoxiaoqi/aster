@@ -41,12 +41,14 @@ import { registerBookmarksIpc } from './ipc/bookmarks'
 import { registerDataClearIpc } from './ipc/data-clear'
 import { registerDataCountsIpc } from './ipc/data-counts'
 import { registerDataUndoIpc } from './ipc/data-undo'
+import { registerCpuIpc } from './ipc/cpu'
 import { registerDownloadsIpc } from './ipc/downloads'
 import { registerDraftIpc } from './ipc/draft'
 import { registerExtensionsIpc } from './ipc/extensions'
 import { registerFindIpc } from './ipc/find'
 import { registerGroupsIpc } from './ipc/groups'
 import { registerHistoryIpc } from './ipc/history'
+import { registerLoginIpc } from './ipc/login'
 import { registerKeybindingsIpc } from './ipc/keybindings'
 import { registerLayoutIpc } from './ipc/layout'
 import { registerMcpIpc } from './ipc/mcp'
@@ -55,6 +57,7 @@ import { registerOrganizeIpc } from './ipc/organize'
 import { registerPageIpc } from './ipc/page'
 import { registerPermissionIpc } from './ipc/permission'
 import { registerPinsIpc } from './ipc/pins'
+import { registerPreviewIpc } from './ipc/preview'
 import { registerProfilesIpc } from './ipc/profiles'
 import { registerRemoteIpc } from './ipc/remote'
 import { registerRoutesIpc } from './ipc/routes'
@@ -65,9 +68,12 @@ import { registerSettingsAgentIpc } from './ipc/settings-agent'
 import { registerSignInsIpc } from './ipc/signins'
 import { registerSiteSearchIpc } from './ipc/site-search'
 import { registerSkillsIpc } from './ipc/skills'
+import { registerSiteIpc } from './ipc/site'
+import { registerSuggestIpc } from './ipc/suggest'
 import { registerSleepIpc } from './ipc/sleep'
 import { registerSpacesIpc } from './ipc/spaces'
 import { registerTabsIpc } from './ipc/tabs'
+import { registerUpdateIpc } from './ipc/update'
 import { registerToolbarIpc } from './ipc/toolbar'
 import { registerWindowIpc } from './ipc/window'
 import { registerZoomIpc } from './ipc/zoom'
@@ -76,7 +82,6 @@ import { QuitHold } from './quit-hold'
 import { initAppMenu } from './app-menu/init'
 import { initSitePermissions } from './site-permissions/init'
 import { sanitizeOverrides, type KeyOverrides } from './keybindings'
-import { describeVerdict, verdictFor } from './update'
 import { littleWindowBounds, parseNewWindowTarget, privatePartitionFor, routeWindowOpen, type NewWindowTarget, type WindowKind, type WindowOpenTarget } from '../shared/window-model'
 import { ACTIONS } from '../shared/actions'
 import { AgentHost } from './agent-host'
@@ -93,25 +98,6 @@ import type { RankedVisit } from './history-rank'
 import { mergeHistoryRows, type HistoryListRow } from './history-import'
 import { loadImportedHistory } from './imported-history-store'
 import { FaviconStore, ICON_SCHEME } from './favicon-store'
-import { siteTrust, type CertificateFacts } from './site-trust'
-import { SUGGESTION_TIMEOUT_MS, fetchSuggestions } from './search-suggestions'
-import { worthSuggesting } from '../shared/search-suggest'
-import {
-  PREVIEW_WIDTH,
-  canPreview,
-  previewFor,
-  toPreviewEntry,
-  upsertPreview,
-  type PreviewEntry
-} from './page-previews'
-import {
-  DEFAULT_CPU_THRESHOLDS,
-  emptyCpuState,
-  evaluateCpu,
-  type CpuSample,
-  type CpuState,
-  type CpuThresholds
-} from './cpu-monitor'
 import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES, type ActivityEntry } from './activity-log'
 import { SkillsStore } from './skills-store'
 import { SkillMarket } from './skill-market'
@@ -122,7 +108,6 @@ import { ZoomStore } from './zoom-store'
 import { BookmarkStore } from './bookmark-store'
 import { BOOKMARKS_CSS, renderBookmarksPage } from './bookmarks-page'
 import { ActivityStore } from './activity-store'
-import { inferLoginState, redactCookies } from './login-state'
 import {
   ImportCoordinator,
   type ImportHost,
@@ -990,8 +975,6 @@ function sweepRemovedProfileFiles(): void {
     }
   }
 }
-
-
 
 let scheduled: ScheduledStore | null = null
 /** The skill habits' clock: created with the agent, null until bootstrap. */
@@ -3912,9 +3895,6 @@ function registerIpc(): void {
    * gathers the facts, executes the plan, and reports what happened - `slept` and `skipped` are counted
    * separately because "0 slept" alone cannot be told from "the planner is broken".
    */
-  let previewCache: PreviewEntry[] = []
-  let cpuState: CpuState = emptyCpuState
-  let cpuWatch: NodeJS.Timeout | null = null
 
   // The family is typed against the slice it reads; `sendTo` takes the full context it came from.
   registerSleepIpc({
@@ -3937,93 +3917,16 @@ function registerIpc(): void {
    * Bounded by the module's own timeout, and it answers [] rather than throwing: the address bar shows local
    * results first, and a suggestion service that is slow or down must not turn into an error on that line.
    */
-  ipcMain.handle('aster:suggest:query', async (_event, query: string) => {
-    if (typeof query !== 'string' || !worthSuggesting(query)) return []
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), SUGGESTION_TIMEOUT_MS)
-    try {
-      const asFetchLike = fetch as unknown as Parameters<typeof fetchSuggestions>[0]
-      return await fetchSuggestions(asFetchLike, query, { signal: controller.signal })
-    } catch {
-      // A failed suggestion is indistinguishable from no suggestion on this surface, and that is the point:
-      // the address bar has its own results to show.
-      return []
-    } finally {
-      clearTimeout(timer)
-    }
-  })
+  registerSuggestIpc()
   
-  ipcMain.handle('aster:site:trust', async (_event, tabId: number) => {
-    const manager = managerOfTab(tabId)
-    const info = manager?.getTab(tabId)
-    if (!info) return siteTrust({ url: null, certificate: null, verification: null, checkedAt: Date.now() })
-    const webContents = manager?.webContentsOf(tabId) ?? null
-    let certificate: CertificateFacts | null = null
-    let verification: string | null = null
-    try {
-      // The fork's API, not in this SDK's typings: cast narrowly and check for the function rather than
-      // assuming it. Absent, every answer is 'unknown' - which site-trust is built to say out loud.
-      const prober = webContents?.session as unknown as {
-        getCertificateVerificationResult?: (url: string) => Promise<{
-          verificationResult?: string
-          certificate?: CertificateFacts
-        }>
-      }
-      const chain = typeof prober.getCertificateVerificationResult === 'function'
-        ? await prober.getCertificateVerificationResult(info.url)
-        : null
-      verification = chain?.verificationResult ?? null
-      certificate = chain?.certificate ?? null
-    } catch {
-      // A failure to ask is not a failure to verify: both leave `verification` null, and site-trust says
-      // "we do not know" rather than leaning either way.
-    }
-    return siteTrust({ url: info.url, certificate, verification, checkedAt: Date.now() })
-  })
-  ipcMain.handle('aster:preview:get', async (_event, tabId: number) => {
-    const manager = managerOfTab(tabId)
-    if (!manager) return null
-    const info = manager.getTab(tabId)
-    if (!info || !canPreview(info.url)) return null
-    const cached = previewFor(previewCache, info.url)
-    if (cached) return cached
-    const dataUrl = await manager.capturePage(tabId, PREVIEW_WIDTH)
-    if (dataUrl === null) return null
-    const entry = toPreviewEntry(info.url, dataUrl, Date.now(), PREVIEW_WIDTH)
-    if (entry !== undefined) previewCache = upsertPreview(previewCache, entry)
-    return previewFor(previewCache, info.url)
-  })
+  registerSiteIpc({ managerOfTab })
+  registerPreviewIpc({ managerOfTab })
 
   /**
    * Watching for a page that eats CPU. Only pages that stay above the threshold are reported, and a page that
    * recovers is reported as recovered - an alarm nobody can cancel is a banner the person learns to ignore.
    */
-  ipcMain.handle('aster:cpu:watch', (_event, thresholds?: Partial<CpuThresholds>) => {
-    const merged: CpuThresholds = { ...DEFAULT_CPU_THRESHOLDS, ...(thresholds ?? {}) }
-    cpuWatch?.close()
-    cpuWatch = setInterval(() => {
-      if (!browser) return
-      const now = Date.now()
-      const samples: CpuSample[] = []
-      for (const metric of app.getAppMetrics()) {
-        let tabId: number | null = null
-        for (const entry of windows.regular()) {
-          tabId = entry.value.browser.tabIdOfProcess(metric.pid)
-          if (tabId !== null) break
-        }
-        if (tabId === null) continue
-        samples.push({ id: String(tabId), cpuPercent: metric.cpu.percentCPUUsage, at: now })
-      }
-      for (const sample of samples) {
-        const evaluation = evaluateCpu(cpuState, sample, merged)
-        cpuState = evaluation.state
-        if (evaluation.alarming.length > 0 || evaluation.recovered.length > 0) {
-          broadcast({ type: 'event', event: { app: 'cpu', alarming: evaluation.alarming, recovered: evaluation.recovered } })
-        }
-      }
-    }, 5_000)
-    return undefined
-  })
+  registerCpuIpc({ browser: () => browser, windows, app, broadcast })
 
   ipcMain.handle('aster:agent:presence', (event) => browserFor(event)?.presenceSnapshot() ?? { seq: 0, tabs: {} })
   ipcMain.handle('aster:agent:runTabs', () => runTabsOffer)
@@ -4039,18 +3942,7 @@ function registerIpc(): void {
     return true
   })
   registerSignInsIpc({ signIns: () => signIns })
-  ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
-    const record = tabId === undefined ? browser?.activeTab() ?? null : managerOfTab(tabId)?.getTab(tabId) ?? null
-    if (record === null) return null
-    const url = record.url
-    const target = url === '' ? electronSession.defaultSession : webSession ?? electronSession.defaultSession
-    const raw = await target.cookies.get({ url }).catch(() => [])
-    // Redacted before anything else touches them: after this line the values do not exist in this process.
-    const meta = redactCookies(raw)
-    // Seconds, not milliseconds - Electron reports expiry that way, and mixing them makes every cookie look
-    // like it expires in fifty thousand years.
-    return inferLoginState(meta, Math.floor(Date.now() / 1000))
-  })
+  registerLoginIpc({ browser: () => browser, managerOfTab, webSession: () => webSession })
   registerActivityIpc({ activity: () => activity, browserFor })
   registerDownloadsIpc({ downloads: () => downloads, browserFor })
   registerMediaIpc({ mediaManager: () => mediaManager, browserFor })
@@ -4097,28 +3989,7 @@ function registerIpc(): void {
   registerAdblockIpc({ adblock: () => adblock, subscriptions: () => subscriptions, blockedTotal, blockedCounts, syncSubscriptions })
 
 
-  ipcMain.handle('aster:update:check', async (_event, feedUrl: unknown, current: unknown) => {
-    const url = typeof feedUrl === 'string' ? feedUrl.trim() : ''
-    const version = typeof current === 'string' && current.trim() !== '' ? current.trim() : app.getVersion()
-    let parsed: URL | null = null
-    try {
-      parsed = new URL(url)
-    } catch {
-      parsed = null
-    }
-    if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
-      return { ok: false, reason: '更新地址必须是 http(s)' }
-    }
-    try {
-      const response = await net.fetch(parsed.toString(), { headers: { accept: 'application/json' } })
-      if (!response.ok) return { ok: false, reason: `更新源返回 ${response.status}` }
-      const verdict = verdictFor(version, await response.json())
-      return { ok: true, current: version, text: describeVerdict(version, verdict), verdict }
-    } catch (error) {
-      // Offline is the common case, and it is not an error the person needs to fix.
-      return { ok: false, reason: `连不上更新源：${(error as Error).message}` }
-    }
-  })
+  registerUpdateIpc({ app })
 
   // `keyOverrides` stays the root's variable: the startup load and every new window's binder read it.
   // The setter below is a direct assignment, so the read after it sees the new table.
