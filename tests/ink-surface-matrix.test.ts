@@ -457,7 +457,9 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // beside it, its status text and segment button keep painting on it, and `.recorder-input` lost its
 // opaque `--surface` fill so the review name sits on the same chip as the status. Four more
 // text-over-parent pairs, counted rather than judged.
-const TRANSLUCENT_PAIRS = 97;
+// 98 since the skills tab hover: `.skills-tab:not(.active):hover` paints `--wash` behind `--ink` on the
+// control itself. Counted like the rest - the pair is defined in one rule, so it is checkable there.
+const TRANSLUCENT_PAIRS = 98;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

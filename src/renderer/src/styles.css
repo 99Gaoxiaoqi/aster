@@ -915,10 +915,15 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skills-textarea { min-height: 160px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-family: ui-monospace, monospace; font-size: calc(12px * var(--font-scale)); resize: vertical; }
 .skills-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .skills-button:disabled { color: var(--ink-faint); }
+/* The row above changes on hover and these did not: on one page, a list item answered the pointer and
+   the buttons next to it did not, which reads as "this control is dead". Same token as the row, so the
+   page has one hover colour rather than two that drift. */
+.skills-button:hover:not(:disabled) { background: var(--wash); }
 .skills-list-item { display: flex; flex-direction: column; gap: 4px; }
 .skills-item-actions { display: flex; gap: 4px; padding: 0 8px 4px; }
 .skills-action { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .skills-action.danger { color: var(--danger-text); }
+.skills-action:hover:not(:disabled) { background: var(--wash); }
 .skills-confirm { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 8px; color: var(--ink); font-size: calc(12px * var(--font-scale)); }
 .skills-confirm-actions { display: flex; gap: 4px; }
 
@@ -2497,6 +2502,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .skills-tabs { display: flex; gap: 4px; padding-bottom: 8px; }
 .skills-tab { background: var(--surface); border: 0; color: var(--ink-faint); padding: 4px 12px; border-radius: var(--radius-md); cursor: pointer; font: inherit; font-size: calc(13px * var(--font-scale)); }
 .skills-tab.active { color: var(--ink); background: var(--surface-secondary); font-weight: 600; }
+/* The active tab keeps its own fill: hovering it must not look like a second selection. */
+.skills-tab:not(.active):hover { background: var(--wash); color: var(--ink); }
 .skills-market-url { align-items: flex-end; }
 .skills-market-field { display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .skills-market-row { display: flex; gap: 12px; padding: 16px; border-radius: var(--radius-md); background: var(--surface-secondary); }
