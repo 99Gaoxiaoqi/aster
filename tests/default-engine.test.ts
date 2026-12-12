@@ -122,7 +122,7 @@ test('newChat asks the shared rule, and the default moves only after a successfu
   const newChat = source.slice(source.indexOf('function newChat('), source.indexOf('function openChat('))
   assert.match(
     newChat,
-    /const start = newChatSelection\(engineCatalog, defaultEngine, lastUsedModels, inherited\)/,
+    /const start = newChatSelection\(session\.engineCatalog, defaultEngine, lastUsedModels, inherited\)/,
     'newChat no longer asks the rule this file tests'
   )
   assert.match(newChat, /session\.chat = \{ \.\.\.session\.chat, \.\.\.start \}/)

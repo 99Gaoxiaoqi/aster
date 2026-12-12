@@ -44,7 +44,7 @@ test('a run freezes its scope once and every model round reads that scope', () =
   assert.match(run, /streamCompletion\(token, scope\)/, 'each round gets the frozen scope')
 
   const round = bodyOf(source, 'async function streamCompletion(token: string, scope: TurnScope | null)', 900)
-  assert.match(round, /engines\.get\(scope\.engineId\)/, 'the engine comes from the scope')
+  assert.match(round, /session\.engines\.get\(scope\.engineId\)/, 'the engine comes from the scope')
   assert.match(round, /model: scope\.model/, 'the model comes from the scope')
   assert.doesNotMatch(round, /model: selection\.model/, 'the global selection is not read per round')
   // Both matches above sit in the first third of the body, so a window cut after them satisfies the lot and

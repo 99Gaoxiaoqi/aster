@@ -3,7 +3,8 @@ import type { AgentMessage, AgentState } from '../shared/types'
 import type { QueueItem } from './message-queue'
 import type { ExclusiveAction } from './skill-write-gate'
 import type { ChatRecord, ChatStore } from './chat-store'
-import type { EngineSelection } from '../shared/engines'
+import type { EngineInfo, EngineSelection } from '../shared/engines'
+import type { AgentEngine } from './engines/contract'
 import type { EngineFailure } from '../shared/engine-failure'
 
 /**
@@ -58,5 +59,10 @@ export const session = {
   selection: null as EngineSelection | null,
   selectionProvisional: false,
   selectionRevision: 0,
-  chat: null as ChatRecord | null
+  chat: null as ChatRecord | null,
+  engines: new Map<string, AgentEngine>(),
+  engineCatalog: [] as EngineInfo[],
+  unavailableEngines: [] as NonNullable<AgentState['unavailableEngines']>,
+  piSupportKnown: { available: false } as { available: boolean; problem?: string },
+  cliProbeRetries: 0
 }
