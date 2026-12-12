@@ -6,6 +6,9 @@
  * `true` for open, which only reports that the click was accepted (it opens a row's site, it does
  * not promise the page loaded).
  *
+ * The answer carries the evidence, not just a badge: the only way a person can tell a wrong verdict
+ * from a right one is to see what it was decided on.
+ *
  * Does not own: what a sign-in is, which cookies count as auth, when a site is rescanned, or what
  * opening a row does - `sign-ins.ts` decides all of that. It does not even decide whether `check`
  * scans everything or one site: the argument is forwarded and `SignIns` picks, so the two paths stay

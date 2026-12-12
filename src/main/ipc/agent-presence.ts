@@ -6,6 +6,9 @@
  * can see. It answers from the sending window's manager, so a private window's answer never leaks into
  * a regular one.
  *
+ * The snapshot carries a sequence number: one that arrives after a newer push must not overwrite it,
+ * which is exactly what happens when a panel opens while the agent is changing state.
+ *
  * Why this field comes through the door: `browserFor` is the per-window resolver defined inside
  * `registerIpc()`.
  *

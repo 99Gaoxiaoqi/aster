@@ -51,25 +51,25 @@ import type { ActivityPageData } from './protocol/types'
 import { serveBuiltFile } from './protocol/serve-built'
 import { newtabBlob } from './newtab-blob'
 
-import { registerCpuIpc } from './ipc/cpu'
-
-
-
-import { registerFindIpc } from './ipc/find'
 
 
 
 
 
 
-import { registerLinkClickIpc } from './ipc/link-click'
 
 
 
-import { registerPageIpc } from './ipc/page'
-import { registerPermissionIpc } from './ipc/permission'
 
-import { registerPreviewIpc } from './ipc/preview'
+
+
+
+
+
+
+
+
+
 
 
 import { makeRootServices } from './ipc/root-services'
@@ -82,15 +82,15 @@ import { assembleData } from './ipc/assembly/data'
 
 
 
-import { registerSelectionEventsIpc } from './ipc/selection-events'
 
 
 
-import { registerSiteSearchIpc } from './ipc/site-search'
 
-import { registerSiteIpc } from './ipc/site'
-import { registerSuggestIpc } from './ipc/suggest'
-import { registerSleepIpc } from './ipc/sleep'
+
+
+
+
+
 
 
 import { registerTestHooksIpc } from './ipc/test-hooks'
@@ -2714,10 +2714,14 @@ function registerIpc(): void {
     app,
     spaces: () => spaces,
     openPrivateWindow,
-    agent: () => agent
+    agent: () => agent,
+    managerOfContents,
+    selectionRefusals,
+    selectionCards: () => selectionCards,
+    pageLanguage,
+    sendTo
   })
   registerTestHooksIpc({ browserFor })
-
 
   assembleAgent(root, {
     skills: () => skills,
@@ -2740,7 +2744,6 @@ function registerIpc(): void {
     scheduled: () => scheduled
   })
 
-  registerPermissionIpc({ browserFor })
   assembleSettingsProfiles(root, {
     settings: () => settings,
     market: () => market,
@@ -2761,62 +2764,6 @@ function registerIpc(): void {
     importSourceRoot,
     importHost
   })
-
-  /**
-   * The settings the surface edits - a different shape from `publicPath()`, which is about the agent
-   * provider. Kept as one handler so the renderer never learns two conventions for "read my settings".
-   */
-  /**
-   * Print, view-source and devtools all need the page *on screen*, which only main knows how to
-   * find. The listener lives in its own module so the refusal cases can be tested without Electron;
-   * this call is the whole of the wiring.
-   */
-  // The channel name is written here rather than passed in: the wiring gate reads literals, and a
-  // channel it cannot see is a channel it cannot prove is handled.
-  registerPageIpc({ browserFor, contextOfEvent })
-
-  registerLinkClickIpc({ settings: () => settings, managerOfContents })
-  registerSelectionEventsIpc({
-    selectionRefusals,
-    managerOfContents,
-    settings: () => settings,
-    broadcast,
-    selectionCards: () => selectionCards,
-    pageLanguage
-  })
-  // Whether a tab is signed in, answered from the cookies of the session that tab actually uses - and answered
-  // with the evidence, not just a badge: the only way a person can tell a wrong verdict from a right one is to
-  // see what it was decided on.
-  // The panel's initial read, and the push that keeps it current. Both carry a sequence number: a snapshot that
-  // arrives after a newer push must not overwrite it, which is exactly what happens when a panel opens while
-  // the agent is changing state.
-  /**
-   * Sleeping idle background tabs. The plan and every skip reason come from tab-sleep; this handler only
-   * gathers the facts, executes the plan, and reports what happened - `slept` and `skipped` are counted
-   * separately because "0 slept" alone cannot be told from "the planner is broken".
-   */
-
-  // The family is typed against the slice it reads; `sendTo` takes the full context it came from.
-  registerSleepIpc({
-    contextOfEvent,
-    browser: () => browser,
-    sendTo: (context, event) => sendTo(context as WindowContext, event)
-  })
-
-  /** One page's first screen for the hover card, captured on demand and kept in main's small cache. */
-  /**
-   * What can honestly be said about the connection a tab is on.
-   *
-   * The certificate and Chromium's verdict are read here and turned into a value in site-trust; the renderer
-   * draws it. `SiteTrust`'s `unknown` branch has no `secure` field, so "we could not tell" cannot be rendered
-   * as a padlock without narrowing the type first.
-   */
-  registerSuggestIpc()
-  
-  registerSiteIpc({ managerOfTab })
-  registerPreviewIpc({ managerOfTab })
-
-  registerCpuIpc({ browser: () => browser, windows, app, broadcast })
 
   assembleData(root, {
     activity: () => activity,
@@ -2844,25 +2791,6 @@ function registerIpc(): void {
     app,
     shell
   })
-  /**
-   * What clearing would cost, read now rather than remembered.
-   *
-   * The cache size and the cookie count are the two that can only be read from Electron, so both
-   * are here; the two file-backed counts come from their stores. A count of 0 has to mean "there
-   * was nothing", which is why this never estimates.
-   */
-
-
-
-
-  // `keyOverrides` stays the root's variable: the startup load and every new window's binder read it.
-  // The setter below is a direct assignment, so the read after it sees the new table.
-
-  registerFindIpc({ browserFor, contextOfEvent })
-
-
-
-
 
   assembleExtensions(root, {
     extensions: () => extensions,
@@ -2879,8 +2807,6 @@ function registerIpc(): void {
     blockedCounts,
     syncSubscriptions
   })
-
-  registerSiteSearchIpc({ browserFor, managerOfTab, siteSearch: () => siteSearch })
 
 
 }
