@@ -32,7 +32,7 @@ const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
 const ARRAY_FIELDS = ['wireHistory', 'transcript', 'queue'] as const
-const SCALAR_FIELDS = ['runtimeError', 'engineGeneration', 'generationToken'] as const
+const SCALAR_FIELDS = ['runtimeError', 'engineGeneration', 'generationToken', 'generation'] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 
 const walk = (dir: string, out: string[] = []): string[] => {
@@ -180,4 +180,48 @@ test('④ the shell holds state only, no functions', () => {
       'a function member does not belong in the shell: moving it in changes a call into a method'
     )
   }
+})
+
+// ⑤ `generation` has two readers outside this file, and neither is a state snapshot: a port member
+// (`generation: () => ...`) and the value `beginStop` returns. Both must read the shell when they are
+// *called*, not capture its value when the closure is built - a captured number would freeze the port at
+// whatever the generation happened to be, and nothing would fail, because a stale number is still a number.
+//
+// This is a shape assertion, not a behavioural one: the object that holds the port member is built inside
+// a file with no exports, so a test cannot call it. Stated plainly here so the next reader does not
+// mistake green for "the port was exercised".
+test('⑤ the generation port member and beginStop read the shell at call time', () => {
+  const ast = parse(index, { sourceType: 'module', plugins: ['typescript', 'jsx'] })
+  const isShellRead = (node: unknown): boolean => {
+    const value = node as { type?: string; object?: { type?: string; name?: string }; property?: { name?: string } }
+    return (
+      value?.type === 'MemberExpression' &&
+      value.object?.type === 'Identifier' &&
+      value.object.name === 'session' &&
+      value.property?.name === 'generation'
+    )
+  }
+  const found: string[] = []
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item)
+      return
+    }
+    const typed = node as { type?: string; key?: { name?: string }; value?: unknown; argument?: unknown }
+    if (typed.type === 'ObjectProperty' && typed.key?.name === 'generation') {
+      const value = typed.value as { type?: string; body?: unknown }
+      found.push(value?.type === 'ArrowFunctionExpression' && isShellRead(value.body) ? 'port' : 'port-wrong')
+    }
+    if (typed.type === 'ReturnStatement' && isShellRead(typed.argument)) found.push('return')
+    for (const key of Object.keys(typed)) {
+      if (key === 'loc') continue
+      walk((typed as Record<string, unknown>)[key])
+    }
+  }
+  walk(ast.program)
+  // Exactly one of each: the object literal member, and beginStop's return.
+  assert.equal(found.filter((kind) => kind === 'port').length, 1, `expected one port member reading the shell, saw ${JSON.stringify(found)}`)
+  assert.equal(found.filter((kind) => kind === 'port-wrong').length, 0, 'a port member that captures the value instead of reading it')
+  assert.equal(found.filter((kind) => kind === 'return').length, 1, 'beginStop must return the shell value')
 })

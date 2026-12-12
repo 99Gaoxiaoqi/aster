@@ -38,5 +38,6 @@ export const session = {
   runtimeError: undefined as string | undefined,
   queue: [] as QueueItem[],
   engineGeneration: 0,
-  generationToken: '0' as string
+  generationToken: '0' as string,
+  generation: 0
 }
