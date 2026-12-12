@@ -18,8 +18,8 @@
  *   browserFor      the per-window resolver defined inside `registerIpc()`
  *   contextOfEvent  the window context the result is sent to (its `win`), the same level up
  *
- * The `WindowSlice` below is the part of the root's `WindowContext` read here, written locally for the
- * same reason as in `page.ts`: `WindowContext` itself belongs to the composition root.
+ * The `WindowSlice` below is the part of the window factory's `WindowContext` read here, written
+ * locally for the same reason as in `page.ts`: this handler needs the slice, not the whole shape.
  *
  * Registration: called from inside `registerIpc()` where these two handlers used to sit, in the same
  * synchronous stretch as the first page load.

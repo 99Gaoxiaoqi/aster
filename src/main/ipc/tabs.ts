@@ -49,7 +49,7 @@ export interface TabsIpcDeps {
   spaces: () => SpacesStore | null
   /**
    * Opens the private window `aster:tabs:newPrivate` is really about. Typed `void` on purpose: the
-   * handler discards the context, and `WindowContext` is local to the composition root.
+   * handler discards the context, and the full shape lives with the window factory.
    */
   openPrivateWindow: () => void
 }

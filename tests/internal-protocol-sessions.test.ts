@@ -44,7 +44,7 @@ test('the default session is served at bootstrap', () => {
 })
 
 test('every other session a tab can browse in is served', () => {
-  const main = code(read('src/main/index.ts'))
+  const main = code([read('src/main/index.ts'), read('src/main/window/create.ts')].join('\n'))
   assert.match(
     main,
     /const madeSession = electronSession\.fromPartition\(partitionOf\(profileId\)\)[\s\S]{0,200}?installInternalProtocols\(madeSession\)/,
@@ -57,7 +57,7 @@ test('every other session a tab can browse in is served', () => {
   )
   assert.match(
     main,
-    /kind === 'private' \? inMemorySessionFor\(privatePartitionFor\(randomUUID\(\)\)\) : null[\s\S]{0,120}?installInternalProtocols\(privateSession\)/,
+    /kind === 'private' \? deps\.inMemorySessionFor\(deps\.privatePartitionFor\(deps\.newId\(\)\)\) : null[\s\S]{0,120}?deps\.installInternalProtocols\(privateSession\)/,
     "a private window's own in-memory session gets the handlers"
   )
 })

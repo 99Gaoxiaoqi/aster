@@ -16,8 +16,8 @@
  *   moveLittleToRegular    the same reason: it creates and closes windows
  *   app                    Electron's `app`, for `quit()` and `getVersion()`
  *
- * `WindowSlice` is the part of the root's `WindowContext` read here, written locally for the same
- * reason as in `page.ts` and `find.ts`: `WindowContext` belongs to the composition root.
+ * `WindowSlice` is the part of the window factory's `WindowContext` read here, written locally for the
+ * same reason as in `page.ts` and `find.ts`: these handlers need the slice, not the whole shape.
  *
  * Registration: called from inside `registerIpc()` where these handlers used to sit, in the same
  * synchronous stretch as the first page load.

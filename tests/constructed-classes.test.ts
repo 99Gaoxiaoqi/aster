@@ -71,9 +71,12 @@ const declaredClasses = (files: string[]): Declared[] => {
   return found;
 };
 
-/** `new X(` anywhere in src, including the defining file: a class that builds itself is still an instance. */
+/**
+ * `new X(` anywhere in src, including the defining file: a class that builds itself is still an instance.
+ * A dependency-injected constructor (`new deps.X(`) counts too - it is still the line that makes the object.
+ */
 const constructionCount = (files: string[], name: string): number => {
-  const pattern = new RegExp('new ' + name + '\\s*[(<]', 'g');
+  const pattern = new RegExp('new (?:[A-Za-z_$][\\w$]*\\.)*' + name + '\\s*[(<]', 'g');
   let total = 0;
   for (const file of files) total += (readFileSync(file, 'utf8').match(pattern) ?? []).length;
   return total;

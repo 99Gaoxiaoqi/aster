@@ -110,7 +110,10 @@ const paletteValues = (): { names: Map<string, string>; values: Set<string> } =>
 
 test('the window surface is found in src/main, not assumed', () => {
   const surfaces = windowSurfaces(mainSources());
-  const windows = mainSources().reduce((sum, source) => sum + [...source.text.matchAll(/new BrowserWindow\s*\(/g)].length, 0);
+  const windows = mainSources().reduce(
+    (sum, source) => sum + [...source.text.matchAll(/new (?:[A-Za-z_$][\w$]*\.)?BrowserWindow\s*\(/g)].length,
+    0,
+  );
 
   assert.ok(surfaces.length >= 1, 'found no backgroundColor in src/main - the scan is broken, not the app');
   assert.ok(windows >= 1, 'found no `new BrowserWindow(` in src/main - the scan is broken, not the app');
