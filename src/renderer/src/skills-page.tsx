@@ -320,7 +320,7 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
           <button className="skills-action" onClick={onRecord} title={t('skills.page.recordHint')} type="button">
             {t('skills.page.record')}
           </button>
-          <button className="skills-button" onClick={() => setCreating({ name: '', draft: '' })} type="button">
+          <button className="skills-button primary" onClick={() => setCreating({ name: '', draft: '' })} type="button">
             {t('skills.newSkill')}
           </button>
         </div>
@@ -413,7 +413,7 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
                 value={creating.draft}
               />
               <div className="skills-row">
-                <button className="skills-button" onClick={createSkill} type="button">
+                <button className="skills-button primary" onClick={createSkill} type="button">
                   {t('skills.save')}
                 </button>
                 <button className="skills-action" onClick={() => setCreating(null)} type="button">
@@ -497,7 +497,7 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
                 spellCheck={false}
               />
               <div className="skills-row">
-                <button type="button" className="skills-button" disabled={!state.canSave || saving} onClick={save}>
+                <button type="button" className="skills-button primary" disabled={!state.canSave || saving} onClick={save}>
                   {t('skills.save')}
                 </button>
                 <span className="skills-status">
