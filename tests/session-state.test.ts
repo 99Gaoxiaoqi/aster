@@ -31,7 +31,7 @@ import { session } from '../src/agent/session-state'
 const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
-const ARRAY_FIELDS = ['wireHistory', 'transcript'] as const
+const ARRAY_FIELDS = ['wireHistory', 'transcript', 'queue'] as const
 const SCALAR_FIELDS = ['runtimeError'] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 
@@ -69,11 +69,14 @@ test('① the shell has exactly one importer, and it is index.ts', () => {
 
 test('② every field is declared once, in the shell, and no longer as a let in index.ts', () => {
   for (const field of ALL_FIELDS) {
+    // Column zero only: a top-level declaration in these files starts at the left margin, so a local
+    // `const queue = ...` inside a function (there are two in this repository) is not a second ledger.
+    // Without this, ② fired on the first field whose name is also an ordinary local variable.
     const declarations = sources.flatMap((entry) =>
       entry.text
         .split('\n')
         .map((line, at) => ({ line, at: at + 1, file: entry.file }))
-        .filter((row) => new RegExp(`^\\s*(export\\s+)?(let|const|var)\\s+${field}\\b`).test(row.line))
+        .filter((row) => new RegExp(`^(export\\s+)?(let|const|var)\\s+${field}\\b`).test(row.line))
     )
     assert.deepEqual(
       declarations.map((row) => `${row.file}:${row.at}`),

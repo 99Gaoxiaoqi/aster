@@ -1,5 +1,6 @@
 import type { StoredWireMessage } from './chat-store'
 import type { AgentMessage } from '../shared/types'
+import type { QueueItem } from './message-queue'
 
 /**
  * The agent session state that used to be a row of `let` bindings at the top of `agent/index.ts`.
@@ -34,5 +35,6 @@ import type { AgentMessage } from '../shared/types'
 export const session = {
   wireHistory: [] as StoredWireMessage[],
   transcript: [] as AgentMessage[],
-  runtimeError: undefined as string | undefined
+  runtimeError: undefined as string | undefined,
+  queue: [] as QueueItem[]
 }

@@ -54,7 +54,7 @@ import {
   type ExclusivityState
 } from './skill-write-gate'
 import { turnScope, type TurnScope } from './turn-scope'
-import { enqueueMessage, summarizeQueue, takeNextMessage, type QueueItem } from './message-queue'
+import { enqueueMessage, summarizeQueue, takeNextMessage } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { learnFromRun, pagesFromRun, changeSkills, unusedSkillId, writeSkillFile } from './site-learning'
 import { normaliseSite, parseSkillFile, renderSkillFile, type SkillSchedule } from '../shared/skill-file'
@@ -319,7 +319,6 @@ async function withExclusive<T>(action: ExclusiveAction, run: () => Promise<T>):
 /** What the last send was negotiated to; shown only as "adjusted", never written back to the chat. */
 let effortAdjusted = false
 /** Messages waiting behind the running reply, oldest first. */
-let queue: QueueItem[] = []
 const mcp = new McpHost()
 let mcpProblem: string | null = null
 let mcpConfigPath: string | undefined
@@ -648,8 +647,8 @@ function beginPrompt(request: PromptRequest): { accepted: boolean; queued: boole
   const imageProblem = imageInputProblem(engineCatalog, selection, request.images?.length ?? 0)
   if (imageProblem !== null) throw new Error(imageProblem)
   if (status === 'running' || status === 'starting') {
-    const added = enqueueMessage(queue, request)
-    queue = added.items
+    const added = enqueueMessage(session.queue, request)
+    session.queue = added.items
     emitState()
     return { accepted: true, queued: true }
   }
@@ -754,8 +753,8 @@ function startPrompt(request: PromptRequest): void {
 
 /** Start the oldest queued message, if the agent is idle. Called only after a reply finished. */
 function continueQueue(): void {
-  if (status !== 'idle' || queue.length === 0) return
-  const imageProblem = imageInputProblem(engineCatalog, selection, queue[0]?.request.images?.length ?? 0)
+  if (status !== 'idle' || session.queue.length === 0) return
+  const imageProblem = imageInputProblem(engineCatalog, selection, session.queue[0]?.request.images?.length ?? 0)
   if (imageProblem !== null) {
     // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
     // instead of starting a turn that would silently lose the attachment.
@@ -765,9 +764,9 @@ function continueQueue(): void {
     emitState()
     return
   }
-  const next = takeNextMessage(queue)
+  const next = takeNextMessage(session.queue)
   if (!next) return
-  queue = next.items
+  session.queue = next.items
   startPrompt(next.item.request)
 }
 
@@ -778,9 +777,9 @@ function continueQueue(): void {
  */
 function sendNowHost(): SendNowHost<AgentState> {
   return {
-    queue: () => queue,
+    queue: () => session.queue,
     setQueue: (items) => {
-      queue = items
+      session.queue = items
     },
     status: () => status,
     beginStop: () => {
@@ -835,7 +834,7 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
   }
   const target = engineById(engineCatalog, input.engineId)!
   const model = target.models.find((entry) => entry.id === input.model)!
-  const queuedImages = queue.reduce((count, item) => count + (item.request.images?.length ?? 0), 0)
+  const queuedImages = session.queue.reduce((count, item) => count + (item.request.images?.length ?? 0), 0)
   const imageProblem = imageInputProblem([target], { engineId: target.id }, queuedImages)
   if (imageProblem !== null) throw new Error(`${imageProblem} Answer or remove the queued messages first.`)
   const next: EngineSelection = {
@@ -1044,7 +1043,7 @@ function newChat(): AgentState {
   }
   session.transcript = chat?.messages ?? []
   session.wireHistory = chat?.wireHistory ?? []
-  queue = []
+  session.queue = []
   session.runtimeError = undefined
   effortAdjusted = false
   // A new chat has nothing to attend to: `status` and `error` are cleared together, the way `openChat`
@@ -1068,7 +1067,7 @@ function openChat(id: string): AgentState {
   selectForChat(loaded)
   session.transcript = chat.messages
   session.wireHistory = chat.wireHistory
-  queue = []
+  session.queue = []
   session.runtimeError = undefined
   currentRunStopReason = undefined
   effortAdjusted = false
@@ -1102,7 +1101,7 @@ function deleteChat(id: string): AgentState {
     selectForChat(chat)
     session.transcript = chat.messages
     session.wireHistory = chat.wireHistory
-    queue = []
+    session.queue = []
     session.runtimeError = undefined
     currentRunStopReason = undefined
     effortAdjusted = false
@@ -1144,7 +1143,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   session.wireHistory = chat.wireHistory
   selectionRevision++
   selectForChat(chat)
-  queue = []
+  session.queue = []
   session.runtimeError = undefined
   currentRunStopReason = undefined
   effortAdjusted = false
@@ -2185,12 +2184,12 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
 async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'nothing'> {
   const plan = planSkillRemoval(
     runningSkill(),
-    queue.map((item) => ({ id: item.id, ...(item.request.skill === undefined ? {} : { skill: item.request.skill }) })),
+    session.queue.map((item) => ({ id: item.id, ...(item.request.skill === undefined ? {} : { skill: item.request.skill }) })),
     name
   )
   if (plan.dropped.length > 0) {
     const dropped = new Set(plan.dropped)
-    queue = queue.filter((item) => !dropped.has(item.id))
+    session.queue = session.queue.filter((item) => !dropped.has(item.id))
     emitState()
   }
   // Nothing is using the skill, so this removal stops nothing - and `currentRunStopReason` still describes the
@@ -2399,7 +2398,7 @@ function currentState(): AgentState {
     ...(effortAdjusted ? { effortAdjusted: true } : {}),
     engines: structuredClone(engineCatalog),
     ...(unavailableEngines.length === 0 ? {} : { unavailableEngines: structuredClone(unavailableEngines) }),
-    queue: summarizeQueue(queue),
+    queue: summarizeQueue(session.queue),
     ...(chat ? { chatId: chat.id } : {}),
     ...(chat ? { chatName: chat.name } : {}),
     ...(session.runtimeError ? { error: session.runtimeError } : {}),
