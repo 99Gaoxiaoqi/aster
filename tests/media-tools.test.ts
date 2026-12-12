@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after } from 'node:test'
@@ -80,4 +80,29 @@ test('a core install fetches the downloader and leaves the transcoder for when i
   await assert.rejects(tools.ensure('transcode'))
   // A failing asset is retried, so total requests are higher than the number of distinct assets.
   assert.equal(new Set(fetched).size, 3, 'a transcode install asks for all three')
+})
+
+test('a transcode install after a core one does not download the downloader again', async () => {
+  const dir = scratch()
+  const fetched: string[] = []
+  const fetchImpl: ToolFetch = async (url) => {
+    fetched.push(url)
+    return { ok: true, status: 200, body: new Response(new Uint8Array([1, 2, 3, 4])).body }
+  }
+  const tools = new MediaTools({
+    dir,
+    fetch: fetchImpl,
+    runVersion: async () => '1.0.0',
+    platform: 'win32',
+    arch: 'x64'
+  })
+  // Stand in for a completed core install: the file exists, so nothing should reach for it again.
+  writeFileSync(tools.path('yt-dlp'), 'already here')
+  await tools.ensure('core')
+  assert.deepEqual(fetched, [], 'a satisfied core install must fetch nothing')
+
+  await tools.ensure('transcode').catch(() => undefined)
+  const asked = new Set(fetched)
+  assert.equal(asked.has('yt-dlp'), false, 'yt-dlp was asked for twice')
+  assert.equal(asked.size, 2, 'only ffmpeg and ffprobe should be fetched')
 })
