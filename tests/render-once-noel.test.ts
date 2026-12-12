@@ -22,7 +22,7 @@ const RENDERER = path.join(REPO_ROOT, 'src', 'renderer', 'src');
  * name counts as a surface when a host imports it without `type` and something renders it, which
  * leaves types and helpers out without naming them.
  */
-const HOSTS = ['App.tsx', 'settings.tsx', 'chrome.tsx'];
+const HOSTS = ['App.tsx', 'settings.tsx', 'chrome.tsx', 'tab-row.tsx'];
 
 /**
  * Components allowed to be mounted more than once, each with the reason.
@@ -32,6 +32,11 @@ const HOSTS = ['App.tsx', 'settings.tsx', 'chrome.tsx'];
  * two mounts different places rather than the same place twice.
  */
 const MOUNTED_TWICE: Array<{ component: string; places: number; why: string }> = [
+  {
+    component: 'TabRow',
+    places: 4,
+    why: 'one row per open tab; four call sites because the strip has four row shapes (ungrouped, inside a collapsed group, inside the agent group, debug) and each shape renders exactly one row per tab in it - four places, not the same place twice. The fourth is the debug row inside `testHooks`, so a build without test hooks renders three; it still counts as a place because it is a real branch, not a copy of another. It became visible to this check when #107 moved it into its own file.'
+  },
   {
     component: 'Toggle',
     places: 7,

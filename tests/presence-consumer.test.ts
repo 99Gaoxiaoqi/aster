@@ -46,10 +46,12 @@ test('a stale presence snapshot cannot move the strip backwards', () => {
 })
 
 test('the tab row draws the state main reported, not a second guess', () => {
-  const chrome = code(read('src/renderer/src/chrome.tsx'))
-  assert.match(chrome, /presence=\{presence\[tab\.id\]\}/, 'the strip does not pass a tab its presence')
-  assert.match(chrome, /tab-presence/, 'the row has no mark to draw')
-  assert.match(chrome, /presence\.running|presence\.error/, 'the mark has no state-specific word')
+  // The call site and the mark now live in different files: the shell hands each row its state, the row draws it.
+  const shell = code(read('src/renderer/src/chrome.tsx'))
+  const row = code(read('src/renderer/src/tab-row.tsx'))
+  assert.match(shell, /presence=\{presence\[tab\.id\]\}/, 'the strip does not pass a tab its presence')
+  assert.match(row, /tab-presence/, 'the row has no mark to draw')
+  assert.match(row, /presence\.running|presence\.error/, 'the mark has no state-specific word')
 })
 
 test('take-over and hand-back both tell the state machine, so the mark follows ownership', () => {

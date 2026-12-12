@@ -61,7 +61,7 @@ export function missingPresenceCoverage(
   return problems
 }
 
-const chrome = read('src/renderer/src/chrome.tsx')
+const chrome = read('src/renderer/src/tab-row.tsx')
 const catalogs = read('src/renderer/src/messages.ts')
 
 /** How many language blocks define this key. */

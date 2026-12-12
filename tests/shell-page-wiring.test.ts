@@ -70,8 +70,8 @@ test('the click leaves focus on the strip, not on a dialog that is about to unmo
   const page = read('src/renderer/src/open-skills-page.ts')
   assert.match(page, /\.tab\[data-tab-id=/, 'focus is handed to the tab button by its own handle')
   assert.match(page, /button\.focus\(\)/, 'the tab button is what receives focus')
-  const chrome = read('src/renderer/src/chrome.tsx')
-  assert.match(chrome, /data-tab-id=\{tab\.id\}/, 'the tab row has to carry the handle focus looks for')
+  const row = read('src/renderer/src/tab-row.tsx')
+  assert.match(row, /data-tab-id=\{tab\.id\}/, 'the tab row has to carry the handle focus looks for')
 })
 
 test('focus waits on the store, and never falls back to the body', () => {
