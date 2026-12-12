@@ -87,8 +87,10 @@ export const SETTINGS_SCHEMA: Schema = {
   remoteAutoOffHours: { kind: 'integer', default: DEFAULT_REMOTE_AUTO_OFF, min: 0, max: 720 },
   translate: {
     kind: 'custom',
-    default: { display: 'bilingual', always: [], never: [] },
-    parse: sanitizeTranslateSettings
+    default: { always: [], never: [] },
+    parse: sanitizeTranslateSettings,
+    // Every settings.json written before this build carries `display`; it drew nothing, so it is gone.
+    retired: ['display']
   }
 }
 

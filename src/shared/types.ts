@@ -5,7 +5,6 @@ import type { SkillSuggestionsView } from './skill-suggestions'
 import type { MarketView } from './skill-market'
 import type { MediaToolsState } from './media'
 import type { RemoteTunnel } from './remote'
-import type { TranslateDisplay } from './inpage-translate'
 import type { SignInRow } from './signins'
 
 import type { RunTabsOffer } from './agent-run-tabs'
@@ -109,8 +108,6 @@ export interface Settings {
 
 /** The page translation preferences. Site entries are registrable domains, lower-case. */
 export interface TranslateSettings {
-  /** Under the original, or in its place. */
-  display: TranslateDisplay
   /** Sites translated as soon as a page loads. */
   always: string[]
   /** Sites never translated automatically. A manual request still works. */

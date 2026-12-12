@@ -140,3 +140,25 @@ test('the log line keeps "another build wrote this" apart from "this file disagr
   const quiet = parseWithSchema(SCHEMA, { theme: 'dark' }).report
   assert.equal(describeReport('settings.json', quiet), '', 'a clean file must not print anything')
 })
+
+test('a key a build retired is dropped without being called a finding', () => {
+  // Deleting a field is not finished when the code stops writing it: every saved file still carries it.
+  // Without `retired`, each of those files prints one "unknown key" line on every launch - a warning
+  // about something nobody can act on, which is how a log teaches people to stop reading it.
+  const schema = {
+    prefs: {
+      kind: 'custom' as const,
+      default: { on: true },
+      parse: (raw: unknown) => ({ on: (raw as { on?: boolean } | null)?.on === true }),
+      retired: ['old']
+    }
+  }
+  const { value, report } = parseWithSchema(schema, { prefs: { on: false, old: 1 } })
+  assert.deepEqual(value, { prefs: { on: false } }, 'the retired key is not put back')
+  assert.deepEqual(report.unknown, [], 'a retired key is not an unknown key')
+
+  // The same key without the declaration is exactly the noise being avoided - so this is not a
+  // tautology about an empty list.
+  const undeclared = { prefs: { ...schema.prefs, retired: undefined } }
+  assert.deepEqual(parseWithSchema(undeclared, { prefs: { on: false, old: 1 } }).report.unknown, ['prefs.old'])
+})

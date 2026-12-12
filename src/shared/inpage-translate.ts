@@ -8,16 +8,11 @@
  * losing a link, and a site rule that cannot be both "always" and "never".
  */
 
-/** How a translation is drawn: under the original, or in its place. */
-export type TranslateDisplay = 'bilingual' | 'replace'
-
 /** The site lists a page is checked against. */
 export interface TranslateSiteRules {
   readonly always: readonly string[]
   readonly never: readonly string[]
 }
-
-export const TRANSLATE_DISPLAYS: readonly TranslateDisplay[] = ['bilingual', 'replace']
 
 /** What one provider request may carry. Longer paragraphs are split at marker-balanced boundaries. */
 export const MAX_INPAGE_BLOCK_CHARS = 12_000
@@ -251,16 +246,20 @@ export const splitMarked = (source: string, maxChars: number = MAX_INPAGE_BLOCK_
   return parts.filter((part) => part !== '')
 }
 
-/** A stored or posted block, rebuilt field by field. Unknown display values fall back to bilingual. */
+/**
+ * The stored translation preferences, rebuilt field by field.
+ *
+ * Only the two site lists survive: what a translation looks like is not a choice this browser offers.
+ * A file written by an older build may still carry a `display` key - it is dropped here, silently and
+ * on purpose, because a settings file is read on every launch and a warning about a field nobody can
+ * act on is noise.
+ */
 export const sanitizeTranslateSettings = (raw: unknown): {
-  display: TranslateDisplay
   always: string[]
   never: string[]
 } => {
   const source = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
-  const display = source.display === 'replace' ? 'replace' : 'bilingual'
   return {
-    display,
     always: normalizeSites(source.always),
     never: normalizeSites(source.never)
   }

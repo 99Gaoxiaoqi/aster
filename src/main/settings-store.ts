@@ -61,7 +61,7 @@ const DEFAULTS: Settings = {
   remoteTunnel: 'quick',
   remoteHostname: '',
   remoteAutoOffHours: DEFAULT_REMOTE_AUTO_OFF,
-  translate: { display: 'bilingual', always: [], never: [] }
+  translate: { always: [], never: [] }
 }
 
 /**
