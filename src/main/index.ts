@@ -174,7 +174,7 @@ import { ActivityRuntime } from './activity-runtime'
 import { ACTIVITY_WORLD } from './activity-recorder'
 import { DOWNLOADS_CSS, renderDownloadsPage } from './downloads-page'
 import { ERROR_CSS, renderErrorPage } from './error-page'
-import type { AgentState, BehaviourSettings, PermissionCard, ProviderConfig, ProxySettings } from '../shared/types'
+import type { AgentState, PermissionCard, ProviderConfig } from '../shared/types'
 import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
@@ -3781,10 +3781,17 @@ function registerIpc(): void {
 
   registerDraftIpc({ app })
   registerPermissionIpc({ browserFor })
-  registerSettingsIpc({ settings: () => settings, market: () => market, broadcast, appMenu })
+  registerSettingsIpc({
+    settings: () => settings,
+    market: () => market,
+    broadcast,
+    appMenu,
+    applyProxyToSessions,
+    windows
+  })
   // One way, no argument: the wizard says it is done, and there is nothing else to say. A channel that took a
   // boolean would let a renderer un-answer a question that has been answered.
-  ipcMain.handle('aster:firstrun:done', () => settings?.markFirstRunDone() ?? false)
+
   /**
    * Importing from another browser: detection, preview and the run.
    *
@@ -3805,23 +3812,6 @@ function registerIpc(): void {
   // The channel name is written here rather than passed in: the wiring gate reads literals, and a
   // channel it cannot see is a channel it cannot prove is handled.
   registerPageIpc({ browserFor, contextOfEvent })
-  ipcMain.handle('aster:proxy:read', () => settings?.getProxy() ?? null)
-  ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
-    const saved = settings?.setProxy(patch) ?? null
-    if (saved !== null) {
-      applyProxyToSessions(saved ?? undefined)
-    }
-    return saved
-  })
-  ipcMain.handle('aster:behaviour:read', () => settings?.getBehaviour() ?? null)
-  ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => {
-    const saved = settings?.setBehaviour(patch) ?? null
-    // The page preload keeps this one as a boolean; a change has to reach pages that are already open.
-    if (patch.openLinksInQuickLook !== undefined) {
-      for (const entry of windows.all()) entry.value.browser.refreshLinkMode()
-    }
-    return saved
-  })
 
   /**
    * A page reported a click on a link, because its preload was told the setting is on.
