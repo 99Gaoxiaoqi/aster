@@ -44,6 +44,7 @@ export const session = {
   /** The structured half of the same moment: cause, model, status, host. Set and cleared with runtimeError. */
   runtimeFailure: undefined as EngineFailure | undefined,
   queue: [] as QueueItem[],
+  /** Bumped by every configure; a discovery answer from an older provider is dropped. */
   engineGeneration: 0,
   generationToken: '0' as string,
   generation: 0,
@@ -60,11 +61,17 @@ export const session = {
   selectionProvisional: false,
   selectionRevision: 0,
   chat: null as ChatRecord | null,
+  /** The runners this process can use. Rebuilt when the provider changes. */
   engines: new Map<string, AgentEngine>(),
+  /** The models those runners reported. Published in the state snapshot, so the screen lists what exists. */
   engineCatalog: [] as EngineInfo[],
+  /** CLIs that exist but could not answer `--version`; the catalog hides them, the composer names them. */
   unavailableEngines: [] as NonNullable<AgentState['unavailableEngines']>,
+  /** The last pi probe answer, so a manual re-check does not have to reload the ESM modules. */
   piSupportKnown: { available: false } as { available: boolean; problem?: string },
+  /** How many automatic re-probes the current failure has spent. Reset by any clean look. */
   cliProbeRetries: 0,
+  /** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
   stateRevision: 0,
   /** The last MCP server problem, or null. Published in the state snapshot so the screen can say which server failed. */
   mcpProblem: null as string | null

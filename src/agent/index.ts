@@ -262,12 +262,6 @@ let currentRunStopReason: SkillStopReason | undefined
  */
 const runningSkill = (): string | null => (session.status === 'running' || session.status === 'starting' ? currentRunSkill : null)
 let rpcId = 0
-/** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
-/** The runners this process can use. Rebuilt when the provider changes. */
-/** CLIs that exist but could not answer `--version`; the catalog hides them, the composer names them. */
-/** The last pi probe answer, so a manual re-check does not have to reload the ESM modules. */
-/** How many automatic re-probes the current failure has spent. Reset by any clean look. */
-/** Bumped by every configure; a discovery answer from an older provider is dropped. */
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
 let agentModels: AgentModelsSettings | null = null
 /** The engine new chats start on; `''` means nobody chose, so new chats keep inheriting. */
