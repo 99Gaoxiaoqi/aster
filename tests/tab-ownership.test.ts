@@ -60,7 +60,7 @@ test('the agent process sends its chat id as the owner and the host consumes it'
   assert.notEqual(root, '')
   const agent = readFileSync(path.join(root, 'src/agent/index.ts'), 'utf8')
   const host = readFileSync(path.join(root, 'src/main/agent-host.ts'), 'utf8')
-  assert.match(agent, /ownerForChat\(chat\.id\)/)
+  assert.match(agent, /ownerForChat\(session\.chat\.id\)/)
   assert.match(agent, /ownerForAgent\(process\.pid\)/)
   assert.match(host, /message\.owner \?\? this\.fallbackOwner/)
   assert.match(host, /ownerForAgent\(process\.pid\)/)

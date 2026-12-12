@@ -2,7 +2,7 @@ import type { StoredWireMessage } from './chat-store'
 import type { AgentMessage, AgentState } from '../shared/types'
 import type { QueueItem } from './message-queue'
 import type { ExclusiveAction } from './skill-write-gate'
-import type { ChatStore } from './chat-store'
+import type { ChatRecord, ChatStore } from './chat-store'
 import type { EngineSelection } from '../shared/engines'
 
 /**
@@ -54,5 +54,6 @@ export const session = {
   status: 'idle' as AgentState['status'],
   selection: null as EngineSelection | null,
   selectionProvisional: false,
-  selectionRevision: 0
+  selectionRevision: 0,
+  chat: null as ChatRecord | null
 }

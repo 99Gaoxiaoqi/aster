@@ -41,7 +41,8 @@ const SCALAR_FIELDS = [
   'status',
   'selection',
   'selectionProvisional',
-  'selectionRevision'
+  'selectionRevision',
+  'chat'
 ] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
 
