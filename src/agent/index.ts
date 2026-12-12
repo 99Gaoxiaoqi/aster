@@ -262,7 +262,6 @@ let currentRunStopReason: SkillStopReason | undefined
  * Fix that by making `stop()` accept `starting`, not by narrowing this.
  */
 const runningSkill = (): string | null => (status === 'running' || status === 'starting' ? currentRunSkill : null)
-let generation = 0
 let rpcId = 0
 /** Bumped by every state snapshot so a late event cannot overwrite a newer one in the panel. */
 let stateRevision = 0
@@ -687,10 +686,10 @@ function wireTextFor(request: PromptRequest): string {
 }
 
 function startPrompt(request: PromptRequest): void {
-  generation++
+  session.generation++
   currentRunSkill = request.skill ?? null
   currentRunStopReason = undefined
-  const token = generation.toString()
+  const token = session.generation.toString()
   session.generationToken = token
   abortController = new AbortController()
   status = 'running'
@@ -789,7 +788,7 @@ function sendNowHost(): SendNowHost<AgentState> {
       status = 'idle'
       stopping = true
       markStopped()
-      return generation
+      return session.generation
     },
     settleStop: async () => {
       try {
@@ -802,7 +801,7 @@ function sendNowHost(): SendNowHost<AgentState> {
       emitState()
       applyPendingEngineRefresh()
     },
-    generation: () => generation,
+    generation: () => session.generation,
     start: startPrompt,
     resumeQueue: continueQueue,
     emit: emitState,
@@ -908,8 +907,8 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
  * current" and the aborted turn's own rejection came back as a failure of that turn.
  */
 function endCurrentRun(): void {
-  generation++
-  session.generationToken = generation.toString()
+  session.generation++
+  session.generationToken = session.generation.toString()
 }
 
 /**
