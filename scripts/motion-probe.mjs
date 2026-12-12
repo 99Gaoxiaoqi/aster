@@ -554,6 +554,18 @@ const main = async () => {
     const cdp = new Cdp(socket)
     await cdp.send('Page.enable')
     await cdp.send('Runtime.enable')
+    /*
+     * Pin the motion preference before anything is measured.
+     *
+     * `Emulation.setEmulatedMedia` lasts for the session, and the checks that WANT reduced motion set it
+     * themselves further down. Without this line the other checks inherit the machine's setting: on a
+     * Windows box with "reduce motion" on, every transition measured 0.001s and the toast entrance never ran,
+     * so `checkToastInterruption` timed out and the suite went red for a preference the code had no say in.
+     * A probe that measures motion has to state which motion it is measuring.
+     */
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+    })
     await cdp.send('Page.navigate', { url: `file:///${page.replaceAll('\\', '/')}` })
 
     // No swallowed error here: a page that throws must read as a page that threw, not as a timeout.
