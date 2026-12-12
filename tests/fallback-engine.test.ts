@@ -41,7 +41,8 @@ const catalog: EngineInfo[] = [
 const names: FallbackNames = {
   previous: 'Codex',
   previousModel: 'gpt-5',
-  running: 'Claude Code · 默认'
+  running: 'Claude Code · 默认',
+  where: '设置 › Agent › Agent 引擎'
 }
 
 test('the three ways a stored pair can fail to run are told apart', () => {
@@ -69,13 +70,15 @@ test('the record carries the runner it had, by catalog name when the catalog sti
   assert.equal(broken?.why, 'engine-unavailable')
 })
 
-test('every sentence names the runner you had and the one running now, in both languages', () => {
+test('every sentence names the runner you had, the one running now, and the screen to open', () => {
   for (const language of ['zh-CN', 'en'] as const) {
     for (const why of ['engine-missing', 'engine-unavailable', 'model-gone'] as const) {
       const from = { engineId: 'codex', model: 'gpt-5', why }
       const sentence = fallbackSentence(from, names, language)
       assert.ok(sentence.includes('Codex'), `${language}/${why} does not name the runner the person had: ${sentence}`)
       assert.ok(sentence.includes('Claude Code'), `${language}/${why} does not name what runs instead: ${sentence}`)
+      // The release's test: after reading it, does the person know which screen to open?
+      assert.ok(sentence.includes(names.where), `${language}/${why} does not say where to go: ${sentence}`)
     }
   }
 })

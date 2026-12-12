@@ -29,6 +29,9 @@ export const FallbackNote = ({
   const language = useLanguage()
   const t = useTranslate()
   const storedModel = modelInfoOf(engines, { engineId: from.engineId, model: from.model })
+  // The destination is spelled with the settings page's own labels, not hard-coded here: a renamed
+  // settings section must not leave this sentence pointing at a screen that no longer goes by that name.
+  const where = `${t('settings.title')} › ${t('settings.agentSection')} › ${t('settings.enginesTitle')}`
   return (
     <p className="selection-provisional">
       {fallbackSentence(
@@ -36,7 +39,8 @@ export const FallbackNote = ({
         {
           previous: engineLabel(from.engineId, from.engineName, t),
           previousModel: from.model === '' ? '' : modelLabel(storedModel, from.model, t),
-          running
+          running,
+          where
         },
         language
       )}
