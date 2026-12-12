@@ -7,7 +7,7 @@ import { isUrlText, textOf } from './markdown-table'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 import { useExitWhenClosed } from './use-exit-presence'
-import { readableError } from './surface-error'
+import { EngineFailureNote, readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
@@ -997,7 +997,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
         </section>
       ) : null}
 
-      {agent.error ? <div className="agent-error">{agent.error}</div> : null}
+      {agent.failure ? <EngineFailureNote failure={agent.failure} /> : agent.error ? <div className="agent-error">{agent.error}</div> : null}
       {actionError ? <div className="agent-error">{actionError}</div> : null}
       <div className="composer-wrap">
         <div className="composer">

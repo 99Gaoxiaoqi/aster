@@ -15,6 +15,7 @@ import {
   resolveStoredSelection
 } from '../shared/engines'
 import { negotiateEffort } from '../shared/effort'
+import { runtimeErrorFields, setRuntimeError, setRuntimeFailure } from './runtime-error'
 import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
@@ -225,6 +226,7 @@ let provider: ProviderSettings | null = null
 /** The configure in flight, so a prompt arriving during startup waits for the provider instead of failing. */
 let configuring: Promise<void> | null = null
 let skillsDirectory = ''
+
 let abortController: AbortController | null = null
 /**
  * The skill the current turn was started with, or null.
@@ -556,8 +558,8 @@ async function configure(input: AgentConfiguration): Promise<void> {
   // MCP tools and the next one has them.
   mcpConfigPath = input.mcpConfigPath
   void syncMcp(input.mcpConfigPath)
-  session.runtimeError = undefined
-  session.status = 'idle'
+  setRuntimeError(undefined)
+  status = 'idle'
   emitState()
   void refreshEngines(generation, piSupport)
 }
@@ -684,8 +686,8 @@ function startPrompt(request: PromptRequest): void {
   const token = session.generation.toString()
   session.generationToken = token
   abortController = new AbortController()
-  session.status = 'running'
-  session.runtimeError = undefined
+  status = 'running'
+  setRuntimeError(undefined)
   effortAdjusted = false
   ensureChat()
   // The whole run - every model/tool round - uses the pair that was current when it started.
@@ -728,14 +730,14 @@ function startPrompt(request: PromptRequest): void {
     // kept from when the token did not move on a stop; the invariant it names - a recorded reason means the
     // ending is idle, whatever ended the run - is the one worth keeping written down.
     if (currentRunStopReason !== undefined) {
-      session.status = 'idle'
-      session.runtimeError = undefined
+      status = 'idle'
+      setRuntimeError(undefined)
       persistChat()
       emitState()
       return
     }
-    session.status = 'error'
-    session.runtimeError = error instanceof Error ? error.message : String(error)
+    status = 'error'
+    setRuntimeFailure(error)
     persistChat()
     emitState()
   })
@@ -748,8 +750,8 @@ function continueQueue(): void {
   if (imageProblem !== null) {
     // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
     // instead of starting a turn that would silently lose the attachment.
-    session.status = 'error'
-    session.runtimeError = imageProblem
+    status = 'error'
+    setRuntimeError(imageProblem)
     persistChat()
     emitState()
     return
@@ -788,7 +790,7 @@ function sendNowHost(): SendNowHost<AgentState> {
       } finally {
         stopping = false
       }
-      session.runtimeError = undefined
+      setRuntimeError(undefined)
       persistChat()
       emitState()
       applyPendingEngineRefresh()
@@ -953,7 +955,7 @@ async function stop(
   }
   // Only a stop that could not finish its work is an error. The sentence for a clean stop is the card's, and
   // putting it here is what made the panel say "needs attention" about a run the person ended on purpose.
-  session.runtimeError = stopRuntimeError(outcome)
+  setRuntimeError(stopRuntimeError(outcome))
   persistChat()
   if (options.deferEmit !== true) emitState()
   applyPendingEngineRefresh()
@@ -1033,7 +1035,7 @@ function newChat(): AgentState {
   session.transcript = session.chat?.messages ?? []
   session.wireHistory = session.chat?.wireHistory ?? []
   session.queue = []
-  session.runtimeError = undefined
+  setRuntimeError(undefined)
   effortAdjusted = false
   // A new chat has nothing to attend to: `status` and `error` are cleared together, the way `openChat`
   // already did. Clearing only the error left the head reading "needs attention" over a chat that had not
@@ -1057,7 +1059,7 @@ function openChat(id: string): AgentState {
   session.transcript = session.chat.messages
   session.wireHistory = session.chat.wireHistory
   session.queue = []
-  session.runtimeError = undefined
+  setRuntimeError(undefined)
   currentRunStopReason = undefined
   effortAdjusted = false
   session.status = 'idle'
@@ -1091,7 +1093,7 @@ function deleteChat(id: string): AgentState {
     session.transcript = session.chat.messages
     session.wireHistory = session.chat.wireHistory
     session.queue = []
-    session.runtimeError = undefined
+    setRuntimeError(undefined)
     currentRunStopReason = undefined
     effortAdjusted = false
     session.status = 'idle'
@@ -1133,7 +1135,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   session.selectionRevision++
   selectForChat(session.chat)
   session.queue = []
-  session.runtimeError = undefined
+  setRuntimeError(undefined)
   currentRunStopReason = undefined
   effortAdjusted = false
   session.status = 'idle'
@@ -1147,8 +1149,8 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
 
   while (token === session.generationToken) {
     if (modelTurns++ >= 16) {
-      session.status = 'error'
-      session.runtimeError = 'The task exceeded 16 model/tool rounds. Narrow the request and try again.'
+      status = 'error'
+      setRuntimeError('The task exceeded 16 model/tool rounds. Narrow the request and try again.')
       persistChat()
       emitState()
       return
@@ -1176,8 +1178,8 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
 
     if (request.toolCalls.length === 0) {
       session.wireHistory.push({ role: 'assistant', content: request.content })
-      session.status = 'idle'
-      session.runtimeError = undefined
+      status = 'idle'
+      setRuntimeError(undefined)
       persistChat()
       emitState()
       applyPendingEngineRefresh()
@@ -1744,8 +1746,8 @@ function beginSkillWrite(): string {
   session.exclusiveAction = 'skill-write'
   endCurrentRun()
   abortController = new AbortController()
-  session.status = 'running'
-  session.runtimeError = undefined
+  status = 'running'
+  setRuntimeError(undefined)
   effortAdjusted = false
   emitState()
   return session.generationToken
@@ -1881,16 +1883,16 @@ async function runSkillWrite(
       startedAt: Date.now(),
       endedAt: Date.now()
     }]
-    session.status = 'idle'
-    session.runtimeError = undefined
+    status = 'idle'
+    setRuntimeError(undefined)
     persistChat()
     emitState()
     continueQueue()
     return currentState()
   } catch (error) {
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
-    session.status = 'error'
-    session.runtimeError = error instanceof Error ? error.message : String(error)
+    status = 'error'
+    setRuntimeFailure(error)
     persistChat()
     emitState()
     throw error
@@ -2390,7 +2392,7 @@ function currentState(): AgentState {
     queue: summarizeQueue(session.queue),
     ...(session.chat ? { chatId: session.chat.id } : {}),
     ...(session.chat ? { chatName: session.chat.name } : {}),
-    ...(session.runtimeError ? { error: session.runtimeError } : {}),
+    ...runtimeErrorFields(),
     messages: structuredClone(session.transcript)
   }
 }

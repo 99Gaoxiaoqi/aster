@@ -1190,6 +1190,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+/* The engine's own words, after our sentence: quoted and quieter, so nobody reads them as ours. */
+.agent-error-quote { display: block; margin-top: 4px; color: var(--ink-muted); }
 
 .chat-dialog { width: min(620px, 100%); }
 .chat-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }

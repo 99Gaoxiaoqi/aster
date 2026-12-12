@@ -34,6 +34,7 @@ if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 const ARRAY_FIELDS = ['wireHistory', 'transcript', 'queue'] as const
 const SCALAR_FIELDS = [
   'runtimeError',
+  'runtimeFailure',
   'engineGeneration',
   'generationToken',
   'generation',
@@ -45,6 +46,8 @@ const SCALAR_FIELDS = [
   'chat'
 ] as const
 const ALL_FIELDS = [...ARRAY_FIELDS, ...SCALAR_FIELDS]
+/** The two halves of one fact, written only by `runtime-error.ts` - see the exception in ②. */
+const RUN_ERROR_FIELDS = ['runtimeError', 'runtimeFailure'] as const
 
 const walk = (dir: string, out: string[] = []): string[] => {
   for (const entry of readdirSync(dir)) {
@@ -73,6 +76,30 @@ const read = (relative: string): string => {
  * A function-local declaration is in some other node's body, which is why it does not appear here - the
  * distinction the two text-based attempts could not make.
  */
+/**
+ * Every top-level `let` / `var` in a file, by name (a `const` binding cannot be reassigned, so it is not a ledger). The narrow version above answers "is this field declared
+ * here"; this one answers "does this file keep any module-level state at all", which is the question the
+ * seat put to #56 after ② turned out to be blind to a `let` in a brand-new file.
+ */
+const topLevelVariables = (text: string): string[] => {
+  let ast
+  try {
+    ast = parse(text, { sourceType: 'module', plugins: ['typescript', 'jsx'] })
+  } catch {
+    return []
+  }
+  const names: string[] = []
+  for (const node of ast.program.body) {
+    const declaration = node.type === 'ExportNamedDeclaration' && node.declaration != null ? node.declaration : node
+    if (declaration.type !== 'VariableDeclaration') continue
+    if (declaration.kind === 'const') continue
+    for (const declarator of declaration.declarations) {
+      if (declarator.id.type === 'Identifier') names.push(declarator.id.name)
+    }
+  }
+  return names
+}
+
 const topLevelDeclarations = (text: string, name: string): Array<{ name: string; line: number }> => {
   let ast
   try {
@@ -99,13 +126,25 @@ const topLevelDeclarations = (text: string, name: string): Array<{ name: string;
 }
 const index = read('src/agent/index.ts')
 const shell = read('src/agent/session-state.ts')
+const runtimeErrorModule = read('src/agent/runtime-error.ts')
 
-test('① the shell has exactly one importer, and it is index.ts', () => {
+test('① the shell has exactly two importers, and the second one writes only the run-error pair', () => {
   const importers = sources.filter((entry) => /from\s+['"][^'"]*session-state['"]/.test(entry.text))
+  // Two, not one, since #56: `runtime-error.ts` sets `runtimeError` and `runtimeFailure` together, and
+  // being the setter means being an importer. The reason the count is pinned has not changed - a third
+  // importer is still a third writer, and this list is where that decision has to be recorded.
   assert.deepEqual(
     importers.map((entry) => entry.file),
-    ['src/agent/index.ts'],
+    ['src/agent/index.ts', 'src/agent/runtime-error.ts'],
     'a second importer is a second writer: pin it here rather than discovering it later'
+  )
+  // And the second writer holds no state of its own: every value it touches is a `session.*` assignment.
+  // Without this, the same shape that ② cannot see in a new file (a module-level `let`) could live here
+  // and the pair would silently split again.
+  assert.deepEqual(
+    topLevelVariables(read('src/agent/runtime-error.ts')),
+    [],
+    'runtime-error.ts is a writer, not a store: no module-level variables'
   )
 })
 
@@ -134,7 +173,15 @@ test('② every field is declared once, in the shell, and no longer as a let in 
       .split('\n')
       .filter((line) => new RegExp(`^\\s*${field}:${shape}`).test(line))
     assert.equal(properties.length, 1, `${field}: expected one property initialiser in the shell, found ${properties.length}`)
-    assert.match(index, new RegExp(`session\\.${field}`), `index.ts must reach ${field} through the shell`)
+    if ((RUN_ERROR_FIELDS as readonly string[]).includes(field)) {
+      // One exception, and it is a narrowing rather than a relaxation: the message and the failure are
+      // one fact, so exactly one module writes them - a direct assignment in `index.ts` is how the two
+      // drift apart, and the second assertion is what makes that drift a failure instead of a review note.
+      assert.match(runtimeErrorModule, new RegExp(`session\\.${field}`), `runtime-error.ts must write ${field} through the shell`)
+      assert.doesNotMatch(index, new RegExp(`session\\.${field}\\s*=[^=]`), `index.ts must not assign ${field}: the pair is written only through runtime-error.ts`)
+    } else {
+      assert.match(index, new RegExp(`session\\.${field}`), `index.ts must reach ${field} through the shell`)
+    }
   }
 })
 

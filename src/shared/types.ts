@@ -406,6 +406,8 @@ export interface QueuedPrompt {
   skill?: string
 }
 
+import type { EngineFailure } from './engine-failure'
+
 export interface AgentState {
   status: AgentRunStatus
   /** The skill the running turn is using, when there is one; the page names it when asking to delete. */
@@ -423,6 +425,11 @@ export interface AgentState {
   configured: boolean
   providerLabel: string
   model: string
+  /**
+   * The last failure, as data: which cause, which model, which endpoint, and the engine's own words.
+   * The panel renders a sentence from it; `error` keeps the plain string for everything that needs one.
+   */
+  failure?: EngineFailure
   /** The runner this conversation is on, and the one the next message will use. */
   engineId?: string
   engineName?: string
