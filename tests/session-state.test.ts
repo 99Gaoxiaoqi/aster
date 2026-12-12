@@ -80,7 +80,13 @@ test('② every field is declared once, in the shell, and no longer as a let in 
       [],
       `${field} is a property of the shell now; a let anywhere else is a second ledger`
     )
-    const properties = shell.split('\n').filter((line) => new RegExp(`^\\s*${field}:`).test(line))
+    // Array fields must keep their bracket: `transcript: null` is not a state shell property, and while
+    // ③ would catch it at runtime, this assertion exists to catch it in the text. Scalars have nothing to
+    // require, so they match on the name alone.
+    const shape = (ARRAY_FIELDS as readonly string[]).includes(field) ? '\\s*\\[' : ''
+    const properties = shell
+      .split('\n')
+      .filter((line) => new RegExp(`^\\s*${field}:${shape}`).test(line))
     assert.equal(properties.length, 1, `${field}: expected one property initialiser in the shell, found ${properties.length}`)
     assert.match(index, new RegExp(`session\\.${field}`), `index.ts must reach ${field} through the shell`)
   }
