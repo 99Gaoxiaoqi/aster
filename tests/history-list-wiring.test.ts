@@ -71,9 +71,10 @@ test('the list handler reads the imported file, and the page draws the same rows
   const handler = /ipcMain\.handle\(\s*'aster:history:list'[\s\S]*?\n\s*\}\)/.exec(main)
   assert.ok(handler !== null, "the aster:history:list handler is missing from src/main/index.ts")
   assert.match(handler[0], /historyListRows\(/, 'the list handler does not go through the display merge')
+  // #116: the page moved to protocol/pages/history.ts; the merge call moved with it.
   assert.match(
-    code(read('src/main/index.ts')),
-    /const display = historyListRows\(/,
+    code(read('src/main/protocol/pages/history.ts')),
+    /const display = deps\.historyListRows\(/,
     'the aster://history page does not draw the merged rows, so an import would remain invisible there'
   )
 })

@@ -4,14 +4,13 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:f
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { fill, pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
+import { pageCopy, resolvePageLanguage, type PageLanguage } from '../shared/page-copy'
 import { escapeHtml } from './shared/html'
 import { initInternalProtocolInstaller } from './protocol/install'
 import { initBroadcast } from './boot/broadcast'
 import { initDownloadRuntime } from './downloads/install'
 import { createAsterHandler } from './protocol/aster-router'
-import { historySummary } from './history-summary'
-import { applyFontScale, assertFontScaleAnchor } from './page-tokens'
+import { pageTokens } from './protocol/page-tokens'
 import { SelectionCards } from './selection-cards'
 import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs, type ActivityTraceEvent } from './browser-manager'
 import { BrowserRouter } from './browser-router'
@@ -164,21 +163,15 @@ import { SkillRecorderSession } from './skill-record-session'
  */
 const recordingWindows = new Set<BrowserManager>()
 import {
-  alreadyInTarget,
-  selectionProblem,
-  translateBody,
-  translateEndpoint,
   translateIntoFor,
   translationModels,
-  translateResult,
   type TranslateInto
 } from './translate'
 import { providerConfigured, providerTransportReady } from '../shared/provider-readiness'
+import { requestTranslation } from './translate-request'
+import { widenRecallTerms } from './recall-request'
 import { pageTranslatePrompt, parseBatchAnswer, siteMatches, siteOfUrl } from './page-translate-model'
 import type { PageTranslateHost } from './browser-manager'
-import { TRANSLATE_CSS, renderTranslatePage } from './translate-page'
-import { RECALL_CSS, renderRecallPage } from './recall-page'
-import { RECALL_TIMEOUT_MS, recallBody, recallTerms } from './history-recall'
 import { readSiteJobs } from './site-jobs'
 import { ActivityRuntime } from './activity-runtime'
 import { ACTIVITY_WORLD } from './activity-recorder'
@@ -1600,102 +1593,6 @@ ${pageTokens(pageFontScale())}
 </html>`
 }
 
-/**
- * The palette block the inline pages share.
- *
- * Every generated page prefixes this table - the history page joined in S1, the unknown-address page in
- * S2b - so a page carrying its own `:root` is the drift `inline-theme-parity` reports. The one
- * declaration here that is not a colour is `--font-scale`: the pages are separate documents and cannot
- * see the renderer's value, so `pageTokens(scale)` substitutes this line at render time.
- */
-const PAGE_TOKENS = `
-  :root {
-    color-scheme: light;
-    --backboard: #f5f5f5;
-    --surface: #ffffff;
-    --surface-secondary: #f4f4f4;
-    --surface-raised: #ffffff;
-    --border: #d6d6d6;
-    --border-strong: #c5c5c5;
-    --separator: #e0e0e0;
-    --ink: #1a1a1a;
-    --ink-muted: #4a4a4a;
-    --ink-faint: #565656;
-    --accent: #0d6ac4;
-    --accent-ink: #ffffff;
-    --accent-wash: #0d6ac41a;
-    --danger: #d32f3f;
-    --danger-text: #a82537;
-    --danger-line: #d32f3f45;
-    --danger-surface: #fdecee;
-    --wash: #00000008;
-    --hover: #00000012;
-    --control-rest: #00000014;
-    --control-hover: #0000001f;
-    /* Generated pages are separate documents: the renderer's --font-scale cannot reach them, so the
-       page's type scale is multiplied by this local 1. Its absence made every reader font-size invalid. */
-    --font-scale: 1;
-    --radius-sm: 4px;
-    --radius-md: 8px;
-    --radius-lg: 12px;
-    /* Motion: the same five tiers and two curves as the shell, because these pages cannot load the
-       shell's stylesheet. tests/motion.test.ts keeps the copy equal to MOTION_MS. */
-    --motion-instant: 80ms;
-    --motion-fast:    120ms;
-    --motion-hover:   150ms;
-    --motion-base:    180ms;
-    --motion-slow:    260ms;
-    --motion-off:     1ms;
-    --motion-ease:    cubic-bezier(0.2, 0.8, 0.2, 1);
-    --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
-  }
-
-  /* Dark follows the app: main sets nativeTheme.themeSource from the appearance setting, so a page
-     that asks prefers-color-scheme gets the theme the user picked, not the one Windows happens to
-     be in. Values are the same as [data-theme='dark'] in the renderer's stylesheet. */
-  @media (prefers-color-scheme: dark) {
-    :root {
-      color-scheme: dark;
-      --backboard: #0d1420;
-      --surface: #16202e;
-      --surface-secondary: #1b2431;
-      --surface-raised: #24303f;
-      --border: #33404f;
-      --border-strong: #41505f;
-      --separator: #2b3646;
-      --ink: #ededed;
-      --ink-muted: #b4b4b4;
-      --ink-faint: #9a9a9a;
-      --accent: #4ba3ff;
-      --accent-ink: #08131f;
-      --accent-wash: #4ba3ff1f;
-      --danger: #ff6b7a;
-      --danger-text: #ffa8b0;
-      --danger-line: #ff6b7a55;
-      --danger-surface: #3a1a20;
-      --danger-ink: #ffd0d4;
-      --wash: #ffffff08;
-      --hover: #ffffff14;
-      --control-rest: #ffffff14;
-      --control-hover: #ffffff1f;
-      --radius-sm: 4px;
-      --radius-md: 8px;
-      --radius-lg: 12px;
-    }
-  }
-
-  /* The same floor the shell applies: these pages own their own animations, so the query travels
-     with them. 1ms keeps transition/animation end events firing. */
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: var(--motion-off) !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: var(--motion-off) !important;
-    }
-  }
-`
 
 /**
  * The scale a generated page should be rendered at.
@@ -1705,56 +1602,27 @@ const PAGE_TOKENS = `
  */
 const pageFontScale = (): number => settings?.getAppearance().fontScale ?? 1
 
-// Runs at import: an anchor that no longer matches must fail the main process, not the first page.
-assertFontScaleAnchor(PAGE_TOKENS)
-const pageTokens = (scale: number): string => applyFontScale(PAGE_TOKENS, scale)
-
-const esc = (value: string): string =>
-  value.replace(/[&<>"']/g, (char) => {
-    const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-    return map[char] ?? char
-  })
-
-/**
- * The translate page, including the request.
- *
- * The request happens here rather than in the renderer for one reason that matters: the api key
- * lives in this process, and a page that could ask a model anything would be a way around the
- * agent's own tool permissions.
- */
-/**
- * One translation request, with the failure turned into a sentence rather than thrown.
- *
- * A provider can answer 200 with an error object, 404 for a model that no longer exists, or not answer
- * at all. All three are the same decision for the caller - try the next model - so they come back in
- * one shape. The body of an HTTP error is included, cut short: a provider's own words ("model not
- * found") are the only actionable part and a failure page that says only "HTTP 404" is not.
- */
-const requestTranslation = async (
-  provider: ProviderConfig,
-  model: string,
-  text: string,
-  into: TranslateInto,
-  noAnswer: string
-): Promise<{ translated?: string; error?: string }> => {
-  try {
-    const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(provider.protocol === 'anthropic-messages'
-          ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
-          : { authorization: `Bearer ${provider.apiKey}` })
-      },
-      body: JSON.stringify(translateBody(provider.protocol, model, text, into))
-    })
-    if (!response.ok) return { error: `HTTP ${response.status}: ${(await response.text()).slice(0, 200)}` }
-    const translated = translateResult(provider.protocol, await response.json())
-    return translated === null ? { error: noAnswer } : { translated }
-  } catch (error) {
-    return { error: (error as Error).message }
-  }
+/** The provider the translate page can use, or null when none is configured or ready. */
+const translateProvider = (): ProviderConfig | null => {
+  const provider = settings?.get().provider
+  return providerTransportReady(provider) ? provider : null
 }
+
+/** The models the translate page tries, in order; empty when the provider cannot translate. */
+const translateModels = (): string[] => {
+  const provider = settings?.get().provider
+  return providerTransportReady(provider) ? translationModels(settings?.getAgentModels()?.translate, provider.model) : []
+}
+
+/** The provider that can widen a recall search, or null when none is configured. */
+const recallProvider = (): ProviderConfig | null => {
+  const provider = settings?.get().provider
+  return providerConfigured(provider) ? provider : null
+}
+
+/** History matches over the active profile, ranked. */
+const historySuggest = (query: string, limit: number): RankedVisit[] =>
+  currentStores().history.suggest({ query, limit })
 
 /**
  * Translate a batch of page blocks, in order, with the configured model first and the conversation
@@ -1803,72 +1671,6 @@ const pageTranslateHost: PageTranslateHost = {
   language: () => pageLanguage()
 }
 
-async function translatePage(url: URL): Promise<string> {
-  const lang = pageLanguage()
-  const copy = pageCopy(lang).translate
-  const into = translateIntoFor(lang)
-  const style = pageTokens(pageFontScale()) + TRANSLATE_CSS
-  const text = url.searchParams.get('text') ?? ''
-  const state = url.searchParams.get('state') ?? ''
-  const retryHref = `aster://translate?state=pending&text=${encodeURIComponent(text)}`
-
-  const problem =
-    state === 'empty'
-      ? url.searchParams.get('reason') ?? copy.empty
-      : selectionProblem(text, undefined, { empty: copy.selectText, tooLong: copy.tooLong })
-  if (problem !== null) {
-    return renderTranslatePage({
-      state: 'error',
-      reason: problem,
-      escape: esc,
-      style,
-      lang,
-      // Retrying an empty selection cannot produce a different answer; retrying a too-long one would
-      // send the same text. The link appears only when there is something that can change.
-      ...(text.trim() === '' ? {} : { retryHref })
-    })
-  }
-
-  // Asking a model to translate Chinese into Chinese spends a request to be told nothing. This is the
-  // one skip the app can decide without guessing (see `alreadyInTarget`), and it is said out loud.
-  if (alreadyInTarget(text, into)) {
-    return renderTranslatePage({
-      state: 'done',
-      translated: text.trim(),
-      note: copy.already,
-      escape: esc,
-      style,
-      lang
-    })
-  }
-
-  const provider = settings?.get().provider
-  const models = providerTransportReady(provider)
-    ? translationModels(settings?.getAgentModels()?.translate, provider.model)
-    : []
-  if (!providerTransportReady(provider) || models.length === 0) {
-    return renderTranslatePage({ state: 'error', reason: copy.noProvider, retryHref, escape: esc, style, lang })
-  }
-
-  let lastError = copy.failed
-  for (const [attempt, model] of models.entries()) {
-    const outcome = await requestTranslation(provider, model, text, into, copy.noAnswer)
-    if (outcome.translated !== undefined) {
-      return renderTranslatePage({
-        state: 'done',
-        translated: outcome.translated,
-        original: text,
-        ...(attempt === 0 ? {} : { note: copy.fallback }),
-        escape: esc,
-        style,
-        lang
-      })
-    }
-    lastError = outcome.error ?? copy.failed
-  }
-
-  return renderTranslatePage({ state: 'error', reason: lastError, retryHref, escape: esc, style, lang })
-}
 
 /**
  * "Find in what you've seen", as a page.
@@ -1879,59 +1681,6 @@ async function translatePage(url: URL): Promise<string> {
  * drawn with a note saying the model did not answer - a blank page would look like "you have seen
  * nothing", which is a different and false statement.
  */
-async function recallPage(url: URL): Promise<string> {
-  const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
-  const historyStore = currentStores().history
-  const base = query === '' ? [] : historyStore.suggest({ query, limit: 30 })
-  const widenedVisits: RankedVisit[] = []
-  let widened = false
-
-  const provider = settings?.get().provider
-  if (query !== '' && providerConfigured(provider)) {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), RECALL_TIMEOUT_MS)
-    try {
-      const response = await net.fetch(translateEndpoint(provider.baseUrl, provider.protocol), {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'content-type': 'application/json',
-          ...(provider.protocol === 'anthropic-messages'
-            ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
-            : { authorization: `Bearer ${provider.apiKey}` })
-        },
-        body: JSON.stringify(recallBody(provider.protocol, provider.model, query))
-      })
-      const answer = response.ok ? translateResult(provider.protocol, await response.json()) : null
-      const terms = recallTerms(answer ?? '').filter((term) => term.toLowerCase() !== query.toLowerCase())
-      for (const term of terms) {
-        for (const visit of historyStore.suggest({ query: term, limit: 20 })) widenedVisits.push(visit)
-        if (widenedVisits.length > 0) widened = true
-      }
-    } catch {
-      // Timeout or network trouble: the page is still drawn from what history alone found.
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-
-  const seen = new Set<string>()
-  const visits: RankedVisit[] = []
-  for (const visit of [...base, ...widenedVisits]) {
-    if (seen.has(visit.url)) continue
-    seen.add(visit.url)
-    visits.push(visit)
-    if (visits.length >= 30) break
-  }
-  return renderRecallPage({
-    query,
-    visits,
-    widened,
-    escape: esc,
-    style: pageTokens(pageFontScale()) + RECALL_CSS,
-    lang: pageLanguage()
-  })
-}
 /**
  * The rows both history surfaces draw: the live store plus the imported file, deduplicated for display.
  *
@@ -1961,175 +1710,6 @@ function historyListRows(
   }
 }
 
-function historyPage(url: URL): string {
-  const lang = pageLanguage()
-  const { htmlLang, locale, history: copy } = pageCopy(lang)
-  const profileId = activeProfileId()
-  const historyStore = storesFor(profileId).history
-  const query = url.searchParams.get('q') ?? ''
-  const action = url.searchParams.get('action')
-  let notice = ''
-  let pendingDelete: { id: string; title: string } | undefined
-  if (action === 'delete') {
-    const id = url.searchParams.get('id') ?? ''
-    if (url.searchParams.get('confirm') === 'yes') {
-      notice = historyStore.delete(id) ? copy.deleted : copy.notFound
-    } else {
-      // One press asks, the second one removes: a visit is the only record that this page was ever
-      // read, and the row is a single link away from a mis-click.
-      const target = historyStore.list({ limit: 1_000 }).find((visit) => visit.id === id)
-      if (target === undefined) notice = copy.notFound
-      else pendingDelete = { id: target.id, title: target.title || target.url }
-    }
-  } else if (action === 'clear' && url.searchParams.get('confirm') === 'yes') {
-    historyStore.clear()
-    notice = copy.cleared
-  }
-
-  const display = historyListRows({ query, limit: 500 }, profileId)
-  const visits = display.rows
-  const total = display.total
-  if (notice === '' && display.problems.length > 0) notice = display.problems[0] ?? ''
-  const showClearConfirm = action === 'clear'
-  const groups = new Map<string, typeof visits>()
-  const dayFormat = new Intl.DateTimeFormat(locale, {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  })
-  const timeFormat = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
-  for (const visit of visits) {
-    const key = dayFormat.format(new Date(visit.visitedAt))
-    const group = groups.get(key) ?? []
-    group.push(visit)
-    groups.set(key, group)
-  }
-
-  const preservedQuery = query ? `&q=${encodeURIComponent(query)}` : ''
-  const groupHtml = [...groups.entries()].map(([label, groupVisits]) => `
-    <section>
-      <h2>${escapeHtml(label)}</h2>
-      <div class="items">
-        ${groupVisits.map((visit) => {
-          const icon = favicons?.urlFor(visit.url) ?? null
-          return `
-          <article>
-            <a class="visit" href="${escapeHtml(visit.url)}">
-              ${icon === null
-                ? '<span class="favicon empty" aria-hidden="true"></span>'
-                : `<img class="favicon" alt="" src="${escapeHtml(icon)}">`}
-              <strong>${escapeHtml(visit.title || visit.url)}</strong>
-              <span>${escapeHtml(visit.url)}</span>
-            </a>
-            <div class="visit-side">
-              <time>${escapeHtml(timeFormat.format(new Date(visit.visitedAt)))}</time>
-              ${visit.id === null
-                ? `<span class="count">${escapeHtml(copy.imported)}</span>`
-                : `<a class="remove" href="aster://history?action=delete&id=${encodeURIComponent(visit.id)}${preservedQuery}">${escapeHtml(copy.remove)}</a>`}
-            </div>
-          </article>
-        `}).join('')}
-      </div>
-    </section>
-  `).join('')
-
-  const summary = historySummary(copy, notice, total, visits.length, escapeHtml)
-
-  return `<!doctype html>
-<html lang="${htmlLang}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(copy.title)}</title>
-<style>
-${pageTokens(pageFontScale())}
-  * { box-sizing: border-box; }
-  body {
-    min-height: 100vh; margin: 0; color: var(--ink); background: var(--backboard);
-    font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
-  }
-  header, main { width: min(900px, calc(100% - 52px)); margin: auto; }
-  header { padding: 32px 0 16px; }
-  h1 { margin: 0 0 18px; font-size: calc(32px * var(--font-scale)); line-height: 1.15; letter-spacing: -.02em; font-weight: 600; }
-  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  form.search { flex: 1; min-width: 220px; display: flex; height: 36px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-  form.search input { flex: 1; min-width: 0; border: 0; padding: 0 12px; outline: 0; color: inherit; background: transparent; font: inherit; font-size: calc(13px * var(--font-scale)); }
-  form.search button { border: 0; padding: 0 14px; background: var(--accent); color: var(--accent-ink); font-size: calc(13px * var(--font-scale)); font-weight: 600; cursor: pointer; }
-  .danger, .quiet { height: 36px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: var(--radius-md); font-size: calc(12px * var(--font-scale)); text-decoration: none;
-                    transition: color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease); }
-  .danger { border: 1px solid var(--danger); color: var(--danger-text); background: var(--danger-surface); }
-  .danger:hover { border-color: var(--danger-text); }
-  .quiet { border: 1px solid var(--border); color: var(--ink-muted); background: var(--surface); }
-  .quiet:hover { color: var(--ink); }
-  .notice { margin: 10px 0 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
-  .confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: min(900px, calc(100% - 52px));
-             margin: 12px auto 0; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px;
-             background: var(--danger-surface); color: var(--danger-text); font-size: calc(13px * var(--font-scale)); }
-  .confirm a { padding: 2px 8px; border-radius: var(--radius-md); text-decoration: none; font-size: calc(12px * var(--font-scale)); }
-  .confirm a:hover { background: var(--surface-secondary); }
-  main { padding-bottom: 34px; }
-  section { margin-top: 18px; }
-  h2 { margin: 0 0 8px; font-size: calc(13px * var(--font-scale)); color: var(--ink-muted); font-weight: 600; }
-  .items { display: flex; flex-direction: column; gap: 8px; }
-  article {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
-    padding: 12px 16px; border-radius: var(--radius-md); background: var(--surface);
-  }
-  .visit { min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
-  .visit .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: var(--radius-sm); }
-  .visit .favicon.empty { background: var(--surface-secondary); }
-  .visit strong { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); font-weight: 600;
-                  transition: color var(--motion-hover) var(--motion-ease); }
-  .visit span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
-  .visit:hover strong { color: var(--accent); }
-  .visit-side { display: flex; align-items: center; gap: 8px; }
-  time { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
-  .remove { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); text-decoration: none; padding: 4px 8px; border-radius: var(--radius-md);
-            transition: color var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease); }
-  .remove:hover { color: var(--danger-text); background: var(--danger-surface); }
-  .empty { margin-top: 32px; padding: 32px; text-align: center; border-radius: var(--radius-lg); color: var(--ink-faint); font-size: calc(16px * var(--font-scale)); }
-  .count { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
-  @media (max-width: 620px) { article { grid-template-columns: 1fr; } .visit-side { justify-content: space-between; } }
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: var(--motion-off) !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: var(--motion-off) !important;
-    }
-  }
-</style>
-</head>
-<body>
-<header>
-  <h1>${escapeHtml(copy.title)}</h1>
-  <div class="row">
-    <form action="aster://history" class="search" method="GET">
-      <input autocomplete="off" name="q" placeholder="${escapeHtml(copy.searchPlaceholder)}" value="${escapeHtml(query)}">
-      <button type="submit">${escapeHtml(copy.search)}</button>
-    </form>
-    ${showClearConfirm
-      ? `<a class="danger" href="aster://history?action=clear&confirm=yes${preservedQuery}">${escapeHtml(copy.confirmClear)}</a>`
-      : `<a class="danger" href="aster://history?action=clear${preservedQuery}">${escapeHtml(copy.clear)}</a>`}
-    <a class="quiet" href="aster://newtab">${escapeHtml(copy.newTab)}</a>
-  </div>
-  <p class="notice">${summary}</p>
-</header>
-${pendingDelete === undefined ? '' : `<div class="confirm" role="alert">
-  <span>${escapeHtml(fill(copy.removeQuestion, { title: pendingDelete.title }))}</span>
-  <a class="danger" href="aster://history?action=delete&id=${encodeURIComponent(pendingDelete.id)}&confirm=yes${preservedQuery}">${escapeHtml(copy.confirmRemove)}</a>
-  <a class="quiet" href="aster://history?q=${encodeURIComponent(query)}">${escapeHtml(copy.cancel)}</a>
-</div>`}
-<main>
-  ${visits.length === 0
-    ? `<div class="empty">${escapeHtml(copy.empty)}</div>`
-    : groupHtml}
-</main>
-</body>
-</html>`
-}
 
 /**
  * The activity recorder's event path, shared by every regular window.
@@ -2286,9 +1866,13 @@ async function bootstrap(): Promise<void> {
     storesFor,
     mutateBookmarks,
     broadcast,
-    historyPage,
-    translatePage,
-    recallPage,
+    historyListRows,
+    translateProvider,
+    translateModels,
+    requestTranslation,
+    recallProvider,
+    historySuggest,
+    widenRecallTerms,
     newtabBlob: () => newtabBlob(newtabBlobDeps),
     serveBuiltFile,
     escapeHtml,

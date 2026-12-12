@@ -24,7 +24,8 @@ import test from 'node:test';
 import { FONT_SCALE_ANCHOR, applyFontScale, scaleAnchorProblems } from '../src/main/page-tokens.js';
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
-const MAIN = 'src/main/index.ts';
+// #116: the table moved out of the composition root into the pages' own directory.
+const MAIN = 'src/main/protocol/page-tokens.ts';
 
 const read = (rel: string): string => {
   assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
@@ -33,7 +34,7 @@ const read = (rel: string): string => {
 
 /** The composition root plus every `aster://` page file (#102). */
 const pageCorpus = (): string => {
-  const parts = [read(MAIN)];
+  const parts = [read(MAIN), read('src/main/index.ts')];
   const dir = path.join(REPO_ROOT, 'src', 'main', 'protocol', 'pages');
   for (const name of fs.readdirSync(dir)) {
     if (name.endsWith('.ts')) parts.push(fs.readFileSync(path.join(dir, name), 'utf8'));
@@ -44,7 +45,7 @@ const pageCorpus = (): string => {
 /** The constant's body, matched by name: a decoy `:root` template cannot be picked by position. */
 const constantOf = (source: string): string => {
   const match = /const PAGE_TOKENS = `([\s\S]*?)`/.exec(source);
-  assert.ok(match, 'index.ts no longer declares `const PAGE_TOKENS = `...`; this check is stale');
+  assert.ok(match, `${MAIN} no longer declares \`const PAGE_TOKENS = \`...\`; this check is stale`);
   return match[1] ?? '';
 };
 
@@ -137,7 +138,7 @@ test('only the substituter reads the constant: no page interpolates it directly'
     if (text.includes('${PAGE_TOKENS}')) problems.push(`${rel}: interpolates \${PAGE_TOKENS}, so that page stays at 1x`);
     if (/PAGE_TOKENS\s*\+/.test(text)) problems.push(`${rel}: concatenates PAGE_TOKENS, so that page stays at 1x`);
     if (rel !== MAIN && text.includes('PAGE_TOKENS')) {
-      problems.push(`${rel}: names PAGE_TOKENS outside index.ts - the table belongs to the main process`);
+      problems.push(`${rel}: names PAGE_TOKENS outside ${MAIN} - the table has one home`);
     }
   }
 
@@ -160,7 +161,7 @@ test('only the substituter reads the constant: no page interpolates it directly'
   assert.match(
     read(MAIN),
     /^assertFontScaleAnchor\(PAGE_TOKENS\)$/m,
-    'index.ts no longer asserts the anchor at module load, so a broken table would fail at first render',
+    `${MAIN} no longer asserts the anchor at module load, so a broken table would fail at first render`,
   );
 });
 
@@ -186,9 +187,10 @@ test('the new-tab page receives the scale through its blob, before it renders', 
   // it is the one surface that never scales (Noel measured it on `1c89098`).
   const blobSource = read('src/main/newtab-blob.ts');
   assert.match(blobSource, /fontScale: deps.pageFontScale()/, 'newtabBlob does not carry the scale');
-  const main = read(MAIN);
-  assert.match(main, /newtabBlob: \(\) => newtabBlob\(newtabBlobDeps\)/, 'the root no longer hands the blob its inputs');
-  assert.match(main, /const newtabBlobDeps = {[\s\S]{0,200}pageFontScale/, 'the deps object does not carry the scale lookup');
+  // #116: MAIN is the token table now; the blob's wiring still lives in the composition root.
+  const root = read('src/main/index.ts');
+  assert.match(root, /newtabBlob: \(\) => newtabBlob\(newtabBlobDeps\)/, 'the root no longer hands the blob its inputs');
+  assert.match(root, /const newtabBlobDeps = {[\s\S]{0,200}pageFontScale/, 'the deps object does not carry the scale lookup');
 
   const page = read('src/renderer/src/newtab.tsx');
   assert.match(page, /readInjectedFontScale\(injected\)/, 'the page does not read the scale from the blob');
@@ -208,7 +210,7 @@ test('the empty state scales, and each surface keeps the size it already had', (
     'src/main/recall-page.ts',
     'src/main/activity-page.ts',
     'src/main/downloads-page.ts',
-    'src/main/index.ts',
+    'src/main/protocol/pages/history.ts',
   ];
   for (const rel of inherited) {
     assert.match(

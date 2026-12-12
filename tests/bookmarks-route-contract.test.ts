@@ -21,6 +21,8 @@ const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 // `index.ts` would make these checks pass by finding nothing once a page moves.
 const routeSource = (): string => {
   const parts = [readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')];
+  // #116: the shared table left the root; a page's style expression resolves through it.
+  parts.push(readFileSync(path.join(REPO_ROOT, 'src', 'main', 'protocol', 'page-tokens.ts'), 'utf8'));
   const dir = path.join(REPO_ROOT, 'src', 'main', 'protocol', 'pages');
   for (const name of readdirSync(dir)) {
     if (name.endsWith('.ts')) parts.push(readFileSync(path.join(dir, name), 'utf8'));

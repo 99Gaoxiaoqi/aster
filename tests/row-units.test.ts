@@ -287,16 +287,20 @@ test('the gate reports how much of the file it does not judge', () => {
   );
 });
 
-const inlineBlocks = (): string[] => [...read(MAIN).matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+// #116: the history page moved to protocol/pages/history.ts. The order is the unit table's key:
+// block 1 is the unknown-address page (still in the root), block 2 is history.
+const INLINE_PAGE_FILES = [MAIN, 'src/main/protocol/pages/history.ts'];
+const inlineBlocks = (): string[] =>
+  INLINE_PAGE_FILES.flatMap((rel) => [...read(rel).matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]));
 
 test('controls in one inline page share one height', () => {
   const blocks = inlineBlocks();
-  assert.ok(blocks.length >= 2, `expected at least 2 inline <style> blocks in ${MAIN}, found ${blocks.length}`);
+  assert.ok(blocks.length >= 2, `expected at least 2 inline <style> blocks across ${INLINE_PAGE_FILES.join(', ')}, found ${blocks.length}`);
 
   const failures: string[] = [];
   for (const unit of INLINE_UNITS) {
     const css = blocks[unit.block - 1];
-    assert.ok(css !== undefined, `${MAIN} has no inline <style> block ${unit.block}`);
+    assert.ok(css !== undefined, `${INLINE_PAGE_FILES.join(', ')} has no inline <style> block ${unit.block}`);
 
     const parsed = parseRules(css);
     const measured = unit.members.map((member) => ({ member, height: heightOf(parsed, member) }));

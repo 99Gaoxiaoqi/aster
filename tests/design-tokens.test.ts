@@ -167,7 +167,8 @@ test('inline <style> blocks are found, with line numbers in the source file', as
 
 test('the shared token extractor takes the named constant, never the first template', async () => {
   const api = await checker()
-  const real = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
+  // #116: the table moved to the pages' directory; the extractor still takes it by name.
+  const real = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'protocol', 'page-tokens.ts'), 'utf8')
 
   // 1. Positive: the real file, with the counts the parity floors also use.
   const css = api.sharedTokenTemplate(real)
@@ -212,32 +213,43 @@ test('the shared token extractor takes the named constant, never the first templ
 
 test('the real main process is scanned, and its inline pages are on the same rules', async () => {
   const api = await checker()
-  const source = readFileSync(path.join(REPO_ROOT, 'src', 'main', 'index.ts'), 'utf8')
-  const blocks = api.inlineStyleBlocks(source)
-  assert.ok(blocks.length >= 2, `expected the new-tab and history pages, found ${blocks.length} block(s)`)
-
-  // A block that opens with the shared constant has no `:root` of its own any more, so its variables
-  // are defined in a different string. Hand those in; the block's own declarations still win.
-  const pageTokens = api.sharedTokenTemplate(source)
+  // #116: three pages moved out of the composition root. The scan follows them, or it would silently
+  // cover less than it did the day before the move.
+  const sources = [
+    'src/main/index.ts',
+    'src/main/protocol/pages/history.ts',
+    'src/main/protocol/pages/translate.ts',
+    'src/main/protocol/pages/recall.ts',
+  ]
+  const pageTokens = api.sharedTokenTemplate(
+    readFileSync(path.join(REPO_ROOT, 'src', 'main', 'protocol', 'page-tokens.ts'), 'utf8'),
+  )
   const borrowed = api.tokenValues(pageTokens)
 
+  let blocks = 0
   let scanned = 0
   const violations: string[] = []
-  for (const block of blocks) {
-    const usesShared = api.isBorrowedCss(block.css)
-    const result = api.checkCss(block.css, block.line - 1, {
-      fontSteps: api.PAGE_FONT_STEPS,
-      scaleBases: api.PAGE_SCALE_BASES,
-      ...(usesShared ? { tokens: borrowed } : {}),
-    })
-    scanned += result.scanned
-    for (const violation of result.violations) violations.push(`index.ts:${violation.line} ${violation.property}: ${violation.value}`)
+  for (const rel of sources) {
+    const source = readFileSync(path.join(REPO_ROOT, rel), 'utf8')
+    const found = api.inlineStyleBlocks(source)
+    blocks += found.length
+    for (const block of found) {
+      const usesShared = api.isBorrowedCss(block.css)
+      const result = api.checkCss(block.css, block.line - 1, {
+        fontSteps: api.PAGE_FONT_STEPS,
+        scaleBases: api.PAGE_SCALE_BASES,
+        ...(usesShared ? { tokens: borrowed } : {}),
+      })
+      scanned += result.scanned
+      for (const violation of result.violations) {
+        violations.push(`${rel}:${violation.line} ${violation.property}: ${violation.value}`)
+      }
+    }
   }
+  assert.ok(blocks >= 2, `expected the new-tab and page stylesheets, found ${blocks} block(s)`)
   assert.ok(scanned > 100, `expected a page's worth of declarations, scanned ${scanned}`)
   assert.deepEqual(violations, [], 'inline pages must follow the same colour, type and corner rules')
 })
-
-
 
 /**
  * Colours written in code - `backgroundColor: '#080b12'`, a tab strip colour. These are

@@ -24,6 +24,10 @@ import type { ActivityNote, ActivityOverview, ActivityThread, ObserverStatus } f
 import type { QueuedSiteJob } from '../../shared/site-jobs'
 import type { DownloadsCommands, DownloadsPageData } from '../downloads-commands'
 import type { SettingsStore } from '../settings-store'
+import type { ProviderConfig } from '../../shared/types'
+import type { RankedVisit } from '../history-rank'
+import type { HistoryListRow } from '../history-import'
+import type { requestTranslation } from '../translate-request'
 // The window factory's `WindowContext` is declared in `window/create.ts`; the pages need two of its
 // fields, so this file keeps its own narrow view rather than importing the factory (that would be a cycle).
 interface WindowSlice {
@@ -36,6 +40,11 @@ export interface StoreSlice {
     list(): Array<{ url: string; title: string; addedAt: number }>
     query(text: string): Array<{ url: string; title: string; addedAt: number }>
     remove(url: string): boolean
+  }
+  history: {
+    delete(id: string): boolean
+    list(options: { limit: number }): Array<{ id: string; title: string; url: string; visitedAt: number }>
+    clear(): void
   }
 }
 
@@ -84,12 +93,24 @@ export interface AsterPageDeps {
   mutateBookmarks: (profileId: string, mutate: (store: StoreSlice['bookmarks']) => boolean) => boolean
   /** The shell's one broadcast channel. */
   broadcast: (event: unknown) => void
-  /** The history page's generator (`history-page.ts`). */
-  historyPage: (url: URL) => string
-  /** The selection-translation page. */
-  translatePage: (url: URL) => Promise<string>
-  /** The "where was I" page. */
-  recallPage: (url: URL) => Promise<string>
+  /** The history page's rows: the live store plus imported visits, deduplicated for display. */
+  historyListRows: (options: { query?: string; limit?: number }, profileId: string) => {
+    rows: HistoryListRow[]
+    total: number
+    problems: readonly string[]
+  }
+  /** The provider that can translate, or null when none is configured or ready. */
+  translateProvider: () => ProviderConfig | null
+  /** The models the translate page tries, in order; empty when the provider cannot translate. */
+  translateModels: () => string[]
+  /** One translation request, with the failure turned into a sentence rather than thrown. */
+  requestTranslation: typeof requestTranslation
+  /** The provider that can widen a recall search, or null when none is configured. */
+  recallProvider: () => ProviderConfig | null
+  /** History matches over the active profile, ranked. */
+  historySuggest: (query: string, limit: number) => RankedVisit[]
+  /** Terms the model offers for a wider recall search; empty when it did not answer. */
+  widenRecallTerms: (provider: ProviderConfig, query: string) => Promise<string[]>
   /** The new-tab data blob: history counts, closed tabs and the font scale. */
   newtabBlob: () => {
     closed: unknown[]

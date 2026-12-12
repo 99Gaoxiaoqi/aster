@@ -1,11 +1,16 @@
 /**
- * Every `aster://` route still opens.
+ * Every `aster://` route still opens - and opens as itself.
  *
  * This is deliberately weaker than #102's byte-for-byte comparison and deliberately stronger than the
  * suite was: the comparison proved the move changed nothing, and this one keeps the pages openable
  * after the *next* move. It was written because the first version of #102 sent `aster://newtab` to a
  * 500 - `join(__dirname, '../renderer')` had been copied into a file one directory deeper - and every
  * test in the repo stayed green.
+ *
+ * #116: the three page routes used stubs (`historyPage: () => '<history/>'`), so "answers, not 5xx"
+ * proved nothing about the page code. They now render through the real modules, and each row carries a
+ * marker the page itself emits. Without the marker a deleted route row still answers 200 - with the
+ * unknown-address page - and a name-only check stays green. The marker is what makes deleting a row red.
  *
  * What it does not check: what a page looks like. That is the page modules' own tests.
  */
@@ -50,12 +55,19 @@ const deps = {
   pageFontScale: () => 1,
   pageTokens: (scale: number) => `--font-scale: ${scale};`,
   activeProfileId: () => 'default',
-  storesFor: () => ({ bookmarks: { list: () => [], query: () => [], remove: () => true } }),
+  storesFor: () => ({
+    bookmarks: { list: () => [], query: () => [], remove: () => true },
+    history: { delete: () => true, list: () => [], clear: () => undefined }
+  }),
   mutateBookmarks: () => true,
   broadcast: () => undefined,
-  historyPage: () => '<history/>',
-  translatePage: async () => '<translate/>',
-  recallPage: async () => '<recall/>',
+  historyListRows: () => ({ rows: [], total: 0, problems: [] }),
+  translateProvider: () => null,
+  translateModels: () => [],
+  requestTranslation: async () => ({ error: 'no provider' }),
+  recallProvider: () => null,
+  historySuggest: () => [],
+  widenRecallTerms: async () => [],
   newtabBlob: () => ({ closed: [], frequent: [], language: 'zh-CN', fontScale: 1 }),
   serveBuiltFile: () => new Response('built', { headers: { 'content-type': 'text/javascript' } }),
   escapeHtml,
@@ -86,28 +98,33 @@ const deps = {
   }
 }
 
-const URLs = [
-  'aster://selection-card/card/1',
-  'aster://quick-look/close',
-  'aster://error?url=https%3A%2F%2Fx.example&code=404',
-  'aster://history',
-  'aster://bookmarks',
-  'aster://reader?id=1',
-  'aster://translate?text=hi',
-  'aster://recall?q=ex',
-  'aster://activity',
-  'aster://downloads',
-  'aster://newtab',
-  'aster://newtab/assets/index.js'
+/**
+ * Each row is the address plus a marker the page itself emits. The marker is the difference between
+ * "this route answered" and "this route answered with its own page".
+ */
+const URLs: Array<[string, RegExp]> = [
+  ['aster://selection-card/card/1', /^<card\/>$/],
+  ['aster://quick-look/close', /^<html|^<!doctype/i],
+  ['aster://error?url=https%3A%2F%2Fx.example&code=404', /<title>/],
+  ['aster://history', /form action="aster:\/\/history" class="search"/],
+  ['aster://bookmarks', /<title>/],
+  ['aster://reader?id=1', /<title>|<style>/],
+  ['aster://translate?text=hi', /class="retry"/],
+  ['aster://recall?q=ex', /<footer>/],
+  ['aster://activity', /<title>/],
+  ['aster://downloads', /<title>/],
+  ['aster://newtab', /newtab-data/],
+  ['aster://newtab/assets/index.js', /built/]
 ]
 
-test('every aster:// route answers, and none of them answers 5xx', async () => {
+test('every aster:// route answers as itself, and none of them answers 5xx', async () => {
   const handler = createAsterHandler(deps as never)
-  for (const raw of URLs) {
+  for (const [raw, marker] of URLs) {
     const response = await handler(new Request(raw))
     const body = await response.text()
     assert.ok(response.status < 500, `${raw} answered ${response.status}`)
     assert.ok(body.length > 0, `${raw} answered an empty body`)
+    assert.match(body, marker, `${raw} answered something that is not its own page (the route may be gone)`)
   }
 })
 
