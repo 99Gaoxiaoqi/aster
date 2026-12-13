@@ -68,8 +68,13 @@ test('C8: a quiet window with no DOM change is none; with one it is changed', (t
 
 // C9: a window that ended while the page was still moving is not `none`, and carries `settled: false`.
 // Injection: delete the `!signals.quiet` branch => both cases below report `none`.
-test('C9: a window that ended before quiet is settled:false, never none', () => {
+test('C9: a window that ended before quiet is settled:false, never none', (t) => {
   const moving = judgeEffect(signals({ quiet: false, domMutations: 0 }))
+  // Printed for scripts/inject-check.mjs: 1 only while an unsettled window is named `unknown` *and*
+  // marked unsettled. The injection removes the branch, and this window falls through to `none`.
+  const named = moving.effect === 'unknown' && moving.settled === false ? 1 : 0
+  t.diagnostic(`C9-effect: unknown-when-unsettled=${named}`)
+
   assert.equal(moving.effect, 'unknown')
   assert.equal(moving.settled, false)
 
