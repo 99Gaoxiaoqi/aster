@@ -12,6 +12,8 @@ const ok = (label) => {
 const empty = compareStates({}, {})
 assert.equal(empty.equivalent, false, 'two empty snapshots compared nothing')
 assert.equal(empty.empty, true)
+assert.equal(empty.blocked.empty, true, 'the refusal must be visible outside the booleans')
+assert.deepEqual(empty.blocked.tabs, [])
 ok('F1 empty snapshots cannot be called equivalent')
 
 const extraElement = compareStates(

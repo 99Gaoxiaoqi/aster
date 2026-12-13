@@ -111,6 +111,11 @@ export const compareStates = (before: Snapshot, after: Snapshot) => {
     equivalent:
       comparedAnything && tabs.every((tab) => tab.kind === 'equivalent') && elementDiffs.length === 0,
     /** Anything here must be reported, never smoothed over. */
-    mustReport: cannotAssert.map((tab) => tab.index)
+    mustReport: cannotAssert.map((tab) => tab.index),
+    /**
+     * Both reasons a pair cannot be asserted, in one place: the tabs that refused, and whether there was
+     * nothing to compare at all. `mustReport` cannot carry the second one - an empty pair has no tab index.
+     */
+    blocked: { tabs: cannotAssert.map((tab) => tab.index), empty: !comparedAnything }
   }
 }
