@@ -25,9 +25,14 @@ type Snapshot = {
   elements?: Record<string, unknown>
 }
 
-const readTab = (tab: TabSnapshot | undefined): { written: string | null; settled: string | null } => ({
+const readTab = (
+  tab: TabSnapshot | undefined
+): { written: string | null; settled: string | null; settledExplicit: boolean } => ({
   written: tab?.urlWritten ?? tab?.url ?? null,
-  settled: tab?.urlSettled ?? tab?.url ?? null
+  settled: tab?.urlSettled ?? tab?.url ?? null,
+  // False when the settled value was invented from `url` or `urlWritten`: such a tab can describe an input,
+  // but it cannot testify that two runs settled on the same place.
+  settledExplicit: tab?.urlSettled !== undefined && tab?.urlSettled !== null
 })
 
 const sampledAt = (state: Snapshot): Settle | null => state?.scenario?.settle ?? state?.settle ?? null
@@ -35,6 +40,10 @@ const sampledAt = (state: Snapshot): Settle | null => state?.scenario?.settle ??
 export const classifyTab = (before: TabSnapshot | undefined, after: TabSnapshot | undefined): string => {
   const a = readTab(before)
   const b = readTab(after)
+  if (!a.settledExplicit || !b.settledExplicit) {
+    // Same reason class 1 needs both halves: a value that was filled in from the other field is not evidence.
+    return a.written === b.written && a.settled === b.settled ? 'settled-fallback' : 'input-difference'
+  }
   if (a.written === b.written && a.settled === b.settled) return 'equivalent'
   if (a.written !== b.written && a.settled === b.settled) return 'normalised'
   if (a.written === b.written && a.settled !== b.settled) return 'sampling-or-uncertain'

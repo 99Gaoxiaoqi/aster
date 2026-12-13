@@ -40,4 +40,16 @@ assert.equal(
 )
 ok('F4 key order is not a different sampling point')
 
+const oldSnapshot = compareStates(
+  { tabs: [{ url: 'a://x' }] },
+  { tabs: [{ url: 'a://x' }] }
+)
+assert.equal(
+  oldSnapshot.tabs[0].kind,
+  'settled-fallback',
+  'a settled value filled in from url is not evidence that two runs agreed'
+)
+assert.equal(oldSnapshot.equivalent, false)
+ok('F3 old snapshot')
+
 console.log(`# pass ${checked}`)
