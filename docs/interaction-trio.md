@@ -265,7 +265,7 @@ R13 采集不可用     fail-loud（§3.4 A5），不给空列表
 | # | 判据 | 注入点 |
 |---|---|---|
 | C1 | 不可见元素不进清单，且以 warnings 计数上报 | 删可见性过滤 ⇒ 折叠区元素出现、warnings 变 0 |
-| C2 | label 包 input 只留 input | 去掉重 ⇒ 同一 ref 两条 |
+| C2 | label 包 input 只留 input | 把 `label` 加进 INTERACTIVE ⇒ 同一控件两条（名字相同、两个 ref） |
 | C3 | 导航后旧 ref 失效并报"页面已经换了" | generation 校验恒真 ⇒ 旧 ref 上 act 成功 |
 | C4 | 元素被移除后 ref 失效（不自动改指） | 去掉 WeakRef 校验 ⇒ 返回 none 而不是失效 |
 | C5 | `complete` 只描述分页：截断时 false 且 next 可续 | complete 写死 true ⇒ "还有"变成"就这些" |
