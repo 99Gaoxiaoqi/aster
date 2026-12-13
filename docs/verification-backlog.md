@@ -694,6 +694,23 @@ A 窗改钉子，B 窗不刷新：读只在挂载时做一次。要修得新增�
    ⇒ **要不要收敛成更少的基数，是另一张卡**；这张卡只保证"每个页面都在表里、且都跟着设置走"。
 ```
 
+# U. 对比工具的四类判据：闸是命令，不是套件（2026-12-13）
+
+> 最后验证 **lane `f00af75` 之后**（Susan）· 结论：**工具与五条洞对照全部可跑，但它们的入口仍是手工命令**
+
+```
+scripts/lib/state-diff.mts       四类判据：equivalent / normalised / sampling / uncertain / input-difference
+                                 返回 { tabs, elementDiffs, equivalent, reasons }，reasons 是唯一的理由出口
+scripts/lib/state-diff.selftest  6 条，一类一条
+                                 node --experimental-strip-types scripts/lib/state-diff.selftest.mts
+scripts/lib/state-diff.holes     5 条洞对照：F1 空集 / F2 双向遍历 / F3 兜底值 / F4 键序 / ② normalised 带理由
+                                 node --experimental-strip-types scripts/lib/state-diff.holes.mts
+```
+
+**未进套件的开口 A**：这两条命令今天靠人记得跑。`tests/state-diff.test.ts` 走套件，但它只覆盖自测的同一组断言，五条洞对照**不在套件里**——谁改坏了 holes，套件仍然是绿的。
+
+关掉它的判据：把 holes 的五条搬进 `tests/state-diff.test.ts`（或让测试 import 那份 `.mts` 并逐条断言），验收方式是**删掉任一洞对照，套件红**。在那之前，"四类判据成立"这句话只在这两条命令被跑过之后成立。
+
 ## 记录规则
 
 ```
