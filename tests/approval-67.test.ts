@@ -21,11 +21,14 @@ const clock = (): { now: () => number; advance: (ms: number) => void } => {
   return { now: () => at, advance: (ms) => { at += ms } }
 }
 
-test('a token is single use: the second write is refused as used', () => {
+test('a token is single use: the second write is refused as used', (t) => {
   const approvals = new Approvals()
   const token = approvals.issue(request)
   assert.deepEqual(approvals.verify(token, request), { allowed: true })
   const second = approvals.verify(token, request)
+  // Printed for scripts/inject-check.mjs before the assertion: the injection lets the second
+  // use through, which makes that assertion throw.
+  t.diagnostic(`C14-approval: second-use-allowed=${second.allowed ? 1 : 0}`)
   assert.equal(second.allowed, false)
   if (second.allowed) return
   assert.match(second.blocked.reason, /已经用过/)

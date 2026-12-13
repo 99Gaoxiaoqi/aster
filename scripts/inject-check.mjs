@@ -22,6 +22,7 @@
  *   C9  | src/main/interaction/effect.ts:146 | before=1 | after=0 | restored=green exit=0
  *   C10 | src/main/interaction/effect.ts:99 | before=0 | after=1 | restored=green exit=0
  *   C12 | src/main/interaction/effect.ts:126 | before=1 | after=3 | restored=green exit=0
+ *   C14 | src/main/interaction/approval.ts:133 | before=0 | after=1 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -38,6 +39,7 @@
  *   # C9 unit = unsettled windows named `unknown` with `settled:false` (want 1 → 0)
  *   # C10 unit = a failed request still counted as pending (want 0 → 1)
  *   # C12 unit = requests listed after the action (want 1 → 3)
+ *   # C14 unit = second use of one token that was allowed (want 0 → 1)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -258,6 +260,20 @@ const CHECKS = [
       // INJECTED (C12): the idempotent filter removed - a GET the action only observed is listed as,
       // something the action did.,
       '          .filter(() => true) // INJECTED (C12)',
+    ]
+  },
+  {
+    id: 'C14',
+    file: 'src/main/interaction/approval.ts',
+    test: 'tests/approval-67.test.ts',
+    unit: 'second use of one token that was allowed',
+    diag: 'C14-approval',
+    want: '0 → 1',
+    read: (run) => count(run, 'second-use-allowed', 'C14'),
+    find: ['    if (this.used.has(stored.token)) {'],
+    replace: [
+      // INJECTED (C14): the used-token gate removed - the same approval can be spent twice.,
+      '    if (false) { // INJECTED (C14)',
     ]
   },
   {
