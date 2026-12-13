@@ -119,7 +119,7 @@ test('C10: a fetch still in flight counts as pending, and a finished one does no
 
 // C12: requests this action caused are listed when they are not idempotent.
 // Injection: drop the `!IDEMPOTENT.has(...)` filter => the GET below appears in the list.
-test('C12: non-GET requests are listed after the action; GETs are not', () => {
+test('C12: non-GET requests are listed after the action; GETs are not', (t) => {
   const verdict = judgeEffect(
     signals({
       network: source([
@@ -130,6 +130,10 @@ test('C12: non-GET requests are listed after the action; GETs are not', () => {
     })
   )
   assert.ok(verdict.requestsAfter.available)
+  // Printed for scripts/inject-check.mjs: one POST among three requests; the GET and the OPTIONS
+  // are not the action.
+  const listed = verdict.requestsAfter.available ? verdict.requestsAfter.entries.length : 0
+  t.diagnostic(`C12-effect: listed=${listed}`)
   assert.deepEqual(
     verdict.requestsAfter.available ? verdict.requestsAfter.entries.map((one) => one.method) : [],
     ['POST']
