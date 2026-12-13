@@ -13,17 +13,17 @@ when the two differ. To change a line, change the code and regenerate.
 | state fields | distinct `this.x` fields the segment reads or writes |
 | verdict | from the crossing count: at most 2 is a move, 3-6 needs a port designed first, more needs the shape written down |
 
-The class runs from line 355 to 3646 and holds 160 methods,
+The class runs from line 354 to 3646 and holds 160 methods,
 calling 13 module-level functions of the same file.
 
 ## Segments
 
 | segment | lines | methods | sibling calls (inside / crossing) | state fields | external | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| 419-431 | 9 | 3 | 0 / **0** | 1 | (none) | moveable as it stands |
-| 419-556 | 50 | 15 | 1 / **0** | 11 | electron profiles | moveable as it stands |
+| 419-431 | 9 | 3 | 0 / **0** | 3 | (none) | moveable as it stands |
+| 419-556 | 50 | 15 | 1 / **0** | 13 | electron profiles | moveable as it stands |
 | 557-797 | 197 | 14 | 7 / **6** | 22 | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-visuals link-status-view types user-groups | needs a port designed first |
-| 798-1090 | 257 | 5 | 2 / **7** | 8 | electron node:path pages profiles tab-owner tab-wake-budget wake-tab-view | write the shape down first |
+| 798-1090 | 257 | 5 | 2 / **7** | 9 | electron node:path pages profiles tab-owner tab-wake-budget wake-tab-view | write the shape down first |
 | 1091-1240 | 107 | 9 | 4 / **3** | 8 | electron selection-bar-script selection-card selection-card-view translate | needs a port designed first |
 | 1241-1350 | 76 | 9 | 2 / **3** | 2 | agent-presence | needs a port designed first |
 | 1351-1499 | 122 | 5 | 2 / **17** | 11 | electron profiles quick-look quick-look-view split-layout | write the shape down first |

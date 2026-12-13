@@ -105,7 +105,6 @@ import { scrubUrl, type ActivityInput } from './activity-log'
 import { accessFor, decideOpenAgentTab, openTabRefusal, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
 import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
-import { createSources, type WindowSources } from './sources'
 
 interface TabRecord {
   id: number
@@ -353,8 +352,6 @@ const approvalFor = (tabId: number | undefined, request: ConfirmActionRequest): 
   tabId === undefined ? {} : { approval: approvals.issue({ tabId, kind: request.action, summary: request.summary }) }
 
 export class BrowserManager {
-  /** This window's three sources. Per instance, not per process: two windows must not share a binder. */
-  private readonly sources: WindowSources = createSources()
   private readonly tabs = new Map<number, TabRecord>()
   /** True while a caller is replacing the window's tabs; closing the last one must not make a new tab. */
   private replacingTabs = false
@@ -370,7 +367,9 @@ export class BrowserManager {
   extensionVisible = true
   persistSession = true
   /** The in-memory session this window owns; private windows set this before the first tab. */
+  privateSessionSource: (() => Electron.Session) | null = null
   /** This window's keyboard binder. A single module-level one would attach another window's keys. */
+  shortcutBinder: { attach: (contents: Electron.WebContents) => void } | null = null
   /**
    * Where a page's `window.open` goes. The owner answers by window kind; `tab` lets this manager adopt
    * the page, `little`/`same` are performed by `windowOpenAct` after the popup guard has run.
@@ -415,19 +414,20 @@ export class BrowserManager {
   /** Tabs whose page holds unsent form input, refreshed by a probe before each sweep. */
   private readonly inputHolding = new Set<number>()
   /** Where page content loads. Defaults to the default session, which is the layout every install starts in. */
+  private webSessionSource: (() => Electron.Session) | null = null
 
   setWebSession(source: () => Electron.Session): void {
-    this.sources.useWebSession(source)
+    this.webSessionSource = source
   }
 
   /** The in-memory session a private window owns, chosen once before its first tab exists. */
   setPrivateSession(source: () => Electron.Session): void {
-    this.sources.usePrivateSession(source)
+    this.privateSessionSource = source
   }
 
   /** This window's keyboard binder. Set instead of the module fallback so keys reach the right window. */
   setShortcutBinder(binder: { attach: (contents: Electron.WebContents) => void } | null): void {
-    this.sources.useShortcutBinder(binder)
+    this.shortcutBinder = binder
   }
 
   /** Where this window's session snapshot goes. A Little Window and a private window never call it. */
@@ -436,7 +436,7 @@ export class BrowserManager {
   }
 
   private webSession(): Electron.Session {
-    return this.sources.webSessionFrom()?.() ?? session.defaultSession
+    return this.webSessionSource?.() ?? session.defaultSession
   }
 
   /**
@@ -808,7 +808,7 @@ export class BrowserManager {
     // disk, and nothing to inherit from the normal session. `cache: false` on top of that is what
     // makes the in-memory claim true for the page cache as well. A private *window* supplies its own
     // partition; a private tab in a regular window uses the shared in-memory one.
-    const privateSession = isPrivate ? (this.sources.privateSessionFrom()?.() ?? privateSessionFor()) : undefined
+    const privateSession = isPrivate ? (this.privateSessionSource?.() ?? privateSessionFor()) : undefined
     // A private tab belongs to no profile. Every other tab belongs to the space on screen's profile, or
     // to the profile an agent's run was started in (index.ts captures that when the prompt arrives).
     const profileId = isPrivate ? null : profileIdOverride ?? this.currentProfileId()
@@ -847,7 +847,7 @@ export class BrowserManager {
 
     // A tab's webContents is where the keyboard actually is: this view takes focus as soon as the
     // page is clicked, and before-input-event fires on the focused webContents, not on the window.
-    const binder = this.sources.shortcutBinderFrom() ?? shortcutBinder
+    const binder = this.shortcutBinder ?? shortcutBinder
     binder?.attach(view.webContents)
 
     const record: TabRecord = {
