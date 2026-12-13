@@ -21,20 +21,26 @@ const clock = (): { now: () => number; advance: (ms: number) => void } => {
   return { now: () => at, advance: (ms) => { at += ms } }
 }
 
-test('a token is single use: the second write is refused as used', () => {
+test('a token is single use: the second write is refused as used', (t) => {
   const approvals = new Approvals()
   const token = approvals.issue(request)
   assert.deepEqual(approvals.verify(token, request), { allowed: true })
   const second = approvals.verify(token, request)
+  // Printed for scripts/inject-check.mjs before the assertion: the injection lets the second
+  // use through, which makes that assertion throw.
+  t.diagnostic(`C14-approval: second-use-allowed=${second.allowed ? 1 : 0}`)
   assert.equal(second.allowed, false)
   if (second.allowed) return
   assert.match(second.blocked.reason, /已经用过/)
 })
 
-test('a token for one tab does not authorise another tab', () => {
+test('a token for one tab does not authorise another tab', (t) => {
   const approvals = new Approvals()
   const token = approvals.issue({ tabId: 7, kind: 'click', summary: request.summary })
   const other = approvals.verify(token, { ...request, tabId: 8 })
+  // Printed for scripts/inject-check.mjs before the assertion: the injection lets another tab
+  // spend this token, which makes that assertion throw.
+  t.diagnostic(`C13-approval: cross-tab-allowed=${other.allowed ? 1 : 0}`)
   assert.equal(other.allowed, false)
   if (other.allowed) return
   assert.match(other.blocked.reason, /另一个标签/)
@@ -168,7 +174,7 @@ test('C17b: a refused attempt does not consume the repeat window', () => {
   approvals.commit(action)
   assert.equal(approvals.check(action).allowed, false)
 })
-test('a dispatched action is refused when repeated inside the window', () => {
+test('a dispatched action is refused when repeated inside the window', (t) => {
   const time = clock()
   const approvals = new Approvals({ now: time.now, throttleMs: 5_000 })
   const action = { tabId: 7, ref: 'e12', action: 'click' }
@@ -177,5 +183,9 @@ test('a dispatched action is refused when repeated inside the window', () => {
   time.advance(1_000)
   assert.equal(approvals.check(action).allowed, false)
   time.advance(4_000)
-  assert.deepEqual(approvals.check(action), { allowed: true })
+  const afterWindow = approvals.check(action)
+  // Printed for scripts/inject-check.mjs before the assertion: 1 while the window has expired and the
+  // repeat is allowed again; 0 when the injection stretches the window so it never expires.
+  t.diagnostic(`C17-approval: allowed-after-window=${afterWindow.allowed ? 1 : 0}`)
+  assert.deepEqual(afterWindow, { allowed: true })
 })
