@@ -34,10 +34,16 @@ const segmentsAt = args.indexOf('--segments')
 // index 0, which is where the file argument lives - that mistake made every `segments.mjs <file>` run
 // silently measure the default file instead, including the one that should have failed on a missing path.
 const docAt = args.indexOf('--doc')
-const positional = args.filter((a, i) => !a.startsWith('--') && !(segmentsAt !== -1 && i === segmentsAt + 1) && !(docAt !== -1 && i === docAt + 1))
+// `--anchors` names a segment by its first and last method instead of by line numbers: `nameA..nameB`.
+// The line numbers are then computed from the parse, so they follow the code when it moves. A range written
+// as numbers is the one part of a generated document that nobody regenerates - and `#121` showed what that
+// costs: after S1a moved two lines, the table still said `419-431` and still called it three methods.
+const anchorsAt = args.indexOf('--anchors')
+const positional = args.filter((a, i) => !a.startsWith('--') && !(segmentsAt !== -1 && i === segmentsAt + 1) && !(docAt !== -1 && i === docAt + 1) && !(anchorsAt !== -1 && i === anchorsAt + 1))
 const file = positional[0] ?? 'src/main/browser-manager.ts'
 const mode = args.includes('--doc') ? 'doc' : args.includes('--methods') ? 'methods' : args.includes('--json') ? 'json' : 'segments'
 const custom = segmentsAt === -1 ? null : args[segmentsAt + 1]
+const anchorSpec = anchorsAt === -1 ? null : args[anchorsAt + 1]
 
 if (!fs.existsSync(file)) {
   // An empty result and a missing file must not look the same: everything below reports counts, and a count
@@ -159,12 +165,46 @@ for (let i = 0; i < methods.length - 1; i++) {
 
 // A segment is a line range. If the caller names none, the whole class is one, which is the honest default:
 // this tool cannot invent a semantic boundary, and pretending to would be the same failure as guessing.
-const ranges = custom
-  ? custom.split(',').map((part) => {
-      const [lo, hi] = part.split('-').map(Number)
-      return { label: `${lo}-${hi}`, lo, hi }
+//
+// `--anchors a..b,c..d` names each segment by its first and last method. A method that does not exist is an
+// error, not an empty segment: silently measuring nothing is how a table keeps looking authoritative while
+// covering the wrong lines.
+const resolveAnchor = (name) => {
+  const hits = methods.filter((m) => m.name === name)
+  if (hits.length === 0) {
+    console.error(`segments: no method named \`${name}\` in ${file} - the anchor does not resolve`)
+    process.exit(2)
+  }
+  if (hits.length > 1) {
+    console.error(`segments: \`${name}\` names ${hits.length} methods in ${file} - an anchor must be unambiguous`)
+    process.exit(2)
+  }
+  return hits[0]
+}
+
+const ranges = anchorSpec
+  ? anchorSpec.split(',').map((part) => {
+      const [fromName, toName] = part.split('..')
+      if (fromName === undefined || toName === undefined) {
+        console.error(`segments: \`${part}\` is not a pair - write \`firstMethod..lastMethod\``)
+        process.exit(2)
+      }
+      const from = resolveAnchor(fromName.trim())
+      const to = resolveAnchor(toName.trim())
+      if (to.start < from.start) {
+        console.error(`segments: \`${part}\` ends before it starts (${to.start} < ${from.start})`)
+        process.exit(2)
+      }
+      // The label is the resolved range, not the anchor text: a reader of the document wants the lines, and
+      // a reader of the command wants the names. Both are shown, in the places each is useful.
+      return { label: `${from.start}-${to.end}`, lo: from.start, hi: to.end, anchor: `${from.name}..${to.name}` }
     })
-  : [{ label: `${classNode.loc.start.line}-${classNode.loc.end.line}`, lo: classNode.loc.start.line, hi: classNode.loc.end.line }]
+  : custom
+    ? custom.split(',').map((part) => {
+        const [lo, hi] = part.split('-').map(Number)
+        return { label: `${lo}-${hi}`, lo, hi }
+      })
+    : [{ label: `${classNode.loc.start.line}-${classNode.loc.end.line}`, lo: classNode.loc.start.line, hi: classNode.loc.end.line }]
 
 // How many call sites a method has **outside this file**. This is the second dimension of "can this move",
 // and the one whose absence cost three rounds on `#121`: `setWebSession`, `setPrivateSession` and
@@ -206,7 +246,7 @@ const callSitesOf = (name) => {
   return total
 }
 
-const measure = ({ label, lo, hi }) => {
+const measure = ({ label, lo, hi, anchor }) => {
   const mine = methods.filter((m) => m.start >= lo && m.start <= hi)
   const own = new Set(mine.map((m) => m.name))
   let inside = 0
@@ -217,6 +257,7 @@ const measure = ({ label, lo, hi }) => {
   const publicCallers = mine.filter((m) => m.public).reduce((sum, m) => sum + callSitesOf(m.name), 0)
   return {
     label,
+    anchor,
     methods: mine.length,
     lines: mine.reduce((sum, m) => sum + m.lines, 0),
     stateFields: new Set(mine.flatMap((m) => m.fields)).size,
@@ -338,8 +379,11 @@ if (mode === 'doc') {
   lines.push('')
   lines.push('```')
   lines.push(`node scripts/segments.mjs ${file}`)
-  lines.push(`node scripts/segments.mjs ${file} --segments ${report.segments.map((s) => s.label).join(',')}`)
+  lines.push(`node scripts/segments.mjs ${file} --anchors ${report.segments.map((s) => s.anchor ?? s.label).join(',')}`)
   lines.push('```')
+  lines.push('')
+  lines.push('The anchors name methods, not lines: `--anchors` resolves each pair to the lines it occupies now, so a')
+  lines.push('segment follows the code when it moves. The ranges in the table above are that resolution.')
   lines.push('')
   const text = lines.join('\n')
   if (args.includes('--check')) {
