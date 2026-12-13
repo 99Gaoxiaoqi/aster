@@ -29,6 +29,12 @@ const copyScript = (root: string) => {
   writeFileSync(join(root, 'scripts', 'gen-main-map.mjs'), readFileSync(join(ROOT, 'scripts', 'gen-main-map.mjs')))
 }
 
+// Every read of a map goes through here. The generator writes LF, but `core.autocrlf=true` checks the
+// committed file out as CRLF on Windows, so a raw `readFileSync` compared against generated text fails on
+// a fresh clone while the same tree passes on the machine that generated it. That is a red that depends
+// on how the file arrived, not on whether the map is right, so it is normalised at the read, once.
+const readMap = (file: string): string => readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+
 // P1: the map on disk is exactly what the generator produces. This is the assertion that carries the
 // whole design - a hand-written map would pass every other test here.
 test('the map on disk is what the generator writes', () => {
@@ -72,7 +78,7 @@ test('files without a header comment are named and counted', () => {
   const root = makeTree()
   copyScript(root)
   assert.equal(runGenerator([], root).status, 0)
-  const map = readFileSync(join(root, 'src', 'main', 'MAP.md'), 'utf8')
+  const map = readMap(join(root, 'src', 'main', 'MAP.md'))
   assert.match(map, /^## Files with no header comment \(1\)$/m, 'the count of unexplained files is wrong')
   assert.match(map, /^- `gamma\.ts`$/m, 'the file without a header is not named in the list')
   assert.match(map, /- `gamma\.ts` - _\(no header comment\)_/, 'the map does not mark the file where it is listed')
@@ -87,7 +93,7 @@ test('a wrapped header comment gives a whole first sentence', () => {
   const root = makeTree()
   copyScript(root)
   assert.equal(runGenerator([], root).status, 0)
-  const map = readFileSync(join(root, 'src', 'main', 'MAP.md'), 'utf8')
+  const map = readMap(join(root, 'src', 'main', 'MAP.md'))
   assert.match(map, /- `beta\.ts` - Beta does the second thing, across a wrapped line so that joining is exercised\./)
   rmSync(root, { recursive: true, force: true })
 })
@@ -123,7 +129,7 @@ test('every .ts under src/main appears exactly once in the map', () => {
   }
   walk(main, '')
 
-  const map = readFileSync(join(main, 'MAP.md'), 'utf8')
+  const map = readMap(join(main, 'MAP.md'))
   // Rebuild each documented path from its section heading, so that two files with the same basename in
   // different directories cannot satisfy each other's entry.
   const documented: string[] = []
@@ -161,7 +167,7 @@ test('a junction is named as excluded, not followed', () => {
     return
   }
   assert.equal(runGenerator([], root).status, 0)
-  const map = readFileSync(join(root, 'src', 'main', 'MAP.md'), 'utf8')
+  const map = readMap(join(root, 'src', 'main', 'MAP.md'))
   assert.doesNotMatch(map, /not-ours/, 'the walker followed a junction out of the tree')
   assert.match(map, /^- `src\/main\/linked` - symlink or junction \(not followed\)$/m, 'the junction is not named in the exclusion list')
   rmSync(root, { recursive: true, force: true })
