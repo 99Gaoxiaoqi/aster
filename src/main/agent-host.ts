@@ -101,12 +101,22 @@ export class AgentHost {
    * land in a different profile's session and lose the sign-in it was using.
    */
   private runProfile: string | null = null
+  /**
+   * The user's words for the turn currently in flight.
+   *
+   * This is runtime provenance, not a tool argument: the agent never supplies it and cannot change it.
+   * It lives only in memory, is cleared when the turn reaches idle/error, and is never written to a
+   * snapshot, log or error sentence. C16 is the criterion that will consume it; this host only owns
+   * the value and hands it to `Interaction.act`.
+   */
+  private activeUserText: string | null = null
+  private agentStatus: AgentState['status'] = 'idle'
 
   /**
    * The interaction state: one generation book per tab (in `Interaction`) and one dialog record per tab.
    * Both live as long as the host, because a reference outlives one tool call by design.
    */
-  private readonly interaction = new Interaction()
+  private readonly interaction: Interaction
   private readonly dialogs = new DialogLog()
 
   constructor(
@@ -114,8 +124,12 @@ export class AgentHost {
     private readonly settings: SettingsStore,
     private readonly relay: (event: unknown) => void,
     /** Where the search key lives. Read on every configure, so a changed key reaches the agent. */
-    private readonly search: { config(): SearchConfig | null } | null = null
-  ) {}
+    private readonly search: { config(): SearchConfig | null } | null = null,
+    /** Injectable for the provenance test; production uses the one Interaction. */
+    interaction: Interaction = new Interaction()
+  ) {
+    this.interaction = interaction
+  }
 
   /** Set by index.ts. The host announces what the agent is doing to a tab; the manager holds the state. */
   presence: ((tabId: number, event: AgentEvent) => void) | null = null
@@ -141,6 +155,8 @@ export class AgentHost {
       this.child = null
       for (const entry of this.pending.values()) entry.reject(new Error('The Aster agent process exited.'))
       this.pending.clear()
+      this.activeUserText = null
+      this.agentStatus = 'error'
       if (!this.stoppedIntentionally) {
         this.relay({
           type: 'agent',
@@ -194,7 +210,16 @@ export class AgentHost {
     this.restartCount = 0
     this.runProfile = this.browser.currentProfileId()
     if (!this.child) this.start()
-    return this.call('prompt', params) as Promise<{ accepted: boolean; queued?: boolean }>
+    return this.call('prompt', params).then((raw) => {
+      const answer = raw as { accepted: boolean; queued?: boolean }
+      // A queued prompt is not the turn in flight; waiting for it to start is deliberately conservative
+      // for now, because the browser event carries no turn id that could be trusted to select it.
+      // If the state event already says the run ended, do not leave a stale message behind.
+      if (answer.accepted && answer.queued !== true && this.agentStatus !== 'idle' && this.agentStatus !== 'error') {
+        this.activeUserText = params.text
+      }
+      return answer
+    })
   }
 
   /** Switch the runner for the open conversation. Rejected by the agent while a reply is running. */
@@ -399,7 +424,12 @@ export class AgentHost {
       return
     }
 
-    if (message?.type === 'event') this.relay(message.event)
+    if (message?.type === 'event') {
+      const state = message.event.state
+      this.agentStatus = state.status
+      if (state.status === 'idle' || state.status === 'error') this.activeUserText = null
+      this.relay(message.event)
+    }
   }
 
   private async runBrowserMethod(id: number, method: string, params: unknown, owner: string): Promise<void> {
@@ -663,7 +693,8 @@ export class AgentHost {
             ...(key === undefined ? {} : { key }),
             ...(dy === undefined ? {} : { dy })
           },
-          (id) => networkSourceOf(this.browser, id)
+          (id) => networkSourceOf(this.browser, id),
+          this.activeUserText === null ? {} : { userMessage: this.activeUserText }
         )
         approvals.commit(repeat)
         return { ...answer, dialogs: await this.dialogs.report(tabId) }
