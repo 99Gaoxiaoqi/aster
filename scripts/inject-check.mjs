@@ -13,6 +13,7 @@
  *
  * Output, one line per check:
  *
+ *   C1  | src/main/interaction/observe-script.ts:156 | before=2 | after=0 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -20,6 +21,7 @@
  * quantity after, and whether the bytes came back. `before` and `after` do not share a unit across rows -
  * each check counts the thing it is about, and the unit is printed on the `#` line above its row:
  *
+ *   # C1 unit = controls dropped from the list, as counted in `warnings` (want 2 → 0)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -63,7 +65,21 @@ const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
 const OUT = path.join(os.tmpdir(), `aster-inject-${process.pid}`)
 
 /**
- * The two checks this script proves, each with the edit that must turn it red.
+ * Read `name=<number>` out of the diagnostic line the test printed.
+ *
+ * The number belongs to the test, not to this script. If the diagnostic stops carrying it the check has
+ * nothing to report, and stopping is the honest outcome: a default of 0 would read as "nothing changed",
+ * which is the one thing a before/after pair must never invent.
+ */
+function count(run, name, id) {
+  const match = new RegExp(`${name}=(\\d+)`).exec(run.unit)
+  if (match === null) die(`${id} ran but printed no ${name}= count - the diagnostic line moved:\n${run.output.slice(-2000)}`)
+  return Number(match[1])
+}
+
+/**
+ * The checks this script proves, each with the edit that must turn it red and its own reading function:
+ * the number that moves is different for each one, so it is named here rather than guessed by id.
  *
  * Every `find` is an exact copy of what is on the tree it targets, whitespace included. That is
  * deliberate: a regex would keep matching after the anchor changed shape, and then the injection would
@@ -71,12 +87,27 @@ const OUT = path.join(os.tmpdir(), `aster-inject-${process.pid}`)
  */
 const CHECKS = [
   {
+    id: 'C1',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/observe-visibility.test.ts',
+    unit: 'controls dropped from the list, as counted in warnings',
+    diag: 'C1-observe',
+    want: '2 → 0',
+    read: (run) => count(run, 'not-listed', 'C1'),
+    find: ['    if (!visible(element)) { invisible += 1; continue; }'],
+    replace: [
+      '    // INJECTED (C1): the visibility skip removed - a control inside a collapsed section is listed',
+      '    // as if it were on screen, and the warning that counted the drops never appears.'
+    ]
+  },
+  {
     id: 'C22',
     file: 'src/main/interaction/session.ts',
     test: 'tests/interaction-act-timeout.test.ts',
     unit: 'failing tests',
     diag: 'act-timeout',
     want: '0 → 2',
+    read: (run) => run.failing,
     find: [
       '    const settled = await settleWithin(',
       '      this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),',
@@ -98,6 +129,7 @@ const CHECKS = [
     unit: 'webRequest events with exactly one owning module',
     diag: 'webrequest-owners',
     want: '6 → 5',
+    read: (run) => count(run, 'single-owner', 'C25'),
     find: ['    this.sniffer.install({ webRequest: session.webRequest })'],
     replace: [
       '    this.sniffer.install({ webRequest: session.webRequest })',
@@ -114,7 +146,7 @@ const die = (message) => {
 }
 
 const usage = () => {
-  console.log('usage: node scripts/inject-check.mjs [--only C22|C25] [--allow-dirty]')
+  console.log('usage: node scripts/inject-check.mjs [--only C1|C22|C25] [--allow-dirty]')
   console.log('  proves each check by injecting one known-bad edit: green → red → restored green')
 }
 
@@ -174,17 +206,9 @@ const runTest = (check) => {
   return { compiled: true, output, exit: run.status, failing, unit: unit.replace(/^# /, '').trim() }
 }
 
-/** The number a check is about, read from the diagnostic the test itself printed. */
-const reading = (check, run) => {
-  if (check.id === 'C22') return run.failing
-  const match = /single-owner=(\d+)/.exec(run.unit)
-  if (match === null) die(`C25 ran but printed no single-owner count - the diagnostic line moved:\n${run.output.slice(-2000)}`)
-  return Number(match[1])
-}
-
 const only = () => {
   const at = process.argv.indexOf('--only')
-  return at < 0 ? null : (process.argv[at + 1] ?? die('--only needs a check id, e.g. --only C25'))
+  return at < 0 ? null : (process.argv[at + 1] ?? die('--only needs a check id, e.g. --only C1'))
 }
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
   usage()
@@ -285,7 +309,7 @@ for (const check of CHECKS) {
   }
 
   results.push(
-    `${check.id} | ${check.file}:${line} | before=${reading(check, before)} | after=${reading(check, red)} | restored=green exit=0`
+    `${check.id} | ${check.file}:${line} | before=${check.read(before)} | after=${check.read(red)} | restored=green exit=0`
   )
 }
 
