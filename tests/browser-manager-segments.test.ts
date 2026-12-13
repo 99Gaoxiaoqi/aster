@@ -64,55 +64,122 @@ test('a public setter with outside callers is not called moveable', () => {
   assert.notEqual(head.verdict ?? '', 'moveable as it stands')
 })
 
-// The reason the anchors exist. Inserting twenty lines anywhere in the class must change nothing but the
-// resolved line numbers - if a method set, a crossing count or a caller count moved, the table is measuring
-// the wrong lines and the anchors bought nothing.
+// What the anchors are for, stated as three separate claims, because one test cannot hold all three.
 //
-// The copy is a temporary tree with a real `src/main` and the script, because the generator resolves
-// `@babel/parser` from the repository and refuses a file it cannot find.
-test('moving code twenty lines changes the ranges and nothing else', () => {
+// A temporary tree is used for the two moves: the point is what the tool does to a class when code moves,
+// and a synthetic class can be moved in ways `browser-manager.ts` must not be edited to demonstrate. The tree
+// gets a junction to `node_modules` because the generator imports `@babel/parser`.
+const withTempTree = (source: string, body: (dir: string) => void) => {
   const dir = mkdtempSync(join(tmpdir(), 'segments-anchor-'))
-  const src = readFileSync(join(ROOT, 'src/main/browser-manager.ts'), 'utf8')
   mkdirSync(join(dir, 'scripts'), { recursive: true })
-  mkdirSync(join(dir, 'src/main'), { recursive: true })
+  mkdirSync(join(dir, 'src'), { recursive: true })
   copyFileSync(join(ROOT, 'scripts/segments.mjs'), join(dir, 'scripts/segments.mjs'))
-  // The generator imports `@babel/parser`, so the copy needs the dependency tree. A junction, not a copy: the
-  // point of the test is the segment boundaries, and copying 426 packages to prove that would cost minutes.
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction')
-  // Twenty blank lines before a method that sits in the middle of the class: every method after it moves down
-  // twenty lines, and every anchor must follow.
-  const marker = '  setPrivateSession(source:'
-  assert.ok(src.includes(marker), 'the marker method moved; pick another one')
-  writeFileSync(join(dir, 'src/main/browser-manager.ts'), src.replace(marker, '\n'.repeat(20) + marker))
-  const read = (cwd: string) => {
-    const r = spawnSync(process.execPath, ['scripts/segments.mjs', 'src/main/browser-manager.ts', '--anchors', ANCHORS, '--json'], { cwd, encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-    return JSON.parse(r.stdout).segments as Array<Record<string, unknown>>
+  writeFileSync(join(dir, 'src/class.ts'), source)
+  try {
+    body(dir)
+  } finally {
+    // The junction has to go before the directory, or removing the tree walks into the repository's packages.
+    rmSync(join(dir, 'node_modules'), { recursive: false, force: true })
+    rmSync(dir, { recursive: true, force: true })
   }
-  // Everything the anchors are supposed to preserve, and nothing that depends on the rest of the repository.
-  // `publicCallers` and `external` are excluded on purpose: the temporary tree holds one file, so a scan of
-  // `src/` there is not the same scan, and comparing them would fail for a reason that has nothing to do with
-  // where a segment starts.
-  const strip = (segs: Array<Record<string, unknown>>) =>
-    segs.map((s) => ({
-      anchor: s.anchor,
-      methods: s.methods,
-      lines: s.lines,
-      stateFields: s.stateFields,
-      siblingCallsInside: s.siblingCallsInside,
-      siblingCallsCrossing: s.siblingCallsCrossing
-    }))
-  const before = read(ROOT)
-  const after = read(dir)
-  assert.notDeepEqual(
-    before.map((s) => s.label),
-    after.map((s) => s.label),
-    'the ranges did not move, so the twenty inserted lines were not seen and this proves nothing'
+}
+
+const readSegments = (cwd: string, anchors: string) => {
+  const r = spawnSync(process.execPath, ['scripts/segments.mjs', 'src/class.ts', '--anchors', anchors, '--json'], { cwd, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout).segments as Array<Record<string, unknown>>
+}
+
+// No column needs excluding any more. The first version of the move test compared the repository against a
+// temporary tree, and had to drop `publicCallers` and `external` because a scan of `src/` is not the same scan
+// in a tree holding one file. Both sides of every comparison here now live in the same kind of tree, so the
+// whole segment object is compared and a column added later is covered without anyone remembering to add it.
+
+const TWENTY_COMMENT_LINES = Array.from({ length: 20 }, (_, i) => `    // filler ${i + 1}`).join('\n')
+const synthetic = (fillerFirst: boolean) => `export class S {
+  a(): void {
+${fillerFirst ? TWENTY_COMMENT_LINES + '\n' : ''}    this.b()
+${fillerFirst ? '' : TWENTY_COMMENT_LINES + '\n'}  }
+
+  b(): void {
+    this.c()
+  }
+
+  c(): void {}
+
+  d(): void {}
+}
+`
+
+// P2: twenty lines moved *inside one method body*. The file's length does not change and no method's first or
+// last line moves, so nothing at all should change - not the ranges, not a count. This is the claim that a
+// table of positions can still be stable, and it is the one the card asked for first.
+test('moving twenty lines inside one method body changes nothing in the table', () => {
+  const anchors = 'a..b,b..c,c..d'
+  const results: Array<Array<Record<string, unknown>>> = []
+  for (const fillerFirst of [true, false]) {
+    withTempTree(synthetic(fillerFirst), (dir) => results.push(readSegments(dir, anchors)))
+  }
+  // Stability alone would also hold if the tool ignored the anchors and returned one segment both times, so
+  // the count is asserted too: three pairs, three segments.
+  assert.equal(results[0].length, 3, 'the anchors did not produce one segment per pair')
+  assert.deepEqual(results[1], results[0], 'a move inside one method body changed the table')
+})
+
+// A move across a boundary: the anchors stay the same words, but the segments they name now hold different
+// methods. This is the half a hardcoded range cannot do - it would keep reporting the old ownership.
+test('moving a method across a boundary moves the ownership and keeps the anchor names', () => {
+  const anchors = 'a..a,b..b,c..d'
+  const before = `export class S {
+  a(): void {}
+  b(): void {}
+  c(): void {}
+  d(): void {}
+}
+`
+  // `c` moves above `b`: `c..d` now holds three methods instead of two, and `b..b` still holds one. The anchors
+  // keep their order, so they still resolve - a pair whose end moves above its start is refused by the tool,
+  // which is the subject of the test below this one.
+  const after = `export class S {
+  a(): void {}
+  c(): void {}
+  b(): void {}
+  d(): void {}
+}
+`
+  const read = (source: string) => {
+    let segments: Array<Record<string, unknown>> = []
+    withTempTree(source, (dir) => {
+      segments = readSegments(dir, anchors)
+    })
+    return segments
+  }
+  const first = read(before)
+  const second = read(after)
+  assert.deepEqual(
+    first.map((s) => s.anchor),
+    second.map((s) => s.anchor),
+    'the anchor names are what the table is keyed by and must not move'
   )
-  assert.deepEqual(strip(before), strip(after), 'a move changed something other than the line numbers')
-  // The junction has to go before the directory, or removing the tree walks into the repository's packages.
-  rmSync(join(dir, 'node_modules'), { recursive: false, force: true })
-  rmSync(dir, { recursive: true, force: true })
+  assert.notDeepEqual(
+    first.map((s) => s.methods),
+    second.map((s) => s.methods),
+    'the method ownership did not follow the move, so the anchors are not resolving'
+  )
+})
+
+// The control that has to stay: under the old rule - a range written as numbers - the range goes stale in
+// silence. `419-431` was the S1a segment; after the setters moved it holds no method start at all, and the tool
+// still printed a verdict for it. That verdict is what kept `#121` in place for three rounds.
+test('a stale numeric range still yields a verdict, which is why the anchors exist', () => {
+  // 798-900 is the front of the old `798-1090` segment: 134 lines that contain no method start at all. The old
+  // table counted that region as part of a segment and printed a verdict for it.
+  const r = run(['src/main/browser-manager.ts', '--segments', '798-900', '--json'])
+  assert.equal(r.status, 0, 'the tool accepts a range that holds no method; the test records what that costs')
+  const segment = JSON.parse(r.stdout).segments[0]
+  assert.equal(segment.methods, 0, 'the stale range is expected to hold no method start')
+  assert.equal(segment.verdict, 'moveable as it stands', 'an empty segment is still given a verdict')
 })
 // The document must not carry the freeze-value reading. A wrong claim about the ceiling table was made
 // once on `#119`; the correction lives in that card, and a second copy here would be a second place to
