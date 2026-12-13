@@ -31,3 +31,12 @@ const en: Record<EngineReasonCode, string> = {
 /** One sentence per code, exhaustive by construction: a new code is a compile error here. */
 export const engineReasonSentence = (code: EngineReasonCode, language: CopyLanguage = 'zh-CN'): string =>
   (language === 'zh-CN' ? zh : en)[code]
+
+/**
+ * The word in front of an engine's own words, and the only thing that separates "the program on this
+ * disk said this" from "this product is telling you something" - the sentence itself is printed
+ * character for character underneath it, so the label says who spoke without editing what was said.
+ */
+const sourceLabel: Record<CopyLanguage, string> = { 'zh-CN': '引擎', en: 'Engine' }
+
+export const engineReasonSourceLabel = (language: CopyLanguage = 'zh-CN'): string => sourceLabel[language]

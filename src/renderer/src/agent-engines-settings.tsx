@@ -28,7 +28,7 @@ import { engineLabel } from './engine-label'
 import { EngineMark } from './engine-mark'
 import { useShell } from './store'
 import { useLanguage, useTranslate } from './use-i18n'
-import { engineReasonSentence } from './copy/engine-status'
+import { engineReasonSentence, engineReasonSourceLabel } from './copy/engine-status'
 
 /**
  * How long a re-check may stay silent before the section says so.
@@ -172,7 +172,14 @@ export function AgentEnginesSettingsView(): ReactElement {
                 </button>
               )
             ) : null}
-            {reasonOf(row) !== '' ? <p className="engine-settings-reason">{reasonOf(row)}</p> : null}
+            {reasonOf(row) !== '' ? (
+              <p className="engine-settings-reason" data-source={row.reasonCode !== undefined ? 'app' : 'engine'}>
+                {row.reasonCode === undefined ? (
+                  <span className="engine-settings-reason-source">{engineReasonSourceLabel(language)}</span>
+                ) : null}
+                {reasonOf(row)}
+              </p>
+            ) : null}
           </li>
         ))}
       </ul>

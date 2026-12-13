@@ -21,7 +21,7 @@ import test from 'node:test'
 
 import { DIRECT_ENGINE, PI_ENGINE, engineCatalog } from '../src/shared/engines.js'
 import { engineSettingsRows } from '../src/shared/engine-settings.js'
-import { engineReasonSentence } from '../src/renderer/src/copy/engine-status.js'
+import { engineReasonSentence, engineReasonSourceLabel } from '../src/renderer/src/copy/engine-status.js'
 
 const ROOT = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
 const read = (relative: string): string => readFileSync(join(ROOT, relative), 'utf8')
@@ -83,4 +83,30 @@ test('the row asks the code first, and prints a CLI string unchanged when there 
   assert.match(panel, /reasonOf\(row\) !== ''/, 'the row renders from the split instead of the raw field')
   // Nothing may translate a CLI reason: the string has to reach the DOM as it arrived.
   assert.ok(!/engineReasonSentence\([^)]*row\.reason\b/.test(panel), 'a CLI reason was passed through our sentences')
+})
+
+test('the column says who spoke: our sentence plain, the engine words labelled and monospaced', () => {
+  const panel = read('src/renderer/src/agent-engines-settings.tsx')
+  // Data alone is not enough: two grey lines, one ours and one the engine's, indistinguishable on screen
+  // is the bug this card was opened for. The element has to carry which of the two it is, and a CLI row
+  // has to name the engine in this window's language.
+  assert.match(
+    panel,
+    /data-source=\{row\.reasonCode !== undefined \? 'app' : 'engine'\}/,
+    "the reason line does not say whether the words are ours or the engine's"
+  )
+  assert.match(panel, /engineReasonSourceLabel\(language\)/, 'a CLI reason is printed without saying the engine said it')
+  assert.match(panel, /\{reasonOf\(row\)\}/, 'the engine string no longer reaches the screen as one untouched text node')
+
+  // The label is not decoration: the engine line is set in monospace, our copy is not. Asserting the rule
+  // exists keeps "they look different" from silently becoming a promise with no CSS behind it.
+  const css = read('src/renderer/src/styles.css')
+  assert.match(
+    css,
+    /\.engine-settings-reason\[data-source='engine'\]\s*\{[^}]*font-family:\s*ui-monospace/,
+    'the engine line is styled like our copy, which is exactly what the card complained about'
+  )
+  assert.notEqual(engineReasonSourceLabel('zh-CN'), engineReasonSourceLabel('en'), 'the label has one language')
+  assert.equal(engineReasonSourceLabel('zh-CN'), '引擎')
+  assert.equal(engineReasonSourceLabel('en'), 'Engine')
 })

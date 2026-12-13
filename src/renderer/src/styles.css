@@ -2402,6 +2402,10 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-settings-use { margin-left: auto; }
 .engine-settings-default { margin-left: auto; color: var(--accent); font-size: calc(12px * var(--font-scale)); }
 .engine-settings-reason { flex-basis: 100%; margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; }
+/* Two sources share this column: our sentence, and the engine's own words. The engine's are monospace
+   plus a label, so "it is the program talking" survives translation; our copy is plain, as before. */
+.engine-settings-reason[data-source='engine'] { color: var(--ink-faint); font-family: ui-monospace, monospace; }
+.engine-settings-reason-source { margin-right: 6px; font-weight: 600; white-space: nowrap; }
 
 /* The engine-switch divider: a display line in the one transcript, never a second history. */
 .agent-divider { display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 4px 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
