@@ -369,8 +369,6 @@ export class BrowserManager {
   defaultPrivate = false
   extensionVisible = true
   persistSession = true
-  /** The in-memory session this window owns; private windows set this before the first tab. */
-  /** This window's keyboard binder. A single module-level one would attach another window's keys. */
   /**
    * Where a page's `window.open` goes. The owner answers by window kind; `tab` lets this manager adopt
    * the page, `little`/`same` are performed by `windowOpenAct` after the popup guard has run.
