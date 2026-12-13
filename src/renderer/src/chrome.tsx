@@ -35,6 +35,7 @@ import { useCoversPage } from './covering-page'
 import { useLanguage, useTranslate } from './use-i18n'
 import { engineModelLine } from './engine-label'
 import { modelInfoOf } from '../../shared/engines'
+import { AddressSuggestions } from './address-suggestions'
 
 const PlusIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
@@ -1103,29 +1104,12 @@ export function Topbar() {
               </div>
             ) : null}
             {siteOpen ? <SitePanel onClose={() => setSiteOpen(false)} trust={siteTrust} /> : null}
-            {suggestOpen ? (
-              <ul className="address-suggest" role="listbox">
-                {suggestRows.map((row, index) => (
-                  <li key={row.key}>
-                    {/* onMouseDown, not onClick: the input loses focus first and the list unmounts before a
-                        click can land, which is the classic "the dropdown disappears when I click it". */}
-                    <button
-                      className="palette-row"
-                      data-active={index === suggestIndex}
-                      onMouseDown={(event) => {
-                        event.preventDefault()
-                        chooseRow(row.value)
-                      }}
-                      role="option"
-                      type="button"
-                    >
-                      <span className="palette-label">{row.text}</span>
-                      {row.kind === 'search' ? <span className="palette-detail">{t('chrome.searchKind')}</span> : null}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <AddressSuggestions
+              activeIndex={suggestIndex}
+              onChoose={chooseRow}
+              open={suggestOpen}
+              rows={suggestRows}
+            />
           </div>
         </div>
       </div>
