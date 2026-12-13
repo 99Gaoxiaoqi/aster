@@ -10,12 +10,11 @@ import { Pin as PinIcon, Settings2, Sparkles, Wand2 } from 'lucide-react'
 import { undoOrReport } from './undo'
 import { Peek, type PeekTarget } from './peek'
 import { OrganizeTabs } from './organize-tabs'
-import { buildRows, enterTarget, nextIndex, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
+import { buildRows, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
 import { worthSuggesting } from '../../shared/search-suggest'
 import { offerForSite } from '../../shared/skill-suggestions'
 import { NO_SCHEDULE, pickToSchedule, type SchedulePick } from '../../shared/skill-schedule'
 import { runSavedSkill } from './skill-offer-flow'
-import { SkillSchedulePicker } from './skill-schedule-picker'
 import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
@@ -36,6 +35,7 @@ import { engineModelLine } from './engine-label'
 import { modelInfoOf } from '../../shared/engines'
 import { AddressSuggestions } from './address-suggestions'
 import { BookmarkStar } from './bookmark-star'
+import { AddressInput } from './address-input'
 
 const PlusIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
@@ -974,82 +974,27 @@ export function Topbar() {
                 <path d="M8 11V8a4 4 0 0 1 8 0v3" />
               </svg>
             </button>
-            <label className="address">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
-              <input
-                aria-autocomplete="list"
-                aria-expanded={suggestOpen}
-                autoComplete="off"
-                onChange={(event) => setAddress(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'ArrowDown') {
-                    event.preventDefault()
-                    setSuggestIndex(nextIndex(suggestIndex, suggestRows.length, 1))
-                    return
-                  }
-                  if (event.key === 'ArrowUp') {
-                    event.preventDefault()
-                    setSuggestIndex(nextIndex(suggestIndex, suggestRows.length, -1))
-                    return
-                  }
-                  if (event.key === 'Escape') {
-                    closeSuggestions()
-                    return
-                  }
-                  if (event.key === 'Enter') {
-                    // A highlighted row wins; with no highlight the address bar's own rule decides, which is
-                    // why enterTarget returns null instead of repeating the typed text.
-                    const target = enterTarget(suggestRows, suggestIndex)
-                    if (target !== null) chooseRow(target)
-                    else navigate()
-                  }
-                }}
-                placeholder={t('chrome.addressPlaceholder')}
-                ref={inputRef}
-                spellCheck={false}
-                value={address}
-              />
-            </label>
-            {siteOffer !== undefined ? (
-              <div className="address-offer">
-                <button
-                  aria-expanded={offerOpen}
-                  aria-label={t('sidebar.skillSuggestions')}
-                  className="nav-button sparkle"
-                  disabled={offerBusy}
-                  onClick={() => setOfferOpen((open) => !open)}
-                  title={t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}
-                  type="button"
-                >
-                  <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
-                </button>
-                {offerOpen ? (
-                  <div className="address-offer-card" role="dialog">
-                    <p>{t('suggestions.whySite', { count: siteOffer.recentCount, site: siteOffer.site ?? siteHost })}</p>
-                    <p className="address-offer-text">{siteOffer.text}</p>
-                    {/* Same sentence the skills page puts on its card, and the same key: a wait that says
-                        nothing but "disabled" is the "grey and unexplained" shape this round is about. */}
-                    {offerBusy ? <p className="address-offer-status" role="status">{t('skills.noticed.writing')}</p> : null}
-                    <div className="address-offer-actions">
-                      <SkillSchedulePicker
-                        disabled={offerBusy}
-                        onChange={setOfferPick}
-                        pick={offerPick}
-                      />
-                      <button className="skills-button" disabled={offerBusy} onClick={() => takeSiteOffer(true)} type="button">
-                        {t('skills.offer.tryIt')}
-                      </button>
-                      <button className="skills-action" disabled={offerBusy} onClick={() => takeSiteOffer(false)} type="button">
-                        {t('skills.offer.save')}
-                      </button>
-                      <button className="skills-action" onClick={dismissSiteOffer} type="button">
-                        {t('skills.offer.dismiss')}
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+            <AddressInput
+              address={address}
+              chooseRow={chooseRow}
+              closeSuggestions={closeSuggestions}
+              dismissSiteOffer={dismissSiteOffer}
+              inputRef={inputRef}
+              navigate={navigate}
+              onAddress={setAddress}
+              onOfferOpen={setOfferOpen}
+              onOfferPick={setOfferPick}
+              offerBusy={offerBusy}
+              offerOpen={offerOpen}
+              offerPick={offerPick}
+              onSuggestIndex={setSuggestIndex}
+              siteHost={siteHost}
+              siteOffer={siteOffer}
+              suggestIndex={suggestIndex}
+              suggestOpen={suggestOpen}
+              suggestRows={suggestRows}
+              takeSiteOffer={takeSiteOffer}
+            />
             <BookmarkStar
               bookmarkable={bookmarkable}
               bookmarked={bookmarked}
