@@ -27,7 +27,8 @@ import { newChatSelection } from '../../shared/engines'
 import { engineLabel } from './engine-label'
 import { EngineMark } from './engine-mark'
 import { useShell } from './store'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
+import { engineReasonSentence, engineReasonSourceLabel } from './copy/engine-status'
 
 /**
  * How long a re-check may stay silent before the section says so.
@@ -46,6 +47,11 @@ type Phase = 'idle' | 'done'
 
 export function AgentEnginesSettingsView(): ReactElement {
   const t = useTranslate()
+  const language = useLanguage()
+  // The column says who spoke: our runners carry a code and get a sentence in this window's language,
+  // a CLI carries its own words and they are printed untouched (milliseconds and all).
+  const reasonOf = (row: { reason?: string; reasonCode?: Parameters<typeof engineReasonSentence>[0] }): string =>
+    row.reasonCode !== undefined ? engineReasonSentence(row.reasonCode, language) : (row.reason ?? '')
   const engines = useShell((state) => state.agent.engines)
   const unavailable = useShell((state) => state.agent.unavailableEngines)
   const running = useShell((state) => state.agent.status === 'running' || state.agent.status === 'starting')
@@ -166,7 +172,14 @@ export function AgentEnginesSettingsView(): ReactElement {
                 </button>
               )
             ) : null}
-            {row.reason !== undefined ? <p className="engine-settings-reason">{row.reason}</p> : null}
+            {reasonOf(row) !== '' ? (
+              <p className="engine-settings-reason" data-source={row.reasonCode !== undefined ? 'app' : 'engine'}>
+                {row.reasonCode === undefined ? (
+                  <span className="engine-settings-reason-source">{engineReasonSourceLabel(language)}</span>
+                ) : null}
+                {reasonOf(row)}
+              </p>
+            ) : null}
           </li>
         ))}
       </ul>

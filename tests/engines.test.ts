@@ -62,7 +62,11 @@ test('effort is declared per model: pi offers levels, direct offers none', () =>
 test('a missing key or model makes both runners need configuration, with a reason', () => {
   for (const engine of catalog(true, false)) {
     assert.equal(engine.state, 'needs-config')
-    assert.ok((engine.reason ?? '').length > 0, 'a state without a reason is a dead menu row')
+    // The explanation can be the engine's own words (`reason`) or, for the runners that ship here, a
+    // code the renderer words in the reader's language (#59). What may not happen is neither: a state
+    // without an explanation is a dead menu row.
+    const explained = (engine.reason ?? '').length > 0 || engine.reasonCode !== undefined
+    assert.ok(explained, 'a state without a reason is a dead menu row')
   }
   assert.deepEqual(usableEngines(catalog(true, false)), [])
 })

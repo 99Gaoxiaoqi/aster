@@ -55,12 +55,26 @@ export interface EngineModelInfo {
 
 export type EngineState = 'ready' | 'needs-config' | 'unavailable'
 
+/**
+ * Why one of this app's own runners cannot start - a code, not a sentence.
+ *
+ * The settings list has one column for "why it cannot run", and it is meant to hold the engine's own
+ * words: a CLI that failed says `claude --version exited with 1 after 111 ms`, and the row quotes it
+ * without touching a character. For the two runners that ship inside this app there is no engine to
+ * quote - the sentence was ours, printed in English inside a Chinese window, indistinguishable from a
+ * CLI's complaint. So our rows say which fact they are and the renderer writes the sentence in the
+ * reader's language; a CLI row keeps `reason` verbatim.
+ */
+export type EngineReasonCode = 'needs-config' | 'runtime-missing'
+
 export interface EngineInfo {
   id: string
   name: string
   state: EngineState
   /** Why it cannot run, in the user's language, when `state` is not ready. */
   reason?: string
+  /** Why one of the in-app runners cannot start. Present only where `reason` is not the engine's own words. */
+  reasonCode?: EngineReasonCode
   /** The installed CLI's version, when the engine is one. Absent for engines that live in this app. */
   version?: string
   /** Whether the runner can receive composer image attachments at all. */
@@ -182,7 +196,7 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
         ? { reason: facts.piProblem ?? 'The pi runtime did not load.' }
         : configured
           ? {}
-          : { reason: 'Connect a model and key first.' }),
+          : { reasonCode: 'needs-config' as const }),
       supportsImages: facts.supportsImages,
       models: piModels
     },
@@ -190,7 +204,7 @@ export const engineCatalog = (facts: EngineFacts): EngineInfo[] => {
       id: DIRECT_ENGINE,
       name: 'Direct',
       state: configured ? 'ready' : 'needs-config',
-      ...(configured ? {} : { reason: 'Connect a model and key first.' }),
+      ...(configured ? {} : { reasonCode: 'needs-config' as const }),
       supportsImages: facts.supportsImages,
       models: directModels
     },
