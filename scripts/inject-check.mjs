@@ -24,6 +24,7 @@
  *   C12 | src/main/interaction/effect.ts:126 | before=1 | after=3 | restored=green exit=0
  *   C14 | src/main/interaction/approval.ts:133 | before=0 | after=1 | restored=green exit=0
  *   C13 | src/main/interaction/approval.ts:140 | before=0 | after=1 | restored=green exit=0
+ *   C17 | src/main/interaction/approval.ts:195 | before=1 | after=0 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -42,6 +43,7 @@
  *   # C12 unit = requests listed after the action (want 1 → 3)
  *   # C14 unit = second use of one token that was allowed (want 0 → 1)
  *   # C13 unit = tokens accepted by a tab they were not issued for (want 0 → 1)
+ *   # C17 unit = repeats allowed again once the window has expired (want 1 → 0)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -290,6 +292,21 @@ const CHECKS = [
     replace: [
       // INJECTED (C13): the tabId gate removed - an approval issued for one tab authorises another.,
       '    if (false) { // INJECTED (C13)',
+    ]
+  },
+  {
+    id: 'C17',
+    file: 'src/main/interaction/approval.ts',
+    test: 'tests/approval-67.test.ts',
+    unit: 'repeats allowed again once the window has expired',
+    diag: 'C17-approval',
+    want: '1 → 0',
+    read: (run) => count(run, 'allowed-after-window', 'C17'),
+    find: ['    if (last !== undefined && at - last < this.throttleMs) {'],
+    replace: [
+      // INJECTED (C17): the window stretched a thousandfold - an action someone already dispatched stays,
+      // refused long after the five seconds a person was promised.,
+      '    if (last !== undefined && at - last < this.throttleMs * 1000) { // INJECTED (C17)',
     ]
   },
   {

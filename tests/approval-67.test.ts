@@ -174,7 +174,7 @@ test('C17b: a refused attempt does not consume the repeat window', () => {
   approvals.commit(action)
   assert.equal(approvals.check(action).allowed, false)
 })
-test('a dispatched action is refused when repeated inside the window', () => {
+test('a dispatched action is refused when repeated inside the window', (t) => {
   const time = clock()
   const approvals = new Approvals({ now: time.now, throttleMs: 5_000 })
   const action = { tabId: 7, ref: 'e12', action: 'click' }
@@ -183,5 +183,9 @@ test('a dispatched action is refused when repeated inside the window', () => {
   time.advance(1_000)
   assert.equal(approvals.check(action).allowed, false)
   time.advance(4_000)
-  assert.deepEqual(approvals.check(action), { allowed: true })
+  const afterWindow = approvals.check(action)
+  // Printed for scripts/inject-check.mjs before the assertion: 1 while the window has expired and the
+  // repeat is allowed again; 0 when the injection stretches the window so it never expires.
+  t.diagnostic(`C17-approval: allowed-after-window=${afterWindow.allowed ? 1 : 0}`)
+  assert.deepEqual(afterWindow, { allowed: true })
 })
