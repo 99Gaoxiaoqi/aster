@@ -108,8 +108,14 @@ for (const member of classNode.body.body) {
     }
   }
   walk(body, null)
+  // Whether this method is reachable from outside the class. A `#name` or a `private` member is not: its
+  // callers are all inside this file by construction, so it can never be the reason a split is expensive.
+  const accessibility = member.accessibility ?? null
+  const isPublic =
+    member.type !== 'ClassPrivateMethod' && accessibility !== 'private' && accessibility !== 'protected'
   methods.push({
     name,
+    public: isPublic,
     start: member.loc.start.line,
     end: member.loc.end.line,
     lines: member.loc.end.line - member.loc.start.line + 1,
@@ -160,12 +166,55 @@ const ranges = custom
     })
   : [{ label: `${classNode.loc.start.line}-${classNode.loc.end.line}`, lo: classNode.loc.start.line, hi: classNode.loc.end.line }]
 
+// How many call sites a method has **outside this file**. This is the second dimension of "can this move",
+// and the one whose absence cost three rounds on `#121`: `setWebSession`, `setPrivateSession` and
+// `setShortcutBinder` all cross zero internal boundaries, so the first version of this tool called them
+// "moveable as it stands" - while files outside were calling them.
+//
+// The counting rule, because "0 callers" and "I did not look" must never be the same reading:
+//   1. only `.name(` counts: that is a call on an instance. A bare `name(` is a module-level function that
+//      happens to share the name, and in this file `setShortcutBinder` exists as both.
+//   2. a type signature (`{ name(binding: ShortcutBinding): void }`) is not a call site, and the leading
+//      dot is exactly what separates the two shapes.
+//   3. the scope is every `.ts` under `src/`, minus the file being measured.
+const srcRoot = path.resolve(path.dirname(file), '..', '..', 'src')
+const listTs = (dir, out = []) => {
+  if (!fs.existsSync(dir)) return out
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) listTs(full, out)
+    else if (entry.isFile() && entry.name.endsWith('.ts')) out.push(full)
+  }
+  return out
+}
+const measuredPath = path.resolve(file)
+const scannedFiles = listTs(srcRoot).filter((p) => path.resolve(p) !== measuredPath)
+const textOf = new Map()
+const callSitesOf = (name) => {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const needle = new RegExp(`\\.${escaped}\\(`, 'g')
+  let total = 0
+  for (const p of scannedFiles) {
+    let text = textOf.get(p)
+    if (text === undefined) {
+      text = fs.readFileSync(p, 'utf8')
+      textOf.set(p, text)
+    }
+    const hits = text.match(needle)
+    if (hits !== null) total += hits.length
+  }
+  return total
+}
+
 const measure = ({ label, lo, hi }) => {
   const mine = methods.filter((m) => m.start >= lo && m.start <= hi)
   const own = new Set(mine.map((m) => m.name))
   let inside = 0
   let crossing = 0
   for (const m of mine) for (const c of m.calls) (own.has(c) ? inside++ : crossing++)
+  // Public callers are summed over the segment's public methods: a private method has none by construction,
+  // so counting them would only add zeros and hide which method actually holds the callers.
+  const publicCallers = mine.filter((m) => m.public).reduce((sum, m) => sum + callSitesOf(m.name), 0)
   return {
     label,
     methods: mine.length,
@@ -173,6 +222,10 @@ const measure = ({ label, lo, hi }) => {
     stateFields: new Set(mine.flatMap((m) => m.fields)).size,
     siblingCallsInside: inside,
     siblingCallsCrossing: crossing,
+    publicCallers,
+    // Carried in the JSON as well as the table: anything that branches on the verdict reads the same one the
+    // document shows, instead of keeping a second copy of the rule.
+    verdict: verdictOf(crossing, publicCallers),
     moduleFunctions: new Set(mine.flatMap((m) => m.outer)).size,
     external: [...new Set(mine.flatMap((m) => m.external))].sort()
   }
@@ -196,7 +249,7 @@ if (mode === 'json') {
 } else if (mode === 'methods') {
   for (const m of methods) {
     console.log(
-      [String(m.start).padStart(5), String(m.end).padStart(5), String(m.lines).padStart(5), m.name.padEnd(30), String(fanIn.get(m.name) ?? 0).padStart(3), String(m.calls.length).padStart(3), String(m.fields.length).padStart(3), m.calls.join(',')].join(' | ')
+      [String(m.start).padStart(5), String(m.end).padStart(5), String(m.lines).padStart(5), m.name.padEnd(30), String(fanIn.get(m.name) ?? 0).padStart(3), String(m.calls.length).padStart(3), String(m.fields.length).padStart(3), (m.public ? 'pub' : 'int') + ' ' + String(callSitesOf(m.name)).padStart(2), m.calls.join(',')].join(' | ')
     )
   }
   console.log(`methods=${report.methods} class=${report.classStart}-${report.classEnd} moduleFunctions=${report.moduleFunctions}`)
@@ -208,10 +261,8 @@ if (mode === 'json') {
     console.log(`    sibling calls  inside ${s.siblingCallsInside} / crossing ${s.siblingCallsCrossing}`)
     console.log(`    same-file module functions used: ${s.moduleFunctions}`)
     console.log(`    external: ${s.external.length === 0 ? '(none)' : s.external.join(' ')}`)
-    // The thresholds are the ones the card set: at most two crossing calls is a move, three to six needs a
-    // port designed first, more than six needs the shape written down before anyone starts.
-    const verdict = s.siblingCallsCrossing <= 2 ? 'moveable as it stands' : s.siblingCallsCrossing <= 6 ? 'needs a port designed first' : 'write the shape down before starting'
-    console.log(`    -> ${verdict}`)
+    console.log(`    call sites outside this file: ${s.publicCallers}`)
+    console.log(`    -> ${verdictOf(s.siblingCallsCrossing, s.publicCallers)}`)
   }
   if (report.cheapestCut) {
     console.log('')
@@ -228,9 +279,20 @@ if (mode === 'json') {
 // The document contains only what can be measured. Judgements that need the implementation read ("this
 // constructor is really assembly, not a slice") stay in the card: putting them here would make half the
 // file regenerable and the other half quietly wrong.
-const verdictOf = (crossing) =>
-  crossing <= 2 ? 'moveable as it stands' : crossing <= 6 ? 'needs a port designed first' : 'write the shape down first'
-
+// The verdict takes the worse of two dimensions, it does not multiply them. Multiplying looks like "both
+// matter", but a segment with zero crossing calls multiplies to zero whatever its callers are - and that is
+// exactly the reading that called `setShortcutBinder` moveable while files outside were calling it.
+//
+//   crossing: at most 2 is a move, 3-6 needs a port designed first, more needs the shape written down
+//   callers:  none is free; any caller outside the file has to be re-pointed, so it needs a port
+// A function declaration, not a `const`: the text mode above calls it before this point in the file, and a
+// `const` would be in its temporal dead zone there.
+function verdictOf(crossing, callers) {
+  const byCrossing = crossing <= 2 ? 0 : crossing <= 6 ? 1 : 2
+  const byCallers = callers === 0 ? 0 : 1
+  const level = Math.max(byCrossing, byCallers)
+  return level === 0 ? 'moveable as it stands' : level === 1 ? 'needs a port designed first' : 'write the shape down first'
+}
 if (mode === 'doc') {
   const docPath = args[args.indexOf('--doc') + 1]
   const lines = []
@@ -247,18 +309,19 @@ if (mode === 'doc') {
   lines.push('| sibling calls, inside | calls to methods that move with the segment: free, they travel together |')
   lines.push('| sibling calls, crossing | calls that would leave the segment: **these are what needs a port** |')
   lines.push('| state fields | distinct `this.x` fields the segment reads or writes |')
-  lines.push('| verdict | from the crossing count: at most 2 is a move, 3-6 needs a port designed first, more needs the shape written down |')
+  lines.push('| call sites outside | `.name(` occurrences of the segment\'s public methods under `src/`, minus this file. A bare `name(` is a module-level function with the same name and is not counted; a type signature is not a call |')
+  lines.push('| verdict | the worse of the two dimensions: crossing at most 2 and no outside caller is a move; 3-6 crossing, or any outside caller, needs a port designed first; more needs the shape written down |')
   lines.push('')
   lines.push(`The class runs from line ${report.classStart} to ${report.classEnd} and holds ${report.methods} methods,`)
   lines.push(`calling ${report.moduleFunctions} module-level functions of the same file.`)
   lines.push('')
   lines.push('## Segments')
   lines.push('')
-  lines.push('| segment | lines | methods | sibling calls (inside / crossing) | state fields | external | verdict |')
-  lines.push('| --- | --- | --- | --- | --- | --- | --- |')
+  lines.push('| segment | lines | methods | sibling calls (inside / crossing) | state fields | call sites outside | external | verdict |')
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |')
   for (const s of report.segments) {
     const external = s.external.length === 0 ? '(none)' : s.external.join(' ')
-    lines.push(`| ${s.label} | ${s.lines} | ${s.methods} | ${s.siblingCallsInside} / **${s.siblingCallsCrossing}** | ${s.stateFields} | ${external} | ${verdictOf(s.siblingCallsCrossing)} |`)
+    lines.push(`| ${s.label} | ${s.lines} | ${s.methods} | ${s.siblingCallsInside} / **${s.siblingCallsCrossing}** | ${s.stateFields} | **${s.publicCallers}** | ${external} | ${verdictOf(s.siblingCallsCrossing, s.publicCallers)} |`)
   }
   lines.push('')
   lines.push('## The seams')
