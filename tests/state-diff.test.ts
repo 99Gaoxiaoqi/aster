@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { classifyTab, compareStates } from '../scripts/state-diff.mjs'
+import { classifyTab, compareStates } from '../scripts/lib/state-diff.mjs'
 
 const root = process.env.ASTER_REPO_ROOT ?? ''
-const state = (written, settled) => ({ urlWritten: written, urlSettled: settled })
+const state = (written: string, settled: string) => ({ urlWritten: written, urlSettled: settled })
 
 test('class 1: same written and same settled is the only shape called equivalent', () => {
   assert.equal(classifyTab(state('a://x', 'a://x'), state('a://x', 'a://x')), 'equivalent')

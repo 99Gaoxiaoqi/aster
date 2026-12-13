@@ -14,14 +14,25 @@
  * may be the probe rather than the product. Without that field the honest answer is "uncertain", not "same".
  */
 
-const readTab = (tab) => ({
+type TabSnapshot = { urlWritten?: string | null; urlSettled?: string | null; url?: string | null }
+
+type Settle = { waitedMs?: number; polls?: number }
+
+type Snapshot = {
+  scenario?: { tabs?: TabSnapshot[]; settle?: Settle }
+  tabs?: TabSnapshot[]
+  settle?: Settle
+  elements?: Record<string, unknown>
+}
+
+const readTab = (tab: TabSnapshot | undefined): { written: string | null; settled: string | null } => ({
   written: tab?.urlWritten ?? tab?.url ?? null,
   settled: tab?.urlSettled ?? tab?.url ?? null
 })
 
-const sampledAt = (state) => state?.scenario?.settle ?? state?.settle ?? null
+const sampledAt = (state: Snapshot): Settle | null => state?.scenario?.settle ?? state?.settle ?? null
 
-export const classifyTab = (before, after) => {
+export const classifyTab = (before: TabSnapshot | undefined, after: TabSnapshot | undefined): string => {
   const a = readTab(before)
   const b = readTab(after)
   if (a.written === b.written && a.settled === b.settled) return 'equivalent'
@@ -31,7 +42,7 @@ export const classifyTab = (before, after) => {
 }
 
 /** Rects and styles are plain numbers and strings: equal or not, no classes needed. */
-const flatten = (value, prefix, out) => {
+const flatten = (value: unknown, prefix: string, out: Map<string, unknown>): Map<string, unknown> => {
   if (value === null || typeof value !== 'object') {
     out.set(prefix, value)
     return out
@@ -40,7 +51,7 @@ const flatten = (value, prefix, out) => {
   return out
 }
 
-export const compareStates = (before, after) => {
+export const compareStates = (before: Snapshot, after: Snapshot) => {
   const sameSampling = JSON.stringify(sampledAt(before)) === JSON.stringify(sampledAt(after))
   const beforeTabs = before?.scenario?.tabs ?? before?.tabs ?? []
   const afterTabs = after?.scenario?.tabs ?? after?.tabs ?? []

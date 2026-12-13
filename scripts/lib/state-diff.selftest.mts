@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 
-import { classifyTab, compareStates } from './state-diff.mjs'
+import { classifyTab, compareStates } from './state-diff.mts'
 
 const state = (written, settled) => ({ urlWritten: written, urlSettled: settled })
 
