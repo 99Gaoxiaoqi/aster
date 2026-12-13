@@ -1,0 +1,78 @@
+/**
+ * Compare two window-state snapshots and say which of the four classes each tab's URL pair falls into.
+ *
+ * The classes are the ones the release seat settled on, and the point of naming them is that only ONE of them
+ * may be asserted as "the same":
+ *
+ *   1  written same + settled same   -> equivalent      (safe to assert)
+ *   2  written differ + settled same -> normalised      (record only: two spellings became one value)
+ *   3a written same + settled differ, and the sampling point differed -> sampling (fix the sampling)
+ *   3b written same + settled differ, sampling identical -> uncertain  (report; never call it equivalent)
+ *   4  written differ + settled differ -> input-difference (record only)
+ *
+ * `sampledAt` is what separates 3a from 3b: if the two runs read the value at different moments, the difference
+ * may be the probe rather than the product. Without that field the honest answer is "uncertain", not "same".
+ */
+
+const readTab = (tab) => ({
+  written: tab?.urlWritten ?? tab?.url ?? null,
+  settled: tab?.urlSettled ?? tab?.url ?? null
+})
+
+const sampledAt = (state) => state?.scenario?.settle ?? state?.settle ?? null
+
+export const classifyTab = (before, after) => {
+  const a = readTab(before)
+  const b = readTab(after)
+  if (a.written === b.written && a.settled === b.settled) return 'equivalent'
+  if (a.written !== b.written && a.settled === b.settled) return 'normalised'
+  if (a.written === b.written && a.settled !== b.settled) return 'sampling-or-uncertain'
+  return 'input-difference'
+}
+
+/** Rects and styles are plain numbers and strings: equal or not, no classes needed. */
+const flatten = (value, prefix, out) => {
+  if (value === null || typeof value !== 'object') {
+    out.set(prefix, value)
+    return out
+  }
+  for (const [key, child] of Object.entries(value)) flatten(child, prefix === '' ? key : `${prefix}.${key}`, out)
+  return out
+}
+
+export const compareStates = (before, after) => {
+  const sameSampling = JSON.stringify(sampledAt(before)) === JSON.stringify(sampledAt(after))
+  const beforeTabs = before?.scenario?.tabs ?? before?.tabs ?? []
+  const afterTabs = after?.scenario?.tabs ?? after?.tabs ?? []
+  const count = Math.max(beforeTabs.length, afterTabs.length)
+
+  const tabs = []
+  for (let i = 0; i < count; i += 1) {
+    const kind = classifyTab(beforeTabs[i], afterTabs[i])
+    tabs.push({
+      index: i,
+      kind: kind === 'sampling-or-uncertain' ? (sameSampling ? 'uncertain' : 'sampling') : kind,
+      before: readTab(beforeTabs[i]),
+      after: readTab(afterTabs[i])
+    })
+  }
+
+  // Geometry is compared separately and never folded into the URL classes.
+  const left = flatten(before?.elements ?? {}, '', new Map())
+  const right = flatten(after?.elements ?? {}, '', new Map())
+  const elementDiffs = []
+  for (const [key, value] of left) {
+    const other = right.get(key)
+    if (JSON.stringify(value) !== JSON.stringify(other)) elementDiffs.push({ key, before: value, after: other })
+  }
+
+  const uncertain = tabs.filter((tab) => tab.kind === 'uncertain')
+  return {
+    tabs,
+    elementDiffs,
+    /** Only this shape may be written as "the two states are equivalent". */
+    equivalent: tabs.every((tab) => tab.kind === 'equivalent') && elementDiffs.length === 0,
+    /** Anything here must be reported, never smoothed over. */
+    mustReport: uncertain.map((tab) => tab.index)
+  }
+}
