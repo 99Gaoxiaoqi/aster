@@ -423,6 +423,10 @@ export class Interaction {
    *
    * A mutation counter, not a full observation: the question is "did anything change", and re-enumerating
    * the page on every mutation would be the expensive way to answer it.
+   *
+   * Every page call here is bounded by what is left of the window. That is the second half of A3, and it
+   * was missing: the loop had a ceiling for *stopping* and none for *waiting*, so a wedged renderer hung
+   * the settle window exactly as it would have hung the dispatch.
    */
   private async watch(
     contents: WebContents,
@@ -431,10 +435,13 @@ export class Interaction {
     since: number
   ): Promise<{ mutations: number; scrolled: boolean; quiet: boolean }> {
     const started = Date.now()
+    /** What is left of the window. Never 0: a zero-ms race would report a timeout we did not spend. */
+    const remaining = (): number => Math.max(1, started + ceilingMs - Date.now())
     let mutations = 0
     let scrolled = false
     let lastChange = started
-    const observerInstalled = await run(contents, `
+    const observerInstalled = await settleWithin(
+      run(contents, `
       (() => {
         const key = '__asterMutationCounter';
         if (globalThis[key]) globalThis[key].stop();
@@ -448,17 +455,28 @@ export class Interaction {
         };
         return { ok: true };
       })()
-    `)
-    void observerInstalled
+    `),
+      remaining()
+    )
+    // No counter means no reading: report nothing rather than a zero that reads as "nothing moved".
+    if (observerInstalled.timedOut) return { mutations: 0, scrolled: false, quiet: false }
+    void observerInstalled.value
     let quiet = false
     while (Date.now() - started < ceilingMs) {
       await sleep(100)
-      const reading = await run(contents, `
+      const answered = await settleWithin(
+        run(contents, `
         (() => {
           const state = globalThis.__asterMutationCounter;
           return state ? state.read() : { count: 0, scrolled: false };
         })()
-      `)
+      `),
+        remaining()
+      )
+      // A read that did not come back ends the window with what we already have. Moving on to the next
+      // poll would spend the rest of the ceiling asking the same wedged page.
+      if (answered.timedOut || answered.value === undefined) break
+      const reading = answered.value
       const count = typeof reading.count === 'number' ? reading.count : 0
       if (count !== mutations) {
         mutations = count
@@ -471,7 +489,11 @@ export class Interaction {
         break
       }
     }
-    await run(contents, `(() => { const state = globalThis.__asterMutationCounter; if (state) state.stop(); return { ok: true }; })()`)
+    // Bounded on its own: the window is over, and a wedged page must not extend the act call past its ceiling.
+    await settleWithin(
+      run(contents, `(() => { const state = globalThis.__asterMutationCounter; if (state) state.stop(); return { ok: true }; })()`),
+      1_000
+    )
     return { mutations, scrolled, quiet }
   }
 
@@ -491,17 +513,24 @@ export class Interaction {
     const deadline = Date.now() + timeoutMs
     let last: PageAnswer = {}
     do {
-      last = await run(
-        contents,
-        expectScript({
-          generation,
-          ref: query.ref,
-          ...(query.value === undefined ? {} : { value: query.value }),
-          ...(query.checked === undefined ? {} : { checked: query.checked }),
-          ...(query.enabled === undefined ? {} : { enabled: query.enabled }),
-          ...(query.text === undefined ? {} : { text: query.text })
-        })
+      // Each poll gets what is left of the deadline, so a wedged page cannot hold expect past it. Without
+      // this the deadline was only checked *between* polls, and one page call with no answer was enough.
+      const polled = await settleWithin(
+        run(
+          contents,
+          expectScript({
+            generation,
+            ref: query.ref,
+            ...(query.value === undefined ? {} : { value: query.value }),
+            ...(query.checked === undefined ? {} : { checked: query.checked }),
+            ...(query.enabled === undefined ? {} : { enabled: query.enabled }),
+            ...(query.text === undefined ? {} : { text: query.text })
+          })
+        ),
+        Math.max(1, deadline - Date.now())
       )
+      if (polled.timedOut || polled.value === undefined) break
+      last = polled.value
       if (last.met === true) {
         return {
           tabId,

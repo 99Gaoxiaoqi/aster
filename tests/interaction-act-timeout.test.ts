@@ -35,11 +35,15 @@ const ROOT = path.resolve(process.env.ASTER_REPO_ROOT ?? path.join(__dirname, '.
 /**
  * Page calls in session.ts that are awaited without a ceiling of their own.
  *
- * 3 in `watch()` (:437, :456, :474) + 1 in `expect()` (:494), counted on main eba45cd. Lower this when
- * one of them is wrapped; the assertion prints the real count and the sites either way, so a stale
- * number here fails loudly instead of quietly blessing the tree.
+ * It was 4 on 2026-12-12 (`watch()` ×3, `expect()` ×1 - all measured, see #68): the settle window and
+ * the expect poll had a ceiling for *stopping* and none for *waiting*, so a wedged renderer hung both
+ * exactly as it would have hung `act`'s dispatch. They are bounded now, so this constant is 0 and any
+ * `await run(` that comes back turns this test red.
+ *
+ * The count is the check, not an inventory: `await settleWithin(run(...), ms)` does not match, so a
+ * page call with a deadline cannot be counted by accident.
  */
-const UNBOUNDED_PAGE_CALLS = 4
+const UNBOUNDED_PAGE_CALLS = 0
 
 /** A page that accepts the call and never answers it: no error, no value, no end. */
 const silentPage = {
@@ -109,7 +113,7 @@ test('C22: observe and act run their page call under their own ceiling', () => {
   assert.deepEqual(problems, [], 'a tool without a ceiling is the hang this test is about')
 })
 
-test('C22: the page calls still without a ceiling are counted, not forgotten', (t) => {
+test('C22: no page call in session.ts is awaited without a ceiling', (t) => {
   const source = readFileSync(path.join(ROOT, 'src/main/interaction/session.ts'), 'utf8')
   const lines = source.split('\n')
   const unbounded = lines
