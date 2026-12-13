@@ -711,6 +711,15 @@ scripts/lib/state-diff.holes     5 条洞对照：F1 空集 / F2 双向遍历 / 
 
 关掉它的判据：把 holes 的五条搬进 `tests/state-diff.test.ts`（或让测试 import 那份 `.mts` 并逐条断言），验收方式是**删掉任一洞对照，套件红**。在那之前，"四类判据成立"这句话只在这两条命令被跑过之后成立。
 
+## V. 同一进程里两个真 BrowserManager 的 sources 隔离（未测）
+
+未测　同一进程里两个真 `BrowserManager` 的 sources 是否互不可见。
+形状　套件里 `new BrowserManager` 0 命中——`tests/closed-stack.test.ts` 自己写着"套件跑在没有 window 的地方"，造真实例要 window，所以这条今天测不到。
+现有替代　`tests/sources.test.ts` 的工厂双实例（在 `a` 上设 binder ⇒ `b` 读出 null）+ 源码级断言（`src/main/sources.ts` 模块作用域不许出现 `let` / `var`，配正对照）。两条都**不等于**"真实例隔离"：前者测的是工厂，后者只挡一种写法。
+
+为什么记在这里　这一格曾经只靠一句注释守着——`shortcutBinder` 的字段头上写着 "A single module-level one would attach another window's keys"，而把字段搬进模块级 `let` 的那一版，套件是**全绿**的，因为没有任何测试同时造两个实例。注释说对了，也没有拦住任何人。
+
+关掉它的判据　在一个有 window 的环境里造两个 `BrowserManager`，改 B 的 sources，断言 A 的不变。
 ## 记录规则
 
 ```
