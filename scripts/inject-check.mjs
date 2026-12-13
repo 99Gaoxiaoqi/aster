@@ -16,6 +16,7 @@
  *   C1  | src/main/interaction/observe-script.ts:156 | before=2 | after=0 | restored=green exit=0
  *   C2  | src/main/interaction/observe-script.ts:27 | before=1 | after=2 | restored=green exit=0
  *   C3  | src/main/interaction/observe-script.ts:266 | before=2 | after=1 | restored=green exit=0
+ *   C4  | src/main/interaction/observe-script.ts:266 | before=3 | after=2 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -26,6 +27,7 @@
  *   # C1 unit = controls dropped from the list, as counted in `warnings` (want 2 → 0)
  *   # C2 unit = entries listed for one <label><input> control (want 1 → 2)
  *   # C3 unit = generation refusals on the stale-reference path (want 2 → 1)
+ *   # C4 unit = page-side entries that refuse a reference to a removed control (want 3 → 2)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -145,6 +147,32 @@ const CHECKS = [
       '  // INJECTED (C3): the dispatch-side generation gate removed. The pre-action gate still',
       '  // refuses, so the user-visible answer looks right while act() itself no longer checks.',
       '  if (state.generation !== ${command.generation} && false) {'
+    ]
+  },
+  {
+    id: 'C4',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/observe-removed-ref.test.ts',
+    unit: 'page-side entries that refuse a reference to a removed control',
+    diag: 'C4-removed',
+    want: '3 → 2',
+    read: (run) => count(run, 'refusals', 'C4'),
+    find: [
+      "  if (state.generation !== ${command.generation}) {",
+      "    return { ok: false, problem: 'generation' };",
+      "  }",
+      "  const index = Number('${command.ref}'.replace(/^r/, ''));",
+      "  const element = state.elements[index];",
+      "  if (!(element instanceof Element) || !element.isConnected) {",
+    ],
+    replace: [
+      "  if (state.generation !== ${command.generation}) {",
+      "    return { ok: false, problem: 'generation' };",
+      "  }",
+      "  const index = Number('${command.ref}'.replace(/^r/, ''));",
+      "  const element = state.elements[index];",
+      "  // INJECTED (C4): the detached-control gate removed - a reference to a removed control dispatches.",
+      "  if (!(element instanceof Element)) {"
     ]
   },
   {
