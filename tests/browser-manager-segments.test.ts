@@ -31,13 +31,33 @@ test('one character edited by hand in the document fails the check', () => {
   assert.equal(run(args).status, 0, 'the generator should write the document')
   const before = readFileSync(copy, 'utf8')
   assert.match(before, /moveable as it stands|needs a port designed first/, 'the document should carry a verdict')
-  writeFileSync(copy, before.replace('moveable', 'moveabel'))
+  // The injection must not depend on a word that only appears when the data happens to say so. The first
+  // version of this test replaced 'moveable' - and once every segment had an outside caller, no segment was
+  // moveable any more, so the replacement did nothing and the test passed for the wrong reason. A legend
+  // cell is always there, whatever the numbers are.
+  const injected = before.replace('| state fields |', '| state field |')
+  assert.notEqual(injected, before, 'the injection changed nothing, so the check below proves nothing')
+  writeFileSync(copy, injected)
   const stale = run([...args, '--check'])
   assert.equal(stale.status, 1, 'a hand-edited document was accepted')
   assert.match(stale.stderr, /out of date/)
   assert.equal(run(args).status, 0, 'regenerating should settle it')
   assert.equal(run([...args, '--check']).status, 0)
   rmSync(dir, { recursive: true, force: true })
+})
+
+// The column that was missing on `#121`: three setters crossed zero internal boundaries, so the tool called
+// them moveable while files outside were calling them. This test holds the tool to the two readings that
+// catch it - a non-zero outside caller count, and a verdict that refuses to say "moveable".
+test('a public setter with outside callers is not called moveable', () => {
+  const r = run(['src/main/browser-manager.ts', '--segments', SEGMENTS, '--json'])
+  assert.equal(r.status, 0, r.stderr)
+  const report = JSON.parse(r.stdout)
+  const head = report.segments[0]
+  assert.equal(head.label, '419-431')
+  assert.equal(head.siblingCallsCrossing, 0, 'this segment was chosen because it crosses nothing')
+  assert.ok(head.publicCallers > 0, 'setPrivateSession and setShortcutBinder are called from outside this file')
+  assert.notEqual(head.verdict ?? '', 'moveable as it stands')
 })
 // The document must not carry the freeze-value reading. A wrong claim about the ceiling table was made
 // once on `#119`; the correction lives in that card, and a second copy here would be a second place to
