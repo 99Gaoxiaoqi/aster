@@ -34,10 +34,13 @@ test('a token is single use: the second write is refused as used', (t) => {
   assert.match(second.blocked.reason, /已经用过/)
 })
 
-test('a token for one tab does not authorise another tab', () => {
+test('a token for one tab does not authorise another tab', (t) => {
   const approvals = new Approvals()
   const token = approvals.issue({ tabId: 7, kind: 'click', summary: request.summary })
   const other = approvals.verify(token, { ...request, tabId: 8 })
+  // Printed for scripts/inject-check.mjs before the assertion: the injection lets another tab
+  // spend this token, which makes that assertion throw.
+  t.diagnostic(`C13-approval: cross-tab-allowed=${other.allowed ? 1 : 0}`)
   assert.equal(other.allowed, false)
   if (other.allowed) return
   assert.match(other.blocked.reason, /另一个标签/)
