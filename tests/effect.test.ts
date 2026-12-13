@@ -51,17 +51,30 @@ const signals = (over: Partial<EffectSignals> = {}): EffectSignals => ({
 
 // C8: `none` and `changed` must be distinguishable. Injection: drop `domMutations > 0` from the `moved`
 // expression => a page that reacted reports `none`.
-test('C8: a quiet window with no DOM change is none; with one it is changed', () => {
-  assert.equal(judgeEffect(signals({ domMutations: 0 })).effect, 'none')
-  assert.equal(judgeEffect(signals({ domMutations: 3 })).effect, 'changed')
+test('C8: a quiet window with no DOM change is none; with one it is changed', (t) => {
+  const still = judgeEffect(signals({ domMutations: 0 })).effect
+  const mutated = judgeEffect(signals({ domMutations: 3 })).effect
   // Scroll alone is a change too: a "load more" button that only scrolls has still done something.
-  assert.equal(judgeEffect(signals({ scrollChanged: true })).effect, 'changed')
+  const scrolled = judgeEffect(signals({ scrollChanged: true })).effect
+  // Printed for scripts/inject-check.mjs: how many of the three verdicts came out the way the rule
+  // says. A 2 below is the injection talking, not a page that did nothing.
+  const correct = [still === 'none', mutated === 'changed', scrolled === 'changed'].filter(Boolean).length
+  t.diagnostic(`C8-effect: correct=${correct} of 3`)
+
+  assert.equal(still, 'none')
+  assert.equal(mutated, 'changed')
+  assert.equal(scrolled, 'changed')
 })
 
 // C9: a window that ended while the page was still moving is not `none`, and carries `settled: false`.
 // Injection: delete the `!signals.quiet` branch => both cases below report `none`.
-test('C9: a window that ended before quiet is settled:false, never none', () => {
+test('C9: a window that ended before quiet is settled:false, never none', (t) => {
   const moving = judgeEffect(signals({ quiet: false, domMutations: 0 }))
+  // Printed for scripts/inject-check.mjs: 1 only while an unsettled window is named `unknown` *and*
+  // marked unsettled. The injection removes the branch, and this window falls through to `none`.
+  const named = moving.effect === 'unknown' && moving.settled === false ? 1 : 0
+  t.diagnostic(`C9-effect: unknown-when-unsettled=${named}`)
+
   assert.equal(moving.effect, 'unknown')
   assert.equal(moving.settled, false)
 
@@ -78,7 +91,7 @@ test('C9: a window that ended before quiet is settled:false, never none', () => 
 
 // C10: pending counts what the collector saw that has not finished - fetch/XHR included.
 // Injection: filter `started` to `resourceType === 'Document'` before counting => the fetch below counts 0.
-test('C10: a fetch still in flight counts as pending, and a finished one does not', () => {
+test('C10: a fetch still in flight counts as pending, and a finished one does not', (t) => {
   const inFlight = judgeEffect(
     signals({
       network: source([
@@ -97,12 +110,16 @@ test('C10: a fetch still in flight counts as pending, and a finished one does no
       ])
     })
   )
+  // Printed for scripts/inject-check.mjs *before* the assertion it describes: when the injection
+  // counts the failed request as still in flight, that assertion throws and a diagnostic placed
+  // after it would never run - which reads as "the diagnostic moved" rather than "the count moved".
+  t.diagnostic(`C10-effect: finished-pending=${finished.pendingRequests}`)
   assert.equal(finished.pendingRequests, 0, 'a failed request has finished, like a completed one')
 })
 
 // C12: requests this action caused are listed when they are not idempotent.
 // Injection: drop the `!IDEMPOTENT.has(...)` filter => the GET below appears in the list.
-test('C12: non-GET requests are listed after the action; GETs are not', () => {
+test('C12: non-GET requests are listed after the action; GETs are not', (t) => {
   const verdict = judgeEffect(
     signals({
       network: source([
@@ -113,6 +130,10 @@ test('C12: non-GET requests are listed after the action; GETs are not', () => {
     })
   )
   assert.ok(verdict.requestsAfter.available)
+  // Printed for scripts/inject-check.mjs: one POST among three requests; the GET and the OPTIONS
+  // are not the action.
+  const listed = verdict.requestsAfter.available ? verdict.requestsAfter.entries.length : 0
+  t.diagnostic(`C12-effect: listed=${listed}`)
   assert.deepEqual(
     verdict.requestsAfter.available ? verdict.requestsAfter.entries.map((one) => one.method) : [],
     ['POST']

@@ -18,6 +18,10 @@
  *   C3  | src/main/interaction/observe-script.ts:266 | before=2 | after=1 | restored=green exit=0
  *   C4  | src/main/interaction/observe-script.ts:266 | before=3 | after=2 | restored=green exit=0
  *   C5  | src/main/interaction/session.ts:285 | before=0 | after=1 | restored=green exit=0
+ *   C8  | src/main/interaction/effect.ts:145 | before=3 | after=2 | restored=green exit=0
+ *   C9  | src/main/interaction/effect.ts:146 | before=1 | after=0 | restored=green exit=0
+ *   C10 | src/main/interaction/effect.ts:99 | before=0 | after=1 | restored=green exit=0
+ *   C12 | src/main/interaction/effect.ts:126 | before=1 | after=3 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -30,6 +34,10 @@
  *   # C3 unit = generation refusals on the stale-reference path (want 2 → 1)
  *   # C4 unit = page-side entries that refuse a reference to a removed control (want 3 → 2)
  *   # C5 unit = answers that claim complete while a next page exists (want 0 → 1)
+ *   # C8 unit = verdicts the judge got right on a quiet window (want 3 → 2)
+ *   # C9 unit = unsettled windows named `unknown` with `settled:false` (want 1 → 0)
+ *   # C10 unit = a failed request still counted as pending (want 0 → 1)
+ *   # C12 unit = requests listed after the action (want 1 → 3)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -190,6 +198,66 @@ const CHECKS = [
       '      // INJECTED (C5): complete written as true - a truncated list says "that is all",',
       '      // and the cursor it still returns is the only thing left saying otherwise.',
       '      complete: true,'
+    ]
+  },
+  {
+    id: 'C8',
+    file: 'src/main/interaction/effect.ts',
+    test: 'tests/effect.test.ts',
+    unit: 'verdicts the judge got right on a quiet window',
+    diag: 'C8-effect',
+    want: '3 → 2',
+    read: (run) => count(run, 'correct', 'C8'),
+    find: ['  const moved = signals.domMutations > 0 || signals.scrollChanged === true'],
+    replace: [
+      // INJECTED (C8): the scroll half of `moved` removed - a "load more" button that only scrolled now,
+      // reads as nothing happening.,
+      '  const moved = signals.domMutations > 0 // INJECTED (C8)',
+    ]
+  },
+  {
+    id: 'C9',
+    file: 'src/main/interaction/effect.ts',
+    test: 'tests/effect.test.ts',
+    unit: 'unsettled windows named `unknown` with `settled:false`',
+    diag: 'C9-effect',
+    want: '1 → 0',
+    read: (run) => count(run, 'unknown-when-unsettled', 'C9'),
+    find: ['  if (!signals.quiet || pendingRequests > 0) {'],
+    replace: [
+      // INJECTED (C9): an unsettled window no longer short-circuits - it falls through to `none`,,
+      // the one answer it must never become.,
+      '  if (pendingRequests > 0) { // INJECTED (C9)',
+    ]
+  },
+  {
+    id: 'C10',
+    file: 'src/main/interaction/effect.ts',
+    test: 'tests/effect.test.ts',
+    unit: 'a failed request still counted as pending',
+    diag: 'C10-effect',
+    want: '0 → 1',
+    read: (run) => count(run, 'finished-pending', 'C10'),
+    find: ['  entry.status === undefined && entry.failed === undefined'],
+    replace: [
+      // INJECTED (C10): a failed request left out of "finished" - it now counts as still in flight for,
+      // ever, so a page whose request failed never settles.,
+      '  entry.status === undefined // INJECTED (C10)',
+    ]
+  },
+  {
+    id: 'C12',
+    file: 'src/main/interaction/effect.ts',
+    test: 'tests/effect.test.ts',
+    unit: 'requests listed after the action',
+    diag: 'C12-effect',
+    want: '1 → 3',
+    read: (run) => count(run, 'listed', 'C12'),
+    find: ['          .filter((entry) => !IDEMPOTENT.has(entry.method.toUpperCase()))'],
+    replace: [
+      // INJECTED (C12): the idempotent filter removed - a GET the action only observed is listed as,
+      // something the action did.,
+      '          .filter(() => true) // INJECTED (C12)',
     ]
   },
   {
