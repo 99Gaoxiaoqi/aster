@@ -105,6 +105,7 @@ import { scrubUrl, type ActivityInput } from './activity-log'
 import { accessFor, decideOpenAgentTab, openTabRefusal, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
 import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
+import { privateSessionFrom, shortcutBinderFrom, usePrivateSession, useShortcutBinder, useWebSession, webSessionFrom } from './sources'
 
 interface TabRecord {
   id: number
@@ -367,9 +368,7 @@ export class BrowserManager {
   extensionVisible = true
   persistSession = true
   /** The in-memory session this window owns; private windows set this before the first tab. */
-  privateSessionSource: (() => Electron.Session) | null = null
   /** This window's keyboard binder. A single module-level one would attach another window's keys. */
-  shortcutBinder: { attach: (contents: Electron.WebContents) => void } | null = null
   /**
    * Where a page's `window.open` goes. The owner answers by window kind; `tab` lets this manager adopt
    * the page, `little`/`same` are performed by `windowOpenAct` after the popup guard has run.
@@ -414,20 +413,19 @@ export class BrowserManager {
   /** Tabs whose page holds unsent form input, refreshed by a probe before each sweep. */
   private readonly inputHolding = new Set<number>()
   /** Where page content loads. Defaults to the default session, which is the layout every install starts in. */
-  private webSessionSource: (() => Electron.Session) | null = null
 
   setWebSession(source: () => Electron.Session): void {
-    this.webSessionSource = source
+    useWebSession(source)
   }
 
   /** The in-memory session a private window owns, chosen once before its first tab exists. */
   setPrivateSession(source: () => Electron.Session): void {
-    this.privateSessionSource = source
+    usePrivateSession(source)
   }
 
   /** This window's keyboard binder. Set instead of the module fallback so keys reach the right window. */
   setShortcutBinder(binder: { attach: (contents: Electron.WebContents) => void } | null): void {
-    this.shortcutBinder = binder
+    useShortcutBinder(binder)
   }
 
   /** Where this window's session snapshot goes. A Little Window and a private window never call it. */
@@ -436,7 +434,7 @@ export class BrowserManager {
   }
 
   private webSession(): Electron.Session {
-    return this.webSessionSource?.() ?? session.defaultSession
+    return webSessionFrom()?.() ?? session.defaultSession
   }
 
   /**
@@ -808,7 +806,7 @@ export class BrowserManager {
     // disk, and nothing to inherit from the normal session. `cache: false` on top of that is what
     // makes the in-memory claim true for the page cache as well. A private *window* supplies its own
     // partition; a private tab in a regular window uses the shared in-memory one.
-    const privateSession = isPrivate ? (this.privateSessionSource?.() ?? privateSessionFor()) : undefined
+    const privateSession = isPrivate ? (privateSessionFrom()?.() ?? privateSessionFor()) : undefined
     // A private tab belongs to no profile. Every other tab belongs to the space on screen's profile, or
     // to the profile an agent's run was started in (index.ts captures that when the prompt arrives).
     const profileId = isPrivate ? null : profileIdOverride ?? this.currentProfileId()
@@ -847,7 +845,7 @@ export class BrowserManager {
 
     // A tab's webContents is where the keyboard actually is: this view takes focus as soon as the
     // page is clicked, and before-input-event fires on the focused webContents, not on the window.
-    const binder = this.shortcutBinder ?? shortcutBinder
+    const binder = shortcutBinderFrom() ?? shortcutBinder
     binder?.attach(view.webContents)
 
     const record: TabRecord = {
