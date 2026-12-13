@@ -25,8 +25,8 @@
  *   C14 | src/main/interaction/approval.ts:133 | before=0 | after=1 | restored=green exit=0
  *   C13 | src/main/interaction/approval.ts:140 | before=0 | after=1 | restored=green exit=0
  *   C17 | src/main/interaction/approval.ts:195 | before=1 | after=0 | restored=green exit=0
- *   C15 | src/main/interaction/observe-script.ts:291 | before=0 | after=1 | restored=green exit=0
- *   C18 | src/main/interaction/observe-script.ts:305 | before=1 | after=0 | restored=green exit=0
+ *   C15 | src/main/interaction/observe-script.ts:291 | before: writes=0 | after: writes=1 | restored=green exit=0
+ *   C18 | src/main/interaction/observe-script.ts:305 | before: verifiedClaims=1 | after: verifiedClaims=0 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -319,7 +319,8 @@ const CHECKS = [
     test: 'tests/interaction-password.test.ts',
     unit: 'password values written into the page',
     diag: 'C15-password',
-    want: '0 → 1',
+    reading: 'writes',
+    want: 'writes 0 → 1',
     read: (run) => count(run, 'writes', 'C15'),
     find: ["    if (element.type === 'password') return { ok: false, problem: 'password' };"],
     replace: [
@@ -332,7 +333,8 @@ const CHECKS = [
     test: 'tests/interaction-password.test.ts',
     unit: 'inputs whose value was rewritten but reported as verified',
     diag: 'C18-control-state',
-    want: '1 → 0',
+    reading: 'verifiedClaims',
+    want: 'verifiedClaims 1 → 0',
     read: (run) => count(run, 'unverified', 'C18'),
     find: ["    return { ok: true, delivery: 'applied', actual: now, controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };"],
     replace: [
@@ -547,8 +549,10 @@ for (const check of CHECKS) {
     process.exit(2)
   }
 
+  const beforeLine = check.reading === undefined ? `before=${check.read(before)}` : `before: ${check.reading}=${check.read(before)}`
+  const afterLine = check.reading === undefined ? `after=${check.read(red)}` : `after: ${check.reading}=${check.read(red)}`
   results.push(
-    `${check.id} | ${check.file}:${line} | before=${check.read(before)} | after=${check.read(red)} | restored=green exit=0`
+    `${check.id} | ${check.file}:${line} | ${beforeLine} | ${afterLine} | restored=green exit=0`
   )
 }
 
