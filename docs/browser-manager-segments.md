@@ -13,21 +13,21 @@ when the two differ. To change a line, change the code and regenerate.
 | state fields | distinct `this.x` fields the segment reads or writes |
 | verdict | from the crossing count: at most 2 is a move, 3-6 needs a port designed first, more needs the shape written down |
 
-The class runs from line 354 to 3646 and holds 160 methods,
+The class runs from line 355 to 3644 and holds 160 methods,
 calling 13 module-level functions of the same file.
 
 ## Segments
 
 | segment | lines | methods | sibling calls (inside / crossing) | state fields | external | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| 419-431 | 9 | 3 | 0 / **0** | 3 | (none) | moveable as it stands |
-| 419-556 | 50 | 15 | 1 / **0** | 13 | electron profiles | moveable as it stands |
-| 557-797 | 197 | 14 | 7 / **6** | 22 | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-visuals link-status-view types user-groups | needs a port designed first |
-| 798-1090 | 257 | 5 | 2 / **7** | 9 | electron node:path pages profiles tab-owner tab-wake-budget wake-tab-view | write the shape down first |
+| 419-431 | 6 | 2 | 0 / **0** | 1 | (none) | moveable as it stands |
+| 419-556 | 50 | 15 | 1 / **1** | 11 | electron profiles | moveable as it stands |
+| 557-797 | 319 | 14 | 7 / **13** | 27 | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-visuals electron link-status-view node:path pages profiles tab-owner types user-groups | write the shape down first |
+| 798-1090 | 132 | 4 | 0 / **1** | 2 | electron node:path profiles tab-wake-budget wake-tab-view | moveable as it stands |
 | 1091-1240 | 107 | 9 | 4 / **3** | 8 | electron selection-bar-script selection-card selection-card-view translate | needs a port designed first |
 | 1241-1350 | 76 | 9 | 2 / **3** | 2 | agent-presence | needs a port designed first |
-| 1351-1499 | 122 | 5 | 2 / **17** | 11 | electron profiles quick-look quick-look-view split-layout | write the shape down first |
-| 1500-1999 | 379 | 33 | 15 / **28** | 19 | agent-presence clear-tabs node:path page-hang profiles quick-look site-search-probe tab-drag tab-ownership tab-reconcile types user-groups | write the shape down first |
+| 1351-1499 | 129 | 6 | 2 / **17** | 12 | electron profiles quick-look quick-look-view split-layout | write the shape down first |
+| 1500-1999 | 372 | 32 | 15 / **28** | 18 | agent-presence clear-tabs node:path page-hang profiles site-search-probe tab-drag tab-ownership tab-reconcile types user-groups | write the shape down first |
 | 2000-2499 | 348 | 29 | 16 / **32** | 20 | agent-presence electron input-probe link-routes page-hang pages record-protocol record-script tab-lifecycle | write the shape down first |
 | 2500-2999 | 404 | 20 | 10 / **10** | 11 | agent-presence electron page-translate-model page-translate-script reader tab-ownership translate | write the shape down first |
 | 3000-3499 | 476 | 11 | 5 / **30** | 29 | activity-log agent-cursor agent-page-view agent-pointer agent-presence browser-identity confirm-tab context-menu electron node:crypto profiles quick-look tidy types window-open | write the shape down first |
@@ -35,7 +35,7 @@ calling 13 module-level functions of the same file.
 
 ## The seams
 
-The cheapest internal cut that leaves at least three methods on its left sits after `setShortcutBinder` (line 431): **0** calls would cross it, with 3 methods on one side and 157 on the other.
+The cheapest internal cut that leaves at least three methods on its left sits after `setShortcutBinder` (line 429): **0** calls would cross it, with 3 methods on one side and 157 on the other.
 
 The median boundary in this file crosses **66** calls. A file with a seam has boundaries near zero in the middle as well as at the ends; a low number only at the very start is a preamble, not a seam.
 
