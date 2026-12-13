@@ -262,12 +262,14 @@ R13 采集不可用     fail-loud（§3.4 A5），不给空列表
 
 ## 5. 判据清单（每条写"改哪一行变红"）
 
+> **注入点是设计意图，不是已核事实。** 每条接进门时先核"现在靠什么成立"——C1–C4 已核并改成实际注入点，C5 起同办；找不到那一行就说明判据要重写，不要写一条永远绿的检查。
+
 | # | 判据 | 注入点 |
 |---|---|---|
 | C1 | 不可见元素不进清单，且以 warnings 计数上报 | 删可见性过滤 ⇒ 折叠区元素出现、warnings 变 0 |
 | C2 | label 包 input 只留 input | 把 `label` 加进 INTERACTIVE ⇒ 同一控件两条（名字相同、两个 ref） |
 | C3 | 导航后旧 ref 失效并报"页面已经换了" | 去掉 `actScript` 的 generation 闸 ⇒ 预检仍拒、但 act 自己会把旧 ref 点到新元素上（refusals 2→1、click-through 0→1） |
-| C4 | 元素被移除后 ref 失效（不自动改指） | 去掉 WeakRef 校验 ⇒ 返回 none 而不是失效 |
+| C4 | 元素被移除后 ref 失效（不自动改指） | 去掉 `actScript` 的 `isConnected` 闸 ⇒ 三道拒绝变两道、被移除的控件仍被派发（clicks 0→1）；今天没有 WeakRef，答案也不是 `none` |
 | C5 | `complete` 只描述分页：截断时 false 且 next 可续 | complete 写死 true ⇒ "还有"变成"就这些" |
 | C6 | iframe / shadow root 计数上报 | 删 §1.5 检测 ⇒ 提示消失 |
 | C7 | **ref 不出现在页面 DOM** | 改回 `setAttribute('data-aster-ref')` ⇒ 页面 querySelector 能查到 ⇒ 红 |
