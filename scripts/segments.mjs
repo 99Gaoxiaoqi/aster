@@ -1,0 +1,220 @@
+// Measures a class-heavy source file so that "which part of it can move" is a reading, not an opinion.
+//
+// Written for `#105` (`browser-manager.ts`, 3,721 lines, 160 methods). The table it produced is in that
+// card; this is the tool that must be re-runnable, because a table of counts whose reader cannot recompute
+// them is a claim about the author rather than about the code.
+//
+//   node scripts/segments.mjs [file]            segments, one block each
+//   node scripts/segments.mjs [file] --methods  one line per method
+//   node scripts/segments.mjs [file] --json     the same numbers, for a test
+//   node scripts/segments.mjs [file] --segments 1500-1999,2000-2499   measure your own split
+//
+// Three readings, and why each one matters:
+//
+//   * **sibling calls, split into inside and crossing.** "How many siblings does this method call" is the
+//     wrong question: a call to a method that moves with it costs nothing, and a call that crosses the cut
+//     is the one that needs a port. The crossing number is what decides whether a split is cheap.
+//   * **fan-in.** A method called from every corner of the file cannot be moved without giving everyone a
+//     way to reach it. Those are the hubs to extract first, not last.
+//   * **the cut profile.** For every boundary between consecutive methods, how many call edges would cross
+//     it. A file with a seam has boundaries near zero; `browser-manager.ts` has none inside, which is the
+//     single most useful thing the table says.
+//
+// The parser is `@babel/parser` (already a dependency of the test suite), and every line number comes from
+// `loc`, not from counting braces: a method's end line is a fact about the tree, not about the text.
+import fs from 'node:fs'
+import path from 'node:path'
+import { parse } from '@babel/parser'
+
+const args = process.argv.slice(2)
+const segmentsAt = args.indexOf('--segments')
+// The value after `--segments` is a range, not the file: taking the first argument that does not start
+// with `--` made `--segments 354-394` look for a file named "354-394".
+// Only the token after an actual `--segments` is a range. With `segmentsAt === -1` this must not exclude
+// index 0, which is where the file argument lives - that mistake made every `segments.mjs <file>` run
+// silently measure the default file instead, including the one that should have failed on a missing path.
+const positional = args.filter((a, i) => !a.startsWith('--') && !(segmentsAt !== -1 && i === segmentsAt + 1))
+const file = positional[0] ?? 'src/main/browser-manager.ts'
+const mode = args.includes('--methods') ? 'methods' : args.includes('--json') ? 'json' : 'segments'
+const custom = segmentsAt === -1 ? null : args[segmentsAt + 1]
+
+if (!fs.existsSync(file)) {
+  // An empty result and a missing file must not look the same: everything below reports counts, and a count
+  // of zero from a file that was never read is the most confidently wrong number this can print.
+  console.error(`segments: ${file} does not exist`)
+  process.exit(2)
+}
+
+const src = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+const ast = parse(src, { sourceType: 'module', plugins: ['typescript'] })
+const isNode = (v) => v !== null && typeof v === 'object' && typeof v.type === 'string'
+
+const imported = new Map()
+for (const node of ast.program.body) {
+  if (node.type !== 'ImportDeclaration') continue
+  for (const spec of node.specifiers) imported.set(spec.local.name, node.source.value.replace(/^.*\//, ''))
+}
+
+const moduleFns = new Set()
+let classNode = null
+for (const node of ast.program.body) {
+  const decl = node.type === 'ExportNamedDeclaration' && node.declaration ? node.declaration : node
+  if (decl.type === 'ClassDeclaration' && decl.id) classNode = decl
+  if (decl.type === 'FunctionDeclaration' && decl.id) moduleFns.add(decl.id.name)
+  if (decl.type === 'VariableDeclaration') {
+    for (const d of decl.declarations) {
+      if (d.id.type === 'Identifier' && d.init && /Function|Arrow/.test(d.init.type)) moduleFns.add(d.id.name)
+    }
+  }
+}
+if (!classNode) {
+  console.error(`segments: ${file} declares no class`)
+  process.exit(2)
+}
+
+const methods = []
+for (const member of classNode.body.body) {
+  let name = null
+  let body = null
+  if ((member.type === 'ClassMethod' || member.type === 'ClassPrivateMethod') && member.key.type === 'Identifier') {
+    name = member.key.name
+    body = member.body
+  } else if (member.type === 'ClassProperty' && member.key.type === 'Identifier' && member.value) {
+    // Only an arrow-function property is a method. Without this test the class's fields (`tabs`,
+    // `permissions`, ...) are counted as one-line methods, and the tool measures declarations instead of
+    // behaviour - which is exactly how the first version of this reported 225 methods for a class of 160.
+    if (!/Function|Arrow/.test(member.value.type)) continue
+    name = member.key.name
+    body = member.value
+  }
+  if (name === null || body === null) continue
+
+  const calls = new Set()
+  const fields = new Set()
+  const external = new Set()
+  const walk = (node, parent) => {
+    if (!isNode(node)) return
+    if (node.type === 'MemberExpression' && !node.computed && node.object.type === 'ThisExpression' && node.property.type === 'Identifier') {
+      if (parent && parent.type === 'CallExpression' && parent.callee === node) calls.add(node.property.name)
+      else fields.add(node.property.name)
+    }
+    if (node.type === 'Identifier' && imported.has(node.name)) external.add(imported.get(node.name))
+    for (const key of Object.keys(node)) {
+      if (key === 'loc') continue
+      const value = node[key]
+      if (Array.isArray(value)) for (const item of value) walk(item, node)
+      else if (isNode(value)) walk(value, node)
+    }
+  }
+  walk(body, null)
+  methods.push({
+    name,
+    start: member.loc.start.line,
+    end: member.loc.end.line,
+    lines: member.loc.end.line - member.loc.start.line + 1,
+    calls: [...calls],
+    fields: [...fields],
+    outer: [...new Set([...identifiersIn(body)])].filter((n) => moduleFns.has(n)),
+    external: [...external]
+  })
+}
+
+function* identifiersIn(node, parent = null) {
+  if (!isNode(node)) return
+  if (node.type === 'Identifier' && parent && parent.type === 'CallExpression' && parent.callee === node) yield node.name
+  for (const key of Object.keys(node)) {
+    if (key === 'loc') continue
+    const value = node[key]
+    if (Array.isArray(value)) for (const item of value) yield* identifiersIn(item, node)
+    else if (isNode(value)) yield* identifiersIn(value, node)
+  }
+}
+
+methods.sort((a, b) => a.start - b.start)
+const names = new Set(methods.map((m) => m.name))
+for (const m of methods) m.calls = m.calls.filter((c) => names.has(c))
+
+const fanIn = new Map()
+for (const m of methods) for (const c of m.calls) fanIn.set(c, (fanIn.get(c) ?? 0) + 1)
+
+const cuts = []
+for (let i = 0; i < methods.length - 1; i++) {
+  let crossing = 0
+  for (const m of methods) {
+    for (const c of m.calls) {
+      const a = methods.indexOf(m)
+      const b = methods.findIndex((x) => x.name === c)
+      if ((a <= i) !== (b <= i)) crossing++
+    }
+  }
+  cuts.push({ after: methods[i].name, line: methods[i].end, left: i + 1, right: methods.length - i - 1, crossing })
+}
+
+// A segment is a line range. If the caller names none, the whole class is one, which is the honest default:
+// this tool cannot invent a semantic boundary, and pretending to would be the same failure as guessing.
+const ranges = custom
+  ? custom.split(',').map((part) => {
+      const [lo, hi] = part.split('-').map(Number)
+      return { label: `${lo}-${hi}`, lo, hi }
+    })
+  : [{ label: `${classNode.loc.start.line}-${classNode.loc.end.line}`, lo: classNode.loc.start.line, hi: classNode.loc.end.line }]
+
+const measure = ({ label, lo, hi }) => {
+  const mine = methods.filter((m) => m.start >= lo && m.start <= hi)
+  const own = new Set(mine.map((m) => m.name))
+  let inside = 0
+  let crossing = 0
+  for (const m of mine) for (const c of m.calls) (own.has(c) ? inside++ : crossing++)
+  return {
+    label,
+    methods: mine.length,
+    lines: mine.reduce((sum, m) => sum + m.lines, 0),
+    stateFields: new Set(mine.flatMap((m) => m.fields)).size,
+    siblingCallsInside: inside,
+    siblingCallsCrossing: crossing,
+    moduleFunctions: new Set(mine.flatMap((m) => m.outer)).size,
+    external: [...new Set(mine.flatMap((m) => m.external))].sort()
+  }
+}
+
+const report = {
+  file,
+  classStart: classNode.loc.start.line,
+  classEnd: classNode.loc.end.line,
+  methods: methods.length,
+  moduleFunctions: moduleFns.size,
+  segments: ranges.map(measure),
+  // The boundary with the fewest crossing edges, among those that leave at least three methods on the
+  // left: a cut that isolates one method is a fact about that method, not a seam in the file.
+  cheapestCut: cuts.filter((c) => c.left >= 3).sort((a, b) => a.crossing - b.crossing)[0] ?? null,
+  medianCrossing: cuts.length === 0 ? 0 : cuts.map((c) => c.crossing).sort((a, b) => a - b)[Math.floor(cuts.length / 2)]
+}
+
+if (mode === 'json') {
+  console.log(JSON.stringify(report))
+} else if (mode === 'methods') {
+  for (const m of methods) {
+    console.log(
+      [String(m.start).padStart(5), String(m.end).padStart(5), String(m.lines).padStart(5), m.name.padEnd(30), String(fanIn.get(m.name) ?? 0).padStart(3), String(m.calls.length).padStart(3), String(m.fields.length).padStart(3), m.calls.join(',')].join(' | ')
+    )
+  }
+  console.log(`methods=${report.methods} class=${report.classStart}-${report.classEnd} moduleFunctions=${report.moduleFunctions}`)
+} else {
+  console.log(`${path.basename(file)}: class ${report.classStart}-${report.classEnd}, ${report.methods} methods, ${report.moduleFunctions} module-level functions`)
+  for (const s of report.segments) {
+    console.log('')
+    console.log(`  ${s.label}: ${s.methods} methods, ${s.lines} lines, ${s.stateFields} state fields`)
+    console.log(`    sibling calls  inside ${s.siblingCallsInside} / crossing ${s.siblingCallsCrossing}`)
+    console.log(`    same-file module functions used: ${s.moduleFunctions}`)
+    console.log(`    external: ${s.external.length === 0 ? '(none)' : s.external.join(' ')}`)
+    // The thresholds are the ones the card set: at most two crossing calls is a move, three to six needs a
+    // port designed first, more than six needs the shape written down before anyone starts.
+    const verdict = s.siblingCallsCrossing <= 2 ? 'moveable as it stands' : s.siblingCallsCrossing <= 6 ? 'needs a port designed first' : 'write the shape down before starting'
+    console.log(`    -> ${verdict}`)
+  }
+  if (report.cheapestCut) {
+    console.log('')
+    console.log(`  cheapest internal cut: after \`${report.cheapestCut.after}\` (line ${report.cheapestCut.line}), ${report.cheapestCut.crossing} crossing calls, ${report.cheapestCut.left} methods left / ${report.cheapestCut.right} right`)
+    console.log(`  median boundary in this file: ${report.medianCrossing} crossing calls`)
+  }
+}
