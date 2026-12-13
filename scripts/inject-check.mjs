@@ -26,6 +26,7 @@
  *   C13 | src/main/interaction/approval.ts:140 | before=0 | after=1 | restored=green exit=0
  *   C17 | src/main/interaction/approval.ts:195 | before=1 | after=0 | restored=green exit=0
  *   C15 | src/main/interaction/observe-script.ts:291 | before=0 | after=1 | restored=green exit=0
+ *   C18 | src/main/interaction/observe-script.ts:305 | before=1 | after=0 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -46,6 +47,7 @@
  *   # C13 unit = tokens accepted by a tab they were not issued for (want 0 → 1)
  *   # C17 unit = repeats allowed again once the window has expired (want 1 → 0)
  *   # C15 unit = password values written into the page (want 0 → 1)
+ *   # C18 unit = inputs whose value was rewritten but reported as verified (want 1 → 0)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -322,6 +324,19 @@ const CHECKS = [
     find: ["    if (element.type === 'password') return { ok: false, problem: 'password' };"],
     replace: [
       '    // INJECTED (C15): the page-side password refusal removed - a fill writes the password.',
+    ]
+  },
+  {
+    id: 'C18',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/interaction-password.test.ts',
+    unit: 'inputs whose value was rewritten but reported as verified',
+    diag: 'C18-control-state',
+    want: '1 → 0',
+    read: (run) => count(run, 'unverified', 'C18'),
+    find: ["    return { ok: true, delivery: 'applied', actual: now, controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };"],
+    replace: [
+      "    return { ok: true, delivery: 'applied', actual: now, controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'verified' }; // INJECTED (C18)"
     ]
   },
   {

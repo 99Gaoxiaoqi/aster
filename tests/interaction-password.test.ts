@@ -1,14 +1,18 @@
 /**
- * C15: a password field is refused, and the value is not written into the page.
+ * C15 and C18: the two sides of writing into a control.
  *
- * This runs through `Interaction.act` rather than calling `actScript` directly. The effect being checked
+ * C15 is the negative control: a password field is refused, and the value is not written. C18 is the
+ * read-back rule: when the page rewrites what was sent, `controlState` is `unverified` and `actual`
+ * carries what the page really holds.
+ *
+ * Both run through `Interaction.act` rather than calling `actScript` directly. The effect being checked
  * lives on the page (the element's value), so the test reads that element after the call; it never trusts
  * a value copied into the answer.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { Interaction } from '../src/main/interaction/session'
+import { Interaction, type ActAnswer } from '../src/main/interaction/session'
 
 interface Rect {
   readonly width: number
@@ -195,4 +199,26 @@ test('C15: a password field is refused, and the value is not written into the pa
   assert.ok(thrown instanceof Error, 'a password fill must be refused, not returned as a successful action')
   assert.match(thrown instanceof Error ? thrown.message : '', /密码框/)
   assert.equal(writes, 0, 'the refused value must not reach the element')
+})
+
+test('C18: a page that rewrites the value reports unverified and returns what it actually holds', async (t) => {
+  const element = new FakeElement('Code', 'input', 'text', (value) => value.toUpperCase())
+  const page = fakePage(element)
+  const contents = contentsFor(page, {})
+  const interaction = new Interaction()
+
+  const observed = await interaction.observe(1, contents as unknown as PageHandle, { format: 'dom', limit: 40 })
+  assert.equal(observed.nodes[0]?.ref, 'r0', 'the fixture has to hand out r0')
+
+  const answer: ActAnswer = await interaction.act(
+    1,
+    contents as unknown as PageHandle,
+    { ref: 'r0', action: 'fill', value: 'abc' },
+    noNetwork
+  )
+  const unverified = answer.controlState === 'unverified' ? 1 : 0
+  t.diagnostic(`C18-control-state: unverified=${unverified}`)
+
+  assert.equal(answer.actual, 'ABC', 'the answer has to report what the page actually holds')
+  assert.equal(answer.controlState, 'unverified', 'a rewritten value must not be reported as verified')
 })
