@@ -52,7 +52,14 @@ const flatten = (value: unknown, prefix: string, out: Map<string, unknown>): Map
 }
 
 export const compareStates = (before: Snapshot, after: Snapshot) => {
-  const sameSampling = JSON.stringify(sampledAt(before)) === JSON.stringify(sampledAt(after))
+  // Key order is not a fact about the sampling point: compare the two fields that describe it.
+  const sameSampling = (() => {
+    const left = sampledAt(before)
+    const right = sampledAt(after)
+    if (left === null && right === null) return true
+    if (left === null || right === null) return false
+    return left.waitedMs === right.waitedMs && left.polls === right.polls
+  })()
   const beforeTabs = before?.scenario?.tabs ?? before?.tabs ?? []
   const afterTabs = after?.scenario?.tabs ?? after?.tabs ?? []
   const count = Math.max(beforeTabs.length, afterTabs.length)
@@ -72,17 +79,25 @@ export const compareStates = (before: Snapshot, after: Snapshot) => {
   const left = flatten(before?.elements ?? {}, '', new Map())
   const right = flatten(after?.elements ?? {}, '', new Map())
   const elementDiffs = []
-  for (const [key, value] of left) {
-    const other = right.get(key)
-    if (JSON.stringify(value) !== JSON.stringify(other)) elementDiffs.push({ key, before: value, after: other })
+  const keys = new Set([...left.keys(), ...right.keys()])
+  for (const key of keys) {
+    const beforeValue = left.get(key)
+    const afterValue = right.get(key)
+    if (JSON.stringify(beforeValue) !== JSON.stringify(afterValue)) {
+      elementDiffs.push({ key, before: beforeValue, after: afterValue })
+    }
   }
 
+  const comparedAnything = tabs.length > 0 || elementDiffs.length > 0 || left.size > 0 || right.size > 0
   const uncertain = tabs.filter((tab) => tab.kind === 'uncertain')
   return {
+    /** True when the pair had nothing to compare; equivalent is forced false in that case. */
+    empty: !comparedAnything,
     tabs,
     elementDiffs,
     /** Only this shape may be written as "the two states are equivalent". */
-    equivalent: tabs.every((tab) => tab.kind === 'equivalent') && elementDiffs.length === 0,
+    equivalent:
+      comparedAnything && tabs.every((tab) => tab.kind === 'equivalent') && elementDiffs.length === 0,
     /** Anything here must be reported, never smoothed over. */
     mustReport: uncertain.map((tab) => tab.index)
   }
