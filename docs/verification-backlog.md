@@ -720,6 +720,47 @@ scripts/lib/state-diff.holes     5 条洞对照：F1 空集 / F2 双向遍历 / 
 为什么记在这里　这一格曾经只靠一句注释守着——`shortcutBinder` 的字段头上写着 "A single module-level one would attach another window's keys"，而把字段搬进模块级 `let` 的那一版，套件是**全绿**的，因为没有任何测试同时造两个实例。注释说对了，也没有拦住任何人。
 
 关掉它的判据　在一个有 window 的环境里造两个 `BrowserManager`，改 B 的 sources，断言 A 的不变。
+## W. C16 输入端：FIFO 里的原文，撤回或永远不开跑时摘不掉（已知限制）
+
+未测　不是"没验"，是**已知做不到**：`AgentHost` 把"已 accepted 但还没开跑"的原文按 FIFO 存着
+（`pendingUserTexts`），只由 `running` 事件提升队头，只有进程退出 / `error` 才整队清空。
+下面两种形态都会让一条本不该出现在这一轮的原文，被后面的 `running` 提升成那一轮的原文。
+
+触发条件（两种形态，同一个 FIFO）
+
+```
+① 撤回　　agent 正在跑 A 时用户发 B（B 进子进程队列）→ B 开跑前用户撤回 B → A 结束、用户再发 C
+          ⇒ C 那一轮 act 拿到的 userMessage 可能是 B 的原文
+② 永不开跑 已 accepted 但那一轮永远不开始：用户 stop（"停下来"不释放队列），
+          或 sendNow 把排在后面的消息跳过 ⇒ 那条原文留在队里，被下一次 running 提升
+```
+
+后果　方向是 fail-open 的**溯源面**，不是泄漏：某一轮可能拿到用户自己更早说过的原文。
+不会拿到别人的文本，不会拿到系统提示词或历史轮次——`params.text` 就是 composer 里那段字
+（`ipc/agent.ts:99` 原样转 `request.text`，引用/附件走 `references`）。
+
+为什么留着　`prompt` 的答复只有 `{accepted, queued}`，不带任何能与子进程 `state.queue[*].id` 配对的 id；
+而队列入队事件**先于** accepted 答复到达，所以"按 `state.queue` 的 text 简单对齐"会让同一条原文进两次
+FIFO（2026-12-13 试到这一步停下，#123）——下一个人不必再走这条死路。
+
+没有上界（今天的约束，不是今天的风险）　`pendingUserTexts` 只 push，没有按轮次或长度截断，
+清空只发生在进程退出与 `error`。今天的实际边界是"用户手动发送的次数"，一个人点不了几次，
+所以不是当下的风险；但它是**用户原文在内存里停留多久**的问题：若将来出现批量发送、程序化发送，
+或"重发上一条"，必须同时给它加上界（例如与 `state.queue.length` 取小，或只保留最近 N 条），
+否则到那一天没有人会想到这一格。
+
+这一格靠什么分辨先后（契约变了要重看）　清空绑定的是 `AgentState.revision`：比原文安装时刻旧的 `idle` 不采纳。
+所以精度是"按状态先后"，不是"按轮 id"——子进程单线程、按状态顺序 `emit`（`src/agent/index.ts:2364` 每次
+`emitState` 都 `++session.stateRevision`）时成立。若哪天子进程开始为**上一轮补发** `idle`（不是乱序到达，
+而是真的在新一轮开跑之后再发一条旧的），`revision` 也分不出来，那时这条要重看。
+另外，`revision === undefined` 时退回旧行为（收到 `idle` 就清）：那是给更老的子进程留的兼容分支，不是漏洞，
+但读的人要知道它存在。
+
+关掉它的判据　① 让 `prompt` 回一个可配对的 id（主进程发起、子进程原样回），或
+② accepted 之后按队列表对齐，并加一个"刚 accepted、还没出现在队列里"的槽位。
+两种都要有"撤回 / 永不开跑之后，act 拿到 undefined"的测试，且去掉修法时该测试变红；
+上界那一格另要一条"发了 N 条、FIFO 不超过 N"的断言。
+
 ## 记录规则
 
 ```
