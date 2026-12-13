@@ -59,4 +59,12 @@ assert.deepEqual(
 )
 ok('F3 old snapshot')
 
+const normalised = compareStates(
+  { tabs: [{ urlWritten: 'a://x/', urlSettled: 'a://x' }] },
+  { tabs: [{ urlWritten: 'a://x', urlSettled: 'a://x' }] }
+)
+assert.equal(normalised.equivalent, false)
+assert.deepEqual(normalised.reasons, [{ index: 0, kind: 'normalised' }])
+ok('class 2 carries its reason')
+
 console.log(`# pass ${checked}`)

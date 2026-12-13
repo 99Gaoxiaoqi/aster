@@ -116,6 +116,8 @@ export const compareStates = (before: Snapshot, after: Snapshot) => {
      * Both reasons a pair cannot be asserted, in one place: the tabs that refused, and whether there was
      * nothing to compare at all. `mustReport` cannot carry the second one - an empty pair has no tab index.
      */
-    blocked: { tabs: cannotAssert.map((tab) => tab.index), empty: !comparedAnything }
+    blocked: { tabs: cannotAssert.map((tab) => tab.index), empty: !comparedAnything },
+    /** Why each tab was not called equivalent, in the tab's own words rather than the reader's guess. */
+    reasons: tabs.filter((tab) => tab.kind !== 'equivalent').map((tab) => ({ index: tab.index, kind: tab.kind }))
   }
 }
