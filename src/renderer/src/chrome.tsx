@@ -6,7 +6,7 @@ import { useAction } from './command-palette'
 import { actionById, actionLabel } from '../../shared/actions'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
-import { Pin as PinIcon, Settings2, Sparkles, Star, Wand2 } from 'lucide-react'
+import { Pin as PinIcon, Settings2, Sparkles, Wand2 } from 'lucide-react'
 import { undoOrReport } from './undo'
 import { Peek, type PeekTarget } from './peek'
 import { OrganizeTabs } from './organize-tabs'
@@ -20,7 +20,6 @@ import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
 import { SitePanel } from './site-panel'
-import { MediaButton } from './media-button'
 import type { PanelTrust } from './site-panel-model'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { TabInfo } from '../../shared/types'
@@ -36,6 +35,7 @@ import { useLanguage, useTranslate } from './use-i18n'
 import { engineModelLine } from './engine-label'
 import { modelInfoOf } from '../../shared/engines'
 import { AddressSuggestions } from './address-suggestions'
+import { BookmarkStar } from './bookmark-star'
 
 const PlusIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
@@ -1050,59 +1050,16 @@ export function Topbar() {
                 ) : null}
               </div>
             ) : null}
-            <MediaButton tabId={activeId ?? undefined} />
-            {/* Save/unsave. Disabled rather than hidden on internal pages: a control that comes and goes
-                moves the address field under the cursor, and the address field is the one thing on this
-                row that must not move. */}
-            <button
-              aria-label={bookmarked === pageUrl && bookmarkable ? t('bookmark.remove') : t('bookmark.save')}
-              aria-pressed={bookmarked === pageUrl && bookmarkable}
-              className={`nav-button star${bookmarked === pageUrl && bookmarkable ? ' on' : ''}`}
-              data-disabled-reason={!bookmarkable ? t('chrome.starInternal') : undefined}
-              disabled={!bookmarkable}
-              onClick={toggleBookmark}
-              title={bookmarked === pageUrl && bookmarkable ? t('bookmark.remove') : t('bookmark.save')}
-              type="button"
-            >
-              <Star
-                aria-hidden="true"
-                fill={bookmarked === pageUrl && bookmarkable ? 'currentColor' : 'none'}
-                size={16}
-                strokeWidth={2}
-              />
-            </button>
-            {starNotice !== null && starNotice.url === pageUrl ? (
-              <div className="bookmark-bar" role="status">
-                {starNotice.kind === 'failed' ? (
-                  <span className="bookmark-bar-text">{t('bookmark.failed')}</span>
-                ) : starNotice.kind === 'remove-failed' ? (
-                  <span className="bookmark-bar-text">{t('bookmark.removeFailed')}</span>
-                ) : editTitle !== null ? (
-                  <form
-                    className="bookmark-bar-edit"
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      saveBookmarkTitle()
-                    }}
-                  >
-                    <input
-                      aria-label={t('bookmark.edit')}
-                      autoFocus
-                      onChange={(event) => setEditTitle(event.target.value)}
-                      value={editTitle}
-                    />
-                    <button type="submit">{t('chrome.save')}</button>
-                    <button type="button" onClick={() => setEditTitle(null)}>{t('chrome.cancel')}</button>
-                  </form>
-                ) : (
-                  <>
-                    <span className="bookmark-bar-text">{t('bookmark.saved', { title: starNotice.title })}</span>
-                    <button type="button" onClick={() => setEditTitle(starNotice.title)}>{t('bookmark.edit')}</button>
-                    <button type="button" onClick={removeBookmark}>{t('bookmark.remove')}</button>
-                  </>
-                )}
-              </div>
-            ) : null}
+            <BookmarkStar
+              bookmarkable={bookmarkable}
+              bookmarked={bookmarked}
+              editTitle={editTitle}
+              onEditTitle={setEditTitle}
+              onRemove={removeBookmark}
+              onSaveTitle={saveBookmarkTitle}
+              onToggle={toggleBookmark}
+              pageUrl={pageUrl}
+            />
             {siteOpen ? <SitePanel onClose={() => setSiteOpen(false)} trust={siteTrust} /> : null}
             <AddressSuggestions
               activeIndex={suggestIndex}
