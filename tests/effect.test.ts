@@ -51,11 +51,19 @@ const signals = (over: Partial<EffectSignals> = {}): EffectSignals => ({
 
 // C8: `none` and `changed` must be distinguishable. Injection: drop `domMutations > 0` from the `moved`
 // expression => a page that reacted reports `none`.
-test('C8: a quiet window with no DOM change is none; with one it is changed', () => {
-  assert.equal(judgeEffect(signals({ domMutations: 0 })).effect, 'none')
-  assert.equal(judgeEffect(signals({ domMutations: 3 })).effect, 'changed')
+test('C8: a quiet window with no DOM change is none; with one it is changed', (t) => {
+  const still = judgeEffect(signals({ domMutations: 0 })).effect
+  const mutated = judgeEffect(signals({ domMutations: 3 })).effect
   // Scroll alone is a change too: a "load more" button that only scrolls has still done something.
-  assert.equal(judgeEffect(signals({ scrollChanged: true })).effect, 'changed')
+  const scrolled = judgeEffect(signals({ scrollChanged: true })).effect
+  // Printed for scripts/inject-check.mjs: how many of the three verdicts came out the way the rule
+  // says. A 2 below is the injection talking, not a page that did nothing.
+  const correct = [still === 'none', mutated === 'changed', scrolled === 'changed'].filter(Boolean).length
+  t.diagnostic(`C8-effect: correct=${correct} of 3`)
+
+  assert.equal(still, 'none')
+  assert.equal(mutated, 'changed')
+  assert.equal(scrolled, 'changed')
 })
 
 // C9: a window that ended while the page was still moving is not `none`, and carries `settled: false`.

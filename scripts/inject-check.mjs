@@ -18,6 +18,7 @@
  *   C3  | src/main/interaction/observe-script.ts:266 | before=2 | after=1 | restored=green exit=0
  *   C4  | src/main/interaction/observe-script.ts:266 | before=3 | after=2 | restored=green exit=0
  *   C5  | src/main/interaction/session.ts:285 | before=0 | after=1 | restored=green exit=0
+ *   C8  | src/main/interaction/effect.ts:145 | before=3 | after=2 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -30,6 +31,7 @@
  *   # C3 unit = generation refusals on the stale-reference path (want 2 → 1)
  *   # C4 unit = page-side entries that refuse a reference to a removed control (want 3 → 2)
  *   # C5 unit = answers that claim complete while a next page exists (want 0 → 1)
+ *   # C8 unit = verdicts the judge got right on a quiet window (want 3 → 2)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -190,6 +192,21 @@ const CHECKS = [
       '      // INJECTED (C5): complete written as true - a truncated list says "that is all",',
       '      // and the cursor it still returns is the only thing left saying otherwise.',
       '      complete: true,'
+    ]
+  },
+  {
+    id: 'C8',
+    file: 'src/main/interaction/effect.ts',
+    test: 'tests/effect.test.ts',
+    unit: 'verdicts the judge got right on a quiet window',
+    diag: 'C8-effect',
+    want: '3 → 2',
+    read: (run) => count(run, 'correct', 'C8'),
+    find: ['  const moved = signals.domMutations > 0 || signals.scrollChanged === true'],
+    replace: [
+      // INJECTED (C8): the scroll half of `moved` removed - a "load more" button that only scrolled now,
+      // reads as nothing happening.,
+      '  const moved = signals.domMutations > 0 // INJECTED (C8)',
     ]
   },
   {
