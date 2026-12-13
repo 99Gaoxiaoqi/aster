@@ -25,6 +25,7 @@
  *   C14 | src/main/interaction/approval.ts:133 | before=0 | after=1 | restored=green exit=0
  *   C13 | src/main/interaction/approval.ts:140 | before=0 | after=1 | restored=green exit=0
  *   C17 | src/main/interaction/approval.ts:195 | before=1 | after=0 | restored=green exit=0
+ *   C15 | src/main/interaction/observe-script.ts:291 | before=0 | after=1 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -44,6 +45,7 @@
  *   # C14 unit = second use of one token that was allowed (want 0 → 1)
  *   # C13 unit = tokens accepted by a tab they were not issued for (want 0 → 1)
  *   # C17 unit = repeats allowed again once the window has expired (want 1 → 0)
+ *   # C15 unit = password values written into the page (want 0 → 1)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -307,6 +309,19 @@ const CHECKS = [
       // INJECTED (C17): the window stretched a thousandfold - an action someone already dispatched stays,
       // refused long after the five seconds a person was promised.,
       '    if (last !== undefined && at - last < this.throttleMs * 1000) { // INJECTED (C17)',
+    ]
+  },
+  {
+    id: 'C15',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/interaction-password.test.ts',
+    unit: 'password values written into the page',
+    diag: 'C15-password',
+    want: '0 → 1',
+    read: (run) => count(run, 'writes', 'C15'),
+    find: ["    if (element.type === 'password') return { ok: false, problem: 'password' };"],
+    replace: [
+      '    // INJECTED (C15): the page-side password refusal removed - a fill writes the password.',
     ]
   },
   {
