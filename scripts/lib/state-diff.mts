@@ -99,6 +99,9 @@ export const compareStates = (before: Snapshot, after: Snapshot) => {
 
   const comparedAnything = tabs.length > 0 || elementDiffs.length > 0 || left.size > 0 || right.size > 0
   const uncertain = tabs.filter((tab) => tab.kind === 'uncertain')
+  // A pair whose settled value was invented cannot be asserted either; listing only `uncertain` would make that
+  // refusal invisible to anyone who checks this array instead of `equivalent`.
+  const cannotAssert = tabs.filter((tab) => tab.kind === 'uncertain' || tab.kind === 'settled-fallback')
   return {
     /** True when the pair had nothing to compare; equivalent is forced false in that case. */
     empty: !comparedAnything,
@@ -108,6 +111,6 @@ export const compareStates = (before: Snapshot, after: Snapshot) => {
     equivalent:
       comparedAnything && tabs.every((tab) => tab.kind === 'equivalent') && elementDiffs.length === 0,
     /** Anything here must be reported, never smoothed over. */
-    mustReport: uncertain.map((tab) => tab.index)
+    mustReport: cannotAssert.map((tab) => tab.index)
   }
 }

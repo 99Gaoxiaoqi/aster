@@ -50,6 +50,11 @@ assert.equal(
   'a settled value filled in from url is not evidence that two runs agreed'
 )
 assert.equal(oldSnapshot.equivalent, false)
+assert.deepEqual(
+  oldSnapshot.mustReport,
+  [0],
+  'a refused pair has to be visible in mustReport, not only in equivalent'
+)
 ok('F3 old snapshot')
 
 console.log(`# pass ${checked}`)
