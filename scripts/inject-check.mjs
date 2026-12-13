@@ -17,6 +17,7 @@
  *   C2  | src/main/interaction/observe-script.ts:27 | before=1 | after=2 | restored=green exit=0
  *   C3  | src/main/interaction/observe-script.ts:266 | before=2 | after=1 | restored=green exit=0
  *   C4  | src/main/interaction/observe-script.ts:266 | before=3 | after=2 | restored=green exit=0
+ *   C5  | src/main/interaction/session.ts:285 | before=0 | after=1 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -28,6 +29,7 @@
  *   # C2 unit = entries listed for one <label><input> control (want 1 → 2)
  *   # C3 unit = generation refusals on the stale-reference path (want 2 → 1)
  *   # C4 unit = page-side entries that refuse a reference to a removed control (want 3 → 2)
+ *   # C5 unit = answers that claim complete while a next page exists (want 0 → 1)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -173,6 +175,21 @@ const CHECKS = [
       "  const element = state.elements[index];",
       "  // INJECTED (C4): the detached-control gate removed - a reference to a removed control dispatches.",
       "  if (!(element instanceof Element)) {"
+    ]
+  },
+  {
+    id: 'C5',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/observe-complete.test.ts',
+    unit: 'answers that claim complete while a next page exists',
+    diag: 'C5-complete',
+    want: '0 → 1',
+    read: (run) => count(run, 'wrong-complete', 'C5'),
+    find: ['      complete: kept.length === nodes.length && value.next === null,'],
+    replace: [
+      '      // INJECTED (C5): complete written as true - a truncated list says "that is all",',
+      '      // and the cursor it still returns is the only thing left saying otherwise.',
+      '      complete: true,'
     ]
   },
   {
