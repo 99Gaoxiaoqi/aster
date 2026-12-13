@@ -14,6 +14,7 @@
  * Output, one line per check:
  *
  *   C1  | src/main/interaction/observe-script.ts:156 | before=2 | after=0 | restored=green exit=0
+ *   C2  | src/main/interaction/observe-script.ts:27 | before=1 | after=2 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -22,6 +23,7 @@
  * each check counts the thing it is about, and the unit is printed on the `#` line above its row:
  *
  *   # C1 unit = controls dropped from the list, as counted in `warnings` (want 2 → 0)
+ *   # C2 unit = entries listed for one <label><input> control (want 1 → 2)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -98,6 +100,21 @@ const CHECKS = [
     replace: [
       '    // INJECTED (C1): the visibility skip removed - a control inside a collapsed section is listed',
       '    // as if it were on screen, and the warning that counted the drops never appears.'
+    ]
+  },
+  {
+    id: 'C2',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/observe-label-entry.test.ts',
+    unit: 'entries listed for one <label><input> control',
+    diag: 'C2-observe',
+    want: '1 → 2',
+    read: (run) => count(run, 'entries', 'C2'),
+    find: [`const INTERACTIVE = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[contenteditable=""],[contenteditable=true],[tabindex]:not([tabindex="-1"])';`],
+    replace: [
+      '// INJECTED (C2): label added to the interactive selector - the label around a control becomes',
+      "// its own entry, so one control is listed twice and the second ref points at the first's box.",
+      `const INTERACTIVE = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[contenteditable=""],[contenteditable=true],[tabindex]:not([tabindex="-1"]),label';`
     ]
   },
   {
