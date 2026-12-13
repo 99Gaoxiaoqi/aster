@@ -15,6 +15,7 @@
  *
  *   C1  | src/main/interaction/observe-script.ts:156 | before=2 | after=0 | restored=green exit=0
  *   C2  | src/main/interaction/observe-script.ts:27 | before=1 | after=2 | restored=green exit=0
+ *   C3  | src/main/interaction/observe-script.ts:266 | before=2 | after=1 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -24,13 +25,27 @@
  *
  *   # C1 unit = controls dropped from the list, as counted in `warnings` (want 2 → 0)
  *   # C2 unit = entries listed for one <label><input> control (want 1 → 2)
+ *   # C3 unit = generation refusals on the stale-reference path (want 2 → 1)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
  * Why the unit is printed rather than assumed: "before=0 after=2" is a claim about a particular command
  * on a particular tree, and a number without its unit is how two people end up quoting different facts.
  *
- * ## What each step is for
+ * ## Before writing an injection: find the line that makes the property true
+ *
+ * Ask which line in today's code is what makes the property hold, and point the injection at that
+ * line. If there is no such line, the checklist entry is wrong, not the code. Two from this repo:
+ *
+ *   C2  the checklist said "delete the dedupe" - there is no dedupe; the property is held by the
+ *       selector not listing `label`, so that is what the injection adds
+ *   C3  the checklist said "generation check always true => act succeeds" - there are two gates, so
+ *       removing one leaves the user-visible answer right; the check has to say which gate it pins
+ *
+ * An injection that cannot be pointed at a line produces a green that proves nothing: the check has
+ * never been red, so nobody knows what it would catch. A red is only worth something when it is the
+ * red of the thing being claimed.
+ * * ## What each step is for
  *
  * - **exactly one match.** The injection is an exact string replacement, and it must match once. Zero
  *   matches means the anchor drifted (nothing was changed, and "restored green" would prove nothing);
@@ -115,6 +130,21 @@ const CHECKS = [
       '// INJECTED (C2): label added to the interactive selector - the label around a control becomes',
       "// its own entry, so one control is listed twice and the second ref points at the first's box.",
       `const INTERACTIVE = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[contenteditable=""],[contenteditable=true],[tabindex]:not([tabindex="-1"]),label';`
+    ]
+  },
+  {
+    id: 'C3',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/observe-generation.test.ts',
+    unit: 'generation refusals on the stale-reference path',
+    diag: 'C3-stale',
+    want: '2 → 1',
+    read: (run) => count(run, 'refusals', 'C3'),
+    find: ['  if (state.generation !== ${command.generation}) {'],
+    replace: [
+      '  // INJECTED (C3): the dispatch-side generation gate removed. The pre-action gate still',
+      '  // refuses, so the user-visible answer looks right while act() itself no longer checks.',
+      '  if (state.generation !== ${command.generation} && false) {'
     ]
   },
   {
