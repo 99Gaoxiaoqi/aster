@@ -11,9 +11,7 @@ const ok = (label) => {
 
 const empty = compareStates({}, {})
 assert.equal(empty.equivalent, false, 'two empty snapshots compared nothing')
-assert.equal(empty.empty, true)
-assert.equal(empty.blocked.empty, true, 'the refusal must be visible outside the booleans')
-assert.deepEqual(empty.blocked.tabs, [])
+assert.deepEqual(empty.reasons, [{ scope: 'pair', kind: 'empty' }], 'an empty pair says so in the one list')
 ok('F1 empty snapshots cannot be called equivalent')
 
 const extraElement = compareStates(
@@ -52,11 +50,7 @@ assert.equal(
   'a settled value filled in from url is not evidence that two runs agreed'
 )
 assert.equal(oldSnapshot.equivalent, false)
-assert.deepEqual(
-  oldSnapshot.mustReport,
-  [0],
-  'a refused pair has to be visible in mustReport, not only in equivalent'
-)
+assert.deepEqual(oldSnapshot.reasons, [{ scope: 'tab', index: 0, kind: 'settled-fallback' }])
 ok('F3 old snapshot')
 
 const normalised = compareStates(
@@ -64,7 +58,7 @@ const normalised = compareStates(
   { tabs: [{ urlWritten: 'a://x', urlSettled: 'a://x' }] }
 )
 assert.equal(normalised.equivalent, false)
-assert.deepEqual(normalised.reasons, [{ index: 0, kind: 'normalised' }])
+assert.deepEqual(normalised.reasons, [{ scope: 'tab', index: 0, kind: 'normalised' }])
 ok('class 2 carries its reason')
 
 console.log(`# pass ${checked}`)

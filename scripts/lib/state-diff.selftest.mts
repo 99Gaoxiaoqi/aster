@@ -28,7 +28,7 @@ ok('class 2 normalised')
 const before = { tabs: [state('a://x', 'a://x')], settle: { waitedMs: 220, polls: 2 } }
 const sameSampling = compareStates(before, { tabs: [state('a://x', 'a://x/')], settle: { waitedMs: 220, polls: 2 } })
 assert.equal(sameSampling.tabs[0].kind, 'uncertain')
-assert.deepEqual(sameSampling.mustReport, [0])
+assert.deepEqual(sameSampling.reasons, [{ scope: 'tab', index: 0, kind: 'uncertain' }])
 assert.equal(sameSampling.equivalent, false)
 ok('class 3b uncertain is reported, never called equivalent')
 

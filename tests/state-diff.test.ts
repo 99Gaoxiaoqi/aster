@@ -23,7 +23,7 @@ test('class 3 splits on the sampling point, not on optimism', () => {
 
   const same = compareStates(before, afterSameSampling)
   assert.equal(same.tabs[0].kind, 'uncertain', 'identical sampling and different result is uncertain, not equivalent')
-  assert.deepEqual(same.mustReport, [0])
+  assert.deepEqual(same.reasons, [{ scope: 'tab', index: 0, kind: 'uncertain' }])
   assert.equal(same.equivalent, false)
 
   const other = compareStates(before, afterOtherSampling)

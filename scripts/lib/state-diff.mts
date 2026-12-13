@@ -98,26 +98,22 @@ export const compareStates = (before: Snapshot, after: Snapshot) => {
   }
 
   const comparedAnything = tabs.length > 0 || elementDiffs.length > 0 || left.size > 0 || right.size > 0
-  const uncertain = tabs.filter((tab) => tab.kind === 'uncertain')
-  // A pair whose settled value was invented cannot be asserted either; listing only `uncertain` would make that
-  // refusal invisible to anyone who checks this array instead of `equivalent`.
-  const cannotAssert = tabs.filter((tab) => tab.kind === 'uncertain' || tab.kind === 'settled-fallback')
+
+  type Reason = { scope: 'tab' | 'pair'; index?: number; kind: string }
+  const reasons: Reason[] = [
+    ...tabs
+      .filter((tab) => tab.kind !== 'equivalent')
+      .map((tab): Reason => ({ scope: 'tab', index: tab.index, kind: tab.kind })),
+    ...(comparedAnything ? [] : [{ scope: 'pair', kind: 'empty' } as Reason]),
+    ...(elementDiffs.length > 0 ? [{ scope: 'pair', kind: 'element-diff' } as Reason] : [])
+  ]
+
   return {
-    /** True when the pair had nothing to compare; equivalent is forced false in that case. */
-    empty: !comparedAnything,
+    /** The evidence. */
     tabs,
     elementDiffs,
-    /** Only this shape may be written as "the two states are equivalent". */
-    equivalent:
-      comparedAnything && tabs.every((tab) => tab.kind === 'equivalent') && elementDiffs.length === 0,
-    /** Anything here must be reported, never smoothed over. */
-    mustReport: cannotAssert.map((tab) => tab.index),
-    /**
-     * Both reasons a pair cannot be asserted, in one place: the tabs that refused, and whether there was
-     * nothing to compare at all. `mustReport` cannot carry the second one - an empty pair has no tab index.
-     */
-    blocked: { tabs: cannotAssert.map((tab) => tab.index), empty: !comparedAnything },
-    /** Why each tab was not called equivalent, in the tab's own words rather than the reader's guess. */
-    reasons: tabs.filter((tab) => tab.kind !== 'equivalent').map((tab) => ({ index: tab.index, kind: tab.kind }))
+    /** The verdict: one boolean, and one list that explains it. */
+    equivalent: reasons.length === 0,
+    reasons
   }
 }
