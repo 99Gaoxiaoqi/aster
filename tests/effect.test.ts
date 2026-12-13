@@ -91,7 +91,7 @@ test('C9: a window that ended before quiet is settled:false, never none', (t) =>
 
 // C10: pending counts what the collector saw that has not finished - fetch/XHR included.
 // Injection: filter `started` to `resourceType === 'Document'` before counting => the fetch below counts 0.
-test('C10: a fetch still in flight counts as pending, and a finished one does not', () => {
+test('C10: a fetch still in flight counts as pending, and a finished one does not', (t) => {
   const inFlight = judgeEffect(
     signals({
       network: source([
@@ -110,6 +110,10 @@ test('C10: a fetch still in flight counts as pending, and a finished one does no
       ])
     })
   )
+  // Printed for scripts/inject-check.mjs *before* the assertion it describes: when the injection
+  // counts the failed request as still in flight, that assertion throws and a diagnostic placed
+  // after it would never run - which reads as "the diagnostic moved" rather than "the count moved".
+  t.diagnostic(`C10-effect: finished-pending=${finished.pendingRequests}`)
   assert.equal(finished.pendingRequests, 0, 'a failed request has finished, like a completed one')
 })
 

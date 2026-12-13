@@ -20,6 +20,7 @@
  *   C5  | src/main/interaction/session.ts:285 | before=0 | after=1 | restored=green exit=0
  *   C8  | src/main/interaction/effect.ts:145 | before=3 | after=2 | restored=green exit=0
  *   C9  | src/main/interaction/effect.ts:146 | before=1 | after=0 | restored=green exit=0
+ *   C10 | src/main/interaction/effect.ts:99 | before=0 | after=1 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
  *
@@ -34,6 +35,7 @@
  *   # C5 unit = answers that claim complete while a next page exists (want 0 → 1)
  *   # C8 unit = verdicts the judge got right on a quiet window (want 3 → 2)
  *   # C9 unit = unsettled windows named `unknown` with `settled:false` (want 1 → 0)
+ *   # C10 unit = a failed request still counted as pending (want 0 → 1)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
  *
@@ -224,6 +226,21 @@ const CHECKS = [
       // INJECTED (C9): an unsettled window no longer short-circuits - it falls through to `none`,,
       // the one answer it must never become.,
       '  if (pendingRequests > 0) { // INJECTED (C9)',
+    ]
+  },
+  {
+    id: 'C10',
+    file: 'src/main/interaction/effect.ts',
+    test: 'tests/effect.test.ts',
+    unit: 'a failed request still counted as pending',
+    diag: 'C10-effect',
+    want: '0 → 1',
+    read: (run) => count(run, 'finished-pending', 'C10'),
+    find: ['  entry.status === undefined && entry.failed === undefined'],
+    replace: [
+      // INJECTED (C10): a failed request left out of "finished" - it now counts as still in flight for,
+      // ever, so a page whose request failed never settles.,
+      '  entry.status === undefined // INJECTED (C10)',
     ]
   },
   {
