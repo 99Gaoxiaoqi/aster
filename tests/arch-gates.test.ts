@@ -10,6 +10,11 @@ import { dirname, join, resolve } from 'node:path'
 // the wrong tree and passing for it.
 const ROOT = resolve(process.env.ASTER_REPO_ROOT ?? process.cwd())
 
+// 冻结测试用一个只在夹具里存在的条目。往复制过去的脚本里注入这一行，让测试不随今天恰好
+// 冻结了哪些真实文件而失效；真实清单由第一条“current tree”测试负责。
+const FIXTURE_FROZEN_KEY = 'renderer/src/__fixture-frozen.tsx'
+const FIXTURE_FROZEN_CEILING = 1400
+
 // 这些闸的判据在脚本里（导入图、文件上限、装配根不增长），测试只保证"它真的被跑到了"。
 // 一条没人执行的架构规则，等于一条不存在的规则——今晚已经因为"结构建完、没人接"吃过五次亏。
 test('the architecture gates pass on the current tree', () => {
@@ -19,6 +24,13 @@ test('the architecture gates pass on the current tree', () => {
   const results = JSON.parse(run.stdout) as { name: string; ok: boolean; detail: string }[]
   assert.ok(results.length >= 3, 'expected the gate script to report every gate it ran')
   assert.ok(results.every((r) => r.ok), output)
+  const ceiling = results.find((r) => r.name === 'no-file-above-ceiling')
+  assert.ok(ceiling, output)
+  assert.doesNotMatch(
+    ceiling.detail,
+    /drop from list: [^)]*renderer\/src\/chrome\.tsx/,
+    `chrome.tsx is under the ceiling, so a freeze entry for it is stale:\n${ceiling.detail}`
+  )
 })
 
 // 类型检查是"能不能合"的一部分，而不是另一个人的事：`npm run build` 走 esbuild，不做类型检查，
@@ -51,7 +63,16 @@ type CycleStyle = 'multiline' | 'dynamic' | 'side-effect'
 /** A minimal tree the gate can read: one small src/, and the script under test copied in beside it. */
 function makeFixture(): string {
   const dir = mkdtempSync(join(tmpdir(), 'aster-arch-gates-'))
-  copyFileSync(join(ROOT, 'scripts', 'arch-gates.mjs'), join(dir, 'arch-gates.mjs'))
+  const scriptPath = join(dir, 'arch-gates.mjs')
+  copyFileSync(join(ROOT, 'scripts', 'arch-gates.mjs'), scriptPath)
+  const script = readFileSync(scriptPath, 'utf8')
+  const marker = 'const GRANDFATHERED = new Map(['
+  assert.equal(script.split(marker).length, 2, 'the fixture needs one freeze-list insertion point')
+  const eol = script.includes('\r\n') ? '\r\n' : '\n'
+  writeFileSync(
+    scriptPath,
+    script.replace(marker, `${marker}${eol}  ['${FIXTURE_FROZEN_KEY}', ${FIXTURE_FROZEN_CEILING}],`)
+  )
   mkdirSync(join(dir, 'src', 'main'), { recursive: true })
   // Two of the three gates read this file; it has to exist and stay small for the fixture to be green.
   writeFileSync(join(dir, 'src', 'main', 'index.ts'), 'export const assembled = true\n')
@@ -129,8 +150,8 @@ for (const [style, label] of [
 //   ① 注释再多也不涨（总行早过 1,000 也不涨）
 //   ② 冻结文件能加说明、不能加逻辑
 //   ③ 文件掉到线下之后，清单里的名字要点出来该删了
-const FROZEN = join('src', 'renderer', 'src', 'chrome.tsx')
-const FROZEN_CEILING = 1400
+const FROZEN = join('src', FIXTURE_FROZEN_KEY)
+const FROZEN_CEILING = FIXTURE_FROZEN_CEILING
 
 /** `count` 行逻辑 + `comments` 行注释：两个数分开给，测试才有东西可断言。 */
 function writeSource(dir: string, relPath: string, logic: number, comments: number): void {
@@ -192,7 +213,7 @@ test('a frozen file that fell under the ceiling is named for deletion', () => {
     // 清单等于现实：名字留着而文件已经不需要它，和少了名字一样是谎。
     // 报错里同时会出现 main/index.ts：它也在冻结清单里，而 fixture 那个装配根只有一行。这两处是已知的
     // 双源（ROOT_CEILING 与清单各管一半），所以这里只钉住"被测的那个名字出现过"。
-    assert.match(ceilingGate(run)?.detail ?? '', /drop from list: [^)]*renderer\/src\/chrome\.tsx/, run.output)
+    assert.match(ceilingGate(run)?.detail ?? '', /drop from list: [^)]*renderer\/src\/__fixture-frozen\.tsx/, run.output)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
