@@ -16,6 +16,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+import { codeOnly, effectiveLines } from './support/source-window.js';
+
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
@@ -77,19 +79,23 @@ const classNamesIn = (source: string): Set<string> => {
 test('both sidebar components are mounted in the shell', () => {
   const chrome = read(CHROME);
 
+  // Read as code, then as whole lines. A JSX comment is `{/* <SpacesBar /> */}` - one line, and neither
+  // `//` nor `/* */` at the start of it - so a substring check over the raw text stays green while the
+  // component is not mounted at all. The mount is a line of its own, so ask for the line.
+  const lines = effectiveLines(chrome);
   for (const entry of COMPONENTS) {
-    const source = read(entry.file);
+    const source = codeOnly(read(entry.file));
     assert.match(
       source,
       new RegExp('export function ' + entry.component + '\\('),
       entry.file + ' no longer exports ' + entry.component + '; rename this check or the component',
     );
-    assert.match(
-      chrome,
-      new RegExp("from '\\./" + entry.file.replace(/^.*\//, '').replace(/\.tsx$/, '') + "'"),
+    const module = entry.file.replace(/^.*\//, '').replace(/\.tsx$/, '');
+    assert.ok(
+      lines.some((line) => line.startsWith('import ') && line.endsWith("from './" + module + "'")),
       CHROME + ' does not import ' + entry.component,
     );
-    assert.match(chrome, new RegExp('<' + entry.component + '\\s*/>'), entry.why);
+    assert.ok(lines.includes('<' + entry.component + ' />'), entry.why);
   }
 });
 
@@ -111,7 +117,7 @@ test('every class the new components use has a rule', () => {
 
 test('a component with no bridge renders nothing rather than an empty shell', () => {
   for (const entry of COMPONENTS) {
-    const source = read(entry.file);
+    const source = codeOnly(read(entry.file));
     assert.match(source, /if \(!wired\) return null/, entry.file + ' renders a shell when its bridge is missing');
     assert.match(source, /setWired\(false\)/, entry.file + ' never detects a missing bridge');
   }
