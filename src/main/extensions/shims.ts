@@ -18,9 +18,7 @@
  * `onCreated` depends on the wake-up.
  */
 import {
-  app,
   ipcMain,
-  shell,
   webContents as allWebContents,
   type IpcMainInvokeEvent,
   type Session,
@@ -29,15 +27,13 @@ import {
 
 import { CRX_EVENT, CRX_INVOKE, METHOD_PERMISSION, type CrxEvent } from '../../shared/extensions'
 import type { Bookmark } from '../bookmark-store'
-import type { DownloadRecord } from '../download-store'
 import type { Visit } from '../history-store'
 
 import { bookmarkEvents } from './bookmarks'
 import { topSites } from './history'
 import { extensionInfo, managementEvents, type ManagedRow } from './management'
 import type { LocalManifest } from './manifest'
-import { chromeDownloadView } from '../download-chrome-view'
-import { IdentityOffscreenRuntimeSessionsShim } from './shims-identity'
+import { DownloadsShim } from './shims-downloads'
 import type { Caller, ShimsHost } from './shims-host'
 
 export type { ShimsHost } from './shims-host'
@@ -47,23 +43,9 @@ const CALLER_PATTERN = /^chrome-extension:\/\/([a-p]{32})\//
 const belongsTo = (url: string, extensionId: string): boolean =>
   url.startsWith(`chrome-extension://${extensionId}/`)
 
-/** Chrome's download filters are regular expressions; a literal that is not one is matched literally. */
-const matchesFilter = (pattern: string, value: string): boolean => {
-  try {
-    return new RegExp(pattern).test(value)
-  } catch {
-    return value.includes(pattern)
-  }
-}
-
-export class ExtensionShims extends IdentityOffscreenRuntimeSessionsShim {
+export class ExtensionShims extends DownloadsShim {
   /** The management list as last broadcast, so the next change can say what changed. */
   private managed: ManagedRow[] = []
-  /** Chrome download ids are numbers; the store keys rows by string ids. One registry per run. */
-  private readonly downloadIds = new Map<string, number>()
-  private readonly downloadRows = new Map<number, string>()
-  private nextDownloadId = 1
-  private downloadSnapshot = new Map<string, DownloadRecord>()
   /** Which extension attached Electron's debugger to a tab, by tab webContents id. */
   private readonly debuggerOwners = new Map<number, string>()
 
@@ -180,158 +162,6 @@ export class ExtensionShims extends IdentityOffscreenRuntimeSessionsShim {
       default:
         throw new Error(`Unknown method ${method}`)
     }
-  }
-
-  // --- downloads -----------------------------------------------------------
-
-  private numericDownloadId(rowId: string): number {
-    const known = this.downloadIds.get(rowId)
-    if (known !== undefined) return known
-    const id = this.nextDownloadId++
-    this.downloadIds.set(rowId, id)
-    this.downloadRows.set(id, rowId)
-    return id
-  }
-
-  private rowIdOfDownload(id: unknown): string {
-    const row = this.downloadRows.get(Number(id))
-    if (row === undefined || this.host.downloads?.get(row) === undefined) {
-      throw new Error(`Invalid download id ${String(id)}`)
-    }
-    return row
-  }
-
-  private chromeDownload(row: DownloadRecord): Record<string, unknown> {
-    // The mapping itself (three Chrome states from five of ours, and what a cancelled row means to an
-    // extension) lives in `download-chrome-view.ts`, where it can be tested without Electron.
-    return { ...chromeDownloadView(row, this.numericDownloadId(row.id)) }
-  }
-
-  private downloads(caller: Caller, method: string, args: unknown[]): unknown {
-    const downloads = this.host.downloads
-    if (downloads === undefined) throw new Error('Downloads are not available in this session')
-    if (method === 'downloads.open' && !(caller.manifest.permissions ?? []).includes('downloads.open')) {
-      throw new Error(`${caller.extensionId} has no "downloads.open" permission`)
-    }
-    switch (method) {
-      case 'downloads.download': {
-        const options = (args[0] ?? {}) as { url?: string }
-        const url = String(options.url ?? '')
-        if (!/^https?:/i.test(url)) throw new Error('Invalid URL')
-        const id = downloads.start(url)
-        if (id === null) throw new Error('The download could not be started.')
-        const row = downloads.get(id)
-        return row === undefined ? this.numericDownloadId(id) : this.chromeDownload(row).id
-      }
-      case 'downloads.search': {
-        const query = (args[0] ?? {}) as {
-          id?: number
-          url?: string
-          filename?: string
-          state?: string
-          limit?: number
-        }
-        const match = (row: DownloadRecord): boolean => {
-          if (query.id !== undefined && this.downloadIds.get(row.id) !== query.id) return false
-          const item = this.chromeDownload(row)
-          if (query.state !== undefined && item['state'] !== query.state) return false
-          if (query.url !== undefined && !matchesFilter(query.url, row.url)) return false
-          if (query.filename !== undefined && !matchesFilter(query.filename, item['filename'] as string)) {
-            return false
-          }
-          return true
-        }
-        const rows = downloads.list().filter(match)
-        const limited = query.limit !== undefined ? rows.slice(-Math.max(0, query.limit)) : rows
-        return limited.map((row) => this.chromeDownload(row))
-      }
-      case 'downloads.pause':
-      case 'downloads.resume':
-      case 'downloads.cancel':
-        return this.downloadAction(
-          method.slice('downloads.'.length),
-          this.rowIdOfDownload(args[0]),
-          downloads
-        )
-      case 'downloads.erase': {
-        const query = (args[0] ?? {}) as { id?: number }
-        const matched = downloads.list().filter(
-          (row) => query.id === undefined || this.downloadIds.get(row.id) === query.id
-        )
-        const erased: number[] = []
-        for (const row of matched) {
-          if (downloads.remove(row.id)) erased.push(this.numericDownloadId(row.id))
-        }
-        this.downloadsChanged()
-        return erased
-      }
-      case 'downloads.open':
-      case 'downloads.show': {
-        const row = downloads.get(this.rowIdOfDownload(args[0]))
-        if (row === undefined) throw new Error(`Invalid download id ${String(args[0])}`)
-        if (row.path === '') throw new Error('The download has not finished.')
-        if (method === 'downloads.show') {
-          shell.showItemInFolder(row.path)
-          return undefined
-        }
-        // An extension may open a file it downloaded, which is a Chrome permission of its own; it is
-        // still not allowed to launch an arbitrary executable without the user's Downloads folder.
-        void shell.openPath(row.path)
-        return undefined
-      }
-      case 'downloads.showDefaultFolder':
-        void shell.openPath(app.getPath('downloads'))
-        return undefined
-      default:
-        throw new Error(`Unknown method ${method}`)
-    }
-  }
-
-  private downloadAction(
-    action: string,
-    rowId: string,
-    downloads: NonNullable<ShimsHost['downloads']>
-  ): unknown {
-    const ok =
-      action === 'pause'
-        ? downloads.pause(rowId)
-        : action === 'resume'
-          ? downloads.resume(rowId)
-          : downloads.cancel(rowId)
-    if (!ok) throw new Error(`The download cannot be ${action}d.`)
-    return undefined
-  }
-
-  /** Download rows changed: `onCreated` for new ones, `onChanged` for progress or state. */
-  downloadsChanged(quiet = false): void {
-    const rows = this.host.downloads?.list() ?? []
-    const after = new Map(rows.map((row) => [row.id, row]))
-    for (const [id, row] of after) {
-      const before = this.downloadSnapshot.get(id)
-      const numeric = this.numericDownloadId(id)
-      if (before === undefined) {
-        if (!quiet) this.broadcast('downloads.onCreated', [this.chromeDownload(row)], 'downloads')
-        continue
-      }
-      if (quiet) continue
-      const delta: Record<string, unknown> = {}
-      if (before.state !== row.state) {
-        delta['state'] = this.chromeDownload(row)['state']
-      }
-      if (before.receivedBytes !== row.receivedBytes) delta['bytesReceived'] = row.receivedBytes
-      if (before.path !== row.path) delta['filename'] = row.path === '' ? row.filename : row.path
-      if (Object.keys(delta).length > 0) {
-        this.broadcast('downloads.onChanged', [numeric, delta], 'downloads')
-      }
-    }
-    if (!quiet) {
-      for (const id of this.downloadSnapshot.keys()) {
-        if (!after.has(id)) {
-          this.broadcast('downloads.onErased', [this.downloadIds.get(id) ?? -1], 'downloads')
-        }
-      }
-    }
-    this.downloadSnapshot = after
   }
 
   // --- debugger -----------------------------------------------------------

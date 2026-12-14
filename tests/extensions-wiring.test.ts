@@ -91,7 +91,7 @@ test('a closed private tab is kept out of the list extensions read', () => {
 })
 
 test('every shim call is checked against the caller’s manifest, not just the preload', () => {
-  const invoke = sectionOf(shims, 'private async invoke(', 'private numericDownloadId(')
+  const invoke = sectionOf(shims, 'private async invoke(', 'bookmarksChanged(')
   assert.match(invoke, /callerOf\(\)/, 'the caller is resolved from the context, not from a payload')
   assert.match(invoke, /has no/, 'the declared permission is checked again in main')
   assert.match(shims, /shims\.callerOf\(event\)/, 'a frame answers with its own url')
