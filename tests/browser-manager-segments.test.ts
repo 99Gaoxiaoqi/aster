@@ -175,10 +175,10 @@ test('moving a method across a boundary moves the ownership and keeps the anchor
 // silence. `419-431` was the S1a segment; after the setters moved it holds no method start at all, and the tool
 // still printed a verdict for it. That verdict is what kept `#121` in place for three rounds.
 test('a stale numeric range still yields a verdict, which is why the anchors exist', () => {
-  // 800-902 is the old 798-900 moved by the two lines `#133` added above it: the front of the old `798-1090`
+  // 803-905 is the old 798-900 moved by the five lines `#133` and `#142` added above it: the front of the old `798-1090`
   // segment, a stretch that contains no method start at all (it sits inside `createTab`). The old table
   // counted that region as part of a segment and printed a verdict for it.
-  const r = run(['src/main/browser-manager.ts', '--segments', '800-902', '--json'])
+  const r = run(['src/main/browser-manager.ts', '--segments', '803-905', '--json'])
   assert.equal(r.status, 0, 'the tool accepts a range that holds no method; the test records what that costs')
   const segment = JSON.parse(r.stdout).segments[0]
   assert.equal(segment.methods, 0, 'the stale range is expected to hold no method start')
