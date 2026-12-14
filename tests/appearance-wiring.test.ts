@@ -117,8 +117,7 @@ test('clearing removes both, so a failed apply cannot leave a half-styled root',
  * leaves the other compiling happily and failing at runtime with "no handler registered" - which the
  * user sees as a settings page that never loads. Cheap to check, and the check is only worth trusting
  * if it can also fail: the last assertion searches for a channel that must not exist.
- */
-/**
+ *
  * Read as code: every assertion here is "this call or registration is at this site", and a commented-out one
  * carries the same characters. Stripped by the shared helper, not by a local expression.
  */
