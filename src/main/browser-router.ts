@@ -23,9 +23,9 @@ import type {
   BrowserManager,
   PresenceResult,
   TabReadResult,
-  TabScreenshotResult,
   TracedTab
 } from './browser-manager'
+import type { TabScreenshotResult } from './page-tools'
 import type { NetworkListQuery, NetworkListResult, NetworkLog, NetworkReadResult, NetworkStartResult } from './network-log'
 import type { WindowRegistry } from './window-registry'
 import { ownerForAgent } from './tab-owner'
@@ -295,7 +295,7 @@ export class BrowserRouter implements AgentBrowser {
   async screenshotTab(id?: number): Promise<TabScreenshotResult> {
     const browser = id === undefined ? this.front() : this.find(id)
     if (browser === null) throw new Error(id === undefined ? 'There is no tab.' : `There is no tab ${id}.`)
-    return browser.screenshotTab(id)
+    return browser.pages.screenshotTab(id)
   }
 
   async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = ownerForAgent(process.pid)): Promise<TabInfo> {

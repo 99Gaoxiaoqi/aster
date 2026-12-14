@@ -45,7 +45,7 @@ export function registerFindIpc(deps: FindIpcDeps): void {
 ipcMain.handle('aster:find:start', (event, text: unknown, options: unknown) => {
   const manager = deps.browserFor(event)
   const query = typeof text === 'string' ? text : ''
-  const wc = manager?.activeWebContents() ?? null
+  const wc = manager?.pages.activeWebContents() ?? null
   if (wc === null) return { started: false, reason: '没有在显示的页面' }
   if (query === '') {
     wc.stopFindInPage('clearSelection')
@@ -72,11 +72,11 @@ ipcMain.handle('aster:find:start', (event, text: unknown, options: unknown) => {
 
 ipcMain.handle('aster:find:stop', (event) => {
   const manager = deps.browserFor(event)
-  const wc = manager?.activeWebContents() ?? null
+  const wc = manager?.pages.activeWebContents() ?? null
   if (wc === null) return false
   wc.removeAllListeners('found-in-page')
   // keepSelection: closing the bar leaves the found text selected, the way every browser does.
-  manager?.stopFindInPage('keepSelection')
+  manager?.pages.stopFindInPage('keepSelection')
   return true
 })
 }
