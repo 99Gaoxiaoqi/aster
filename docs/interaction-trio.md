@@ -298,6 +298,18 @@ R13 采集不可用     fail-loud（§3.4 A5），不给空列表
 C19 与 C26 是两件事：C19 钉"准入判断用的是 `record.agent` 而不是 `accessibleToAgent`"，
 C26 钉"**表里根本没有这一维时，前者写得再对也没有闸**"。两条都必须在。
 
+**重叠要说准：C19 的注入在整套口径下红 5 条 / 3 个文件**（`approval-67` 两条 · `private-tab-guard` 一条 ·
+`tool-tab-own-decision` 的 C19 自己 · `tool-tab-writes-row` 的 C26），不是 3 条 / 2 个文件。
+反方向是干净的：C26 的注入（`writes: false`）**不动 C19 那条测试**
+（它仍会红 `private-tab-guard` 的 "a public target remains usable"，所以准确说法是"不动 C19"，不是"只红它自己"）。
+
+```
+凡是"这条注入会红几条"，只有整套口径算数：`inject-check --only Cn` 的 fail=1 只回答"它自己那条会不会红"，
+重叠的另一半永远在别的文件里。单文件口径量出来的重叠，方向总是比真值更干净。
+```
+
+实测（2026-12-14，`62c3e98`，验数台）：整套 5 fail / 3 文件 · 单文件 fail=1。
+
 C15/C16 成对：只有负控时，"正确拒绝"与"一律拒绝"不可区分。
 
 ---
