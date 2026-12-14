@@ -66,9 +66,26 @@ const PROVE_RED = `
   to   { letter-spacing: 1.5px; padding-left: 20px; }
 }
 `
+
+// `--prove-blind` is the other half of the same claim, and it exists because a blind spot written down from a
+// hand-made experiment is a memory, not a reading. It applies the regression the gate is supposed to miss: the
+// dialog entrance animating width and height, which is a layout animation on a small element.
+//
+// Expected result: the gate still passes. That is the point - this run asserts the absence of a failure. So the
+// exit codes are inverted on purpose: passing is success (0), and a failure means the instrument could not
+// demonstrate what it claims, which is exit 2, not 1. Without this, "p95 does not see small elements" is a
+// sentence in a comment that nobody can re-run.
+const PROVE_BLIND = `
+.dialog { animation: degrade-blind 260ms linear infinite !important; }
+@keyframes degrade-blind {
+  from { width: 40%; height: 40%; margin-top: 40px; }
+  to   { width: 41%; height: 41%; margin-top: 39px; }
+}
+`
 const STYLES =
   readFileSync(path.join(ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8').replace(/^\uFEFF/, '') +
-  (process.argv.includes('--prove-red') ? PROVE_RED : '')
+  (process.argv.includes('--prove-red') ? PROVE_RED : '') +
+  (process.argv.includes('--prove-blind') ? PROVE_BLIND : '')
 
 const chromePath = () => {
   const candidates = [
@@ -761,6 +778,22 @@ const main = async () => {
       + 'effect (it is appended to the stylesheet before the page loads), so this run proves nothing.'
     )
     process.exitCode = 2
+  }
+  // The inverse claim, with the inverse exit code: passing is the result we are after, and a red means this
+  // instrument could not show its own blind spot - which is a failure of the instrument, not of the stylesheet.
+  if (process.argv.includes('--prove-blind')) {
+    if (failures.length === 0) {
+      console.log(
+        'motion-probe: blind spot confirmed - a layout animation on a small element (the dialog, width/height) '
+        + 'left p95 and the over-20ms ratio alone, and the gate passed as expected'
+      )
+    } else {
+      console.error(
+        'motion-probe: --prove-blind expected the gate to pass and it failed. Either the recipe stopped taking '
+        + 'effect, or this gate is no longer blind where the note in this file says it is. Both need a person.'
+      )
+      process.exitCode = 2
+    }
   }
 }
 
