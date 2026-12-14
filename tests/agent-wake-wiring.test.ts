@@ -22,6 +22,19 @@ const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
 const SOURCE = readFileSync(path.join(ROOT, 'src/main/browser-manager.ts'), 'utf8')
+// The budget's execution moved out of `BrowserManager` in #89 (S1), so the guard lives here now.
+const WAKE = readFileSync(path.join(ROOT, 'src/main/tab-wake.ts'), 'utf8')
+
+/** The body of a top-level `export const name = (...) => { ... }`, which closes on a column-0 `}`. */
+const functionBody = (source: string, signature: string): string => {
+  const lines = source.split(/\r?\n/)
+  const start = lines.findIndex((line) => line.startsWith(signature))
+  assert.ok(start >= 0, `missing signature: ${signature}`)
+  let end = start + 1
+  while (end < lines.length && lines[end] !== '}') end += 1
+  assert.ok(end < lines.length, `${signature} does not close on a line of its own, so its body cannot be bounded`)
+  return lines.slice(start, end + 1).join('\n')
+}
 
 /**
  * The body of a class method, from its signature to the first line that is exactly `  }`.
@@ -84,8 +97,13 @@ test('a tab parked on about:blank is not suspended, because that would be its ur
   // A source assertion, because the guard lives in the Electron half: there is no way to drive
   // `applyWakeBudget` without a window, and the alternative - a real window reading - cannot create
   // ten agent tabs without a model turn.
-  const body = methodBody(SOURCE, 'private applyWakeBudget(')
+  const body = functionBody(WAKE, 'export const wakeForTab =')
   assert.ok(body.includes("url === 'about:blank'"), 'the victim guard lost its about:blank clause: a tab parked there would be suspended with a blank url to restore')
   // Positive control: the guard is the one that reads the tab's current address, not some other check.
   assert.ok(body.includes('webContents.getURL()'), 'the window does not contain the url read the guard belongs to')
+  // And the class still reaches it: a guard in a module nobody calls would pass everything above.
+  assert.ok(
+    methodBody(SOURCE, 'private applyWakeBudget(').includes('wakeForTab('),
+    'the class no longer calls the moved budget, so the guard above can never run'
+  )
 });
