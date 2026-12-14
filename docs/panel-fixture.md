@@ -48,11 +48,33 @@ message, computed `display`/`visibility`/`opacity`, and the scroll height. Keys 
 nothing in it is a timestamp or a per-run id.
 
 ```
---repeat 2                       negative control: the same state twice must be byte-identical
+(no --repeat: a negative control is two independent calls and a cmp - see below)
 --control remove-message         positive control: messages 6 -> 5 (users 2 -> 1)
 --control panel-width            positive control: panel width 380 -> 392
                                 (run again without --control: back to 6 / 380)
 ```
+
+### The negative control: two calls, two files, two `cmp`s
+
+`--repeat` used to promise this and could not deliver it: it wrote the same in-memory summary twice,
+so the second file could never disagree with the first. A control that cannot fail is worse than no
+control, because it gets cited. It is gone. Run the script twice instead:
+
+```powershell
+node scripts/panel-dom.mjs --state messages --out /c/tmp/neg-a.json
+node scripts/panel-dom.mjs --state messages --out /c/tmp/neg-b.json
+cmp /c/tmp/neg-a.json /c/tmp/neg-b.json          # must be identical, and says nothing if it is
+```
+
+Then the half that gives the first one meaning - the control must be able to fail:
+
+```powershell
+node scripts/panel-dom.mjs --state typing   --out /c/tmp/pos-c.json
+cmp /c/tmp/neg-a.json /c/tmp/pos-c.json          # must differ
+```
+
+Both `cmp` lines are the control. Only the second one can turn red when the reader stops reading the
+page, which is the failure this script exists to catch.
 
 `scripts/panel-shot.mjs` - the pixel channel, through `Page.captureScreenshot`. On this machine it returns a
 blank frame; see §Z of `docs/verification-backlog.md`. It stays because it is the path that will work once the
