@@ -83,6 +83,17 @@ both measured: capture the same document you changed, and give a hidden view one
 first `captureScreenshot`, which otherwise times out. The tool keeps its own positive control (`--control`: a
 2px change must be visible, or it reports that it cannot see and fails).
 
+**Before you compare two shas**, print which document each one came from - otherwise a "no change" answer
+can be two pictures of two different things:
+
+```powershell
+node scripts/probe-targets.mjs            # prints every target id and frame url
+node scripts/probe-targets.mjs --target 1a2b3c4d   # narrows to one document; the id printed is the one you shot
+```
+
+The requirement ("the picture must be of the page you changed") becomes a check the moment both shas carry a
+target id next to them.
+
 ## 5. Proving it is not in a normal build
 
 ```bash
