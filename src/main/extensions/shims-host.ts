@@ -13,6 +13,7 @@ import type { Visit } from '../history-store'
 import type { ProxySettings, TabGroupInfo, TabInfo } from '../../shared/types'
 import type { ExtensionManager } from './manager'
 import type { ClosedTab } from './sessions'
+import type { LocalManifest } from './manifest'
 
 export interface ShimsHost {
   session: Session
@@ -56,4 +57,10 @@ export interface ShimsHost {
   }
   /** The browser window's id, for chrome.windows references in query results. */
   windowId?: () => number
+}
+
+/** One request's caller: the extension id from the URL, and its manifest, already resolved. */
+export interface Caller {
+  extensionId: string
+  manifest: LocalManifest
 }
