@@ -14,6 +14,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+
+import { codeOnly, effectiveLines } from './support/source-window.js';
 import {
   FONT_SCALE_VAR,
   THEME_ATTR,
@@ -115,8 +117,11 @@ test('clearing removes both, so a failed apply cannot leave a half-styled root',
  * leaves the other compiling happily and failing at runtime with "no handler registered" - which the
  * user sees as a settings page that never loads. Cheap to check, and the check is only worth trusting
  * if it can also fail: the last assertion searches for a channel that must not exist.
+ *
+ * Read as code: every assertion here is "this call or registration is at this site", and a commented-out one
+ * carries the same characters. Stripped by the shared helper, not by a local expression.
  */
-const source = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+const source = (rel: string): string => codeOnly(readFileSync(path.join(REPO_ROOT, rel), 'utf8'));
 
 /** Every file that may register a handler: the root plus one file per family under `src/main/ipc/`. */
 const handlerCorpus = (): string => {
@@ -138,8 +143,11 @@ const handlerCorpus = (): string => {
  */
 test('the settings surface is mounted where a user can reach it', () => {
   const app = source('src/renderer/src/App.tsx');
+  const lines = effectiveLines(readFileSync(path.join(REPO_ROOT, 'src/renderer/src/App.tsx'), 'utf8'));
   const missing: string[] = [];
-  if (!app.includes('SettingsPage')) {
+  // A line, not a substring: `SettingsPage` is also in the import, so the substring check stayed green with
+  // the mount commented out - and a commented-out mount is `{/* <SettingsPage /> */}`, which is not a `//`.
+  if (!lines.includes('<SettingsPage />')) {
     missing.push('App.tsx never renders <SettingsPage />, so the five keys are saved but unreachable');
   }
   if (!app.includes('useApplyAppearance')) {

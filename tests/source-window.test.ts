@@ -6,12 +6,15 @@
  * a nested block must not end the body, an arrow function assigned to a const must still be found, a missing
  * signature must throw instead of returning the whole file, and a window under its floor must fail.
  *
- * The second half is `codeOnly`'s boundary. It exists so a wiring assertion can ask what a window *does*
- * rather than what it *says* - a commented-out call satisfies `includes(...)`, and commenting out a call while
- * trying a temporary return value is the most ordinary half-finished state there is. Its edges are one tidy-up
- * away from breaking: strip trailing `//` comments too and `'aster://newtab'` cuts a window short, which no
- * other assertion would notice, because a short window with the text inside it still passes. One case below is
- * a gap on purpose (the trailing comment); it is tested *as* a gap, so closing it has to be a decision.
+ * The second half is `codeOnly`. It exists so a wiring assertion can ask what a window *does* rather than what
+ * it *says* - a commented-out call satisfies `includes(...)`, and commenting out a call while trying a
+ * temporary return value is the most ordinary half-finished state there is.
+ *
+ * Its three rules are each a lesson from a real line, and each has a case below: a block comment opens only at
+ * the start of a line (opening it anywhere ate character classes like `/[\^/*]/` and strings like `'://*.'`
+ * and took thirty real lines with them), a whole-line `//` goes, and a trailing `//` goes only outside quotes
+ * and never over an escape (`'aster://newtab'`, `replace(/^\//, '')`). The last rule is what closes
+ * `return null // return tabIdOfWebContents(...)`, which used to satisfy every wiring assertion in this tree.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -64,21 +67,25 @@ test('codeOnly drops a whole line commented out, so what is left is the code tha
   assert.equal(codeOnly(window).includes('return tabIdOfWebContents('), false, 'the commented call satisfied includes')
 })
 
-test('codeOnly keeps a trailing comment, and that is a known gap: it can still satisfy includes', () => {
-  // Not an oversight. Cutting at the `//` would also cut `'aster://newtab'` (two cases down) and shorten a
-  // window silently - the failure mode with no reading attached. So this shape is closed at the assertion
-  // instead: a body that should be one hand-off is compared line for line with `effectiveLines`, not `includes`.
+test('codeOnly drops a trailing comment, the shape that used to satisfy every wiring assertion', () => {
   const window = '  return null // return tabIdOfWebContents(this.tabs, contentsId)'
-  assert.equal(codeOnly(window), window)
+  assert.equal(codeOnly(window), '  return null')
   assert.equal(
     codeOnly(window).includes('return tabIdOfWebContents(this.tabs, contentsId)'),
-    true,
-    'the gap closed without anyone deciding to: the trailing comment is no longer in the window'
+    false,
+    'a trailing comment still carried the asserted text into the window'
   )
 })
 
-test('codeOnly does not read a `//` inside a string literal as a comment, so the line survives whole', () => {
+test('codeOnly does not strip at a `//` inside a string literal', () => {
   const window = "  const url = 'aster://newtab'"
+  assert.equal(codeOnly(window), window)
+})
+
+test('codeOnly does not strip at the slash that closes a regular expression', () => {
+  // `replace(/^\//, '')` reads as backslash-slash (an escape) then slash (the delimiter). A quote-blind scan
+  // cuts here and the call disappears from every window that contains it.
+  const window = String.raw`  replace(/^\//, '')`
   assert.equal(codeOnly(window), window)
 })
 
@@ -87,7 +94,15 @@ test('codeOnly removes a block comment spanning several lines as one block', () 
   assert.equal(codeOnly(window), '  return []')
 })
 
-test('codeOnly leaves a `/*` in the middle of a line alone, because that line is not a comment', () => {
-  const window = "  accept: 'text/html,*/*;q=0.5'"
+test('codeOnly does not open a block at a `/*` inside a character class', () => {
+  // Measured on src/main/adblock.ts:139. Opening here deleted 139-168 - a shortened window, which is the
+  // failure with no reading attached: a `false` assertion over it passes.
+  const window = '  anchor.search(/[^/*]/)'
+  assert.equal(codeOnly(window), window)
+})
+
+test('codeOnly does not open a block at a `/*` inside a string', () => {
+  // Measured on src/agent/external-permissions.ts:151. Same shape, same thirty lines.
+  const window = ["  const marker = '://*.'", '  next()'].join('\n')
   assert.equal(codeOnly(window), window)
 })

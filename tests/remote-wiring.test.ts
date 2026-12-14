@@ -10,7 +10,13 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 
-const source = (path: string): string => readFileSync(path, 'utf8')
+import { codeOnly } from './support/source-window.js'
+
+/**
+ * Read as code. Every assertion here is "this channel is registered" or "this call is at this site" - and a
+ * registration line that has been commented out still reads as text. The stripper is the shared one.
+ */
+const source = (path: string): string => codeOnly(readFileSync(path, 'utf8'))
 
 const CHANNELS = [
   'aster:remote:state',

@@ -16,8 +16,14 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
-const source = (file: string): string => readFileSync(path.join(REPO_ROOT, file), 'utf8')
+/**
+ * Read as code, not as text: a commented-out call carries the same characters, and every assertion in this
+ * file is of the form "this call is at this site". The stripper is shared - see `tests/support/source-window.ts`.
+ */
+const source = (file: string): string => codeOnly(readFileSync(path.join(REPO_ROOT, file), 'utf8'))
 /**
  * The two files that can hold these handlers: the composition root, and the skills IPC family it was
  * extracted into. A check that knew only about `index.ts` fails the moment a family moves - which is what

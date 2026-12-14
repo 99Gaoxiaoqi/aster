@@ -19,7 +19,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test from 'node:test'
+
+import { codeOnly } from './support/source-window.js';
 
 import { FONT_SCALE_ANCHOR, applyFontScale, scaleAnchorProblems } from '../src/main/page-tokens.js';
 
@@ -51,7 +53,7 @@ const constantOf = (source: string): string => {
 
 /** Comments still talk about these names; only executable text is judged. */
 const withoutComments = (text: string): string =>
-  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
+  codeOnly(text);
 
 const walkSources = (dir: string): string[] => {
   const absolute = path.join(REPO_ROOT, dir);
@@ -63,7 +65,7 @@ const walkSources = (dir: string): string[] => {
 };
 
 test('the real token table has one scale declaration, in the light :root', () => {
-  const tokens = constantOf(read(MAIN));
+  const tokens = constantOf(codeOnly(read(MAIN)));
 
   assert.deepEqual(scaleAnchorProblems(tokens), []);
   assert.equal((tokens.match(/--font-scale:/g) ?? []).length, 1, 'exactly one --font-scale declaration');
@@ -75,7 +77,7 @@ test('the real token table has one scale declaration, in the light :root', () =>
 });
 
 test('the substituter replaces the scale and leaves one declaration behind', () => {
-  const tokens = constantOf(read(MAIN));
+  const tokens = constantOf(codeOnly(read(MAIN)));
 
   for (const scale of [0.8, 1.2]) {
     const out = applyFontScale(tokens, scale);
@@ -92,7 +94,7 @@ test('the substituter replaces the scale and leaves one declaration behind', () 
 });
 
 test('a second scale declaration, or a stale anchor, is refused instead of silently ignored', () => {
-  const tokens = constantOf(read(MAIN));
+  const tokens = constantOf(codeOnly(read(MAIN)));
 
   // The dark-block copy: `String.replace` would rewrite the light one and leave this at 1x.
   const darkAt = tokens.indexOf('@media (prefers-color-scheme: dark)');
@@ -144,7 +146,10 @@ test('only the substituter reads the constant: no page interpolates it directly'
 
   // index.ts may hold the declaration and the two allowed calls, nothing else. Counting is the wrong
   // shape here: the declaration itself is not a use, so what is checked is each line's form.
-  for (const [index, line] of withoutComments(read(MAIN)).split('\n').entries()) {
+  for (const [index, raw] of read(MAIN).split('\n').entries()) {
+    // Stripped per line, not as a whole file: the line number is part of the report, and `codeOnly` over the
+    // whole file drops comment lines and would shift every index after them.
+    const line = codeOnly(raw);
     if (!line.includes('PAGE_TOKENS')) continue;
     const allowed =
       /const PAGE_TOKENS = `/.test(line) ||

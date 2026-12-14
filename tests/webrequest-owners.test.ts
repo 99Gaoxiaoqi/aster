@@ -30,6 +30,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 const ROOT = path.resolve(process.env.ASTER_REPO_ROOT ?? process.cwd())
 const SRC = path.join(ROOT, 'src')
 
@@ -55,7 +57,7 @@ const walk = (dir: string): string[] => {
  * webRequest must be allowed to say the word. Without this the gate punishes documentation.
  */
 const stripComments = (text: string): string =>
-  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
+  codeOnly(text)
 
 const relative = (file: string): string => path.relative(ROOT, file).split(path.sep).join('/')
 

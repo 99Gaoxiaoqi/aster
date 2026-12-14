@@ -15,11 +15,13 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 import { SkillRecorderSession } from '../src/main/skill-record-session.js'
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
-const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+const code = codeOnly
 
 test('a navigation while recording becomes a step, and stop hands it back', () => {
   const session = new SkillRecorderSession()

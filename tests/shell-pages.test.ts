@@ -17,11 +17,13 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 import { SHELL_PAGE_URLS, shellPageOf, shellPageUrl } from '../src/shared/pages.js'
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
-const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+const code = codeOnly
 
 test('the skills address names the skills page, in the shapes Chromium actually reports', () => {
   assert.equal(shellPageOf('aster://skills'), 'skills')
