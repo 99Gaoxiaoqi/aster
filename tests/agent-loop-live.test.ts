@@ -16,7 +16,7 @@
  * `list_tabs` reaches a real browser-manager tab.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -26,37 +26,15 @@ type AnyMessage = Record<string, unknown>
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/**
- * The suite's only entry point, `scripts/run-tests.mjs`, compiles to a directory under the OS temp dir.
- * `tsconfig.test.json` also carries `outDir: ".test-dist"`, so a bare `tsc -p tsconfig.test.json` compiles
- * a second, complete tree back inside the repository - and a run from *that* copy failed here on
- * 2026-12-14 (#44) for a reason that had nothing to do with the loop: the agent ends in `error`
- * ("Stream ended without finish_reason") after a single model request, idle or not, at any concurrency,
- * while the byte-identical tree run from outside the repository finishes in 0.9-3.9 s.
- *
- * A test that reports "wrong entry point" as "the product is broken" is more expensive than no test, so
- * this one skips and names the right entry. The cost, written down rather than assumed away: under a bare
- * `tsc && node --test` this coverage disappears - only the runner actually exercises it.
+/*
+ * This file used to skip when it was compiled inside the repository, because that run failed with
+ * "Stream ended without finish_reason". #171 measured the real cause: the fake provider emitted a stream
+ * that only Aster's own parser accepts, so whenever the run could resolve `node_modules` (the OpenAI SDK
+ * is a transitive dependency there) the pi engine registered and rejected it. The fixture now emits
+ * the chunks a real provider does, `finish_reason` included, so both engines finish the turn and the
+ * difference between an inside and an outside compile is gone - the skip went with it.
  */
-const compiledInsideRepository = ((): boolean => {
-  let dir = __dirname
-  for (;;) {
-    if (existsSync(path.join(dir, 'tsconfig.test.json')) && existsSync(path.join(dir, 'src', 'agent', 'index.ts'))) {
-      return true
-    }
-    const parent = path.dirname(dir)
-    if (parent === dir) return false
-    dir = parent
-  }
-})()
-
-const INSIDE_REPOSITORY_REASON =
-  'compile artifacts live inside the repository; run node scripts/run-tests.mjs, which compiles to a temp dir'
-
-test(
-  'a prompt drives the real agent loop: model -> tool -> browser -> model -> idle',
-  { skip: compiledInsideRepository ? INSIDE_REPOSITORY_REASON : false },
-  async () => {
+test('a prompt drives the real agent loop: model -> tool -> browser -> model -> idle', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'aster-loop-'))
   const chats = path.join(root, 'chats')
   const skills = path.join(root, 'skills')
@@ -78,15 +56,40 @@ test(
       bodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as AnyMessage)
       round += 1
       response.writeHead(200, { 'content-type': 'text/event-stream' })
+      // The stream is a real provider's, not a shape only Aster's own parser accepts: every chunk carries
+      // the envelope (`id` / `object` / `created` / `model`), and the last chunk carries a
+      // `finish_reason`. Without that field the pi engine - reached whenever the run can resolve
+      // `node_modules`, because the OpenAI SDK is a transitive dependency there - ends the turn with
+      // "Stream ended without finish_reason" (#171). This was a fixture that had drifted from the thing it
+      // stands for, not a product defect (#44).
+      const NL = String.fromCharCode(10)
+      const chunk = (delta: AnyMessage, finish: string | null): string =>
+        'data: ' +
+        JSON.stringify({
+          id: 'chatcmpl-1',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: 'fake-model',
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        }) +
+        NL + NL
       if (round === 1) {
-        // A tool call, exactly the shape the direct runner parses out of a stream.
         response.write(
-          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"list_tabs","arguments":"{}"}}]}}]}\n\n'
+          chunk(
+            {
+              role: 'assistant',
+              tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'list_tabs', arguments: '{}' } }]
+            },
+            null
+          )
         )
+        response.write(chunk({}, 'tool_calls'))
       } else {
-        response.write('data: {"choices":[{"delta":{"content":"two tabs are open"}}]}\n\n')
+        response.write(chunk({ role: 'assistant', content: 'two tabs are open' }, null))
+        response.write(chunk({}, 'stop'))
       }
-      response.write('data: [DONE]\n\n')
+      response.write('data: [DONE]' + NL + NL)
+
       response.end()
     })
   })
