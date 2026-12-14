@@ -267,9 +267,11 @@ function logicLines(text) {
  * below is today's debt, frozen at today's logic-line count; extraction can only move it down, while
  * the explanation around it is free. Both numbers are reported so a reader can tell which one moved.
  *
- * `main/extensions/shims.ts` came off the list in the same batch that changed the measurement: 1,037
- * raw lines but 900 of logic, so it is under the ceiling now. A list that keeps a name it no longer
- * needs is the same lie as a missing one.
+ * `main/extensions/shims.ts` came off the list in the same batch that changed the measurement. That
+ * reading belongs to a specific tree, not to today: 1,037 raw / 900 logic while the six cuts were being
+ * landed (`docs/shims-segments.md` carries the per-cut numbers with their shas). Later work added API
+ * surface back, so re-measure before quoting a number for this file - a frozen reading quoted as a
+ * current one is the same lie as a list that keeps a name it no longer needs.
  */
 const FILE_CEILING = 1000
 const GRANDFATHERED = new Map([
