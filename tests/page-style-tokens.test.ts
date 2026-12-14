@@ -36,7 +36,9 @@ const read = (rel: string): string => {
 
 /** The composition root plus every `aster://` page file (#102). */
 const pageCorpus = (): string => {
-  const parts = [read(MAIN), read('src/main/index.ts')];
+  // The scale reader moved to its own module in #151 cut 1; the assertion below still wants the file
+  // that *declares* it, so both are read and the corpus stays name-based rather than line-based.
+  const parts = [read(MAIN), read('src/main/index.ts'), read('src/main/page-services.ts')];
   const dir = path.join(REPO_ROOT, 'src', 'main', 'protocol', 'pages');
   for (const name of fs.readdirSync(dir)) {
     if (name.endsWith('.ts')) parts.push(fs.readFileSync(path.join(dir, name), 'utf8'));
@@ -173,7 +175,9 @@ test('only the substituter reads the constant: no page interpolates it directly'
 test('the scale is substituted per render, not captured once', () => {
   const source = pageCorpus();
   // A value read at module load would freeze the page at whatever the setting was on startup.
-  assert.match(source, /const pageFontScale = \(\): number => settings\?\.getAppearance\(\)\.fontScale \?\? 1/);
+  // #151 cut 1: the reader now calls the injected thunk (`settings()`), which is still a per-call read -
+  // the failure mode this pins is a captured value, and both spellings are thunks.
+  assert.match(source, /const pageFontScale = \(\): number => settings\(\)\?\.getAppearance\(\)\.fontScale \?\? 1/);
   assert.match(source, /const pageTokens = \(scale: number\): string => applyFontScale\(PAGE_TOKENS, scale\)/);
 
   // Every generated page's style goes through it. Counting call sites is the point: adding a page that

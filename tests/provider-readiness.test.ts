@@ -51,11 +51,15 @@ test('the stores and the agent use the same configured function', () => {
   const settings = readFileSync(path.join(root, 'src/main/settings-store.ts'), 'utf8')
   const agent = readFileSync(path.join(root, 'src/agent/index.ts'), 'utf8')
   const main = readFileSync(path.join(root, 'src/main/index.ts'), 'utf8')
+  // #151 cut 1 moved the translate/recall provider readers into page-services.ts; these assertions
+  // are about which fact each reader names, not about which file holds it.
+  const pageServices = readFileSync(path.join(root, 'src/main/page-services.ts'), 'utf8')
 
   assert.match(settings, /isConfigured\(\): boolean \{\r?\n    return providerConfigured\(this\.data\.provider\)/, 'SettingsStore has a second configured rule')
   assert.match(agent, /configured: providerConfigured\(provider\)/, 'agent state has a second configured rule')
-  assert.match(main, /providerTransportReady\(provider\)/, 'translation does not name its transport fact')
-  assert.match(main, /providerConfigured\(provider\)/, 'recall does not require the configured model')
+  const wiring = main + pageServices
+  assert.match(wiring, /providerTransportReady\(provider\)/, 'translation does not name its transport fact')
+  assert.match(wiring, /providerConfigured\(provider\)/, 'recall does not require the configured model')
   const sourceFiles = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
       const full = path.join(dir, entry.name)
