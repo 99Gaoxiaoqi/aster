@@ -24,7 +24,7 @@
    ⇒ 所以分刀的收益要从"要搬几个字段、要改几个调用点"算，不能从"有没有跨段调用"算。
 
 ③ 缝还在最上面
-   最便宜的内部边界在 `setShortcutBinder` 之后（第 276 行；`e155a0a` 时是 429，`c929ea4` 加两行 import，此后两次搬刀净减 2）：0 个跨段调用，左边 3 个方法、右边 135 个。
+   最便宜的内部边界在 `setShortcutBinder` 之后（第 271 行；`e155a0a` 时是 429，`c929ea4` 加两行 import，此后两次搬刀净减 2）：0 个跨段调用，左边 3 个方法、右边 135 个。
    中位边界跨 59 个调用 —— 一个中部有缝的文件，中位边界不该是 58。
 
 ④ 同一段有两个"行数"，都对，别互相替代
@@ -61,8 +61,8 @@ holdsInput 写死 false ⇒ 只红「holding unsent input」
 
 | # | ① 段名 | ② raw 行数 | ③ 逻辑行（闸口径） | ④ 这段干什么 | ⑤ 谁在用（源码 / 测试 / 外部调用点） | ⑥ 入向（文件内 / 文件外） | ⑦ 可搬性 | ⑧ 约束 |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `setPrivateSession` → `setShortcutBinder` | 269–276 · **8** | **6** | 窗口来源注入的第一对：私有会话来源、键盘 binder | 源码 3（`index.ts` `ipc/keybindings.ts` `window/create.ts`）· 测试 0 · 外部 4 | **0 / 4** | 需先设计端口（0 跨段调用） | 只碰 1 个字段（`sources`），而它与第 2 段是同一个注入面 —— 单独搬没有意义，跟着第 2 段 |
-| 2 | `setPrivateSession` → `agentRunChanged` | 269–404 · **136** | **71** | 注入面：会话 / 日志 / 媒体 / 语言 / 权限库 / agent-run 的来源 setter，以及直接读它们的几行 getter（15 个方法） | 源码 5 · 测试 0 · 外部 18 | **8 / 18** | 需先设计端口（1 跨段调用） | 11 个字段，**7 个跨段共用**（`sources` `networkLog` `agentRunSource` `mediaWatchSink` `saver` `permissionStore` `uiLanguage`）⇒ 抽走要一次性把 7 个读取方改到一个 port 上 |
+| 1 | `setPrivateSession` → `setShortcutBinder` | 264–271 · **8** | **6** | 窗口来源注入的第一对：私有会话来源、键盘 binder | 源码 3（`index.ts` `ipc/keybindings.ts` `window/create.ts`）· 测试 0 · 外部 4 | **0 / 4** | 需先设计端口（0 跨段调用） | 只碰 1 个字段（`sources`），而它与第 2 段是同一个注入面 —— 单独搬没有意义，跟着第 2 段 |
+| 2 | `setPrivateSession` → `agentRunChanged` | 264–404 · **141** | **71** | 注入面：会话 / 日志 / 媒体 / 语言 / 权限库 / agent-run 的来源 setter，以及直接读它们的几行 getter（15 个方法） | 源码 5 · 测试 0 · 外部 18 | **8 / 18** | 需先设计端口（1 跨段调用） | 11 个字段，**7 个跨段共用**（`sources` `networkLog` `agentRunSource` `mediaWatchSink` `saver` `permissionStore` `uiLanguage`）⇒ 抽走要一次性把 7 个读取方改到一个 port 上 |
 | 3 | `constructor` → `createTab` | 406–842 · **437** | **337** | 构造 + agent 覆盖层 / 光标 / 图标 + `restore` + `adoptGroups` + `createTab`（14 个方法） | 源码 13（`index.ts`、6 个 `ipc/*`、4 个 `extensions`/`import`/`window`、2 个 renderer）· 测试 5 · 外部 27 | **29 / 27** | 需先设计端口（13 跨段调用） | 28 个字段（`#165` 现量；原表记 27，跨段数未重测），`tabs` `groups` `activeId` `win` `quickLook` `selectionCard` `pageViews` … —— 构造与建标签几乎摸遍所有字段，这一段不是"一段"，是类的初始化面 |
 | 4a | `adoptOpenTab` | 854–879 · **26** | **24** | 页面开的窗口：把 opener 的 contents 收养成一个标签，沿用它的 profile / 组 / owner | 源码 0 · 测试 0 · 外部 0（同文件 1 处调用） | 1 / 0 | **不能搬** | 出向踩 `createTab` 与 `TabRecord` —— 这是**类型边界**，不是端口问题 |
 | 4b | `reviveSuspended` | 880–885 · **6** | **6** | 把一个睡着的标签叫醒：读 `suspendedUrl`、清空它、`loadURL` 回那一页 | 源码 0 · 测试 0 · 外部 0（同文件 1 处调用） | 1 / 0 | **不能搬** | 同上：要 `TabRecord.view.webContents`，搬走等于给一个私有类型开口子 |
@@ -77,7 +77,7 @@ holdsInput 写死 false ⇒ 只红「holding unsent input」
 | 12 | `setPageHidden` → `saveNow` | 2577–2716 · **140** | **101** | 布局 / 缩放 / `info` / 会话保存（10 个方法） | 源码 4（`ipc/layout.ts` `ipc/page.ts` `ipc/zoom.ts` `App.tsx`）· 测试 0 · 外部 4 | **63** / 4 | 需先设计端口（4 跨段调用） | 15 个字段，13 个跨段。**文件内入向 63 是全表最高** —— 这一段不属于"谁"，它是"谁都在调"的尾段（`publish` `scheduleSave` `saveNow` `info`） |
 
 > 第 10 行（`openAgentTab` → `closeAgentTab`）已由 `#170` 整段搬走 → `src/main/agent-tabs.ts`（159 raw / 98 logic），所以它不再是表里的一行；`#166` 之后这段是 82 raw / 65 logic，端口十个能力 / 三个参数。
-合计：14 行（11 段，第 4 段拆成 `4a–4d`；第 10 行已搬走）**1,653** 逻辑行（其中第 1 段 6 行与第 2 段重叠，按并集是 1,647）；文件 **1,877**（`#178` 之后）。两者之差 **230** = 段外部分 **230**，其中 prologue 1–268 **168** · 尾段 2717–2792 **38** · 段间空隙 940–961 **15** 与 1674–1706 **9**（其余空隙的 logic 全为 0；逐段区间见上表）。
+合计：14 行（11 段，第 4 段拆成 `4a–4d`；第 10 行已搬走）**1,653** 逻辑行（其中第 1 段 6 行与第 2 段重叠，按并集是 1,647）；文件 **1,877**（`#178` 之后）。两者之差 **230** = 段外部分 **230**，其中 prologue 1–263 **168** · 尾段 2717–2792 **38** · 段间空隙 940–961 **15** 与 1674–1706 **9**（其余空隙的 logic 全为 0；逐段区间见上表）。
 
 ## 2. 每格的数怎么来的
 
@@ -111,7 +111,7 @@ node scripts/segments.mjs src/main/browser-manager.ts \
 ```text
 段              跨段调用  共享字段  文件外调用点  逻辑行
 854-907             1        2†         1          36   ← 已落地（拆成 4a-4d，只有 sleepCandidates 搬得动；见上表）
-269-276             0        1          4           6   （与 271-406 是同一个注入面，不能单独搬）
+264-271             0        1          4           6   （与 271-406 是同一个注入面，不能单独搬）
 915-939             0        2†         2          13   （`#161` 之后只剩取词入口：原表 1008-1155 的 3 / 7 / 9 / 107 已作废）
 962-1047            3        2         29          49   ← 字段最少，但入向最散（`#176` 后这 6 个查找口已是 store 的读面）
 2078-2567          10        5         51         354   （自带状态最多的一段）

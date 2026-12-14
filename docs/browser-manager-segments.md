@@ -22,8 +22,8 @@ calling 10 module-level functions of the same file.
 
 | segment | lines | methods | sibling calls (inside / crossing) | state fields | call sites outside | call sites in this file | external | verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 269-276 | 6 | 2 | 0 / **0** | 1 | **4** | **0** | (none) | needs a port designed first |
-| 269-404 | 50 | 15 | 1 / **1** | 11 | **18** | **8** | electron profiles | write the shape down first |
+| 264-271 | 6 | 2 | 0 / **0** | 1 | **4** | **0** | (none) | needs a port designed first |
+| 264-404 | 50 | 15 | 1 / **1** | 11 | **18** | **8** | electron profiles | write the shape down first |
 | 406-842 | 394 | 14 | 8 / **21** | 29 | **31** | **24** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-tabs agent-visuals electron link-status-view node:path page-tools pages profiles selection-surface tab-owner tab-record types user-groups | write the shape down first |
 | 854-907 | 36 | 4 | 0 / **1** | 2 | **1** | **4** | profiles tab-sleep-view tab-wake | needs a port designed first |
 | 915-939 | 13 | 3 | 0 / **0** | 2 | **2** | **1** | (none) | needs a port designed first |
@@ -36,7 +36,7 @@ calling 10 module-level functions of the same file.
 
 ## The seams
 
-The cheapest internal cut that leaves at least three methods on its left sits after `setShortcutBinder` (line 276): **0** calls would cross it, with 3 methods on one side and 133 on the other.
+The cheapest internal cut that leaves at least three methods on its left sits after `setShortcutBinder` (line 271): **0** calls would cross it, with 3 methods on one side and 133 on the other.
 
 The median boundary in this file crosses **57** calls. A file with a seam has boundaries near zero in the middle as well as at the ends; a low number only at the very start is a preamble, not a seam.
 
