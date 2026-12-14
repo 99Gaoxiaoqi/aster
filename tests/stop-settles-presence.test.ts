@@ -115,15 +115,19 @@ test('the check can see a handler with no late settle', () => {
   assert.deepEqual(problems, ['nothing settles after the stop, so a call that started during shutdown is missed'])
 })
 
-test('the manager settles with the shared decision, not with a second list of states', () => {
-  const manager = read('src/main/browser-manager.ts')
-  const start = manager.indexOf('settlePresenceAfterStop()')
-  assert.notEqual(start, -1, 'the manager must answer a stop')
-  const body = manager.slice(start, start + 600)
+test('the presence module settles with the shared decision, and the manager still answers a stop', () => {
+  // The body moved to `tab-presence.ts` in #178; reading the manager alone would find only a delegate
+  // and pass for the wrong reason.
+  const moduleSource = read('src/main/tab-presence.ts')
+  const start = moduleSource.indexOf('settlePresenceAfterStop(): number')
+  assert.notEqual(start, -1, 'the presence module must answer a stop')
+  const body = moduleSource.slice(start, start + 600)
   assert.match(body, /shouldSettleAfterStop\(state\)/)
   assert.match(body, /SETTLE_EVENT_ON_STOP/)
   // A hard-coded pair here would drift from the table the moment a state is added.
   assert.doesNotMatch(body, /state !== 'running'/)
+  const manager = read('src/main/browser-manager.ts')
+  assert.match(manager, /\.presence\.settlePresenceAfterStop\(\)/, 'the manager must still answer a stop')
 })
 
 test('the router settles every regular window, not just the one in front', () => {
