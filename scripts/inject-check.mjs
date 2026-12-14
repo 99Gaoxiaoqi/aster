@@ -33,6 +33,11 @@
  *   C27-b | src/main/interaction/observe-script.ts:347 | before=0 | after=1 | restored=green exit=0
  *   C27-c | src/main/interaction/observe-script.ts:313 | before=0 | after=1 | restored=green exit=0
  *
+ * Each row also carries `fail=<n>` - how many tests the injection reddened - and every failing test's name is
+ * printed above its row. One line per failure, not one per check: a check on `#89` reddened two tests while
+ * printing a single `not ok`, and that line was read as "one test". Counting lines instead of reading `fail=`
+ * always gives a number that is too small, which is the direction that looks safer than reality.
+ *
  * The five columns are, in order: which check, where the injection lands, the quantity before, the same
  * quantity after, and whether the bytes came back. `before` and `after` do not share a unit across rows -
  * each check counts the thing it is about, and the unit is printed on the `#` line above its row:
@@ -116,6 +121,18 @@ const OUT = path.join(os.tmpdir(), `aster-inject-${process.pid}`)
  * nothing to report, and stopping is the honest outcome: a default of 0 would read as "nothing changed",
  * which is the one thing a before/after pair must never invent.
  */
+/**
+ * The names of the failing tests in a TAP run, in order.
+ *
+ * Top-level failures only (`not ok N - name` at column 0); nested subtests are indented and are reported
+ * separately by the caller when the counts disagree.
+ */
+function failingNames(output) {
+  const names = []
+  for (const match of output.matchAll(/^not ok \d+ - (.*)$/gm)) names.push(match[1])
+  return names
+}
+
 function count(run, name, id) {
   const match = new RegExp(`${name}=(\\d+)`).exec(run.unit)
   if (match === null) die(`${id} ran but printed no ${name}= count - the diagnostic line moved:\n${run.output.slice(-2000)}`)
@@ -587,8 +604,16 @@ for (const check of CHECKS) {
     console.error(red.output.slice(-3000))
     process.exit(1)
   }
-  const redLine = (red.output.match(/^not ok .*$/gm) ?? []).slice(0, 1)
-  for (const text of redLine) console.log(`  ${text}`)
+  // Every failing test, not just the first. `#89` proved why: a check that reddens two tests printed one
+  // `not ok`, and the reader took "one line" for "one test" - a miscount that always points at "safer than it
+  // is", which is the hardest direction to notice. The count and the names are printed; `fail=` also goes
+  // into the summary row, so a later grep cannot see the number without seeing how many it stands for.
+  const redNames = failingNames(red.output)
+  console.log(`  fail=${red.failing}`)
+  for (const name of redNames) console.log(`    - ${name}`)
+  if (redNames.length !== red.failing) {
+    console.log(`    ! ${red.failing} not-ok lines, ${redNames.length} named: some failures are nested subtests`)
+  }
 
   // 5. Green again, same command, same file, bytes verified above.
   const after = runTest(check)
@@ -601,7 +626,7 @@ for (const check of CHECKS) {
   const beforeLine = check.reading === undefined ? `before=${check.read(before)}` : `before: ${check.reading}=${check.read(before)}`
   const afterLine = check.reading === undefined ? `after=${check.read(red)}` : `after: ${check.reading}=${check.read(red)}`
   results.push(
-    `${check.id} | ${check.file}:${line} | ${beforeLine} | ${afterLine} | restored=green exit=0`
+    `${check.id} | ${check.file}:${line} | ${beforeLine} | ${afterLine} | fail=${red.failing} | restored=green exit=0`
   )
 }
 
