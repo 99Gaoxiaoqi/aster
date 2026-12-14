@@ -1044,7 +1044,7 @@ page-selection-noel:137 · private-window-prompt:101                      共 6 
 选文档用 `/json` 端点（`scripts/panel-shot.mjs:86` 就是从这里取 target）：
 `Invoke-RestMethod http://127.0.0.1:<debug port>/json | Select-Object id, type, url`，
 把那个 id 与 frame url 连着 sha 一起记。
-注：`#143` 用的 `red-control.mjs` / `probe-targets.mjs` **在工作区、尚未进仓库**，这里不引用它们。
+注：`#143` 的对照见 `scripts/red-control.mjs`（插入式正对照：最上层红块必须拍到 40000 = 200×200×dpr²，且注入是否落地与有没有拍到分开读回）与 `scripts/probe-targets.mjs`（逐个 target 印 id / url / 可见性 / rAF / PNG 与 JPEG 取图是否成功）。两份都在仓库里，带 `--port` 跑，不写死路径。
 
 **同日的三条判别（`#135`，`main 7296770` · `ASTER_PANEL_FIXTURE=1`）**，把"为什么"收窄到一条：
 
