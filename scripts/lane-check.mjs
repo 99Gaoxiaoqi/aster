@@ -90,6 +90,63 @@ mkdirSync(OUT, { recursive: true })
 
 const cells = []
 const addCell = (name, ok, summary, ref = null, details = []) => cells.push({ name, ok, summary, ref, details })
+const BENCH_LOCK_PATH = process.env.ASTER_BENCH_LOCK || 'D:/tmp/bench-owner.txt'
+const BENCH_OWNER = process.env.ASTER_BENCH_OWNER || process.env.SLOCK_CURRENT_AGENT_ID || process.env.SLOCK_AGENT_ID || process.env.USERNAME || `pid-${process.pid}`
+const BENCH_STALE_MS = 2 * 60 * 60 * 1000
+
+function benchLockText(purpose) {
+  const command = `node ${path.normalize(process.argv[1])} ${process.argv.slice(2).join(' ')}`.trim()
+  return `${BENCH_OWNER}\n${new Date().toISOString()}\ncommand: ${command}; purpose: ${purpose}\n`
+}
+
+function readBenchLock(raw) {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n')
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  if (lines.length !== 3 || lines.some((line) => line.trim() === '')) return null
+  return { lines, holder: lines[0], at: Date.parse(lines[1]) }
+}
+
+function ownBenchLock(text) {
+  let released = false
+  return {
+    text,
+    release: () => {
+      if (released) return
+      released = true
+      try {
+        if (fs.readFileSync(BENCH_LOCK_PATH, 'utf8') === text) fs.unlinkSync(BENCH_LOCK_PATH)
+      } catch {
+        // Another writer already removed or replaced it.
+      }
+    }
+  }
+}
+
+function tryBenchLock(purpose) {
+  const text = benchLockText(purpose)
+  fs.mkdirSync(path.dirname(BENCH_LOCK_PATH), { recursive: true })
+  try {
+    fs.writeFileSync(BENCH_LOCK_PATH, text, { encoding: 'utf8', flag: 'wx' })
+    return { ok: true, ...ownBenchLock(text) }
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error
+  }
+  const raw = fs.readFileSync(BENCH_LOCK_PATH, 'utf8')
+  const parsed = readBenchLock(raw)
+  if (!parsed) return { ok: false, raw: raw.trimEnd(), reason: 'lock file is not three readable lines' }
+  if (parsed.holder === BENCH_OWNER) {
+    fs.writeFileSync(BENCH_LOCK_PATH, text)
+    return { ok: true, ...ownBenchLock(text) }
+  }
+  if (!Number.isFinite(parsed.at)) return { ok: false, raw: raw.trimEnd(), reason: 'lock time is not an ISO timestamp' }
+  if (Date.now() - parsed.at > BENCH_STALE_MS) {
+    console.error(`bench lock: stale lock (${parsed.lines[1]}) taken over by ${BENCH_OWNER}`)
+    fs.writeFileSync(BENCH_LOCK_PATH, text)
+    return { ok: true, ...ownBenchLock(text) }
+  }
+  return { ok: false, raw: raw.trimEnd(), reason: 'another bench is running' }
+}
+
 
 function writeLog(name, text) {
   const file = path.join(OUT, `${name}.log`)
@@ -118,12 +175,13 @@ function readSegmentsAnchors() {
   return match[1]
 }
 
-function run(name, command, args, { timeout = 5 * 60 * 1000 } = {}) {
+function run(name, command, args, { timeout = 5 * 60 * 1000, env = process.env } = {}) {
   const started = Date.now()
   const result = spawnSync(command, args, {
     cwd: ROOT,
     encoding: 'utf8',
     timeout,
+    env,
     maxBuffer: MAX_BUFFER,
     shell: process.platform === 'win32' && command === 'npm'
   })
@@ -204,6 +262,25 @@ addCell(
   'merge-head.log:1',
   mergeInFlight ? [`MERGE_HEAD ${mergeHead}; readings on this tree are not trustworthy (merge-head.log:1)`] : []
 )
+
+let benchLock = null
+let benchConflict = null
+if (!mergeInFlight) {
+  const candidate = tryBenchLock('lane-check')
+  if (candidate.ok) {
+    benchLock = candidate
+    writeLog('bench-lock', candidate.text)
+    addCell('bench-lock', true, `owned by ${BENCH_OWNER}`, 'bench-lock.log:1', [])
+    process.on('exit', candidate.release)
+  } else {
+    benchConflict = candidate
+    const marker = `BENCH_LOCK_CONFLICT: ${candidate.reason}; two simultaneous runs make the numbers invalid`
+    writeLog('bench-lock', `${candidate.raw}\n${marker}\n`)
+    console.error(candidate.raw)
+    console.error(marker)
+    addCell('bench-lock', true, 'HELD BY OTHER', 'bench-lock.log:1', [])
+  }
+}
 
 // ---- frozen values: the same logicLines the gate uses, read from its source rather than copied.
 let frozenRows = []
@@ -401,6 +478,9 @@ let suiteSkipped = false
 if (mergeInFlight) {
   suiteSkipped = true
   addCell('suite', true, 'SKIPPED (MERGE_HEAD present)', 'merge-head.log:1', [])
+} else if (benchConflict) {
+  suiteSkipped = true
+  addCell('suite', true, 'SKIPPED (bench lock held by another)', 'bench-lock.log:1', [])
 } else if (!options.suite) {
   suiteSkipped = true
   addCell('suite', true, 'SKIPPED (--no-suite)', null, [])
@@ -411,7 +491,8 @@ if (mergeInFlight) {
 free=${freeGiB.toFixed(2)}GB
 `)
   const suite = run('suite', process.execPath, ['scripts/run-tests.mjs', '--concurrency', String(concurrency)], {
-    timeout: 20 * 60 * 1000
+    timeout: 20 * 60 * 1000,
+    env: { ...process.env, ASTER_BENCH_LOCK_NESTED: '1' }
   })
   const combinedMatch = /# combined: total from (\d+) file\(s\): tests (\d+) \/ pass (\d+) \/ fail (\d+) \/ skipped (\d+)/.exec(suite.text)
   const combinedLine = lineOf(suite.text, (line) => line.startsWith('# combined:'))
@@ -445,7 +526,7 @@ const otherFailed = failed.filter((cell) => cell.name !== 'merge')
 const cellText = cells
   .map((cell) => `${cell.name} ${cell.summary}${cell.ref ? `[${cell.ref}]` : ''}`)
   .join(' · ')
-const verdict = mergeInFlight ? 'INCOMPLETE' : failed.length > 0 ? 'FAIL' : suiteSkipped ? 'INCOMPLETE' : 'PASS'
+const verdict = benchConflict || mergeInFlight ? 'INCOMPLETE' : failed.length > 0 ? 'FAIL' : suiteSkipped ? 'INCOMPLETE' : 'PASS'
 console.log(`lane-check ${head}[head.log:1] tree=${tree}[head.log:2] · ${verdict} · ${cellText} · raw ${OUT}`)
 
 if (frozenRows.length > 0) {
@@ -464,4 +545,4 @@ for (const cell of failed) {
 }
 if (suiteSkipped) console.log(`RED suite: SKIPPED by ${mergeInFlight ? 'MERGE_HEAD' : '--no-suite'}; this run is not green`)
 console.log(`raw: ${OUT}`)
-process.exit(otherFailed.length > 0 ? 1 : mergeInFlight || suiteSkipped ? 2 : 0)
+process.exit(benchConflict ? 2 : otherFailed.length > 0 ? 1 : mergeInFlight || suiteSkipped ? 2 : 0)
