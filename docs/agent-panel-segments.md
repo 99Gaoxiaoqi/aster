@@ -1,51 +1,47 @@
 # `agent-panel.tsx` segment table
 
-Measured on `391203e` (`src/renderer/src/agent-panel.tsx`): **1,295 raw lines, 1,141 logic lines**.
-The arch gate (`scripts/arch-gates.mjs`) pins this file at 1,142 logic lines, so it may only shrink.
+Measured on `e155a0a` (after `#95` moved four blocks out and `#127` fixed the counter).
+`src/renderer/src/agent-panel.tsx`: **1,234 raw / 1,098 logic** by `split(/\r?\n/)` with comment lines
+dropped; `scripts/arch-gates.mjs` prints **1,096** for the same file (its counter differs by 2), and the
+gate's number is the one pinned in `arch-gates.mjs`. Both are given because two numbers with one name is
+how a reader ends up arguing with a gate.
 
-This table is the first step of the `#95` split. **It moves no code.** Each row is a segment a
-different person could change on their own; the point of the table is to say which rows can be moved
-whole and which need a port designed first.
+The companion module `agent-panel-parts.tsx` (76 raw) holds the markdown cell renderers, `readImage` and
+`StopButton`. They are out of this file and out of this table.
 
-## The one thing a line count cannot tell you
+This table is the basis for `#129` (move the message stream). **It moves no code.**
 
-Inbound edges are the cost. `agent-panel.tsx` has **one** importer outside itself:
+## Inbound edges
 
 ```
-src/renderer/src/App.tsx:2   import { AgentPanel } from './agent-panel'
+outside the file   1: src/renderer/src/App.tsx:2  import { AgentPanel } from './agent-panel'
+inside the file    useShell 16 · useState 10 · useEffect 13 · useRef 9 · window.aster 14 (whole component)
 ```
-
-Every other edge is *inside* the file: the 16 `useShell` selectors, the 10 `useState`, the 13
-`useEffect`, the 9 `useRef` and the 14 `window.aster` calls all live on the same component instance,
-so a segment that reads one of them cannot be lifted into its own module without being handed it.
 
 ## Segments
 
 | # | segment | lines (raw) | outbound | inbound (in file / outside) | props | visible in | how to move | what proves it did not change |
 |---|---|---|---|---|---|---|---|---|
-| 1 | imports, types | 1-47 | react, react-markdown, `./markdown-table`, shell stores | — / — | none | n/a | moves with whoever takes the helpers | `tsc -p tsconfig.web.json` |
-| 2 | markdown cell helpers (`SparkIcon`, `markdownCellAttributes`, `MarkdownTableCell`, `MarkdownTableHeader`) | 48-74 | `markdown-table` | 2 sites (`components={{ td, th }}`) / 0 | none; pure functions of children | every message with a table | **move whole** - leaf, no state, no `t()` | `tests/agent-table-overflow.test.ts` |
-| 3 | `readImage` | 75-96 | `FileReader` | 2 sites (draft rehydrate, send) / 0 | none; `File -> Promise<string \| null>` | composer with images | **move whole** | no test today; the move is type-checked only |
-| 4 | `StopButton` | 97-115 | `useExitWhenClosed` | 1 site (composer actions) / 0 | `running`, `label`, `onStop` | a run in flight | **move whole** | `tests/skill-run-stopped-copy.test.ts` (copy), screenshot of the running state |
-| 5 | panel state and effects | 116-367 | 16 `useShell`, 10 `useState`, 9 `useRef`, 13 `useEffect`, 14 `window.aster` | 1 site (`App.tsx`) / **1** | `leaving`, `onAnimationEnd` | always | **needs a port first**: the effects own draft persistence, scroll restore, arrivals, card ownership | screenshot grid (`scripts/visual-shots.mjs`) + `tests/skill-run-stopped-copy.test.ts` |
-| 6 | handlers (`onScroll`, cards, `submit`, engine menu) | 368-764 | every state above | internal only / 0 | closes over ~20 locals | composer and cards | **needs a port first**: `submit` alone reads draft, images, engine, skills, run | `tests/composer-engine-gate.test.ts`, card screenshots |
-| 7 | panel JSX: header, welcome, message stream | 766-977 | segments 1-6 | internal only / 0 | reads `agent.*` directly | empty state, messages, tool rows, failure, cards | **add a props surface, then move** | one screenshot per state in the grid |
-| 8 | queue + failure/error note | 978-1002 | `agent.queue`, `EngineFailureNote` | internal only / 0 | `agent.queue`, `agent.failure`, `agent.error` | queued items, failure | **not a move: inline JSX reads four panel fields; needs a props surface first (see U2)** | screenshot of a queued item; `EngineFailureNote` has its own test |
-| 9 | composer JSX (context, attachments, tools, actions, notes) | 1003-1287 | segments 3, 4, 6 | internal only / 0 | reads `draft`, `engineMenu*`, `skills`, `run` | every composer state | **needs a port first**; this is the row the card calls `useComposer()` | `tests/composer-engine-gate.test.ts` + composer screenshots |
-| 10 | closing markup | 1288-1295 | — | — | — | — | stays with the shell | n/a |
+| 1 | imports, types | 1-47 | react, react-markdown, shell stores | - / - | none | n/a | travels with whoever needs it | `tsc -p tsconfig.web.json` |
+| 2 | `SparkIcon`, image constants | 48-54 | none | 1 site (composer) / 0 | none | composer | **move whole** (leaf) | `tsc`; no test reads it today |
+| 3 | state, refs, effects | 55-704 | 16 `useShell`, 10 `useState`, 9 `useRef`, 13 `useEffect`, 14 `window.aster` | 1 site inside / **1 outside** | `leaving`, `onAnimationEnd` | always | **needs a port first**: owns draft persistence, scroll restore, arrivals, card ownership | screenshot grid + `tests/skill-run-stopped-copy.test.ts` |
+| 4 | JSX header + welcome | 705-822 | segments 1-3 | internal / 0 | reads `agent.*`, `settings` | empty state, messages, tools | **add a props surface, then move** | `--dom` diff, states `empty` and `tools` |
+| 5 | **message stream** | 823-913 | segments 1-4 | internal / 0 | reads `agent.messages`, `t`, `arrival`, `scrollRef` | messages, tools, typing | **`#129`: move the render, keep the mapping in the panel** | `--dom` diff, states `messages` and `typing`; plus byte-identical check of the moved JSX |
+| 6 | permission card, queue, failure note | 914-941 | `PermissionCardView`, `EngineFailureNote`, `agent.queue` | internal / 0 | four panel fields | queued item, failure, action error | **not a move**: inline JSX reads four fields; needs a props surface first (see `#95` U2) | screenshot of a queued item |
+| 7 | composer | 942-1229 | segments 2, 3 | internal / 0 | reads `draft`, engine menu state, `skills`, `run` | every composer state | **needs a port first** (`useComposer`) | composer screenshots + `tests/composer-engine-gate.test.ts` |
+| 8 | closing markup | 1230-1234 | - | - | - | - | stays with the shell | n/a |
 
-## What this table changes about the plan
+## What changed since the first table (numbers, not prose)
 
-- Rows 2, 3, 4 are **moveable today**: leaves with zero inbound edges from the outside, one or two
-  call sites inside. Together they are 70 raw lines - not enough to matter, but they cost nothing.
-- Rows 5, 6, 9 are **not** "big segments to cut". They are one object: a single component instance's
-  state, the handlers that close over it, and the JSX that reads it. Cutting any one of them first
-  means passing that state through, which is a **different change** from moving code.
-- Row 7 cannot be moved before row 9 has a props surface, because both read `agent.*` from the same
-  hook call; moving 7 first would leave the composer reading a state object it no longer owns.
+| number | first table (`391203e`) | this table (`e155a0a`) | why |
+|---|---|---|---|
+| raw lines | 1,295 | 1,234 | `#95` moved 61 raw lines into `agent-panel-parts.tsx` |
+| logic lines | 1,141 | 1,098 (gate: 1,096) | same move; the two counters differ by construction |
+| outside inbound | 1 | 1 | unchanged - `App.tsx` is still the only importer |
+| markdown cells | row 2 (inside) | not in this file | moved in `#95` |
+| `readImage` / `StopButton` | rows 3-4 (inside) | not in this file | moved in `#95` |
+| queue / failure | row 8, "move whole once 7 has props" | row 6, **not a move** | `#95` tried it as a component and it changed shape, so it was reverted; the claim was wrong |
+| message stream | row 7 (766-977) | row 5, **823-913** | the earlier range also held the header and welcome, which are a different job |
 
-## Recommendation for the first code cut
-
-Cut **rows 2 + 3 + 4 + 8** into one new module each (or one `agent-panel-parts.tsx` for 2+4), verify by
-screenshot, and only then design the composer port for row 9. That way every later cut is measured
-against a panel that already lost the parts that had no edges.
+Nothing here was re-measured with the old counter: the row numbers come from `Select-String` anchors on
+`e155a0a`, and the two line counts come from the two programs that print them.
