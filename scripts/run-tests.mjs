@@ -259,6 +259,8 @@ const baseEnv = {
 // split it", and only the second one can be checked by whoever reads the output.
 console.log(`# plan: ${concurrent.length} file(s) concurrent (concurrency=${CONCURRENCY}), then ${serial.length} serial: ${serial.map((f) => path.basename(f)).join(', ')}`)
 
+const SEGMENT_TOTAL = [concurrent.length, serial.length].filter((n) => n > 0).length
+let SEGMENT_INDEX = 1
 const summarise = (text) => {
   const out = { tests: 0, pass: 0, fail: 0, skipped: 0 }
   for (const line of text.split('\n')) {
@@ -270,6 +272,10 @@ const summarise = (text) => {
 
 const runSegment = (label, segmentFiles, concurrency) => {
   if (segmentFiles.length === 0) return { status: 0, signal: null, error: undefined, stdout: '', stderr: '', counts: { tests: 0, pass: 0, fail: 0, skipped: 0 } }
+  // A reader who takes the first N lines of this log must land on a header, not on a number that looks
+  // like a total. Two people read a segment summary as the whole suite on 2026-12-14, and both times the
+  // number was green, so nothing complained.
+  console.log(`# segment ${SEGMENT_INDEX++} of ${SEGMENT_TOTAL} (${label}): ${segmentFiles.length} file(s), concurrency=${concurrency}`)
   const child = spawnSync(
     process.execPath,
     [`--test-concurrency=${concurrency}`, `--test-timeout=${TEST_TIMEOUT_MS}`, '--test', ...segmentFiles],
@@ -301,7 +307,7 @@ const total = ['tests', 'pass', 'fail', 'skipped'].reduce((acc, key) => {
   acc[key] = parallelRun.counts[key] + serialRun.counts[key]
   return acc
 }, {})
-console.log(`# total from ${concurrent.length + serial.length} file(s): ${['tests', 'pass', 'fail', 'skipped'].map((k) => `${k} ${total[k]}`).join(' / ')}`)
+console.log(`# combined: total from ${concurrent.length + serial.length} file(s): ${['tests', 'pass', 'fail', 'skipped'].map((k) => `${k} ${total[k]}`).join(' / ')}`)
 
 const killedByCeiling = run.status === null && run.error !== undefined;
 if (killedByCeiling) {
