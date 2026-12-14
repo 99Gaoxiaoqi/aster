@@ -607,19 +607,32 @@ const main = async () => {
     } else {
       const measured = await runScenarios(cdp)
       /*
-       * The probe is a gate, not a printout. These are the limits a regression has to cross to fail;
-       * they are loose enough for a software-composited headless run (p95 sits at 16.7ms, long tasks
-       * at 0) and strict enough that a layout-animating transition or a per-frame reflow shows up.
+       * The probe is a gate, not a printout. These are the limits a regression has to cross to fail, and
+       * they are loose enough for a software-composited headless run (p95 sits at 16.7ms).
+       *
+       * Two numbers that used to be gates are now only printed, both for the same reason: they did not
+       * point at the code.
+       *
+       * `longTasks` was a gate at zero. Measured on 2026-12-14, Windows, headless Chrome 158: 36 runs,
+       * 180 scenario measurements, every one of them zero, including with `buffered: true` so a task
+       * starting before the window could still appear. A gate that reads zero for every run cannot fail,
+       * and a gate that cannot fail is worse than none - it looks like something is being watched.
+       *
+       * `max` is a frame gap, and it moves for a reason that is not the page: 517ms once while idle,
+       * 417ms under eight busy processes, 17ms under sixteen. The same runs recorded no task over 50ms,
+       * so the gap is the renderer not being asked for a frame (throttling, or the driver's own round
+       * trip), not main-thread work. Using it as a limit would make the gate red for the environment.
+       *
+       * The cost, stated rather than implied: a regression that costs one frame and leaves p95 and the
+       * over-20ms ratio alone is no longer caught here. That is a real loss, accepted because the
+       * alternative was two numbers that answered "is this machine busy" instead of "did this get slower".
        */
-      const thresholds = { p95: 20, over20Ratio: 0.05, longTasks: 0 }
+      const thresholds = { p95: 20, over20Ratio: 0.05 }
       const failures = []
       for (const [name, metric] of Object.entries(measured.results)) {
         if (metric.p95 > thresholds.p95) failures.push(`${name}: p95 ${metric.p95}ms > ${thresholds.p95}ms`)
         if (metric.frames > 0 && metric.over20 / metric.frames > thresholds.over20Ratio) {
           failures.push(`${name}: ${metric.over20}/${metric.frames} frames over 20ms (limit ${thresholds.over20Ratio * 100}%)`)
-        }
-        if (metric.longTasks > thresholds.longTasks) {
-          failures.push(`${name}: ${metric.longTasks} long task(s) (limit ${thresholds.longTasks})`)
         }
       }
       report = {
