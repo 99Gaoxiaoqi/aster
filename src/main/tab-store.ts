@@ -70,6 +70,28 @@ export class TabStore extends Map<number, TabRecord> {
     if (this.hang.tabId !== null) this.resetHang()
   }
 
+  /**
+   * Reorder the entries without any of `delete`'s side effects.
+   *
+   * A Map only changes its order by re-inserting, and `delete` + `set` would look like every tab had been
+   * closed and reopened: presence dropped, the active tab lost, the hang state reset. The user asked for a
+   * different order, not a different set of tabs, so this rebuilds the entries under the base methods and
+   * leaves every piece of state alone.
+   */
+  reorder(ids: readonly number[]): void {
+    const byId = new Map(this)
+    const ordered: Array<[number, TabRecord]> = []
+    for (const id of ids) {
+      const record = byId.get(id)
+      if (record === undefined) continue
+      ordered.push([id, record])
+      byId.delete(id)
+    }
+    for (const entry of byId) ordered.push(entry)
+    super.clear()
+    for (const [id, record] of ordered) super.set(id, record)
+  }
+
   // ---- invariant 1: activeId is null or a key of this map
   get activeId(): number | null {
     return this.activeValue

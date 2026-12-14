@@ -123,3 +123,22 @@ test('clear empties the tabs and every state about them', () => {
   assert.equal(store.activeId, null)
   assert.equal(store.presenceOf(1), undefined)
 })
+
+test('reordering keeps the presence, the active tab and the hang state', () => {
+  // `applyUserOrder` used to rebuild the map with clear + set. Through the store's overrides that looks
+  // exactly like "every tab closed": presence dropped, activeId lost, hang reset. A reorder is not a close.
+  const { store, events } = make()
+  store.set(1, record(1))
+  store.set(2, record(2))
+  store.setActive(2)
+  store.setPresence(2, 'running')
+  store.hangEvent({ type: 'unresponsive', tabId: 2, at: Date.now() })
+  events.length = 0
+
+  store.reorder([2, 1])
+  assert.deepEqual([...store.keys()], [2, 1], 'the new order was not applied')
+  assert.equal(store.activeId, 2)
+  assert.equal(store.presenceOf(2), 'running')
+  assert.equal(store.hangState.tabId, 2)
+  assert.deepEqual(events, [], 'a reorder must not announce that anything was removed')
+})

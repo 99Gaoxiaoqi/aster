@@ -1,4 +1,4 @@
-# `src/main/browser-manager.ts` 八列分段表（2,914 行）
+# `src/main/browser-manager.ts` 八列分段表（2,915 行）
 
 > 作者 @Aster_dev · 卡 `#133` 第一步 · 基线 `e155a0a`（树 `3e4baa2b`）· **写这张表之前没有动任何代码**
 > 数分两种，不混：**量** = 脚本印的；**判** = 我读完那一段写的一句话。
@@ -15,7 +15,7 @@
 
 ```text
 ① 冻结值已等于现状，增长会红
-   arch-gates 里 `main/browser-manager.ts` 冻结在 **1,950** 逻辑行；同一把尺子现量也是 **1,950**（raw 2,914）。
+   arch-gates 里 `main/browser-manager.ts` 冻结在 **1,949** 逻辑行；同一把尺子现量也是 **1,949**（raw 2,915）。
    `#154/#155` 之后这是等式检查：冻结值和实测值不等就红，不再有“73 行余量”这回事。
 
 ② 12 段里没有"免费的一刀"
@@ -58,13 +58,13 @@ BrowserManager 实测 3,607 raw / 2,484 logic → 3,512 raw / 2,415 logic：净�
 | 5 | `sleepTab` → `selectionAction` | 917–941 · **25** | **13** | 取词入口与选中动作：`sleepTab` / `installSelectionBar` / `selectionAction`（3 个方法）。卡片三件套已随 `#161` 搬到 `selection-surface.ts`，这一行只剩取词那一段 | 源码 2（`ipc/selection-events.ts` `ipc/sleep.ts`）· 测试 0 · 外部 2 | 1 / 2 | 需先设计端口（0 跨段调用；仍要端口，因为文件外有 2 处调用） | 2 个字段。原表记的"8 个字段、7 个跨段"混进了已搬走的卡片三件套的字段（`selectionCard` `selectionCardAnchor` `selectionCardParentId`），现在这一段只剩取词入口那点状态 |
 | 6 | `capturePage` → `tabIdOfProcess` | 964–1049 · **86** | **49** | tab 查找与分组基础件：`capturePage` / `tabIdOfWebContents` / `assignGroup` / 可见性 / 视口 / 进程 id（9 个方法） | 源码 **14** · 测试 1（`tab-lookup.test.ts`）· 外部 **26** | **2 / 26** | 需先设计端口（3 跨段调用） | 只碰 2 个字段（`tabs` `groups`），但文件外 26 处、14 个文件在调 —— 字段少不等于便宜，**入向才是它的成本** |
 | 7 | `activate` → `refreshLinkMode` | 1051–1205 · **155** | **112** | 激活与 Quick Look：`activate` / `pageAreaFor` / `openQuickLook` / 链接状态（6 个方法） | 源码 14（含 6 个 renderer）· 测试 2 · 外部 9 | 9 / 9 | 需先设计端口（17 跨段调用） | 12 个字段**全部**跨段共用（`activeId` `contentBounds` `quickLook` `quickLookParentId` `splitId` `pageHidden` …）⇒ 这一段没有自己的状态 |
-| 8 | `discardQuickLook` → `applyReconciled` | 1207–1674 · **468** | **351** | 关闭 / 分组 / 排序 + 标签归属（32 个方法） | 源码 26 · 测试 3 · 外部 **101** | 19 / **101** | 需先设计端口（28 跨段调用） | 18 个字段，16 个跨段（`tabs` `groups` `liveOwners` `closedStack` `hangState` …）—— 全仓调用点最多的那一段 |
-| 9 | `applyPresence` → `readTab` | 1713–2198 · **486** | **297** | presence 与挂起状态机 + 导航 / shell 页 + 空闲挂起 + `readTab`（29 个方法） | 源码 29（含 8 个 renderer）· 测试 8 · 外部 53 | 12 / 53 | 需先设计端口（32 跨段调用） | 20 个字段，13 个跨段（`presence` `hangState` `hangTimer` `tabs` `liveOwners` …）。状态机四件套是一起的 |
-| 11 | `confirmAction` → `splitTabId` | 2200–2689 · **490** | **354** | 权限卡与确认动作 + 窗口生命周期（`close` `sessionState` `bindTab`）+ 分屏（11 个方法） | 源码 30 · 测试 11 · 外部 49 | 6 / 49 | 需先设计端口（30 跨段调用） | 29 个字段，18 个跨段（`permissions` `activeCards` `permissionTimers` `win` `tabs` …）—— 权限三张表是这一段自己的，但 `close`/`bindTab` 把窗口与标签都拉了进来 |
-| 12 | `setPageHidden` → `saveNow` | 2699–2838 · **140** | **101** | 布局 / 缩放 / `info` / 会话保存（10 个方法） | 源码 4（`ipc/layout.ts` `ipc/page.ts` `ipc/zoom.ts` `App.tsx`）· 测试 0 · 外部 4 | **63** / 4 | 需先设计端口（4 跨段调用） | 15 个字段，13 个跨段。**文件内入向 63 是全表最高** —— 这一段不属于"谁"，它是"谁都在调"的尾段（`publish` `scheduleSave` `saveNow` `info`） |
+| 8 | `discardQuickLook` → `applyReconciled` | 1207–1675 · **469** | **350** | 关闭 / 分组 / 排序 + 标签归属（32 个方法） | 源码 26 · 测试 3 · 外部 **101** | 19 / **101** | 需先设计端口（28 跨段调用） | 18 个字段，16 个跨段（`tabs` `groups` `liveOwners` `closedStack` `hangState` …）—— 全仓调用点最多的那一段 |
+| 9 | `applyPresence` → `readTab` | 1714–2199 · **486** | **297** | presence 与挂起状态机 + 导航 / shell 页 + 空闲挂起 + `readTab`（29 个方法） | 源码 29（含 8 个 renderer）· 测试 8 · 外部 53 | 12 / 53 | 需先设计端口（32 跨段调用） | 20 个字段，13 个跨段（`presence` `hangState` `hangTimer` `tabs` `liveOwners` …）。状态机四件套是一起的 |
+| 11 | `confirmAction` → `splitTabId` | 2201–2690 · **490** | **354** | 权限卡与确认动作 + 窗口生命周期（`close` `sessionState` `bindTab`）+ 分屏（11 个方法） | 源码 30 · 测试 11 · 外部 49 | 6 / 49 | 需先设计端口（30 跨段调用） | 29 个字段，18 个跨段（`permissions` `activeCards` `permissionTimers` `win` `tabs` …）—— 权限三张表是这一段自己的，但 `close`/`bindTab` 把窗口与标签都拉了进来 |
+| 12 | `setPageHidden` → `saveNow` | 2700–2839 · **140** | **101** | 布局 / 缩放 / `info` / 会话保存（10 个方法） | 源码 4（`ipc/layout.ts` `ipc/page.ts` `ipc/zoom.ts` `App.tsx`）· 测试 0 · 外部 4 | **63** / 4 | 需先设计端口（4 跨段调用） | 15 个字段，13 个跨段。**文件内入向 63 是全表最高** —— 这一段不属于"谁"，它是"谁都在调"的尾段（`publish` `scheduleSave` `saveNow` `info`） |
 
 > 第 10 行（`openAgentTab` → `closeAgentTab`）已由 `#170` 整段搬走 → `src/main/agent-tabs.ts`（159 raw / 98 logic），所以它不再是表里的一行；`#166` 之后这段是 82 raw / 65 logic，端口十个能力 / 三个参数。
-合计：14 行（11 段，第 4 段拆成 `4a–4d`；第 10 行已搬走）**1,727** 逻辑行（其中第 1 段 6 行与第 2 段重叠，按并集是 1,721）；文件 **1,950**（`#176` 之后）。两者之差 **229** = 段外部分 **229**，其中 prologue 1–270 **167** · 尾段 2839–2914 **38** · 段间空隙 942–963 **15** 与 1675–1712 **9**（其余空隙 407 / 845–855 / 880–881 / 888–895 / 899–906 / 910–916 / 1050 / 1206 / 2199 / 2690–2698 的 logic 全为 0）。
+合计：14 行（11 段，第 4 段拆成 `4a–4d`；第 10 行已搬走）**1,726** 逻辑行（其中第 1 段 6 行与第 2 段重叠，按并集是 1,720）；文件 **1,949**（`#176` 之后）。两者之差 **229** = 段外部分 **229**，其中 prologue 1–270 **167** · 尾段 2840–2915 **38** · 段间空隙 942–963 **15** 与 1676–1713 **9**（其余空隙 407 / 845–855 / 880–881 / 888–895 / 899–906 / 910–916 / 1050 / 1206 / 2200 / 2691–2699 的 logic 全为 0）。
 
 ## 2. 每格的数怎么来的
 
@@ -101,12 +101,12 @@ node scripts/segments.mjs src/main/browser-manager.ts \
 271-278             0        1          4           6   （与 271-406 是同一个注入面，不能单独搬）
 917-941             0        2†         2          13   （`#161` 之后只剩取词入口：原表 1008-1155 的 3 / 7 / 9 / 107 已作废）
 964-1049            3        2         29          49   ← 字段最少，但入向最散（`#176` 后这 6 个查找口已是 store 的读面）
-2200-2689          10        5         51         354   （自带状态最多的一段）
-2699-2838           4       13          4         101   （文件内入向 63：尾段）
+2201-2690          10        5         51         354   （自带状态最多的一段）
+2700-2839           4       13          4         101   （文件内入向 63：尾段）
 —— agent 标签三件套已于 `#170` 搬走（`agent-tabs.ts`）：端口方法 10 · 端口对象参数 1 · 构造参数 1，净减 38 raw / 24 logic
 ```
 
-† 这两格的「字段」填的是生成器的 state fields 总数（856-909 = 2 · 917-941 = 2）；其余四行沿用原表的「跨段共享」口径（2200-2689 = 5 · 2699-2838 = 13）。两种口径都写出来，别把 2 和 5 当成同一个量来比。
+† 这两格的「字段」填的是生成器的 state fields 总数（856-909 = 2 · 917-941 = 2）；其余四行沿用原表的「跨段共享」口径（2201-2690 = 5 · 2700-2839 = 13）。两种口径都写出来，别把 2 和 5 当成同一个量来比。
 
 读数只说到这里：`856-909`（原 945-998）曾是唯一一段"跨段调用 1、共享字段 2、文件外 1"都在个位数的段（已落地，见 4a-4d），
 而它要的规则（`tab-wake.ts`）已经在 `#95` 搬出去了 —— 它现在只是"适配"。

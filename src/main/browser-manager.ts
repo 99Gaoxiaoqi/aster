@@ -1481,18 +1481,19 @@ export class BrowserManager {
     const queue = order.map((tabId) => this.tabs.get(tabId)).filter((record): record is TabRecord => record !== undefined && !record.agent)
     if (queue.length !== users.length) return
     let cursor = 0
-    const next = new Map<number, TabRecord>()
+    const ordered: number[] = []
     for (const record of records) {
       if (record.agent) {
-        next.set(record.id, record)
+        ordered.push(record.id)
         continue
       }
       const replacement = queue[cursor]
       cursor += 1
-      if (replacement !== undefined) next.set(replacement.id, replacement)
+      if (replacement !== undefined) ordered.push(replacement.id)
     }
-    this.tabs.clear()
-    for (const [tabId, record] of next) this.tabs.set(tabId, record)
+    // Reordering is not closing: `reorder` rebuilds the entries and leaves presence, activeId and the
+    // hang state untouched (#176). A clear + set here wiped all three.
+    this.tabs.reorder(ordered)
   }
 
   listTabs(): TabInfo[] {
