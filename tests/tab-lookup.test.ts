@@ -159,23 +159,37 @@ const bodyOf = (source: string, signature: string): string => {
 
 
 test('each class lookup hands off to tab-lookup instead of keeping its own copy of the rule', () => {
-  const source = readFileSync(join(process.env.ASTER_REPO_ROOT ?? join(__dirname, '..'), 'src/main/browser-manager.ts'), 'utf8')
+  // #176 moved the map (and these five lookups) into TabStore. The rule is the same one, one file over:
+  // the store must not re-implement what tab-lookup.ts already does, and the manager must not either.
+  const root = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
+  const store = readFileSync(join(root, 'src/main/tab-store.ts'), 'utf8')
   const handOffs: Array<[string, string]> = [
-    ['tabIdOfWebContents(contentsId: number): number | null {', 'return tabIdOfWebContents(this.tabs, contentsId)'],
-    ['viewportOf(id: number): { width: number; height: number } | null {', 'return viewportOf(this.tabs, id)'],
-    ['webContentsOf(id: number): Electron.WebContents | null {', 'return webContentsOf(this.tabs, id)'],
-    ['processIdOf(id: number): number | null {', 'return processIdOf(this.tabs, id)'],
-    ['tabIdOfProcess(pid: number): number | null {', 'return tabIdOfProcess(this.tabs, pid)']
+    ['tabIdOfWebContents(contentsId: number): number | null {', 'return tabIdOfWebContents(this, contentsId)'],
+    ['viewportOf(id: number): { width: number; height: number } | null {', 'return viewportOf(this, id)'],
+    ['webContents(id: number): WebContents | null {', 'return webContentsOf(this, id)'],
+    ['processIdOf(id: number): number | null {', 'return processIdOf(this, id)'],
+    ['tabIdOfProcess(pid: number): number | null {', 'return tabIdOfProcess(this, pid)']
   ]
   for (const [declaration, call] of handOffs) {
     assert.deepEqual(
-      effectiveLines(bodyOf(source, declaration)),
+      effectiveLines(bodyOf(store, declaration)),
       [declaration, call, '}'],
       `${declaration} is no longer exactly the hand-off to tab-lookup. Expected its whole body to be the \`return\` and the brace`
     )
   }
-  // Positive control: the extractor reads method bodies, not comments. `capturePage` keeps real work in it.
-  assert.match(bodyOf(source, 'async capturePage(id: number, width: number)'), /capturePage\(\{ x: 0, y: 0/)
-  // And a method that is meant to stay put still has its own body, so "everything delegates" is not the shape.
-  assert.match(bodyOf(source, 'assignGroup(contentsIds: readonly number[], groupId: string | null)'), /tab\.groupId = next/)
+  // The manager keeps the same names for its callers and does nothing else in them.
+  const manager = readFileSync(join(root, 'src/main/browser-manager.ts'), 'utf8')
+  for (const [managerDeclaration, storeCall] of [
+    ['tabIdOfWebContents(contentsId: number): number | null {', 'return this.tabs.tabIdOfWebContents(contentsId)'],
+    ['viewportOf(id: number): { width: number; height: number } | null {', 'return this.tabs.viewportOf(id)'],
+    ['webContentsOf(id: number): Electron.WebContents | null {', 'return this.tabs.webContents(id)'],
+    ['processIdOf(id: number): number | null {', 'return this.tabs.processIdOf(id)'],
+    ['tabIdOfProcess(pid: number): number | null {', 'return this.tabs.tabIdOfProcess(pid)']
+  ] as Array<[string, string]>) {
+    assert.deepEqual(effectiveLines(bodyOf(manager, managerDeclaration)), [managerDeclaration, storeCall, '}'])
+  }
+  // Positive controls: the capture's real work now lives in the store, and a method meant to stay put
+  // still has its own body, so "everything delegates" is not the shape.
+  assert.match(bodyOf(store, 'async capturePage(id: number, width: number)'), /capturePage\(\{ x: 0, y: 0/)
+  assert.match(bodyOf(manager, 'assignGroup(contentsIds: readonly number[], groupId: string | null)'), /tab\.groupId = next/)
 })
