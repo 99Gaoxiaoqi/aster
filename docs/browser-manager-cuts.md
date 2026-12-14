@@ -60,10 +60,10 @@ BrowserManager 实测 3,607 raw / 2,484 logic → 3,512 raw / 2,415 logic：净�
 | 7 | `activate` → `refreshLinkMode` | 1106–1260 · **155** | **112** | 激活与 Quick Look：`activate` / `pageAreaFor` / `openQuickLook` / 链接状态（6 个方法） | 源码 14（含 6 个 renderer）· 测试 2 · 外部 9 | 9 / 9 | 需先设计端口（17 跨段调用） | 12 个字段**全部**跨段共用（`activeId` `contentBounds` `quickLook` `quickLookParentId` `splitId` `pageHidden` …）⇒ 这一段没有自己的状态 |
 | 8 | `discardQuickLook` → `applyReconciled` | 1262–1736 · **475** | **358** | 关闭 / 分组 / 排序 + 标签归属（32 个方法） | 源码 26 · 测试 3 · 外部 **101** | 19 / **101** | 需先设计端口（28 跨段调用） | 18 个字段，16 个跨段（`tabs` `groups` `liveOwners` `closedStack` `hangState` …）—— 全仓调用点最多的那一段 |
 | 9 | `applyPresence` → `readTab` | 1776–2281 · **506** | **317** | presence 与挂起状态机 + 导航 / shell 页 + 空闲挂起 + `readTab`（29 个方法） | 源码 29（含 8 个 renderer）· 测试 8 · 外部 53 | 12 / 53 | 需先设计端口（32 跨段调用） | 20 个字段，13 个跨段（`presence` `hangState` `hangTimer` `tabs` `liveOwners` …）。状态机四件套是一起的 |
-| 10 | ~~`openAgentTab` → `closeAgentTab`~~ | — | — | **已搬走（`#170`）**：agent 标签三件套 → `src/main/agent-tabs.ts`（159 raw / 98 logic） | 现在由 `AgentTabs` 承担；调用点经 `manager.agentTabs` 走，类里不留委托 | — | — | 端口十个能力 / 三个参数（+ 一个构造参数），见 `#169` |
 | 11 | `confirmAction` → `splitTabId` | 2283–2772 · **490** | **354** | 权限卡与确认动作 + 窗口生命周期（`close` `sessionState` `bindTab`）+ 分屏（11 个方法） | 源码 30 · 测试 11 · 外部 49 | 6 / 49 | 需先设计端口（30 跨段调用） | 29 个字段，18 个跨段（`permissions` `activeCards` `permissionTimers` `win` `tabs` …）—— 权限三张表是这一段自己的，但 `close`/`bindTab` 把窗口与标签都拉了进来 |
 | 12 | `setPageHidden` → `saveNow` | 2782–2921 · **140** | **101** | 布局 / 缩放 / `info` / 会话保存（10 个方法） | 源码 4（`ipc/layout.ts` `ipc/page.ts` `ipc/zoom.ts` `App.tsx`）· 测试 0 · 外部 4 | **63** / 4 | 需先设计端口（4 跨段调用） | 15 个字段，13 个跨段。**文件内入向 63 是全表最高** —— 这一段不属于"谁"，它是"谁都在调"的尾段（`publish` `scheduleSave` `saveNow` `info`） |
 
+> 第 10 行（`openAgentTab` → `closeAgentTab`）已由 `#170` 整段搬走 → `src/main/agent-tabs.ts`（159 raw / 98 logic），所以它不再是表里的一行；`#166` 之后这段是 82 raw / 65 logic，端口十个能力 / 三个参数。
 合计：14 行（11 段，第 4 段拆成 `4a–4d`；第 10 行已搬走）**1,762** 逻辑行（其中第 1 段 6 行与第 2 段重叠，按并集是 1,756）；文件 **2,018**（`#170` 之后）。两者之差 **262** = 段外部分 **262**，其中 prologue 1–317 **199** · 尾段 2922–2997 **38** · 段间空隙 990–1011 **15** 与 1737–1775 **10**（其余空隙 454 / 893–903 / 928–929 / 936–943 / 947–954 / 958–964 / 1105 / 1261 / 2282 / 2773–2781 的 logic 全为 0）。
 
 ## 2. 每格的数怎么来的
