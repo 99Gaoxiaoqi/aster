@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, Menu, Notification, WebContentsView, clipboard, session, shell } from 'electron'
+import { BrowserWindow, Menu, WebContentsView, clipboard, session, shell } from 'electron'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { NetworkLog } from './network-log'
 import type {
@@ -58,7 +58,6 @@ import {
 } from '../shared/agent-visuals'
 import { next, presenceOf, shouldSettleAfterStop, SETTLE_EVENT_ON_STOP, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
 import { glideMs, pointerOnCursor, type CursorPoint } from '../shared/agent-cursor'
-import { DEFAULT_WAKE_LIMITS, planWake, type WakeTab } from './tab-wake-budget'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
 import {
@@ -72,7 +71,6 @@ import {
   type HangState
 } from './page-hang'
 import { SEARCH_PROBE_SCRIPT } from './site-search-probe'
-import { wakeTabView } from './wake-tab-view'
 import { isTranslatablePage, selectionProblem, type TranslateInto } from './translate'
 import {
   batchBlocks,
@@ -105,6 +103,7 @@ import { scrubUrl, type ActivityInput } from './activity-log'
 import { accessFor, decideOpenAgentTab, openTabRefusal, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
 import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
+import { wakeForTab } from './tab-wake'
 import { createSources, type WindowSources } from './sources'
 
 interface TabRecord {
@@ -963,97 +962,14 @@ export class BrowserManager {
   }
 
   /**
-   * Wake the tabs that have to sleep so `id` can hold a page, and say which ones slept.
+   * Wake the tabs that have to sleep so `id` can hold a page.
    *
-   * The limit is on pages that are *loaded*, not on tabs that exist: twenty restored tabs are cheap until
-   * twenty renderers are alive. `planWake` decides (and is testable); this only carries it out, because a
-   * module that calls `webContents` cannot be tested without the thing under test.
-   *
-   * A plan that queues is not retried here: the caller is a person clicking a tab or an agent opening one,
-   * and both have somewhere to report "no room". Silently ignoring it would be the defect this replaces.
+   * The work moved to `tab-wake` (#89, S1): this class is the composition root of the browser, and running a
+   * plan against the records is not part of assembling one. The method stays because three call sites inside
+   * this class ask for it, and they read better as a method than as a module import at each of them.
    */
   private applyWakeBudget(id: number): string[] {
-    // The mapping lives in `wake-tab-view` because that is where both bugs were: `pinned: false` for
-    // every tab, then `includes(record.suspendedUrl ?? '')`, which for an awake tab is `includes('')`
-    // and therefore false for every real pin. Both looked right and neither had a failing test.
-    const pinnedTabUrls = [...this.tabs.values()]
-      .filter((record) => record.pinned && record.suspendedUrl === null && record.url.trim() !== '')
-      .map((record) => record.url)
-    const tabs: WakeTab[] = wakeTabView(
-      [...this.tabs.values()].map((record) => ({
-        id: record.id,
-        agent: record.agent,
-        suspendedUrl: record.suspendedUrl,
-        url: record.url,
-        lastActiveAt: record.lastActiveAt
-      })),
-      // Two kinds of pin protect a page: a url the person saved in the fixed strip, and a *tab* the person
-      // pinned. The second is a live page with no saved url, so it is added from the records themselves.
-      [...(this.pinnedUrls?.() ?? []), ...pinnedTabUrls]
-    )
-    const target = tabs.find((tab) => tab.id === String(id))
-    // The tab being woken is reported as asleep before the plan runs, because that is the question being
-    // asked ("may it wake?") - and `already-awake` is an answer, not a failure.
-    if (target !== undefined) target.awake = false
-    const plan = planWake(tabs, String(id), DEFAULT_WAKE_LIMITS)
-
-    if (plan.outcome !== 'wake') {
-      // Said out loud. The first version of this returned `[]` for both `queue` and `refuse`, so a person
-      // clicking a tab got nothing at all - no switch, no message, no trace. (Found by review, not by a
-      // test: the module is tested, the call site was not.)
-      // A person clicked a tab. Saying nothing - which the first version did for both `queue` and
-      // `refuse` - makes the click look broken. The note is a system notification rather than anything
-      // inside the window, because the window's appearance is frozen this round and the tab strip has
-      // nowhere to put a sentence.
-      const why =
-        plan.outcome === 'queue'
-          ? '没有可以休眠的标签腾出名额：固定标签和正在使用的标签都不能动'
-          : plan.reason === 'already-awake'
-            ? '这个标签已经是活的'
-            : '这个标签已经不在了'
-      console.warn(`[wake] tab #${id} could not be woken: ${why}`)
-      if (plan.outcome === 'queue' && Notification.isSupported()) {
-        new Notification({ title: '这个标签暂时打不开', body: why }).show()
-      }
-      return []
-    }
-
-    const slept: string[] = []
-    const skipped: string[] = []
-    const candidates = [...plan.suspend]
-    // `planWake` spends a slot per victim; a victim that cannot actually be put to sleep (a blank page, an
-    // internal page) frees nothing, so the next candidate is tried rather than the budget silently staying
-    // over its limit.
-    const fallback = tabs
-      .filter((tab) => tab.awake && tab.id !== String(id) && !tab.pinned)
-      .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
-      .map((tab) => tab.id)
-    for (const victimId of [...candidates, ...fallback]) {
-      if (slept.length >= plan.suspend.length) break
-      if (slept.includes(victimId)) continue
-      const record = this.tabs.get(Number(victimId))
-      if (!record || record.suspendedUrl !== null) continue
-      const url = record.view.webContents.isDestroyed() ? '' : record.view.webContents.getURL()
-      // `about:blank` is not a page to come back to. A tab sitting on it has nothing worth suspending:
-      // storing it would make the tab wake up blank, and the list would then report `about:blank` as its
-      // address - the hole #6 closed for the idle sweep, reachable here now that agent tabs ask the
-      // budget at creation. With the about:blank warm-up before a page loads (#63), a sibling agent tab
-      // opened moments earlier is exactly in that window, so "suspended" would mean "lost the url".
-      if (url === '' || url === 'about:blank' || url.startsWith('aster://')) {
-        skipped.push(victimId)
-        continue
-      }
-      record.suspendedUrl = url
-      void record.view.webContents.loadURL('about:blank').catch(() => undefined)
-      slept.push(victimId)
-    }
-    if (skipped.length > 0) {
-      // The count is reported because the plan and the outcome can disagree: "three were supposed to sleep"
-      // and "two did" is the kind of difference that is invisible until the machine swaps.
-      console.warn(`[wake] ${skipped.length} planned victim(s) had nothing to suspend: ${skipped.join(', ')}`)
-    }
-    if (slept.length > 0) console.log(`[wake] suspended ${slept.length} tab(s) to make room for #${id}`)
-    return slept
+    return wakeForTab(id, this.tabs, this.pinnedUrls?.() ?? [])
   }
 
   /**
