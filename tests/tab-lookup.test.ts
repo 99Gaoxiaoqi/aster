@@ -130,6 +130,11 @@ test('tabIdOfProcess names the tab whose process it is, and stops answering when
  * A source assertion, because `BrowserManager` imports `electron` and cannot be constructed in this suite -
  * the alternative is no check at all. Without it the rules would be pinned in one file while the class grew
  * a second copy of them, or stopped calling the module entirely, and every test above would stay green.
+ *
+ * The body is read with its comments removed. Without that, `// return tabIdOfWebContents(this.tabs, contentsId)`
+ * followed by `return null` satisfies a plain `includes` - and commenting the real line out while trying a
+ * temporary return value is the most ordinary half-finished state there is. A check that a comment can
+ * satisfy is a check on spelling, not on behaviour.
  */
 const bodyOf = (source: string, signature: string): string => {
   const lines = source.split(/\r?\n/)
@@ -138,7 +143,27 @@ const bodyOf = (source: string, signature: string): string => {
   let end = start + 1
   while (end < lines.length && lines[end] !== '  }') end += 1
   assert.ok(end < lines.length, `${signature} does not close on a line of its own, so its body cannot be bounded`)
-  return lines.slice(start, end + 1).join('\n')
+  return withoutComments(lines.slice(start, end + 1)).join('\n')
+}
+
+/** Code lines only: `//` lines and whole block comments are dropped, so a commented-out call cannot count. */
+const withoutComments = (lines: string[]): string[] => {
+  const kept: string[] = []
+  let inBlock = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (inBlock) {
+      if (trimmed.includes('*/')) inBlock = false
+      continue
+    }
+    if (trimmed.startsWith('/*')) {
+      if (!trimmed.includes('*/')) inBlock = true
+      continue
+    }
+    if (trimmed.startsWith('//')) continue
+    kept.push(line)
+  }
+  return kept
 }
 
 test('each class lookup hands off to tab-lookup instead of keeping its own copy of the rule', () => {
