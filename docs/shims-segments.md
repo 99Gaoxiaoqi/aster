@@ -6,24 +6,24 @@ into its own module and left the shim as a router. The numbers below are raw lin
 `git show <sha>:src/main/extensions/shims.ts | wc -l`-equivalent (`Measure-Object -Line` on the same
 content, which counts lines the same way).
 
-| cut | commit | what left the file | raw lines | non-blank lines |
-|---|---|---|---|---|
-| - | before the chain | (starting point) | - | - |
-| 1 of 6 | `e004cfc` | bookmarks, history | 843 | 790 |
-| 2 of 6 | `e3d22db` | tabs, tabGroups, proxy | 617 | 581 |
-| 3 of 6 | `71e92c1` | identity, offscreen, runtime, sessions | 534 | 503 |
-| 4 of 6 | `db3c45c` | downloads | 364 | 341 |
-| 5 of 6 | `45205b0` | debugger | 285 | 265 |
-| 6 of 6 | `ee3e013` | management | 240 | 222 |
+| cut | commit | what left the file | raw (`wc -l`) | non-blank | blank |
+|---|---|---|---|---|---|
+| 1 of 6 | `e004cfc` | bookmarks, history | 842 | 790 | 52 |
+| 2 of 6 | `e3d22db` | tabs, tabGroups, proxy | 616 | 581 | 35 |
+| 3 of 6 | `71e92c1` | identity, offscreen, runtime, sessions | 533 | 503 | 30 |
+| 4 of 6 | `db3c45c` | downloads | 363 | 341 | 22 |
+| 5 of 6 | `45205b0` | debugger | 284 | 265 | 19 |
+| 6 of 6 | `ee3e013` | management | 239 | 222 | 17 |
 
-Both columns are measured at that commit with `git show <sha>:src/main/extensions/shims.ts`; "raw" is
-every line including blanks, "non-blank" drops empty lines. They are two counters with one name, so the
-table carries both instead of choosing one and calling it raw.
+`raw` is `wc -l` - the convention the rest of this repository uses (`agent/index.ts` 2,404,
+`src/main/index.ts` 2,455). `non-blank` is `grep -c "[^[:space:]]"`. `blank` is the difference, so the
+two columns can be checked against each other without trusting either one.
 
-On `87f1a49` (main when this was written) the file is **240 raw / 222 non-blank** - the same bytes as
-`ee3e013`. Nothing was added back after the chain; an earlier draft of this page said so because it
-compared a raw count at one commit against a non-blank count at another. That is the exact mistake this
-page exists to prevent, so it is written down here rather than quietly fixed.
+On `87f1a49` (main when this was written) the file is **239 raw / 222 non-blank / 17 blank** - the same
+bytes as `ee3e013`. An earlier draft of this page said the chain had "added lines back": that was a raw
+count at one commit compared against a non-blank count at another. It is written down here instead of
+being quietly fixed, because the page exists to stop exactly that.
+
 ## What the numbers do and do not say
 
 - They are **raw** line counts, not the gate's logic-line count. The gate counts logic lines (non-blank,
@@ -38,9 +38,14 @@ page exists to prevent, so it is written down here rather than quietly fixed.
 ## How to re-measure
 
 ```text
-git show <sha>:src/main/extensions/shims.ts | wc -l          # raw, POSIX
-(git show <sha>:src/main/extensions/shims.ts).Count          # raw, PowerShell Measure-Object -Line
-node scripts/arch-gates.mjs                                  # the gate's own logic-line count for HEAD
+# raw: one line per newline (POSIX convention used by this repository)
+git show <sha>:src/main/extensions/shims.ts | wc -l
+
+# non-blank: lines with at least one non-space character
+git show <sha>:src/main/extensions/shims.ts | grep -c '[^[:space:]]'
+
+# the gate's own logic-line count for HEAD (a third number, not either column above)
+node scripts/arch-gates.mjs
 ```
 
 If a future cut lands, add its row rather than rewriting the table: the value of this page is the
