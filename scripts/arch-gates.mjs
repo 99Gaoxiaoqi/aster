@@ -286,7 +286,7 @@ function frozenMismatch(path, frozen, logic, total, label) {
   return `${path} ${direction} ${frozen}->${logic} logic lines (${total} total), ${amount} ${relation} ${label}${fix}`
 }
 const GRANDFATHERED = new Map([
-  ['main/index.ts', 1662],
+  ['main/index.ts', 1529],
   ['main/browser-manager.ts', 2484],
   ['agent/index.ts', 1771],
   ['renderer/src/messages.ts', 1970],
@@ -306,7 +306,7 @@ for (const file of files) {
   const logic = logicLines(text)
   if (frozen === undefined && logic > FILE_CEILING) overCeiling.push(`${path} ${logic} logic lines (${total} total)`)
   if (frozen !== undefined && logic !== frozen) frozenDrift.push(frozenMismatch(path, frozen, logic, total, 'the frozen value'))
-  if (frozen !== undefined && frozen > FILE_CEILING && logic <= FILE_CEILING) shrunk.push(path)
+  if (frozen !== undefined && logic <= FILE_CEILING && !shrunk.includes(path)) shrunk.push(path)
 }
 const violations = [...overCeiling, ...frozenDrift]
 if (shrunk.length > 0) violations.push(`drop from list: ${shrunk.join(', ')}`)
@@ -320,8 +320,8 @@ gate(
 
 /**
  * The composition root stays a composition root. `src/main/index.ts` is the assembly line; the numbers
- * below belong to a tree, not to today: **1,662 logic lines** on `9229429` (2026-12-14, after #151 cut 1
- * moved the page services out). The import count that used to sit here was dropped in `#154`: the 100 in it
+ * below belong to a tree, not to today: **1,529 logic lines** on `10c3c2c` (2026-12-14, after #151 cut 2
+ * moved the network services out). The import count that used to sit here was dropped in `#154`: the 100 in it
  * counted only the first import block (`^import ` up to line 163), while the file has 114 such lines spread to
  * line 186 - a number whose scope nobody could recompute is exactly what `#152` removed from the line above.
  * The gate keeps the ceiling equal to the current count: a file that moves without the number moving
@@ -333,7 +333,7 @@ const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootText = readFileSync(compositionRoot, 'utf8')
 const rootTotal = rootText.split(String.fromCharCode(10)).length
 const rootLogic = logicLines(rootText)
-const ROOT_CEILING = 1662
+const ROOT_CEILING = 1529
 gate(
   'composition-root-does-not-grow',
   rootLogic === ROOT_CEILING,

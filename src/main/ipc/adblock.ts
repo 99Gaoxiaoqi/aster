@@ -16,9 +16,10 @@
  *               starts from zero because "blocked in this run" is the honest reading of a reset.
  *   refreshLists passes zero age: a click on "refresh" is a request for the network, not a cache lookup.
  *
- * Why these five fields come through the door: `adblock`, `subscriptions` and the `blockedCounts` map
- * are module-level state of the composition root; `adblockState` and `syncSubscriptions` are functions
- * over that same state. Any copy here would be a second source of truth.
+ * Why these five fields come through the door: `adblock` and `subscriptions` are created by the
+ * composition root in bootstrap, while `blockedCounts` and `syncSubscriptions` belong to the network
+ * services (`src/main/net.ts`); `adblockState` wraps that same store. Any copy here would be a second
+ * source of truth.
  *
  * Registration: called from inside `registerIpc()` where these seven handlers used to sit, in the same
  * synchronous stretch as the first page load.
