@@ -11,6 +11,8 @@
  * the line's own text as well; the number is the part that is allowed to rot.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import {
@@ -120,4 +122,39 @@ test('tabIdOfProcess names the tab whose process it is, and stops answering when
   assert.equal(tabIdOfProcess(records, 1234), null, 'an unknown pid answered a tab')
   // A destroyed tab is not "ours" any more: the pid loop goes through processIdOf, which answers null for it.
   assert.equal(tabIdOfProcess(recordsOf(record(4, { contentsId: 404, pid: 500, destroyed: true })), 500), null)
+})
+
+/**
+ * The five methods are still reachable from the class, and each one hands off to this module.
+ *
+ * A source assertion, because `BrowserManager` imports `electron` and cannot be constructed in this suite -
+ * the alternative is no check at all. Without it the rules would be pinned in one file while the class grew
+ * a second copy of them, or stopped calling the module entirely, and every test above would stay green.
+ */
+const bodyOf = (source: string, signature: string): string => {
+  const lines = source.split(/\r?\n/)
+  const start = lines.findIndex((line) => line.trimStart().startsWith(signature))
+  assert.ok(start >= 0, `missing signature: ${signature}`)
+  let end = start + 1
+  while (end < lines.length && lines[end] !== '  }') end += 1
+  assert.ok(end < lines.length, `${signature} does not close on a line of its own, so its body cannot be bounded`)
+  return lines.slice(start, end + 1).join('\n')
+}
+
+test('each class lookup hands off to tab-lookup instead of keeping its own copy of the rule', () => {
+  const source = readFileSync(join(process.env.ASTER_REPO_ROOT ?? join(__dirname, '..'), 'src/main/browser-manager.ts'), 'utf8')
+  const handOffs: Array<[string, string]> = [
+    ['tabIdOfWebContents(contentsId: number)', 'return tabIdOfWebContents(this.tabs, contentsId)'],
+    ['viewportOf(id: number)', 'return viewportOf(this.tabs, id)'],
+    ['webContentsOf(id: number)', 'return webContentsOf(this.tabs, id)'],
+    ['processIdOf(id: number)', 'return processIdOf(this.tabs, id)'],
+    ['tabIdOfProcess(pid: number)', 'return tabIdOfProcess(this.tabs, pid)']
+  ]
+  for (const [signature, expected] of handOffs) {
+    assert.ok(bodyOf(source, signature).includes(expected), `${signature} no longer hands off to tab-lookup: ${expected}`)
+  }
+  // Positive control: the extractor reads method bodies, not comments. `capturePage` keeps real work in it.
+  assert.match(bodyOf(source, 'async capturePage(id: number, width: number)'), /capturePage\(\{ x: 0, y: 0/)
+  // And a method that is meant to stay put still has its own body, so "everything delegates" is not the shape.
+  assert.match(bodyOf(source, 'assignGroup(contentsIds: readonly number[], groupId: string | null)'), /tab\.groupId = next/)
 })
