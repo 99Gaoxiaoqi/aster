@@ -31,77 +31,23 @@ import { CRX_EVENT, CRX_INVOKE, METHOD_PERMISSION, type CrxEvent } from '../../s
 import type { Bookmark } from '../bookmark-store'
 import type { DownloadRecord } from '../download-store'
 import type { Visit } from '../history-store'
-import type { TabGroupInfo, TabInfo } from '../../shared/types'
+import type { TabGroupInfo } from '../../shared/types'
 import { DEFAULT_GROUP_COLOR } from '../../shared/user-groups'
-import type { ProxySettings } from '../../shared/types'
 
-import {
-  bookmarkEvents,
-  bookmarkId,
-  chromeChildren,
-  chromeNode,
-  chromeTree,
-  createBookmarkInput,
-  isRootId,
-  recentBookmarks,
-  searchBookmarks,
-  urlOfId
-} from './bookmarks'
-import { searchHistory, topSites, visitItems } from './history'
+import { bookmarkEvents } from './bookmarks'
+import { topSites } from './history'
 import { extensionInfo, managementEvents, type ManagedRow } from './management'
-import type { ExtensionManager } from './manager'
 import type { LocalManifest } from './manifest'
-import { recentlyClosed, closedTabOf, type ClosedTab } from './sessions'
+import { recentlyClosed, closedTabOf } from './sessions'
 import { OffscreenDocuments } from './offscreen'
 import { PROXY_DEFAULTS } from '../proxy'
 import { chromeDownloadView } from '../download-chrome-view'
 import { proxyConfigOf, proxySettingsOf } from './chrome-proxy'
 import { launchWebAuthFlow } from './web-auth'
+import { BookmarksAndHistoryShim } from './shims-bookmarks'
+import type { ShimsHost } from './shims-host'
 
-/** What the shim needs of the app: the stores, and the two things only the window layer can do. */
-export interface ShimsHost {
-  session: Session
-  manager: ExtensionManager
-  /** `chrome.declarativeNetRequest`, when the session has an engine (the browsing one does). */
-  dnr?: { call: (extensionId: string, method: string, args: unknown[]) => Promise<unknown> }
-  bookmarks: () => readonly Bookmark[]
-  addBookmark: (url: string, title: string) => Bookmark | null
-  renameBookmark: (url: string, title: string) => Bookmark | null
-  removeBookmark: (url: string) => boolean
-  history: () => readonly Visit[]
-  addVisit: (url: string) => void
-  removeVisits: (match: (visit: Visit) => boolean) => number
-  clearHistory: () => void
-  closedTabs: () => readonly ClosedTab[]
-  restoreClosed: (url: string) => void
-  /** The tab strip. Absent in a session that never sees browser tabs. */
-  tabs?: {
-    forWebContents: (webContentsId: number) => TabInfo | null
-    list: () => readonly TabInfo[]
-    groups: () => TabGroupInfo[]
-    visible: (groupId: string) => boolean
-    createGroup: (name: string, color: string) => TabGroupInfo | null
-    assignGroup: (webContentsIds: readonly number[], groupId: string | null) => boolean
-    renameGroup: (id: string, name: string) => TabGroupInfo[]
-    setGroupColor: (id: string, color: string) => TabGroupInfo[]
-    setGroupCollapsed: (id: string, collapsed: boolean) => TabGroupInfo[]
-  }
-  proxy?: {
-    get: () => ProxySettings
-    set: (next: ProxySettings) => ProxySettings | null
-  }
-  downloads?: {
-    list: () => readonly DownloadRecord[]
-    get: (id: string) => DownloadRecord | undefined
-    start: (url: string) => string | null
-    pause: (id: string) => boolean
-    resume: (id: string) => boolean
-    cancel: (id: string) => boolean
-    remove: (id: string) => boolean
-  }
-  /** The browser window's id, for chrome.windows references in query results. */
-  windowId?: () => number
-}
+export type { ShimsHost } from './shims-host'
 
 interface Caller {
   extensionId: string
@@ -180,8 +126,7 @@ const matchesFilter = (pattern: string, value: string): boolean => {
   }
 }
 
-export class ExtensionShims {
-  private readonly host: ShimsHost
+export class ExtensionShims extends BookmarksAndHistoryShim {
   /** The management list as last broadcast, so the next change can say what changed. */
   private managed: ManagedRow[] = []
   /** Chrome download ids are numbers; the store keys rows by string ids. One registry per run. */
@@ -195,7 +140,7 @@ export class ExtensionShims {
   private readonly offscreen: OffscreenDocuments
 
   constructor(host: ShimsHost) {
-    this.host = host
+    super(host)
     this.offscreen = new OffscreenDocuments(host.session)
   }
 
@@ -309,131 +254,6 @@ export class ExtensionShims {
         throw new Error(`Unknown method ${method}`)
     }
   }
-
-  private bookmarks(method: string, args: unknown[]): unknown {
-    const all = this.host.bookmarks()
-    switch (method) {
-      case 'bookmarks.getTree':
-        return [chromeTree(all)]
-      case 'bookmarks.get': {
-        const ids = Array.isArray(args[0]) ? (args[0] as string[]) : [String(args[0])]
-        return ids.map((id) => {
-          const node = chromeNode(all, id, id === '0')
-          if (node === undefined) throw new Error("Can't find bookmark for id.")
-          return node
-        })
-      }
-      case 'bookmarks.getChildren': {
-        const children = chromeChildren(all, String(args[0]))
-        if (children === undefined) throw new Error("Can't find bookmark for id.")
-        return children
-      }
-      case 'bookmarks.getRecent':
-        return recentBookmarks(all, Number(args[0] ?? 0))
-      case 'bookmarks.getSubTree': {
-        const node = chromeNode(all, String(args[0]), true)
-        if (node === undefined) throw new Error("Can't find bookmark for id.")
-        return [node]
-      }
-      case 'bookmarks.search':
-        return searchBookmarks(
-          all,
-          (args[0] ?? '') as string | { query?: string; url?: string; title?: string }
-        )
-      case 'bookmarks.create': {
-        const details = (args[0] ?? {}) as { parentId?: string; title?: string; url?: string }
-        const input = createBookmarkInput(details)
-        if ('problem' in input) throw new Error(input.problem)
-        const saved = this.host.addBookmark(input.url, input.title)
-        if (saved === null) throw new Error('The bookmark could not be saved.')
-        this.bookmarksChanged(all)
-        return chromeNode(this.host.bookmarks(), bookmarkId(saved.url), false)
-      }
-      case 'bookmarks.update': {
-        const id = String(args[0])
-        const changes = (args[1] ?? {}) as { title?: string; url?: string }
-        const url = urlOfId(id)
-        if (url === null || isRootId(id)) throw new Error("Can't find bookmark for id.")
-        if (changes.url !== undefined && changes.url !== url) {
-          // The id is derived from the url, so a new address is a new node: remove and add, which is
-          // what Chrome does for an address change, at the cost of the original addedAt.
-          const existing = this.host.bookmarks().find((bookmark) => bookmark.url === url)
-          if (existing === undefined) throw new Error("Can't find bookmark for id.")
-          this.host.removeBookmark(url)
-          this.host.addBookmark(changes.url, changes.title ?? existing.title)
-          this.bookmarksChanged(all)
-          return chromeNode(this.host.bookmarks(), bookmarkId(changes.url), false)
-        }
-        if (changes.title !== undefined) {
-          const saved = this.host.renameBookmark(url, changes.title)
-          if (saved === null) throw new Error("Can't find bookmark for id.")
-          this.bookmarksChanged(all)
-        }
-        return chromeNode(this.host.bookmarks(), id, false)
-      }
-      case 'bookmarks.remove':
-      case 'bookmarks.removeTree': {
-        const id = String(args[0])
-        const url = urlOfId(id)
-        if (url === null || isRootId(id)) throw new Error("Can't find bookmark for id.")
-        if (!this.host.removeBookmark(url)) throw new Error("Can't find bookmark for id.")
-        this.bookmarksChanged(all)
-        return undefined
-      }
-      case 'bookmarks.move':
-        // Honest refusal: the store is one flat, newest-first list. A "move" that did nothing would
-        // be reported as success by a sync extension that then trusts its own cache.
-        throw new Error('chrome.bookmarks.move is not supported: Aster bookmarks have no folders.')
-      default:
-        throw new Error(`Unknown method ${method}`)
-    }
-  }
-
-  private history(method: string, args: unknown[]): unknown {
-    const visits = this.host.history()
-    switch (method) {
-      case 'history.search':
-        return searchHistory(
-          visits,
-          (args[0] ?? {}) as { text?: string; startTime?: number; endTime?: number; maxResults?: number },
-          Date.now()
-        )
-      case 'history.getVisits':
-        return visitItems(visits, String((args[0] as { url?: string } | undefined)?.url ?? ''))
-      case 'history.addUrl': {
-        const url = String((args[0] as { url?: string } | undefined)?.url ?? '')
-        if (!/^https?:/i.test(url)) throw new Error('Only http and https pages are recorded.')
-        this.host.addVisit(url)
-        this.broadcast(
-          'history.onVisited',
-          [{ id: `h_${Buffer.from(url, 'utf8').toString('base64url')}`, url, title: url, lastVisitTime: Date.now(), visitCount: 1, typedCount: 0 }],
-          'history'
-        )
-        return undefined
-      }
-      case 'history.deleteUrl': {
-        const url = String((args[0] as { url?: string } | undefined)?.url ?? '')
-        this.host.removeVisits((visit) => visit.url === url)
-        this.broadcast('history.onVisitRemoved', [{ allHistory: false, urls: [url] }], 'history')
-        return undefined
-      }
-      case 'history.deleteRange': {
-        const range = (args[0] ?? {}) as { startTime?: number; endTime?: number }
-        const from = range.startTime ?? 0
-        const to = range.endTime ?? Number.POSITIVE_INFINITY
-        this.host.removeVisits((visit) => visit.visitedAt >= from && visit.visitedAt <= to)
-        this.broadcast('history.onVisitRemoved', [{ allHistory: false, urls: this.host.history().map((visit) => visit.url) }], 'history')
-        return undefined
-      }
-      case 'history.deleteAll':
-        this.host.clearHistory()
-        this.broadcast('history.onVisitRemoved', [{ allHistory: true }], 'history')
-        return undefined
-      default:
-        throw new Error(`Unknown method ${method}`)
-    }
-  }
-
 
   // --- tabs and tab groups ------------------------------------------------
 
