@@ -15,7 +15,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { bodyOf, lineOf } from './support/source-window.js'
+import { bodyOf, codeOnly, lineOf } from './support/source-window.js'
 
 const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
@@ -24,9 +24,23 @@ if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 // would hide the day a boundary starts depending on the newline form.
 const read = (rel: string): string => readFileSync(path.join(ROOT, rel), 'utf8')
 
+/**
+ * A window, with its comments removed: what it *does*, not what it says.
+ *
+ * The floor inside `bodyOf` is measured on the raw slice on purpose - a floor calibrated against stripped text
+ * would drift every time a comment is edited, and its job is to notice a cut, not a tidy-up. Stripping after
+ * the floor is checked keeps both: a truncation still trips the floor, and `// resumeRun(id)` no longer reads
+ * like `resumeRun(id)` to `indexOf`.
+ */
+const bodyCode = (source: string, signature: string, minChars: number): string =>
+  codeOnly(bodyOf(source, signature, minChars))
+
+const lineCode = (source: string, signature: string, minChars: number): string =>
+  codeOnly(lineOf(source, signature, minChars))
+
 test('runOnce refuses image history before it resolves the endpoint or spawns', () => {
   const source = read('src/agent/engines/cli.ts')
-  const runOnce = bodyOf(source, 'const runOnce = async (', 4_000)
+  const runOnce = bodyCode(source, 'const runOnce = async (', 4_000)
   const refusal = runOnce.indexOf('does not support image input')
   assert.ok(refusal >= 0, 'the CLI runner must name the refusal itself')
   const endpointAt = runOnce.indexOf('toolEndpointFor')
@@ -36,14 +50,14 @@ test('runOnce refuses image history before it resolves the endpoint or spawns', 
 
 test('a run freezes its scope once and every model round reads that scope', () => {
   const source = read('src/agent/index.ts')
-  const start = bodyOf(source, 'function startPrompt(request: PromptRequest): void {', 1_000)
+  const start = bodyCode(source, 'function startPrompt(request: PromptRequest): void {', 1_000)
   assert.match(start, /turnScope\(session\.selection,\s*session\.chat\?\.id \?\? 'new'\)/, 'the run scope is created at start')
   assert.match(start, /run\(token, scope, runStart\)/, 'the same scope is handed to the run')
 
-  const run = bodyOf(source, 'async function run(token: string, scope: TurnScope | null, runStart: number)', 2_000)
+  const run = bodyCode(source, 'async function run(token: string, scope: TurnScope | null, runStart: number)', 2_000)
   assert.match(run, /streamCompletion\(token, scope\)/, 'each round gets the frozen scope')
 
-  const round = bodyOf(source, 'async function streamCompletion(token: string, scope: TurnScope | null)', 900)
+  const round = bodyCode(source, 'async function streamCompletion(token: string, scope: TurnScope | null)', 900)
   assert.match(round, /session\.engines\.get\(scope\.engineId\)/, 'the engine comes from the scope')
   assert.match(round, /model: scope\.model/, 'the model comes from the scope')
   assert.doesNotMatch(round, /model: selection\.model/, 'the global selection is not read per round')
@@ -63,41 +77,41 @@ test('cache edits, Undo, skill writes and chat switches all pass the gate', () =
     'async function undoSavedSkill(messageId: string): Promise<AgentState> {',
     'function openChat(id: string): AgentState {'
   ]) {
-    assert.match(bodyOf(source, signature, 200), /exclusiveWorkConflict\(/, `${signature} must consult the gate`)
+    assert.match(bodyCode(source, signature, 200), /exclusiveWorkConflict\(/, `${signature} must consult the gate`)
   }
   assert.match(
-    bodyOf(source, 'async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {', 500),
+    bodyCode(source, 'async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {', 500),
     /withExclusive\('skill-edit'/
   )
   assert.match(
-    bodyOf(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000),
+    bodyCode(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000),
     /withExclusive\('skill-undo'/
   )
 })
 
 test('skill save and Undo go through the card planner and the staleness token', () => {
   const source = read('src/agent/index.ts')
-  const write = bodyOf(source, 'async function runSkillWrite(', 2_500)
+  const write = bodyCode(source, 'async function runSkillWrite(', 2_500)
   assert.match(write, /savedSkillCard\(folder, previous, content\)/, 'the card action comes from the folder')
   assert.match(write, /skillWriteIsCurrent\(token, session\.generationToken\)/, 'a stale write publishes nothing')
-  const undo = bodyOf(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000)
+  const undo = bodyCode(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000)
   assert.match(undo, /planSkillUndo\(/, 'Undo uses the tested plan')
 })
 
 test('the offer writer cannot wait forever', () => {
   const source = read('src/agent/index.ts')
-  const writer = bodyOf(source, 'async function offerWriterTurn(prompt: string)', 700)
+  const writer = bodyCode(source, 'async function offerWriterTurn(prompt: string)', 700)
   assert.match(writer, /withTimeout\(/, 'the background turn is bounded by a deadline')
   assert.match(writer, /OFFER_WRITE_TIMEOUT_MS,/, 'and by the constant, not a literal in the call')
   assert.match(writer, /controller\.abort\(\)/, 'the deadline also frees the provider request')
   assert.doesNotMatch(writer, /new AbortController\(\)\.signal/, 'a signal nobody owns is the wait this fixes')
-  const deadline = lineOf(source, 'const OFFER_WRITE_TIMEOUT_MS =', 20)
+  const deadline = lineCode(source, 'const OFFER_WRITE_TIMEOUT_MS =', 20)
   assert.match(deadline, /60_000/, '60s: past every round that worked, well short of the 90s+ hang')
 })
 
 test('a stop ends the run, records why, and is not published as an error', () => {
   const source = read('src/agent/index.ts')
-  const stopFn = bodyOf(source, 'async function stop(', 1_500)
+  const stopFn = bodyCode(source, 'async function stop(', 1_500)
   // The counter alone ends nothing: the run compares its own token against `generationToken`, so a stop that
   // moved only one of them left the aborted turn's rejection coming back as a failure of that turn.
   assert.match(stopFn, /endCurrentRun\(\)/, 'the stop has to move the token, not only the counter')
@@ -109,7 +123,7 @@ test('a stop ends the run, records why, and is not published as an error', () =>
     'a clean stop writes "Stopped." into the error field, which the panel renders as needs-attention'
   )
 
-  const fresh = bodyOf(source, 'function newChat(): AgentState {', 600)
+  const fresh = bodyCode(source, 'function newChat(): AgentState {', 600)
   assert.match(fresh, /status = 'idle'/, 'a new chat is not left needing attention')
   assert.match(fresh, /currentRunStopReason = undefined/, 'a new chat does not inherit the last stop reason')
 })
@@ -125,10 +139,10 @@ test('a stop reason is cleared where a run is not the current one any more', () 
     'function branchChat(input: { messageId: string; chatId?: string }): AgentState {',
     'function deleteChat(id: string): AgentState {'
   ]) {
-    const body = bodyOf(source, signature, 300)
+    const body = bodyCode(source, signature, 300)
     assert.match(body, /currentRunStopReason = undefined/, `${signature} leaves the previous run's stop reason behind`)
   }
-  const removal = bodyOf(source, 'async function stopSkillRuns(name: string)', 900)
+  const removal = bodyCode(source, 'async function stopSkillRuns(name: string)', 900)
   assert.match(
     removal,
     /if \(!plan\.stopRunning\) \{[^}]*currentRunStopReason = undefined/,
