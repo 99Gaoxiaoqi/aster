@@ -29,7 +29,6 @@ const STATE = arg('state', 'empty')
 const OUT = path.resolve(arg('out', `panel-${STATE}.json`))
 const DRAFT = arg('draft', 'A draft that has to be on screen under the card')
 const STATES = ['empty', 'messages', 'tools', 'typing']
-const REPEAT = Number(arg('repeat', '1'))
 const CONTROL = arg('control', 'none')
 
 class Cdp {
@@ -177,16 +176,13 @@ const main = async () => {
   }
 
   mkdirSync(path.dirname(OUT), { recursive: true })
-  const body = JSON.stringify(summary, null, 2) + String.fromCharCode(10)
-  const files = []
-  for (let index = 0; index < Math.max(1, REPEAT); index += 1) {
-    const file = REPEAT <= 1 ? OUT : OUT.replace(/\.json$/, '-' + index + '.json')
-    writeFileSync(file, body)
-    files.push(path.relative(process.cwd(), file).replaceAll(path.sep, '/'))
-  }
-  console.log(files.join(' '))
+  // One call writes one file. There is deliberately no `--repeat`: reading the same in-memory summary
+  // twice is not a control, because the second write cannot disagree with the first. A negative control
+  // is two independent calls and `cmp` on the two files - see docs/panel-fixture.md.
+  writeFileSync(OUT, JSON.stringify(summary, null, 2) + String.fromCharCode(10))
+  console.log(path.relative(process.cwd(), OUT).replaceAll(path.sep, '/'))
   console.log(JSON.stringify(summary.counts))
-  console.log('control=' + CONTROL + ' repeat=' + REPEAT + ' hasDraft=' + summary.elements.textarea.hasDraft)
+  console.log('control=' + CONTROL + ' hasDraft=' + summary.elements.textarea.hasDraft)
   socket.close()
 }
 
