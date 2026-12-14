@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import type { ComponentPropsWithoutRef, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { isUrlText, textOf } from './markdown-table'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 import { useExitWhenClosed } from './use-exit-presence'
+import { MarkdownTableCell, MarkdownTableHeader, StopButton, readImage } from './agent-panel-parts'
 import { EngineFailureNote, readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
@@ -49,69 +49,8 @@ const SparkIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M7.5 7.5l3 3M13.5 13.5l3 3M16.5 7.5l-3 3M10.5 13.5l-3 3" /></svg>
 )
 
-type MarkdownCellProps = ComponentPropsWithoutRef<'td'> & { node?: unknown }
-
-/**
- * Title and class for one markdown table cell: the full text as `title`, and the url class when the cell
- * is nothing but an address. `node` is react-markdown's own syntax-tree entry and must not reach the DOM.
- */
-const markdownCellAttributes = (children: ReactNode): { title?: string; className?: string } => {
-  const text = textOf(children)
-  return {
-    ...(text.trim() === '' ? {} : { title: text }),
-    ...(isUrlText(text) ? { className: 'url-cell' } : {})
-  }
-}
-
-const MarkdownTableCell = ({ node: _node, children, ...rest }: MarkdownCellProps) => (
-  <td {...rest} {...markdownCellAttributes(children)}>{children}</td>
-)
-
-const MarkdownTableHeader = ({ node: _node, children, ...rest }: MarkdownCellProps) => (
-  <th {...rest} {...markdownCellAttributes(children)}>{children}</th>
-)
-
-/** Read one image file as bare base64, or null when the browser could not decode it. */
-const readImage = (file: File): Promise<string | null> => {
-  const { promise, resolve } = Promise.withResolvers<string | null>()
-  const reader = new FileReader()
-  reader.onload = () => {
-    const result = reader.result
-    resolve(typeof result === 'string' ? result.replace(/^data:[^;]+;base64,/, '') : null)
-  }
-  reader.onerror = () => resolve(null)
-  reader.readAsDataURL(file)
-  return promise
-}
-
 const MAX_ATTACHED_IMAGES = 4
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024
-
-/**
- * The stop pill, present exactly while a run is.
- *
- * It used to be `{running ? <button/> : null}`: a run that ended made the control the cursor was on
- * vanish on that frame. The presence hook keeps it for one 80ms fade in the slot the send button is
- * about to use, so the swap is seen rather than felt as a miss.
- */
-function StopButton({ running, label, onStop }: {
-  running: boolean
-  label: string
-  onStop: () => void
-}): React.JSX.Element | null {
-  const stop = useExitWhenClosed<HTMLButtonElement>(running, () => undefined, 80)
-  if (!stop.mounted) return null
-  return (
-    <button
-      className={`stop${stop.leaving ? ' leaving' : ''}`}
-      onAnimationEnd={stop.onAnimationEnd}
-      onClick={onStop}
-      type="button"
-    >
-      {label}
-    </button>
-  )
-}
 
 export function AgentPanel({ leaving = false, onAnimationEnd }: {
   /** Its dock in App is fading it out; the class carries the exit, the handler reports the end. */
