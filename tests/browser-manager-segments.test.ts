@@ -175,9 +175,16 @@ test('moving a method across a boundary moves the ownership and keeps the anchor
 // silence. `419-431` was the S1a segment; after the setters moved it holds no method start at all, and the tool
 // still printed a verdict for it. That verdict is what kept `#121` in place for three rounds.
 test('a stale numeric range still yields a verdict, which is why the anchors exist', () => {
-  // 820-900 sits inside `createTab` (current 809-933) and contains no method start at all. The old table
-  // counted that region as part of a segment and printed a verdict for it.
-  const r = run(['src/main/browser-manager.ts', '--segments', '820-900', '--json'])
+  // A range inside one method body and holding no method start, derived from the file rather than
+  // written down: the first version hard-coded 820-900 and went stale the moment #166 moved 390 lines
+  // out of the manager - the same failure the anchors exist to stop, one level up.
+  const source = readFileSync(join(ROOT, 'src/main/browser-manager.ts'), 'utf8')
+    .split(String.fromCharCode(10))
+    .map((line) => line.replace(String.fromCharCode(13), ''))
+  const start = source.findIndex((line) => /^  createTab\(/.test(line))
+  assert.ok(start > 0, 'createTab is not in the manager any more: pick another method for this range')
+  const range = `${start + 12}-${start + 40}`
+  const r = run(['src/main/browser-manager.ts', '--segments', range, '--json'])
   assert.equal(r.status, 0, 'the tool accepts a range that holds no method; the test records what that costs')
   const segment = JSON.parse(r.stdout).segments[0]
   assert.equal(segment.methods, 0, 'the stale range is expected to hold no method start')
