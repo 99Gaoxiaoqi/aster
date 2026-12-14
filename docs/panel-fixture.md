@@ -76,10 +76,26 @@ cmp /c/tmp/neg-a.json /c/tmp/pos-c.json          # must differ
 Both `cmp` lines are the control. Only the second one can turn red when the reader stops reading the
 page, which is the failure this script exists to catch.
 
-`scripts/panel-shot.mjs` - the pixel channel, through `Page.captureScreenshot`. On this machine it returns a
-blank frame; see §Z of `docs/verification-backlog.md`. It stays because it is the path that will work once the
-capture problem is solved, and because it carries its own positive control (`--control`: a 2px change must be
-visible, or the tool reports that it cannot see and fails).
+`scripts/panel-shot.mjs` - the pixel channel, through `Page.captureScreenshot`. It captures **the UI window**,
+and that is the path that came back blank here; the tab document is a different target and can be captured
+(see the positive control in `#143`: a 200x200 block read back 40,000 pixels with its bbox from 0,0). Two traps,
+both measured: capture the same document you changed, and give a hidden view one warm-up frame before the
+first `captureScreenshot`, which otherwise times out. The tool keeps its own positive control (`--control`: a
+2px change must be visible, or it reports that it cannot see and fails).
+
+**Before you compare two shas**, print which document each one came from - otherwise a "no change" answer
+can be two pictures of two different things:
+
+```powershell
+# every document the browser has open, with the one field that names it
+Invoke-RestMethod http://127.0.0.1:<debug port>/json | Select-Object id, type, url
+```
+
+(`scripts/panel-shot.mjs` already reads that same endpoint at line 86 to pick its target, so this is the data
+it connects with, not a second source.)
+
+The requirement ("the picture must be of the page you changed") becomes a check the moment both shas carry a
+target id next to them.
 
 ## 5. Proving it is not in a normal build
 
@@ -106,8 +122,8 @@ colour            a --dom reading has no colour in it
 anti-aliasing     no glyph or edge rendering
 2px spacing       boxes are rounded to whole pixels, and a 2px change inside a box is invisible here
 stacking          an element behind another still reports the same box
-the pixel channel itself is broken on this machine today (§Z), so "no visual change" is not established by
-                  any screenshot taken here until that is fixed
+a screenshot through the UI-window path proves nothing about the page; the pixel layer itself works, so
+                  "no visual change" means "not measured through a path that can see the page"
 ```
 
 The boundary is the point: this instrument answers "is the same structure in the same place", which is what a
