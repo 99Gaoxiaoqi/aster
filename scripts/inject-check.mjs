@@ -15,9 +15,9 @@
  *
  *   C1  | src/main/interaction/observe-script.ts:156 | before=2 | after=0 | restored=green exit=0
  *   C2  | src/main/interaction/observe-script.ts:27 | before=1 | after=2 | restored=green exit=0
- *   C3  | src/main/interaction/observe-script.ts:266 | before=2 | after=1 | restored=green exit=0
- *   C4  | src/main/interaction/observe-script.ts:266 | before=3 | after=2 | restored=green exit=0
- *   C5  | src/main/interaction/session.ts:285 | before=0 | after=1 | restored=green exit=0
+ *   C3  | src/main/interaction/observe-script.ts:271 | before=2 | after=1 | restored=green exit=0
+ *   C4  | src/main/interaction/observe-script.ts:271 | before=3 | after=2 | restored=green exit=0
+ *   C5  | src/main/interaction/session.ts:303 | before=0 | after=1 | restored=green exit=0
  *   C8  | src/main/interaction/effect.ts:145 | before=3 | after=2 | restored=green exit=0
  *   C9  | src/main/interaction/effect.ts:146 | before=1 | after=0 | restored=green exit=0
  *   C10 | src/main/interaction/effect.ts:99 | before=0 | after=1 | restored=green exit=0
@@ -25,13 +25,15 @@
  *   C14 | src/main/interaction/approval.ts:133 | before=0 | after=1 | restored=green exit=0
  *   C13 | src/main/interaction/approval.ts:140 | before=0 | after=1 | restored=green exit=0
  *   C17 | src/main/interaction/approval.ts:195 | before=1 | after=0 | restored=green exit=0
- *   C15 | src/main/interaction/observe-script.ts:291 | before: writes=0 | after: writes=1 | restored=green exit=0
- *   C18 | src/main/interaction/observe-script.ts:305 | before: verifiedClaims=1 | after: verifiedClaims=0 | restored=green exit=0
- *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
- *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
+ *   C15 | src/main/interaction/observe-script.ts:299 | before: writes=0 | after: writes=1 | restored=green exit=0
+ *   C18 | src/main/interaction/observe-script.ts:317 | before: verifiedClaims=1 | after: verifiedClaims=0 | restored=green exit=0
+ *   C22 | src/main/interaction/session.ts:371 | before=0 | after=2 | restored=green exit=0
+ *   C25 | src/main/media-manager.ts:252 | before=6 | after=5 | restored=green exit=0
  *   C27-a | src/main/interaction/observe-script.ts:177 | before=0 | after=2 | restored=green exit=0
- *   C27-b | src/main/interaction/observe-script.ts:347 | before=0 | after=1 | restored=green exit=0
- *   C27-c | src/main/interaction/observe-script.ts:313 | before=0 | after=1 | restored=green exit=0
+ *   C27-b | src/main/interaction/observe-script.ts:350 | before=0 | after=1 | restored=green exit=0
+ *   C27-c | src/main/interaction/observe-script.ts:316 | before=0 | after=1 | restored=green exit=0
+ *   C16 | src/main/interaction/session.ts:183 | before=0 | after=3 | restored=green exit=0
+ *   C16b | src/main/interaction/session.ts:183 | before=0 | after=1 | restored=green exit=0
  *
  * The five columns are, in order: which check, where the injection lands, the quantity before, the same
  * quantity after, and whether the bytes came back. `before` and `after` do not share a unit across rows -
@@ -56,6 +58,8 @@
  *   # C27-a unit = password values present in an observe answer, key or text line (want 0 → 2)
  *   # C27-b unit = password values echoed by expect (want 0 → 1)
  *   # C27-c unit = password read-backs that would echo the value (want 0 → 1)
+ *   # C16 unit = failing tests once a password fill is allowed without the user`s words (want 0 → 3)
+ *   # C16b unit = failing tests once every password fill is refused, the other direction (want 0 → 1)
  *
  * Why the unit is printed rather than assumed: "before=0 after=2" is a claim about a particular command
  * on a particular tree, and a number without its unit is how two people end up quoting different facts.
