@@ -13,7 +13,9 @@
  * What this cannot see, and does not claim to: colour, font rasterisation, 2px spacing, stacking order.
  * Those stay in §Z as uncovered.
  *
- * The output is JSON with sorted keys, so two runs can be diffed with `diff` and compared across a move.
+ * The output is byte-identical for the same state, so two runs diff to nothing and a move diffs to exactly what
+ * changed: keys are written in a fixed order (not sorted - sorting would turn every future field addition into a
+ * whole-file diff), boxes are rounded, and nothing in it is a timestamp or a per-run id.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
