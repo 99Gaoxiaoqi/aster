@@ -11,7 +11,7 @@ const DOC = 'docs/browser-manager-segments.md'
 // is the one part nobody regenerates. `#121` S1a moved two lines and the table still claimed `419-431` held
 // three methods - it held two, and `setWebSession` at 417 had never been inside it.
 const ANCHORS =
-  'setPrivateSession..setShortcutBinder,setPrivateSession..agentRunChanged,constructor..createTab,adoptOpenTab..sleepCandidates,sleepTab..selectionAction,capturePage..tabIdOfProcess,activate..refreshLinkMode,discardQuickLook..applyReconciled,applyPresence..readTab,openAgentTab..closeAgentTab,confirmAction..splitTabId,setPageHidden..saveNow'
+  'setPrivateSession..setShortcutBinder,setPrivateSession..agentRunChanged,constructor..createTab,adoptOpenTab..sleepCandidates,sleepTab..selectionAction,capturePage..tabIdOfProcess,activate..refreshLinkMode,discardQuickLook..applyReconciled,applyPresence..readTab,confirmAction..splitTabId,setPageHidden..saveNow'
 const run = (args: string[], cwd = ROOT) =>
   spawnSync(process.execPath, ['scripts/segments.mjs', ...args], { cwd, encoding: 'utf8' })
 
