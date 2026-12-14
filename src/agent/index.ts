@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { skillDirectory, skillFilePath, skillId } from '../main/skill-path'
 import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
+import type { AgentConfiguration, AgentToMain, MainToAgent } from '../shared/agent-protocol'
 import type { EngineModelInfo, EngineSelection } from '../shared/engines'
 import {
   DEFAULT_ENGINE_ID,
@@ -75,53 +76,6 @@ interface UtilityPort {
   postMessage(message: unknown): void
 }
 
-type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: string }
-
-type MainToAgent =
-  | { type: 'call'; id: number; method: 'configure'; params: AgentConfiguration }
-  | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
-  | { type: 'call'; id: number; method: 'stop'; params: undefined }
-  | { type: 'call'; id: number; method: 'stopSubagent'; params: { callId: string; index: number } }
-  | { type: 'call'; id: number; method: 'switchEngine'; params: { engineId: string; model: string; effort?: string | null } }
-  | { type: 'call'; id: number; method: 'sendNow'; params: { id: string } }
-  | { type: 'call'; id: number; method: 'state'; params: undefined }
-  | { type: 'call'; id: number; method: 'chats'; params: undefined }
-  | { type: 'call'; id: number; method: 'tabOwners'; params: undefined }
-  | { type: 'call'; id: number; method: 'refreshEngines'; params: undefined }
-  | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
-  | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
-  | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
-  | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
-  | { type: 'call'; id: number; method: 'chatBranch'; params: { messageId: string; chatId?: string } }
-  | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string; schedule?: SkillSchedule } }
-  | {
-      type: 'call'
-      id: number
-      method: 'offerSkill'
-      params: { text: string; site?: string; count: number; chats: string[]; schedule?: SkillSchedule }
-    }
-  | {
-      type: 'call'
-      id: number
-      method: 'activityInterpret'
-      params: { system: string; prompt: string; maxTokens: number }
-    }
-  | { type: 'call'; id: number; method: 'organizeTabs'; params: { system: string; prompt: string } }
-  | { type: 'call'; id: number; method: 'selectionTurn'; params: SelectionTaskRequest }
-  | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
-  | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
-  | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
-  | { type: 'call'; id: number; method: 'stopSkillRuns'; params: { name: string } }
-  | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
-  | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
-  | { type: 'browserResult'; id: number; outcome: RpcOutcome }
-
-type AgentToMain =
-  | { type: 'result'; id: number; outcome: RpcOutcome }
-  | { type: 'browser'; id: number; method: string; params: unknown; owner?: string }
-  | { type: 'event'; event: { type: 'agent'; state: AgentState } }
-
-
 type NeutralToolCall = StoredToolCall
 
 interface PendingToolCall {
@@ -132,26 +86,6 @@ interface PendingToolCall {
 
 type ProviderSettings = ProviderConfig
 
-interface AgentConfiguration {
-  provider: ProviderConfig
-  skillsDirectory: string
-  chatsDirectory: string
-  /** Where `mcp.json` lives; absent means no external servers. */
-  mcpConfigPath?: string
-  /** Which engine and model non-conversation jobs use; empty strings follow the conversation. */
-  agentModels?: AgentModelsSettings
-  /** The engine new chats start on; `''` keeps inheriting the open conversation's pair. */
-  defaultEngine?: string
-  /** The model each engine was last used with; a new chat on the default engine starts with it. */
-  engineModels?: EngineModelMap
-  /** Whether a finished run teaches site notes; absent means on. */
-  siteLearning?: boolean
-  /** The chosen search service and its key; absent means no `web_search` tool. */
-  search?: SearchConfig
-  cliRuntimeDirectory?: string
-  cliBridgePath?: string
-  cliExecPath?: string
-}
 
 const SYSTEM_PROMPT = `You are Aster, an agent inside the user's local browser.
 
@@ -390,8 +324,11 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'chatBranch') {
       result = branchChat(message.params)
     } else {
-      const unknownMessage = message as { method?: unknown }
-      throw new Error(`Unknown agent method: ${String(unknownMessage.method)}`)
+      // `message` is `never` here: every method in the protocol has a branch above. The assertion
+      // is only for the runtime sentence - a message from a newer main process still has to name
+      // itself in the error instead of crashing on a missing property.
+      const unhandled: never = message
+      throw new Error(`Unknown agent method: ${String((unhandled as { method?: unknown }).method)}`)
     }
     post({ type: 'result', id: message.id, outcome: { ok: true, result } })
   } catch (error) {

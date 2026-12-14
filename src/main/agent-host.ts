@@ -12,6 +12,7 @@ import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './t
 import { ownerForAgent } from './tab-owner'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig } from '../shared/types'
+import type { AgentCallMethod, AgentToMain, MainToAgent } from '../shared/agent-protocol'
 import type { SearchConfig } from '../shared/search'
 import type { SelectionTaskRequest } from '../shared/selection-card'
 import type { MediaQuality } from '../shared/media'
@@ -41,49 +42,6 @@ export interface AgentConfig {
   /** The binary that runs the bridge as Node (`ELECTRON_RUN_AS_NODE`). */
   cliExecPath: string
 }
-
-type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: string }
-
-type MainToAgent =
-  | { type: 'call'; id: number; method: 'configure'; params: AgentConfig }
-  | { type: 'call'; id: number; method: 'prompt'; params: PromptRequest }
-  | { type: 'call'; id: number; method: 'stop'; params: undefined }
-  | { type: 'call'; id: number; method: 'stopSubagent'; params: { callId: string; index: number } }
-  | { type: 'call'; id: number; method: 'state'; params: undefined }
-  | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
-  | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
-  | { type: 'call'; id: number; method: 'refreshEngines'; params: undefined }
-  | { type: 'call'; id: number; method: 'chats'; params: undefined }
-  | { type: 'call'; id: number; method: 'tabOwners'; params: undefined }
-  | { type: 'call'; id: number; method: 'chatNew'; params: undefined }
-  | { type: 'call'; id: number; method: 'chatOpen'; params: { id: string } }
-  | { type: 'call'; id: number; method: 'chatRename'; params: { id: string; name: string } }
-  | { type: 'call'; id: number; method: 'chatDelete'; params: { id: string } }
-  | { type: 'call'; id: number; method: 'chatBranch'; params: { messageId: string; chatId?: string } }
-  | { type: 'call'; id: number; method: 'writeSkill'; params: { chatId: string; schedule?: SkillSchedule } }
-  | {
-      type: 'call'
-      id: number
-      method: 'offerSkill'
-      params: { text: string; site?: string; count: number; chats: string[]; schedule?: SkillSchedule }
-    }
-  | {
-      type: 'call'
-      id: number
-      method: 'activityInterpret'
-      params: { system: string; prompt: string; maxTokens: number }
-    }
-  | { type: 'call'; id: number; method: 'selectionTurn'; params: SelectionTaskRequest }
-  | { type: 'call'; id: number; method: 'answerSkill'; params: { messageId: string; answer: string } }
-  | { type: 'call'; id: number; method: 'editSkill'; params: { messageId: string; content: string } }
-  | { type: 'call'; id: number; method: 'undoSkill'; params: { messageId: string } }
-  | { type: 'call'; id: number; method: 'stopSkillRuns'; params: { name: string } }
-  | { type: 'browserResult'; id: number; outcome: RpcOutcome }
-
-type AgentToMain =
-  | { type: 'result'; id: number; outcome: RpcOutcome }
-  | { type: 'browser'; id: number; method: string; params: unknown; owner?: string }
-  | { type: 'event'; event: { type: 'agent'; state: AgentState } }
 
 export class AgentHost {
   private child: UtilityProcess | null = null
@@ -397,41 +355,18 @@ export class AgentHost {
 
   private stoppedIntentionally = false
 
-  private call(
-    method:
-      | 'configure'
-      | 'prompt'
-      | 'stop'
-      | 'stopSubagent'
-      | 'switchEngine'
-      | 'sendNow'
-      | 'state'
-      | 'chats'
-      | 'tabOwners'
-      | 'chatNew'
-      | 'chatOpen'
-      | 'chatRename'
-      | 'chatDelete'
-      | 'chatBranch'
-      | 'writeSkill'
-      | 'offerSkill'
-      | 'activityInterpret'
-      | 'organizeTabs'
-      | 'selectionTurn'
-      | 'answerSkill'
-      | 'editSkill'
-      | 'undoSkill'
-      | 'stopSkillRuns'
-      | 'mcpStates'
-      | 'mcpReload'
-      | 'refreshEngines',
-    params: unknown
+  private call<M extends AgentCallMethod>(
+    method: M,
+    params: Extract<MainToAgent, { type: 'call'; method: M }>['params']
   ): Promise<unknown> {
     const child = this.child
     if (!child) return Promise.reject(new Error('The Aster agent is not running.'))
     const id = this.nextId++
     const { promise, resolve, reject } = Promise.withResolvers<unknown>()
     this.pending.set(id, { resolve, reject })
+    // The one assertion in this method, and it states nothing new: the signature already forces
+    // `params` to be the payload of this very `method`, so this object is a member of the union by
+    // construction. It is a projection back into the union, not a way around the check.
     child.postMessage({ type: 'call', id, method, params } as MainToAgent)
     return promise
   }
