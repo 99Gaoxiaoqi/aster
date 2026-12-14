@@ -12,10 +12,9 @@
 ## 0. 先说四条，它们都影响"分几刀"
 
 ```text
-① 冻结值现在有 73 行余量，不是错数
-   arch-gates 里 `main/browser-manager.ts` 冻结在 2,572 逻辑行；同一把尺子现量是 **2,499**（raw 3,620）。
-   差 73 来自 `#95` 把 tab-wake.ts / tab-lookup.ts 搬走。闸只在"超过冻结值"时红，
-   所以它不会自己降下来 —— 下一刀落地时请顺手把冻结值改成实测值，否则 73 行以内的增长没人拦。
+① 冻结值已等于现状，增长会红
+   arch-gates 里 `main/browser-manager.ts` 冻结在 **2,415** 逻辑行；同一把尺子现量也是 **2,415**（raw 3,512）。
+   `#154/#155` 之后这是等式检查：冻结值和实测值不等就红，不再有“73 行余量”这回事。
 
 ② 12 段里没有"免费的一刀"
    生成器对每一段给的判据都是"需先设计端口"。原因不是段分得不好：**每一段的公开方法都有文件外调用点**，
@@ -29,6 +28,16 @@
 ④ 同一段有两个"行数"，都对，别互相替代
    区间长度（本表 ②）：右闭 − 左闭 + 1，含方法之间的空行与注释 —— 搬的时候这些一起搬。
    方法行数之和：生成器 doc 表里印的那个（例：422–557 印 50，区间长度是 136）。
+```
+
+### `#161` 实测（selection overlay）
+
+```text
+整段 1016-1145 搬走 130 raw / 100 logic，随段常量 SELECTION_WORLD 3 raw / 1 logic。
+BrowserManager 实测 3,607 raw / 2,484 logic → 3,512 raw / 2,415 logic：净减 95 raw / 69 logic
+（diff 30 added / 125 removed raw；29 added / 98 removed logic）。
+稿子原估 90/60，少算的 5/9 来自三个状态读口：hasCard / parentTabId / setVisible；
+它们被 refreshAgentOverlay、noteAgentPoint、closeTab、bindTab、setPageHidden 五处消费。
 ```
 
 ## 1. 表
