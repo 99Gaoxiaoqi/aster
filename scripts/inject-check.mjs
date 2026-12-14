@@ -35,6 +35,9 @@
  *   C23 | src/main/agent-host.ts:515 | before=0 | after=1 | restored=green exit=0
  *   C21 | src/main/interaction/effect.ts:134 | before=2 | after=0 | restored=green exit=0
  *   C20 | src/main/interaction/dialog-log.ts:176 | before=1 | after=0 | restored=green exit=0
+ *   C11 | src/main/interaction/session.ts:355 | before=0 | after=1 | restored=green exit=0
+ *   C7 | src/main/interaction/observe-script.ts:160 | before=0 | after=2 | restored=green exit=0
+ *   C6 | src/main/interaction/observe-script.ts:181 | before=2 | after=0 | restored=green exit=0
  *   C27-a | src/main/interaction/observe-script.ts:177 | before=0 | after=2 | restored=green exit=0
  *   C27-b | src/main/interaction/observe-script.ts:350 | before=0 | after=1 | restored=green exit=0
  *   C27-c | src/main/interaction/observe-script.ts:316 | before=0 | after=1 | restored=green exit=0
@@ -75,6 +78,9 @@
 # C23 unit = private tabs answered as a page with no elements instead of as unreachable (want 0 → 1)
 # C21 unit = unavailable collectors that still answer "unavailable", two cases (want 2 → 0)
 # C20 unit = dialogs still blocking the page once the recorder saw them (want open 1 → 0)
+# C11 unit = submit clicks dispatched with no approval token (want clicks 0 → 1)
+# C7 unit = page elements carrying a reference as a DOM attribute (want 0 → 2)
+# C6 unit = warnings that name the iframes and shadow roots on the page (want 2 → 0)
  *   # C27-a unit = password values present in an observe answer, key or text line (want 0 → 2)
  *   # C27-b unit = password values echoed by expect (want 0 → 1)
  *   # C27-c unit = password read-backs that would echo the value (want 0 → 1)
@@ -618,6 +624,60 @@ const CHECKS = [
       "      void record.target.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: true })",
       '      if (record.records.length > KEEP) record.records.splice(0, record.records.length - KEEP)',
       '      return'
+    ]
+  },
+  {
+    id: 'C11',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/tool-tab-submit-approval.test.ts',
+    unit: 'submit clicks dispatched with no approval token',
+    diag: 'C11-submit',
+    want: 'clicks 0 -> 1',
+    read: (run) => count(run, 'clicks', 'C11'),
+    // The checklist says "delete §3.2①" - the pre-dispatch gate in agent-host. Emptying that block by
+    // writing `if (false)` does not compile: the block is what narrows `action` to click/press, and
+    // TypeScript keeps the declared types in unreachable code. So the injection lands on the line that
+    // makes the gate fire at all - the probe's answer - which is the same failure one step earlier.
+    find: ['      needsApproval: value.needsApproval === true,'],
+    replace: [
+      '      // INJECTED (C11): the probe never reports a control as needing approval, so the token gate in',
+      '      // agent-host never fires and the click on a submit button is dispatched unasked.',
+      '      needsApproval: false,'
+    ]
+  },
+  {
+    id: 'C7',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/observe-visibility.test.ts',
+    unit: 'page elements carrying a reference as a DOM attribute',
+    diag: 'C7-refs',
+    want: 'stamped 0 -> 2',
+    read: (run) => count(run, 'stamped', 'C7'),
+    find: ["    const ref = 'r' + index;"],
+    replace: [
+      "    const ref = 'r' + index;",
+      '    // INJECTED (C7): the reference written into the page as an attribute - readable by the site,',
+      '    // collides with its own markup, and a handle it can key on.',
+      "    element.setAttribute('data-aster-ref', ref);"
+    ]
+  },
+  {
+    id: 'C6',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/observe-visibility.test.ts',
+    unit: 'warnings that name the iframes and shadow roots on the page',
+    diag: 'C6-frames',
+    want: 'outOfReach 2 -> 0',
+    read: (run) => count(run, 'outOfReach', 'C6'),
+    find: [
+      "  const frames = document.querySelectorAll('iframe').length;",
+      "  const shadowHosts = Array.from(document.querySelectorAll('*')).filter((node) => node.shadowRoot).length;",
+      "  if (frames > 0) warnings.push('本页有 ' + frames + ' 个 iframe，本期不可寻址');",
+      "  if (shadowHosts > 0) warnings.push('本页有 ' + shadowHosts + ' 个 shadow root，本期不可寻址');"
+    ],
+    replace: [
+      '  // INJECTED (C6): the frame and shadow-root count removed - the page looks complete, and the control',
+      '  // a person can see inside an iframe is never mentioned as missing.'
     ]
   },
   {

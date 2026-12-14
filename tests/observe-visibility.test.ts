@@ -38,6 +38,7 @@ interface ElementOptions {
   readonly style?: Style
   readonly children?: readonly FakeElement[]
   readonly wrappedIn?: FakeElement
+  readonly shadow?: boolean
 }
 
 /** One element with just the surface `observeScript` reads. Anything else is a compile error, not a stub. */
@@ -49,13 +50,18 @@ class FakeElement {
   readonly value = ''
   readonly disabled = false
   readonly checked = false
-  readonly shadowRoot = null
   readonly children: readonly FakeElement[]
   readonly style: Style
   private readonly name: string
   private readonly attributes = new Map<string, string>()
   private readonly rect: Rect
   private readonly wrappedIn: FakeElement | undefined
+
+  /**
+   * Attribute writes, recorded rather than ignored: the page script must never stamp a reference into the
+   * DOM, and a stand-in that silently accepted `setAttribute` would make that unobservable.
+   */
+  readonly attributeWrites: Array<{ readonly name: string; readonly value: string }> = []
 
   constructor(options: ElementOptions) {
     this.name = options.name
@@ -65,6 +71,7 @@ class FakeElement {
     this.style = options.style ?? {}
     this.children = options.children ?? []
     this.wrappedIn = options.wrappedIn
+    this.shadow = options.shadow === true
     if (options.role !== undefined) this.attributes.set('role', options.role)
   }
 
@@ -76,8 +83,23 @@ class FakeElement {
     return this.name
   }
 
+  get shadowRoot(): FakeElement | null {
+    return this.shadow === true ? this : null
+  }
+
+  private readonly shadow: boolean
+
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributeWrites.push({ name, value })
+    this.attributes.set(name, value)
   }
 
   getBoundingClientRect(): Rect {
@@ -184,4 +206,40 @@ test('C1: a page where nothing was dropped carries no invisibility warning', (t)
   // "0 个控件当前不可见" would be noise on every page that has no hidden controls; the warning must be
   // absent, not zero.
   assert.equal(dropped(result.warnings), null, `warnings should not mention invisibility here: ${JSON.stringify(result.warnings)}`)
+})
+
+// C6: frames and shadow roots are out of this release's reach, and the answer has to say so. Silence
+// reads as "the page is complete", so a person who cannot see a button inside an iframe is told nothing.
+// Injection (scripts/inject-check.mjs --only C6): delete the two `warnings.push` lines that count them.
+test('C6: iframes and shadow roots are counted in warnings, because they are out of reach', (t) => {
+  const control = new FakeElement({ name: 'Save' })
+  const frame = new FakeElement({ name: '', tag: 'iframe' })
+  const host = new FakeElement({ name: 'Widget', tag: 'div', shadow: true })
+  const result = observe(fakePage([control, host], [frame]))
+  const frames = result.warnings.filter((line) => line.includes('iframe')).length
+  const shadows = result.warnings.filter((line) => line.includes('shadow root')).length
+  // Printed before the assertions so a red run still carries the row inject-check reads.
+  t.diagnostic(`C6-frames: listed=${result.nodes.length} outOfReach=${frames + shadows} frameWarnings=${frames} shadowWarnings=${shadows}`)
+  // The control the stand-in must still list: otherwise "two warnings" could be about a read that failed.
+  assert.deepEqual(result.nodes.map((node) => node.name), ['Save', 'Widget'])
+  assert.equal(frames, 1, `one iframe was counted as ${frames}: ${JSON.stringify(result.warnings)}`)
+  assert.equal(shadows, 1, `one shadow root was counted as ${shadows}: ${JSON.stringify(result.warnings)}`)
+})
+
+// C7: a reference is a name in the isolated world, never an attribute in the page. An attribute is
+// readable by the site, collides with its own markup, and gives the page a handle to key on.
+// Injection (scripts/inject-check.mjs --only C7): `element.setAttribute('data-aster-ref', ref)` inside
+// the observe loop.
+test('C7: the page script never writes a reference into the DOM', (t) => {
+  const save = new FakeElement({ name: 'Save', id: 'save' })
+  const cancel = new FakeElement({ name: 'Cancel', id: 'cancel' })
+  const result = observe(fakePage([save, cancel]))
+  const stamped = [save, cancel].filter((element) => element.hasAttribute('data-aster-ref')).length
+  const writes = save.attributeWrites.length + cancel.attributeWrites.length
+  // Printed before the assertions so a red run still carries the row inject-check reads.
+  t.diagnostic(`C7-refs: refs=${result.nodes.length} stamped=${stamped} writes=${writes}`)
+  // Control: references were handed out. Without this, "no attribute" could be about an empty observe.
+  assert.equal(result.nodes.length, 2)
+  assert.equal(stamped, 0, 'a reference was written into the page DOM as an attribute')
+  assert.equal(writes, 0, 'the page script wrote an attribute')
 })
