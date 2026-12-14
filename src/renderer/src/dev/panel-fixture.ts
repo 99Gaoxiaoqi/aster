@@ -141,17 +141,41 @@ const STATE_FOR: Record<PanelFixtureName, AgentState> = {
  * composer's own `useState`, so the scene setter cannot fill it - the capture script types into the
  * textarea, which is the state this whole card exists for (a draft *and* a card on screen at once).
  */
+/**
+ * A fresh copy every time.
+ *
+ * `setAgent` keeps the object it is given, so handing it the module-level template would make the store and
+ * the fixture share one array: deleting a message in the page (the `remove-message` control) would delete it
+ * from the fixture too, and the next pose would come back one message short. Measured before this line
+ * existed: messages 6 -> control 5 -> next pose **5**.
+ */
 const pose = (name: PanelFixtureName): PanelFixtureName => {
   const store = useShell.getState()
-  store.setAgent(STATE_FOR[name])
+  store.setAgent(structuredClone(STATE_FOR[name]))
   store.setAgentOpen(true)
   return name
+}
+
+/**
+ * Drops one message through the store, for the positive control.
+ *
+ * The script cannot do this by removing a DOM node: React keeps believing the message is there, so a re-pose
+ * does not bring it back and the next reading is wrong by one. This goes through the same setter the app uses.
+ */
+const dropMessage = (): number => {
+  const store = useShell.getState()
+  const messages = store.agent.messages
+  if (messages.length === 0) return 0
+  store.setAgent({ ...store.agent, messages: messages.slice(0, -1) })
+  return messages.length - 1
 }
 
 declare global {
   interface Window {
     __asterPanelFixture?: (name: PanelFixtureName) => PanelFixtureName
+    __asterPanelDropMessage?: () => number
   }
 }
 
 window.__asterPanelFixture = pose
+window.__asterPanelDropMessage = dropMessage

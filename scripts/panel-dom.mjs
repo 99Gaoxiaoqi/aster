@@ -146,19 +146,36 @@ const main = async () => {
     await sleep(300)
   }
 
+  let undo = () => {}
   if (CONTROL === 'remove-message') {
-    const removed = await cdp.eval(`(() => { const rows = document.querySelectorAll('.agent-panel .message'); if (rows.length === 0) return 0; rows[rows.length - 1].remove(); return rows.length - 1 })()`)
-    if (removed === 0) throw new Error('--control remove-message needs at least one message: pose a state with messages')
-    await sleep(100)
+    // Through the fixture, which owns the store: a node removed by hand is never put back by a re-pose
+    // (React still believes six are there), so that removal would be permanent - measured 6 -> 5 -> **5**.
+    const removed = await cdp.eval(`(() => (typeof window.__asterPanelDropMessage === 'function' ? window.__asterPanelDropMessage() : -1))()`)
+    if (removed < 0) throw new Error('the fixture has no __asterPanelDropMessage: rebuild with ASTER_PANEL_FIXTURE=1')
+    await sleep(150)
   } else if (CONTROL === 'panel-width') {
-    await cdp.eval(`(() => { const panel = document.querySelector('.agent-panel'); if (panel === null) return 'missing'; panel.style.width = (panel.getBoundingClientRect().width + 12) + 'px'; return 'widened' })()`)
+    // A temporary style, not a store value: the next reading in this window must be back at the real width.
+    // (Measured before this: `--control panel-width` left the panel at 392 for every later run.)
+    await cdp.eval(`(() => { const panel = document.querySelector('.agent-panel'); if (panel === null) return 'missing'; panel.dataset.wasWidth = panel.style.width; panel.style.width = (panel.getBoundingClientRect().width + 12) + 'px'; return 'widened' })()`)
+    undo = async () => {
+      await cdp.eval(`(() => { const panel = document.querySelector('.agent-panel'); if (panel === null) return 'missing'; panel.style.width = panel.dataset.wasWidth ?? ''; delete panel.dataset.wasWidth; return 'restored' })()`)
+    }
     await sleep(150)
   } else if (CONTROL !== 'none') {
     throw new Error('--control must be one of none | remove-message | panel-width')
   }
 
   const summary = await cdp.eval(SUMMARY)
+  await undo()
   summary.state = { ...summary.state, state: STATE, posed, control: CONTROL }
+
+  // The worst regression is the one that reads as data: a panel that is not in the page produced
+  // {"messages":0} and exit 0 once, which is indistinguishable from an empty state. Say it instead.
+  if (summary.elements.panel.rect === null || summary.counts.messages === null) {
+    console.error('panel-dom: the panel is not in the page; this reading means nothing')
+    process.exit(2)
+  }
+
   mkdirSync(path.dirname(OUT), { recursive: true })
   const body = JSON.stringify(summary, null, 2) + String.fromCharCode(10)
   const files = []
