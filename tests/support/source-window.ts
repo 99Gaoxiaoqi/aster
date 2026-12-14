@@ -20,6 +20,9 @@
  * column-0 `}` inside the body - green before that assertion, red after.
  */
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 export const bodyOf = (source: string, signature: string, minChars: number): string => {
   const at = source.indexOf(signature)
@@ -82,51 +85,26 @@ export const lineOf = (source: string, signature: string, minChars: number): str
  * Not handled: a JSX comment (`{/* ... *\/}`), which starts with `{` and is neither shape above. A mount is
  * asserted as a whole line instead - see `effectiveLines`.
  */
-export const codeOnly = (text: string): string => {
-  const kept: string[] = []
-  let inBlock = false
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (inBlock) {
-      if (trimmed.includes('*/')) inBlock = false
-      continue
-    }
-    if (trimmed.startsWith('/*')) {
-      if (!trimmed.includes('*/')) inBlock = true
-      continue
-    }
-    const code = line.slice(0, commentAt(line))
-    if (code.trim() !== '') kept.push(code.trimEnd())
-  }
-  return kept.join('\n')
-}
+export const codeOnly = (text: string): string => shared.codeOnly(text)
 
-const BACKSLASH = String.fromCharCode(92)
-
-/**
- * Where a `//` comment starts on this line, or the line's length when there is none.
+/*
+ * One implementation, two callers. The rules are the ones described above; the code that applies them lives in
+ * `scripts/lib/code-only.cjs`, because `scripts/segments.mjs` has to strip comments as well and cannot import a
+ * `.ts` file: tests are compiled into a temporary directory (`os.tmpdir()`), so a relative import would point
+ * outside the tree, and `allowJs` on `tsconfig.test.json` would change module resolution for twenty-odd files.
+ * A CommonJS module is reachable synchronously from both sides through `createRequire`, with no config change.
  *
- * Two conditions, both measured: the `//` must be outside a quote, and the character before it must not be a
- * backslash. Without the second one, the 49 lines in this tree that carry a regular expression such as
- * `/^\//` or `/^https?:\/\//` lose their tail - `/^\` is what is left of `replace(/^\//, '')`.
+ * Resolved from `ASTER_REPO_ROOT`, which the runner sets to the tree under test; `process.cwd()` is the fallback
+ * for a hand-run `node --test`. If the file is missing this throws at import time rather than quietly returning
+ * the input unchanged - a stripper that silently does nothing is the failure this helper exists to prevent.
  */
-const commentAt = (line: string): number => {
-  let quote: string | null = null
-  for (let index = 0; index < line.length; index += 1) {
-    const character = line[index]
-    if (quote !== null) {
-      if (character === BACKSLASH) index += 1
-      else if (character === quote) quote = null
-      continue
-    }
-    if (character === "'" || character === '"' || character === '`') {
-      quote = character
-      continue
-    }
-    if (character === '/' && line[index + 1] === '/' && line[index - 1] !== BACKSLASH) return index
+const shared = (() => {
+  const root = process.env.ASTER_REPO_ROOT ?? process.cwd()
+  const requireFrom = createRequire(pathToFileURL(path.join(root, 'package.json')))
+  return requireFrom(path.join(root, 'scripts', 'lib', 'code-only.cjs')) as {
+    codeOnly: (text: string) => string
   }
-  return line.length
-}
+})()
 
 /**
  * The lines of a window that do something: every line trimmed, blank lines dropped. Run it after `codeOnly`.

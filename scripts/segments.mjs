@@ -23,6 +23,11 @@
 // The parser is `@babel/parser` (already a dependency of the test suite), and every line number comes from
 // `loc`, not from counting braces: a method's end line is a fact about the tree, not about the text.
 import fs from 'node:fs'
+// The comment stripper is shared with the tests (tests/support/source-window.ts re-exports it), because a
+// second copy of "what counts as a comment" is how the two readings drift apart.
+import codeOnlyModule from './lib/code-only.cjs'
+const { strippedLines } = codeOnlyModule
+
 import path from 'node:path'
 import { parse } from '@babel/parser'
 
@@ -237,7 +242,9 @@ const callSitesOf = (name) => {
   for (const p of scannedFiles) {
     let text = textOf.get(p)
     if (text === undefined) {
-      text = fs.readFileSync(p, 'utf8')
+      // Stripped, or a `method(` inside a comment counts as a call site: one such comment moved a row
+      // from 27 to 29 and made a segment look as if it needed a port it does not need.
+      text = strippedLines(fs.readFileSync(p, 'utf8')).join(String.fromCharCode(10))
       textOf.set(p, text)
     }
     const hits = text.match(needle)
@@ -254,7 +261,9 @@ const callSitesOf = (name) => {
 //
 // Same counting rule as `callSitesOf` - `.name(` only, so a type signature is not a call - and the same
 // reason for stating it: "0 callers" and "I did not look" must never read the same.
-const fileLines = fs.readFileSync(measuredPath, 'utf8').split(String.fromCharCode(10))
+// Line numbers come from `strippedLines`, which keeps one entry per source line: dropping comment
+// lines instead would shift every number below the removal.
+const fileLines = strippedLines(fs.readFileSync(measuredPath, 'utf8'))
 const inboundCallsOf = (name, lo, hi) => {
   const needle = '.' + name + '('
   let total = 0
