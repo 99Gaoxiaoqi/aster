@@ -75,15 +75,17 @@ test('the url cell stays on one line and ellipsizes', () => {
 })
 
 test('the reply renderer hands every cell its full text as a title', () => {
-  // The cells moved to their own module in #95, so both files are read: the panel still has to hand
-  // react-markdown the right components, and the parts file has to be the one that adds title/url-cell.
-  const source = read('src/renderer/src/agent-panel.tsx') + read('src/renderer/src/agent-panel-parts.tsx')
+  // Two files, two claims: the panel must hand react-markdown the cell renderers, and the renderers
+  // themselves must add title/url-cell. Read separately so an unrelated line in either file cannot
+  // satisfy the other's assertion.
+  const panel = read('src/renderer/src/agent-panel.tsx')
   assert.match(
-    source,
+    panel,
     /components=\{\{ td: MarkdownTableCell, th: MarkdownTableHeader \}\}/,
     'the markdown table cells must go through the renderer that adds title/url-cell'
   )
-  assert.match(source, /title: text/, 'the cell title is the full cell text')
-  assert.match(source, /isUrlText\(text\) \? \{ className: 'url-cell' \}/, 'the url class comes from the same text')
-  assert.match(source, /node: _node/, "react-markdown's node must not be spread onto the DOM element")
+  const parts = read('src/renderer/src/agent-panel-parts.tsx')
+  assert.match(parts, /title: text/, 'the cell title is the full cell text')
+  assert.match(parts, /isUrlText\(text\) \? \{ className: 'url-cell' \}/, 'the url class comes from the same text')
+  assert.match(parts, /node: _node/, "react-markdown's node must not be spread onto the DOM element")
 })
