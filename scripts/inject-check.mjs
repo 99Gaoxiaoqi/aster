@@ -15,9 +15,9 @@
  *
  *   C1  | src/main/interaction/observe-script.ts:156 | before=2 | after=0 | restored=green exit=0
  *   C2  | src/main/interaction/observe-script.ts:27 | before=1 | after=2 | restored=green exit=0
- *   C3  | src/main/interaction/observe-script.ts:266 | before=2 | after=1 | restored=green exit=0
- *   C4  | src/main/interaction/observe-script.ts:266 | before=3 | after=2 | restored=green exit=0
- *   C5  | src/main/interaction/session.ts:285 | before=0 | after=1 | restored=green exit=0
+ *   C3  | src/main/interaction/observe-script.ts:271 | before=2 | after=1 | restored=green exit=0
+ *   C4  | src/main/interaction/observe-script.ts:271 | before=3 | after=2 | restored=green exit=0
+ *   C5  | src/main/interaction/session.ts:303 | before=0 | after=1 | restored=green exit=0
  *   C8  | src/main/interaction/effect.ts:145 | before=3 | after=2 | restored=green exit=0
  *   C9  | src/main/interaction/effect.ts:146 | before=1 | after=0 | restored=green exit=0
  *   C10 | src/main/interaction/effect.ts:99 | before=0 | after=1 | restored=green exit=0
@@ -25,13 +25,16 @@
  *   C14 | src/main/interaction/approval.ts:133 | before=0 | after=1 | restored=green exit=0
  *   C13 | src/main/interaction/approval.ts:140 | before=0 | after=1 | restored=green exit=0
  *   C17 | src/main/interaction/approval.ts:195 | before=1 | after=0 | restored=green exit=0
- *   C15 | src/main/interaction/observe-script.ts:291 | before: writes=0 | after: writes=1 | restored=green exit=0
- *   C18 | src/main/interaction/observe-script.ts:305 | before: verifiedClaims=1 | after: verifiedClaims=0 | restored=green exit=0
- *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
- *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
+ *   C15 | src/main/interaction/observe-script.ts:299 | before: writes=0 | after: writes=1 | restored=green exit=0
+ *   C18 | src/main/interaction/observe-script.ts:317 | before: verifiedClaims=1 | after: verifiedClaims=0 | restored=green exit=0
+ *   C22 | src/main/interaction/session.ts:371 | before=0 | after=2 | restored=green exit=0
+ *   C25 | src/main/media-manager.ts:252 | before=6 | after=5 | restored=green exit=0
  *   C27-a | src/main/interaction/observe-script.ts:177 | before=0 | after=2 | restored=green exit=0
- *   C27-b | src/main/interaction/observe-script.ts:347 | before=0 | after=1 | restored=green exit=0
- *   C27-c | src/main/interaction/observe-script.ts:313 | before=0 | after=1 | restored=green exit=0
+ *   C27-b | src/main/interaction/observe-script.ts:350 | before=0 | after=1 | restored=green exit=0
+ *   C27-c | src/main/interaction/observe-script.ts:316 | before=0 | after=1 | restored=green exit=0
+ *   C16 | src/main/interaction/session.ts:188 | before=0 | after=3 | restored=green exit=0
+ *   C16b | src/main/interaction/session.ts:188 | before=0 | after=2 | restored=green exit=0
+ *   C16c | src/main/interaction/session.ts:376 | before=0 | after=3 | restored=green exit=0
  *
  * The five columns are, in order: which check, where the injection lands, the quantity before, the same
  * quantity after, and whether the bytes came back. `before` and `after` do not share a unit across rows -
@@ -56,6 +59,9 @@
  *   # C27-a unit = password values present in an observe answer, key or text line (want 0 → 2)
  *   # C27-b unit = password values echoed by expect (want 0 → 1)
  *   # C27-c unit = password read-backs that would echo the value (want 0 → 1)
+ *   # C16 unit = failing tests once a password fill is allowed without the user`s words (want 0 → 3)
+ *   # C16b unit = failing tests once every password fill is refused, the other direction (want 0 → 2)
+ *   # C16c unit = message fragments visible in the page script (want leakedFragments 0 → 3)
  *
  * Why the unit is printed rather than assumed: "before=0 after=2" is a claim about a particular command
  * on a particular tree, and a number without its unit is how two people end up quoting different facts.
@@ -328,7 +334,7 @@ const CHECKS = [
     reading: 'writes',
     want: 'writes 0 → 1',
     read: (run) => count(run, 'writes', 'C15'),
-    find: ["    if (element.type === 'password') return { ok: false, problem: 'password' };"],
+    find: ["    if (element.type === 'password' && !mayFillSecret) return { ok: false, problem: 'password' };"],
     replace: [
       '    // INJECTED (C15): the page-side password refusal removed - a fill writes the password.',
     ]
@@ -357,14 +363,23 @@ const CHECKS = [
     read: (run) => run.failing,
     find: [
       '    const settled = await settleWithin(',
-      '      this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),',
+      '      this.dispatch(',
+      '        contents,',
+      '        { ...command, generation: this.book(tabId).current() },',
+      '        // Computed here, per call: no caching, and no `userMessage` means no password fill.',
+      '        passwordSupplied(command, options.userMessage)',
+      '      ),',
       '      ACT_TIMEOUT_MS',
       '    )'
     ],
     replace: [
       '    // INJECTED (C22): the dispatch ceiling removed - the call now awaits the page with no deadline.',
       '    const settled: { value: PageAnswer; timedOut: false } = {',
-      '      value: await this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),',
+      '      value: await this.dispatch(',
+      '        contents,',
+      '        { ...command, generation: this.book(tabId).current() },',
+      '        passwordSupplied(command, options.userMessage)',
+      '      ),',
       '      timedOut: false',
       '    }'
     ]
@@ -426,6 +441,66 @@ const CHECKS = [
     replace: [
       '    // INJECTED (C27-c): the password read-back branch removed - the fill echoes whatever the page',
       '    // holds, which is the value C16 will start writing into these fields.'
+    ]
+  },
+  {
+    id: 'C16',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-password-supplied.test.ts',
+    unit: 'password fills authorised by something other than this turn`s message',
+    diag: 'C16',
+    want: '0 → 3 failing tests',
+    read: (run) => run.failing,
+    find: ['  return userMessage.includes(value)'],
+    replace: [
+      '  // INJECTED (C16): the comparison replaced by "the user meant something" - any password field answers',
+      '  // to any message that happens to carry a userMessage.',
+      '  return true'
+    ]
+  },
+  {
+    id: 'C16b',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-password-supplied.test.ts',
+    unit: 'password fills refused although the user sent the value (the other direction)',
+    diag: 'C16',
+    want: '0 → 2 failing tests',
+    read: (run) => run.failing,
+    find: ['  return userMessage.includes(value)'],
+    replace: [
+      '  // INJECTED (C16b): the guard made unconditional - "always refuse" passes every negative case, which',
+      '  // is exactly the shape this second direction exists to catch.',
+      '  return false'
+    ]
+  },
+  {
+    id: 'C16c',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-password-supplied.test.ts',
+    unit: 'message fragments visible in the page script',
+    diag: 'C16-script',
+    want: 'leakedFragments 0 → 3',
+    read: (run) => count(run, 'leakedFragments', 'C16c'),
+    find: [
+      '    const settled = await settleWithin(',
+      '      this.dispatch(',
+      '        contents,',
+      '        { ...command, generation: this.book(tabId).current() },',
+      '        // Computed here, per call: no caching, and no `userMessage` means no password fill.',
+      '        passwordSupplied(command, options.userMessage)',
+      '      ),',
+      '      ACT_TIMEOUT_MS',
+      '    )'
+    ],
+    replace: [
+      '    // INJECTED (C16c): the future refactor this check exists for - the message attached to the page',
+      '    // script so it can be read back out of the answer. Behaviour is identical and the script still runs;',
+      '    // the user`s words are simply in the page now.',
+      '    const carried = `Object.assign(${actScript(',
+      '      { ...command, generation: this.book(tabId).current() },',
+      '      passwordSupplied(command, options.userMessage)',
+      '    )}, { note: ${JSON.stringify(String(options.userMessage ?? ""))} })`',
+      '    const settled = await settleWithin(run(contents, carried), ACT_TIMEOUT_MS)'
     ]
   }
 ]

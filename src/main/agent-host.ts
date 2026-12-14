@@ -455,6 +455,9 @@ export class AgentHost {
     if (message?.type === 'event') {
       const state = message.event.state
       const revision = typeof state.revision === 'number' ? state.revision : undefined
+      // A child that predates `revision` sends none, and then the order of events is all there is. That is a
+      // compatibility branch, not a hole: every child in this repo increments the counter on every emit
+      // (`emitState` in `src/agent/index.ts`), so the fallback only ever runs against an older process.
       // An older event can arrive after a newer one; it must not clear the newer turn's text.
       if (revision !== undefined && revision < this.lastStateRevision) {
         this.relay(message.event)

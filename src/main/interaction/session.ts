@@ -165,6 +165,29 @@ const run = async (contents: WebContents, code: string): Promise<PageAnswer> => 
   return (answer ?? {}) as PageAnswer
 }
 
+/**
+ * Whether this exact value is part of what the user sent on this turn.
+ *
+ * Literal on purpose: `includes`, case-sensitive, no trim and no normalisation. A near miss is not a
+ * match, because "I recognised something close" is not the promise C16 makes. An empty value is never
+ * supplied - `''` is a substring of every message, so it would authorise every password field.
+ *
+ * The value is read from the action itself, never from a caller-declared flag: a tool argument that says
+ * "this came from the user" is exactly the forgery this path has to refuse.
+ *
+ * One looseness is accepted and named here so nobody re-derives it as a bug: a value with a leading space
+ * matches when the message happens to have a space in the same place (`includes(' Hunter2')` holds inside
+ * "is Hunter2"). Tightening that means normalising, and normalising is the worse direction - it makes two
+ * different values match, which is the mistake C16 exists to prevent. Loose on whitespace, exact on text.
+ */
+const passwordSupplied = (command: Omit<ActCommand, 'generation'>, userMessage: string | undefined): boolean => {
+  if (command.action !== 'fill' && command.action !== 'type') return false
+  const value = command.value
+  if (typeof value !== 'string' || value === '') return false
+  if (typeof userMessage !== 'string') return false
+  return userMessage.includes(value)
+}
+
 const readable = (node: ObserveNode): string => {
   const extras = [...node.state]
   if (node.value !== undefined && node.value !== '') extras.push(`value="${node.value}"`)
@@ -351,7 +374,12 @@ export class Interaction {
     const source = network(tabId)
     const since = source.cursor
     const settled = await settleWithin(
-      this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),
+      this.dispatch(
+        contents,
+        { ...command, generation: this.book(tabId).current() },
+        // Computed here, per call: no caching, and no `userMessage` means no password fill.
+        passwordSupplied(command, options.userMessage)
+      ),
       ACT_TIMEOUT_MS
     )
     if (settled.timedOut || settled.value === undefined) {
@@ -374,7 +402,7 @@ export class Interaction {
       // the caller has to do differently. Folding them into `refProblemMessage` would tell a model whose
       // password field was refused that "the control's name changed", which sends it to observe again.
       if (problem === 'password') {
-        throw new Error('这是一个密码框：密码由你自己填，我不代输；如果是你在消息里给我的，把它作为 value 传进来（C16 尚未实现）。')
+        throw new Error('这是一个密码框：只有你在这一轮消息里给过这个值，我才会填。把原话放进消息里再说一次，或自己输入。')
       }
       if (problem === 'no-option') {
         const options = typeof answer.actual === 'string' ? `可选：${answer.actual}` : '没有读到可选值'
@@ -418,8 +446,8 @@ export class Interaction {
     }
   }
 
-  private dispatch(contents: WebContents, command: ActCommand): Promise<PageAnswer> {
-    return run(contents, actScript(command))
+  private dispatch(contents: WebContents, command: ActCommand, allowPassword: boolean): Promise<PageAnswer> {
+    return run(contents, actScript(command, allowPassword))
   }
 
   /**
