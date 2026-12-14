@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One lane self-check: the six cells that every cut otherwise runs by hand.
+ * One lane self-check: the eight cells that every cut otherwise runs by hand.
  *
  * What it runs, in order: frozen values, four architecture gates, tsc (node/web/test), build, the
  * suite, and `git status --porcelain` before and after. The summary is shaped like a reading head;
@@ -42,8 +42,8 @@ Usage: node scripts/lane-check.mjs [--out <dir>] [--concurrency N] [--no-suite]
   --no-suite        skip the suite while its slot is busy (summary says SKIPPED, exit 2)
   -h, --help        this text
 
-Cells: frozen values, in-flight merge, four gates, tsc node/web/test, build, suite, porcelain
-before/after. An in-flight merge makes the summary INCOMPLETE and exits non-zero: readings on a
+Cells: frozen values, in-flight merge, four gates, tsc node/web/test, build, segments --check,
+main-map --check, suite, porcelain before/after. An in-flight merge makes the summary INCOMPLETE and exits non-zero: readings on a
 half-merged tree are not readings. Tracked files are never written. The build goes to
 <out>/build, not the repository's out/.`)
 }
@@ -106,6 +106,16 @@ function lineOf(text, predicate) {
 function lastLine(text) {
   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '')
   return lines.length === 0 ? 1 : lines.length
+}
+
+// The anchors belong to the segments test; reading them here keeps lane-check from growing a second,
+// silently-stale copy of the list.
+function readSegmentsAnchors() {
+  const file = path.join(ROOT, 'tests', 'browser-manager-segments.test.ts')
+  const text = readFileSync(file, 'utf8')
+  const match = /const ANCHORS\s*=\s*'([^']+)'/.exec(text)
+  if (!match) throw new Error(`ANCHORS string not found in ${path.relative(ROOT, file)}`)
+  return match[1]
 }
 
 function run(name, command, args, { timeout = 5 * 60 * 1000 } = {}) {
@@ -311,6 +321,62 @@ addCell(
   build.code === 0 ? `0 (main=${buildHashes.main})` : `RED exit ${build.code}`,
   buildRef,
   build.code === 0 ? [] : [build.text.split(/\r?\n/).filter((line) => line.trim() !== '').slice(-5).join(' | ')]
+)
+
+// ---- generated-document checks: cheap, read-only, and red on the author's machine before a merge.
+let segmentsCheckArgs = []
+try {
+  segmentsCheckArgs = [
+    'scripts/segments.mjs',
+    'src/main/browser-manager.ts',
+    '--anchors',
+    readSegmentsAnchors(),
+    '--doc',
+    'docs/browser-manager-segments.md',
+    '--check'
+  ]
+  const segmentsCheck = run('segments-check', process.execPath, segmentsCheckArgs, { timeout: 2 * 60 * 1000 })
+  const segmentsLine = lineOf(
+    segmentsCheck.text,
+    (line) => line.includes('up to date') || line.includes('out of date') || line.startsWith('segments:') || /error/i.test(line)
+  )
+  const segmentsOk = segmentsCheck.code === 0
+  addCell(
+    'segments-check',
+    segmentsOk,
+    segmentsOk ? 'up to date' : `RED exit ${segmentsCheck.code}`,
+    `segments-check.log:${segmentsLine}`,
+    segmentsOk
+      ? []
+      : [
+          `command: node ${segmentsCheckArgs.join(' ')}`,
+          segmentsCheck.text.split(/\r?\n/).filter((line) => line.trim() !== '').slice(-3).join(' | ')
+        ]
+  )
+} catch (error) {
+  addCell('segments-check', false, 'RED anchors not read', 'segments-check.log:1', [
+    error instanceof Error ? error.message : String(error)
+  ])
+}
+
+const mainMapArgs = ['scripts/gen-main-map.mjs', '--check']
+const mainMapCheck = run('main-map-check', process.execPath, mainMapArgs, { timeout: 2 * 60 * 1000 })
+const mainMapLine = lineOf(
+  mainMapCheck.text,
+  (line) => line.startsWith('gen-main-map:') || /error/i.test(line)
+)
+const mainMapOk = mainMapCheck.code === 0
+addCell(
+  'main-map-check',
+  mainMapOk,
+  mainMapOk ? 'up to date' : `RED exit ${mainMapCheck.code}`,
+  `main-map-check.log:${mainMapLine}`,
+  mainMapOk
+    ? []
+    : [
+        `command: node ${mainMapArgs.join(' ')}`,
+        mainMapCheck.text.split(/\r?\n/).filter((line) => line.trim() !== '').slice(-3).join(' | ')
+      ]
 )
 
 // ---- suite: one slot, auto concurrency from free memory.
