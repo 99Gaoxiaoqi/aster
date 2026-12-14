@@ -275,10 +275,10 @@ function logicLines(text) {
  */
 const FILE_CEILING = 1000
 const GRANDFATHERED = new Map([
-  ['main/index.ts', 2356],
-  ['main/browser-manager.ts', 2485],
-  ['agent/index.ts', 1846],
-  ['renderer/src/messages.ts', 1972],
+  ['main/index.ts', 1662],
+  ['main/browser-manager.ts', 2484],
+  ['agent/index.ts', 1790],
+  ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])
 const overCeiling = []
@@ -306,8 +306,11 @@ gate(
 
 /**
  * The composition root stays a composition root. `src/main/index.ts` is the assembly line; the numbers
- * below belong to a tree, not to today: **100 imports / 1,746 logic lines** on `59521d1`
- * (2026-12-14). The gate holds the line at its own current number so extraction can only move it down,
+ * below belong to a tree, not to today: **1,662 logic lines** on `9229429` (2026-12-14, after #151 cut 1
+ * moved the page services out). The import count that used to sit here was dropped in `#154`: the 100 in it
+ * counted only the first import block (`^import ` up to line 163), while the file has 114 such lines spread to
+ * line 186 - a number whose scope nobody could recompute is exactly what `#152` removed from the line above.
+ * The gate holds the line at its own current number so extraction can only move it down,
  * and a reader quoting the numbers above must re-measure first - the same rule the shims table follows.
  * Same measurement as above: a comment added to explain an assembly step is not growth.
  */
@@ -315,7 +318,7 @@ const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootText = readFileSync(compositionRoot, 'utf8')
 const rootTotal = rootText.split(String.fromCharCode(10)).length
 const rootLogic = logicLines(rootText)
-const ROOT_CEILING = 1746
+const ROOT_CEILING = 1662
 gate(
   'composition-root-does-not-grow',
   rootLogic <= ROOT_CEILING,
