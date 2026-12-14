@@ -30,9 +30,8 @@ import type { Visit } from '../history-store'
 
 import { bookmarkEvents } from './bookmarks'
 import { topSites } from './history'
-import { extensionInfo, managementEvents, type ManagedRow } from './management'
 import type { LocalManifest } from './manifest'
-import { DebuggerShim } from './shims-debugger'
+import { ManagementShim } from './shims-management'
 import type { Caller, ShimsHost } from './shims-host'
 
 export type { ShimsHost } from './shims-host'
@@ -42,9 +41,7 @@ const CALLER_PATTERN = /^chrome-extension:\/\/([a-p]{32})\//
 const belongsTo = (url: string, extensionId: string): boolean =>
   url.startsWith(`chrome-extension://${extensionId}/`)
 
-export class ExtensionShims extends DebuggerShim {
-  /** The management list as last broadcast, so the next change can say what changed. */
-  private managed: ManagedRow[] = []
+export class ExtensionShims extends ManagementShim {
 
   constructor(host: ShimsHost) {
     super(host)
@@ -159,48 +156,6 @@ export class ExtensionShims extends DebuggerShim {
       default:
         throw new Error(`Unknown method ${method}`)
     }
-  }
-
-  private async management(caller: Caller, method: string, args: unknown[]): Promise<unknown> {
-    const rows = this.host.manager.managedRows()
-    switch (method) {
-      case 'management.getAll':
-        return rows.map(extensionInfo)
-      case 'management.get': {
-        const row = rows.find((candidate) => candidate.id === String(args[0]))
-        if (row === undefined) throw new Error(`Failed to find extension with id ${String(args[0])}`)
-        return extensionInfo(row)
-      }
-      case 'management.getSelf': {
-        const row = rows.find((candidate) => candidate.id === caller.extensionId)
-        if (row === undefined) throw new Error('Not an installed extension')
-        return extensionInfo(row)
-      }
-      case 'management.setEnabled': {
-        // Awaited before answering: a listener that asks what happened next must not see the old
-        // state because the answer left before the load did.
-        await this.host.manager.setEnabled(String(args[0]), Boolean(args[1]))
-        this.extensionsChanged()
-        return undefined
-      }
-      case 'management.uninstall':
-        await this.host.manager.uninstall(String(args[0]))
-        this.extensionsChanged()
-        return undefined
-      case 'management.getPermissionWarningsById':
-        return []
-      default:
-        throw new Error(`Unknown method ${method}`)
-    }
-  }
-
-  /** A new extension state to tell `management` listeners about. */
-  extensionsChanged(): void {
-    const after = this.host.manager.managedRows()
-    for (const event of managementEvents(this.managed, after)) {
-      this.broadcast(event.name, event.args, 'management')
-    }
-    this.managed = after
   }
 
   /** Bookmarks changed (the user, the bookmarks page, an extension): the difference, as events. */
