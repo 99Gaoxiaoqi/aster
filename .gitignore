@@ -5,9 +5,13 @@ dist/
 *.log
 test-baseline.log
 *.tsbuildinfo
-# Historical: the test runner used to compile into .test-dist/ inside the repository.
-# It now writes to a per-run directory under the OS temp dir, so nothing creates this
-# entry any more. Kept as a guard only.
+# `tsconfig.test.json` sets "outDir": ".test-dist", so a plain
+# `tsc -p tsconfig.test.json` (no --outDir) still writes a full compiled test tree here.
+# run-tests.mjs never uses this path: it passes its own --outDir under the OS temp dir and
+# wipes it per run. Compiling here is not merely untidy - a test that resolves through its
+# own compiled directory can behave differently inside the repository, and 2026-12-14
+# produced three "reproducible" reds from an artifact in this directory (see #44).
+# Prefer: node scripts/run-tests.mjs
 .test-dist/
 .DS_Store
 # The downloaded Electron build: scripts/fetch-runtime.mjs pins its url and checksum, so this is a cache.
