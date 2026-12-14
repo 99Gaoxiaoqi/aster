@@ -1,0 +1,336 @@
+{
+  "bookmarks.chromeTree": {
+    "id": "0",
+    "title": "",
+    "dateAdded": 0,
+    "syncing": false,
+    "children": [
+      {
+        "id": "1",
+        "parentId": "0",
+        "index": 0,
+        "title": "Bookmarks bar",
+        "dateAdded": 0,
+        "syncing": false,
+        "folderType": "bookmarks-bar"
+      },
+      {
+        "id": "2",
+        "parentId": "0",
+        "index": 1,
+        "title": "Other bookmarks",
+        "dateAdded": 0,
+        "syncing": false,
+        "folderType": "other",
+        "children": [
+          {
+            "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+            "parentId": "2",
+            "index": 0,
+            "title": "A",
+            "url": "https://a.test/",
+            "dateAdded": 20,
+            "syncing": false
+          },
+          {
+            "id": "u_aHR0cHM6Ly9iLnRlc3Qv",
+            "parentId": "2",
+            "index": 1,
+            "title": "B",
+            "url": "https://b.test/",
+            "dateAdded": 10,
+            "syncing": false
+          },
+          {
+            "id": "u_aHR0cHM6Ly9jLnRlc3Qv",
+            "parentId": "2",
+            "index": 2,
+            "title": "C",
+            "url": "https://c.test/",
+            "dateAdded": 30,
+            "syncing": false
+          }
+        ]
+      },
+      {
+        "id": "3",
+        "parentId": "0",
+        "index": 2,
+        "title": "Mobile bookmarks",
+        "dateAdded": 0,
+        "syncing": false,
+        "folderType": "mobile"
+      }
+    ]
+  },
+  "bookmarks.chromeNode.deep": {
+    "id": "0",
+    "title": "",
+    "dateAdded": 0,
+    "syncing": false,
+    "children": [
+      {
+        "id": "1",
+        "parentId": "0",
+        "index": 0,
+        "title": "Bookmarks bar",
+        "dateAdded": 0,
+        "syncing": false,
+        "folderType": "bookmarks-bar"
+      },
+      {
+        "id": "2",
+        "parentId": "0",
+        "index": 1,
+        "title": "Other bookmarks",
+        "dateAdded": 0,
+        "syncing": false,
+        "folderType": "other",
+        "children": [
+          {
+            "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+            "parentId": "2",
+            "index": 0,
+            "title": "A",
+            "url": "https://a.test/",
+            "dateAdded": 20,
+            "syncing": false
+          },
+          {
+            "id": "u_aHR0cHM6Ly9iLnRlc3Qv",
+            "parentId": "2",
+            "index": 1,
+            "title": "B",
+            "url": "https://b.test/",
+            "dateAdded": 10,
+            "syncing": false
+          },
+          {
+            "id": "u_aHR0cHM6Ly9jLnRlc3Qv",
+            "parentId": "2",
+            "index": 2,
+            "title": "C",
+            "url": "https://c.test/",
+            "dateAdded": 30,
+            "syncing": false
+          }
+        ]
+      },
+      {
+        "id": "3",
+        "parentId": "0",
+        "index": 2,
+        "title": "Mobile bookmarks",
+        "dateAdded": 0,
+        "syncing": false,
+        "folderType": "mobile"
+      }
+    ]
+  },
+  "bookmarks.chromeNode.link": {
+    "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+    "parentId": "2",
+    "index": 0,
+    "title": "A",
+    "url": "https://a.test/",
+    "dateAdded": 20,
+    "syncing": false
+  },
+  "bookmarks.chromeNode.missing": "__undefined__",
+  "bookmarks.chromeChildren.root": [
+    {
+      "id": "1",
+      "parentId": "0",
+      "index": 0,
+      "title": "Bookmarks bar",
+      "dateAdded": 0,
+      "syncing": false
+    },
+    {
+      "id": "2",
+      "parentId": "0",
+      "index": 1,
+      "title": "Other bookmarks",
+      "dateAdded": 0,
+      "syncing": false,
+      "folderType": "other"
+    },
+    {
+      "id": "3",
+      "parentId": "0",
+      "index": 2,
+      "title": "Mobile bookmarks",
+      "dateAdded": 0,
+      "syncing": false
+    }
+  ],
+  "bookmarks.chromeChildren.other": [
+    {
+      "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+      "parentId": "2",
+      "index": 0,
+      "title": "A",
+      "url": "https://a.test/",
+      "dateAdded": 20,
+      "syncing": false
+    },
+    {
+      "id": "u_aHR0cHM6Ly9iLnRlc3Qv",
+      "parentId": "2",
+      "index": 1,
+      "title": "B",
+      "url": "https://b.test/",
+      "dateAdded": 10,
+      "syncing": false
+    },
+    {
+      "id": "u_aHR0cHM6Ly9jLnRlc3Qv",
+      "parentId": "2",
+      "index": 2,
+      "title": "C",
+      "url": "https://c.test/",
+      "dateAdded": 30,
+      "syncing": false
+    }
+  ],
+  "bookmarks.chromeChildren.bad": "__undefined__",
+  "bookmarks.recentBookmarks": [
+    {
+      "id": "u_aHR0cHM6Ly9jLnRlc3Qv",
+      "parentId": "2",
+      "index": 2,
+      "title": "C",
+      "url": "https://c.test/",
+      "dateAdded": 30,
+      "syncing": false
+    },
+    {
+      "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+      "parentId": "2",
+      "index": 0,
+      "title": "A",
+      "url": "https://a.test/",
+      "dateAdded": 20,
+      "syncing": false
+    }
+  ],
+  "bookmarks.bookmarkId": "u_aHR0cHM6Ly9hLnRlc3Qv",
+  "bookmarks.urlOfId": "https://a.test/",
+  "bookmarks.urlOfId.bad": null,
+  "history.historyItems": [
+    {
+      "id": "h_aHR0cHM6Ly9kb2NzLnRlc3QvYQ",
+      "url": "https://docs.test/a",
+      "title": "Docs",
+      "lastVisitTime": 3000,
+      "visitCount": 1,
+      "typedCount": 0
+    },
+    {
+      "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+      "url": "https://example.com/",
+      "title": "Example",
+      "lastVisitTime": 2000,
+      "visitCount": 2,
+      "typedCount": 0
+    }
+  ],
+  "history.searchHistory.text": [
+    {
+      "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+      "url": "https://example.com/",
+      "title": "Example",
+      "lastVisitTime": 2000,
+      "visitCount": 2,
+      "typedCount": 0
+    }
+  ],
+  "history.searchHistory.range": [
+    {
+      "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+      "url": "https://example.com/",
+      "title": "Example",
+      "lastVisitTime": 2000,
+      "visitCount": 2,
+      "typedCount": 0
+    }
+  ],
+  "history.visitItems": [
+    {
+      "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+      "visitId": "v2",
+      "visitTime": 2000,
+      "referringVisitId": "0",
+      "transition": "link",
+      "isLocal": true
+    },
+    {
+      "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+      "visitId": "v1",
+      "visitTime": 1000,
+      "referringVisitId": "0",
+      "transition": "link",
+      "isLocal": true
+    }
+  ],
+  "history.topSites": [
+    {
+      "url": "https://example.com/",
+      "title": "Example"
+    },
+    {
+      "url": "https://docs.test/a",
+      "title": "Docs"
+    }
+  ],
+  "history.historyId": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+  "history.urlOfHistoryId": "https://example.com/",
+  "history.urlOfHistoryId.bad": null,
+  "sessions.sessionIdFor": "s_5000_aHR0cHM6Ly9jbG9zZWQudGVzdC8",
+  "sessions.closedTabOf": {
+    "url": "https://closed.test/",
+    "title": "https://closed.test/",
+    "closedAt": 5000
+  },
+  "sessions.closedTabOf.bad": null,
+  "sessions.recentlyClosed": [
+    {
+      "lastModified": 5,
+      "tab": {
+        "sessionId": "s_5000_aHR0cHM6Ly9jbG9zZWQudGVzdC8",
+        "index": 0,
+        "windowId": -1,
+        "pinned": false,
+        "active": false,
+        "highlighted": false,
+        "selected": false,
+        "incognito": false,
+        "discarded": false,
+        "autoDiscardable": true,
+        "frozen": false,
+        "groupId": -1,
+        "url": "https://closed.test/",
+        "title": "Closed"
+      }
+    }
+  ],
+  "sessions.recentlyClosed.hidden": [
+    {
+      "lastModified": 5,
+      "tab": {
+        "sessionId": "s_5000_aHR0cHM6Ly9jbG9zZWQudGVzdC8",
+        "index": 0,
+        "windowId": -1,
+        "pinned": false,
+        "active": false,
+        "highlighted": false,
+        "selected": false,
+        "incognito": false,
+        "discarded": false,
+        "autoDiscardable": true,
+        "frozen": false,
+        "groupId": -1
+      }
+    }
+  ]
+}
