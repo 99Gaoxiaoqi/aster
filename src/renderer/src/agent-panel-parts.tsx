@@ -9,9 +9,7 @@
  */
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import { isUrlText, textOf } from './markdown-table'
-import { useTranslate } from './use-i18n'
 import { useExitWhenClosed } from './use-exit-presence'
-import { EngineFailureNote } from './surface-error'
 
 type MarkdownCellProps = ComponentPropsWithoutRef<'td'> & { node?: unknown }
 
@@ -71,41 +69,5 @@ export function StopButton({ running, label, onStop }: {
     >
       {label}
     </button>
-  )
-}
-
-/**
- * Queued messages, plus the failure and error notes that sit under them.
- *
- * It moved as one block because the four things it shows arrive from the same place and are shown in the
- * same slot; splitting them would have meant two components reading the same three fields.
- */
-export function QueueSection({ queue, failure, error, actionError, onSendNow }: {
-  queue: { id: string; text: string }[] | undefined
-  failure: Parameters<typeof EngineFailureNote>[0]['failure'] | null | undefined
-  error: string | null | undefined
-  actionError: string | null | undefined
-  onSendNow: (id: string) => void
-}): React.JSX.Element {
-  const t = useTranslate()
-  return (
-    <>
-      {queue && queue.length > 0 ? (
-        <section aria-label={t('agent.queueLabel')} className="agent-queue">
-          {queue.map((item) => (
-            <div className="queue-item" key={item.id}>
-              <span className="queue-tag">{t('agent.queuedTag')}</span>
-              <p>{item.text}</p>
-              <button className="queue-send" onClick={() => onSendNow(item.id)} type="button">
-                {t('agent.sendNow')}
-              </button>
-            </div>
-          ))}
-        </section>
-      ) : null}
-
-      {failure ? <EngineFailureNote failure={failure} /> : error ? <div className="agent-error">{error}</div> : null}
-      {actionError ? <div className="agent-error">{actionError}</div> : null}
-    </>
   )
 }

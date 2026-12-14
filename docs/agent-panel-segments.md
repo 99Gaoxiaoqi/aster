@@ -30,14 +30,14 @@ so a segment that reads one of them cannot be lifted into its own module without
 | 5 | panel state and effects | 116-367 | 16 `useShell`, 10 `useState`, 9 `useRef`, 13 `useEffect`, 14 `window.aster` | 1 site (`App.tsx`) / **1** | `leaving`, `onAnimationEnd` | always | **needs a port first**: the effects own draft persistence, scroll restore, arrivals, card ownership | screenshot grid (`scripts/visual-shots.mjs`) + `tests/skill-run-stopped-copy.test.ts` |
 | 6 | handlers (`onScroll`, cards, `submit`, engine menu) | 368-764 | every state above | internal only / 0 | closes over ~20 locals | composer and cards | **needs a port first**: `submit` alone reads draft, images, engine, skills, run | `tests/composer-engine-gate.test.ts`, card screenshots |
 | 7 | panel JSX: header, welcome, message stream | 766-977 | segments 1-6 | internal only / 0 | reads `agent.*` directly | empty state, messages, tool rows, failure, cards | **add a props surface, then move** | one screenshot per state in the grid |
-| 8 | queue + failure/error note | 978-1002 | `agent.queue`, `EngineFailureNote` | internal only / 0 | `agent.queue`, `agent.failure`, `agent.error` | queued items, failure | **move whole once 7 has props** | screenshot of a queued item; `EngineFailureNote` has its own test |
+| 8 | queue + failure/error note | 978-1002 | `agent.queue`, `EngineFailureNote` | internal only / 0 | `agent.queue`, `agent.failure`, `agent.error` | queued items, failure | **not a move: inline JSX reads four panel fields; needs a props surface first (see U2)** | screenshot of a queued item; `EngineFailureNote` has its own test |
 | 9 | composer JSX (context, attachments, tools, actions, notes) | 1003-1287 | segments 3, 4, 6 | internal only / 0 | reads `draft`, `engineMenu*`, `skills`, `run` | every composer state | **needs a port first**; this is the row the card calls `useComposer()` | `tests/composer-engine-gate.test.ts` + composer screenshots |
 | 10 | closing markup | 1288-1295 | — | — | — | — | stays with the shell | n/a |
 
 ## What this table changes about the plan
 
-- Rows 2, 3, 4, 8 are **moveable today**: leaves with zero inbound edges from the outside, one or two
-  call sites inside. Together they are 89 raw lines - not enough to matter, but they cost nothing.
+- Rows 2, 3, 4 are **moveable today**: leaves with zero inbound edges from the outside, one or two
+  call sites inside. Together they are 70 raw lines - not enough to matter, but they cost nothing.
 - Rows 5, 6, 9 are **not** "big segments to cut". They are one object: a single component instance's
   state, the handlers that close over it, and the JSX that reads it. Cutting any one of them first
   means passing that state through, which is a **different change** from moving code.

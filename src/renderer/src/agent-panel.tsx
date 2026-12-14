@@ -6,8 +6,8 @@ import remarkGfm from 'remark-gfm'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 import { useExitWhenClosed } from './use-exit-presence'
-import { MarkdownTableCell, MarkdownTableHeader, QueueSection, StopButton, readImage } from './agent-panel-parts'
-import { readableError } from './surface-error'
+import { MarkdownTableCell, MarkdownTableHeader, StopButton, readImage } from './agent-panel-parts'
+import { EngineFailureNote, readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
@@ -913,19 +913,32 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
 
       <PermissionCardView />
 
-      <QueueSection
-        queue={agent.queue}
-        failure={agent.failure}
-        error={agent.error}
-        actionError={actionError}
-        onSendNow={(id) => {
-          void window.aster.agent.sendNow(id)
-            .then((state) => {
-              if (state) setAgent(state)
-            })
-            .catch((caught: unknown) => setActionError(readableError(caught)))
-        }}
-      />
+      {agent.queue && agent.queue.length > 0 ? (
+        <section aria-label={t('agent.queueLabel')} className="agent-queue">
+          {agent.queue.map((item) => (
+            <div className="queue-item" key={item.id}>
+              <span className="queue-tag">{t('agent.queuedTag')}</span>
+              <p>{item.text}</p>
+              <button
+                className="queue-send"
+                onClick={() => {
+                  void window.aster.agent.sendNow(item.id)
+                    .then((state) => {
+                      if (state) setAgent(state)
+                    })
+                    .catch((caught: unknown) => setActionError(readableError(caught)))
+                }}
+                type="button"
+              >
+                {t('agent.sendNow')}
+              </button>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      {agent.failure ? <EngineFailureNote failure={agent.failure} /> : agent.error ? <div className="agent-error">{agent.error}</div> : null}
+      {actionError ? <div className="agent-error">{actionError}</div> : null}
       <div className="composer-wrap">
         <div className="composer">
           {/* The page this message quotes, at the top of the card: the agent is handed these facts,
