@@ -239,8 +239,8 @@ function main() {
   const tailLogic = measure(Number(tailMatch[1]), Number(tailMatch[2]))
   const gap1Logic = measure(Number(gap1Match[1]), Number(gap1Match[2]))
   const gap2Logic = measure(Number(gap2Match[1]), Number(gap2Match[2]))
-  const outsideLogic = totalFile - totalUnion
-  const difference = totalFile - totalUnion
+  const outsideLogic = fileLogic - unionLogic
+  const difference = fileLogic - unionLogic
   const writtenPrologue = Number(prologueMatch[3].replace(/,/g, ''))
   const writtenTail = Number(tailMatch[3].replace(/,/g, ''))
   const writtenGap1 = Number(gap1Match[3].replace(/,/g, ''))
