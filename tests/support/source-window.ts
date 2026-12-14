@@ -43,3 +43,39 @@ export const lineOf = (source: string, signature: string, minChars: number): str
   assert.ok(line.length >= minChars, `${signature} came out ${line.length} chars: the line is not there`)
   return line
 }
+
+/**
+ * The same text with its comments removed, so a window can be asked what it *does* rather than what it says.
+ *
+ * `bodyOf(...).includes('return wakeForTab(...)')` answers yes for this, which is a class that no longer
+ * calls anything:
+ *
+ *     // return wakeForTab(id, this.tabs, this.pinnedUrls?.() ?? [])
+ *     return []
+ *
+ * Commenting the real line out while trying a temporary return value is the ordinary half-finished state, not
+ * an exotic one - test-verification demonstrated it on two files before this helper existed. Every window that
+ * is asked "is this code here" should go through this first.
+ *
+ * Trailing `//` comments are not stripped: a `//` inside a string literal (`'aster://newtab'`) is common in
+ * this tree, and cutting there would silently shorten the window. Only whole-line comments and whole block
+ * comments go - the two shapes a commented-out statement actually takes.
+ */
+export const codeOnly = (text: string): string => {
+  const kept: string[] = []
+  let inBlock = false
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (inBlock) {
+      if (trimmed.includes('*/')) inBlock = false
+      continue
+    }
+    if (trimmed.startsWith('/*')) {
+      if (!trimmed.includes('*/')) inBlock = true
+      continue
+    }
+    if (trimmed.startsWith('//')) continue
+    kept.push(line)
+  }
+  return kept.join('\n')
+}

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 /**
  * The wake budget must be asked on the path that creates an agent tab, before that tab's page loads.
  *
@@ -103,7 +105,7 @@ test('a tab parked on about:blank is not suspended, because that would be its ur
   assert.ok(body.includes('webContents.getURL()'), 'the window does not contain the url read the guard belongs to')
   // And the class still reaches it: a guard in a module nobody calls would pass everything above.
   assert.ok(
-    methodBody(SOURCE, 'private applyWakeBudget(').includes('wakeForTab('),
+    codeOnly(methodBody(SOURCE, 'private applyWakeBudget(')).includes('wakeForTab('),
     'the class no longer calls the moved budget, so the guard above can never run'
   )
 });

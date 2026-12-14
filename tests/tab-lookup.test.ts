@@ -15,6 +15,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 import {
   processIdOf,
   tabIdOfProcess,
@@ -143,28 +145,9 @@ const bodyOf = (source: string, signature: string): string => {
   let end = start + 1
   while (end < lines.length && lines[end] !== '  }') end += 1
   assert.ok(end < lines.length, `${signature} does not close on a line of its own, so its body cannot be bounded`)
-  return withoutComments(lines.slice(start, end + 1)).join('\n')
+  return codeOnly(lines.slice(start, end + 1).join('\n'))
 }
 
-/** Code lines only: `//` lines and whole block comments are dropped, so a commented-out call cannot count. */
-const withoutComments = (lines: string[]): string[] => {
-  const kept: string[] = []
-  let inBlock = false
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (inBlock) {
-      if (trimmed.includes('*/')) inBlock = false
-      continue
-    }
-    if (trimmed.startsWith('/*')) {
-      if (!trimmed.includes('*/')) inBlock = true
-      continue
-    }
-    if (trimmed.startsWith('//')) continue
-    kept.push(line)
-  }
-  return kept
-}
 
 test('each class lookup hands off to tab-lookup instead of keeping its own copy of the rule', () => {
   const source = readFileSync(join(process.env.ASTER_REPO_ROOT ?? join(__dirname, '..'), 'src/main/browser-manager.ts'), 'utf8')
