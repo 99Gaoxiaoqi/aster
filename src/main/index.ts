@@ -1171,37 +1171,16 @@ const {
   runExtensionSetup,
   extensionInstallTarget
 } = createExtensionServices({
-  broadcast,
-  storesFor,
-  extensionShims: () => extensionShims,
-  extensions: () => extensions,
-  extensionError: () => extensionError,
-  installingExtension: () => installingExtension,
-  setInstallingExtension: (value) => {
-    installingExtension = value
+  io: { broadcast, pageSession, startExtensionDownload, applyProxyToSessions, downloadRuntime: () => downloadRuntime },
+  state: {
+    extensionShims: { get: () => extensionShims, set: (value) => { extensionShims = value } },
+    extensions: { get: () => extensions, set: (value) => { extensions = value } },
+    extensionError: { get: () => extensionError, set: (value) => { extensionError = value } },
+    installingExtension: { get: () => installingExtension, set: (value) => { installingExtension = value } }
   },
-  setExtensions: (value) => {
-    extensions = value
-  },
-  setExtensionShims: (value) => {
-    extensionShims = value
-  },
-  setExtensionError: (value) => {
-    extensionError = value
-  },
-  browser: () => browser,
-  mainWindow: () => mainWindow,
-  pageSession,
-  userDataDir: () => app.getPath('userData'),
-  preloadShimPath: join(__dirname, '../preload/extension-shims.js'),
-  dnr: () => dnr,
-  bookmarks: () => bookmarks,
-  history: () => history,
-  downloads: () => downloads,
-  settings: () => settings,
-  startExtensionDownload,
-  downloadRuntime: () => downloadRuntime,
-  applyProxyToSessions
+  stores: { storesFor, browser: () => browser, mainWindow: () => mainWindow, dnr: () => dnr,
+            bookmarks: () => bookmarks, history: () => history, downloads: () => downloads, settings: () => settings },
+  paths: { userDataDir: () => app.getPath('userData'), preloadShimPath: join(__dirname, '../preload/extension-shims.js') }
 })
 
 /**

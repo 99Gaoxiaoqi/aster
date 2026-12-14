@@ -32,29 +32,36 @@ import type { InstallTarget } from './install'
 const EXTENSION_PROMPT_TIMEOUT_MS = 120_000
 
 export interface ExtensionServiceDeps {
-  broadcast: (event: unknown) => void
-  storesFor: (profileId: string) => { bookmarks: BookmarkStore }
-  extensionShims: () => ExtensionShims | null
-  extensions: () => ExtensionManager | null
-  extensionError: () => string | null
-  installingExtension: () => { id: string; name: string } | null
-  setInstallingExtension: (value: { id: string; name: string } | null) => void
-  setExtensions: (value: ExtensionManager | null) => void
-  setExtensionShims: (value: ExtensionShims | null) => void
-  setExtensionError: (value: string | null) => void
-  browser: () => BrowserManager | null
-  mainWindow: () => BrowserWindow | null
-  pageSession: () => Session
-  userDataDir: () => string
-  preloadShimPath: string
-  dnr: () => DnrManager | null
-  bookmarks: () => BookmarkStore | null
-  history: () => HistoryStore | null
-  downloads: () => DownloadStore | null
-  settings: () => SettingsStore | null
-  startExtensionDownload: (url: string) => string | null
-  downloadRuntime: () => DownloadRuntime
-  applyProxyToSessions: (saved: ReturnType<SettingsStore['setProxy']>) => void
+  io: {
+    broadcast: (event: unknown) => void
+    pageSession: () => Session
+    startExtensionDownload: (url: string) => string | null
+    applyProxyToSessions: (saved: ReturnType<SettingsStore['setProxy']>) => void
+    downloadRuntime: () => DownloadRuntime
+  }
+  state: {
+    extensionShims: { get: () => ExtensionShims | null; set: (value: ExtensionShims | null) => void }
+    extensions: { get: () => ExtensionManager | null; set: (value: ExtensionManager | null) => void }
+    extensionError: { get: () => string | null; set: (value: string | null) => void }
+    installingExtension: {
+      get: () => { id: string; name: string } | null
+      set: (value: { id: string; name: string } | null) => void
+    }
+  }
+  stores: {
+    storesFor: (profileId: string) => { bookmarks: BookmarkStore }
+    browser: () => BrowserManager | null
+    mainWindow: () => BrowserWindow | null
+    dnr: () => DnrManager | null
+    bookmarks: () => BookmarkStore | null
+    history: () => HistoryStore | null
+    downloads: () => DownloadStore | null
+    settings: () => SettingsStore | null
+  }
+  paths: {
+    userDataDir: () => string
+    preloadShimPath: string
+  }
 }
 
 export interface ExtensionServices {
@@ -69,31 +76,18 @@ export interface ExtensionServices {
 }
 
 export function createExtensionServices(deps: ExtensionServiceDeps): ExtensionServices {
-  const {
-    broadcast,
-    storesFor,
-    extensionShims,
-    extensions,
-    extensionError,
-    installingExtension,
-    setInstallingExtension,
-    setExtensions,
-    setExtensionShims,
-    setExtensionError,
-    browser,
-    mainWindow,
-    pageSession,
-    userDataDir,
-    preloadShimPath,
-    dnr,
-    bookmarks,
-    history,
-    downloads,
-    settings,
-    startExtensionDownload,
-    downloadRuntime,
-    applyProxyToSessions
-  } = deps
+  const { io, state, stores, paths } = deps
+  const { broadcast, pageSession, startExtensionDownload, applyProxyToSessions, downloadRuntime } = io
+  const { storesFor, browser, mainWindow, dnr, bookmarks, history, downloads, settings } = stores
+  const { userDataDir, preloadShimPath } = paths
+  const extensionShims = state.extensionShims.get
+  const extensions = state.extensions.get
+  const extensionError = state.extensionError.get
+  const installingExtension = state.installingExtension.get
+  const setExtensionShims = state.extensionShims.set
+  const setExtensions = state.extensions.set
+  const setExtensionError = state.extensionError.set
+  const setInstallingExtension = state.installingExtension.set
 
   const promptTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let activeExtensionPrompt: ExtensionPrompt | null = null
