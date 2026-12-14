@@ -287,7 +287,7 @@ function frozenMismatch(path, frozen, logic, total, label) {
 }
 const GRANDFATHERED = new Map([
   ['main/index.ts', 1395],
-  ['main/browser-manager.ts', 2484],
+  ['main/browser-manager.ts', 2415],
   ['agent/index.ts', 1771],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
