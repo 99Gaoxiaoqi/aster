@@ -100,3 +100,110 @@ test('a call in a comment is not a call site, and a real one still is', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+﻿// ---- top-level function mode (`--unit function`, or auto when the file has no class).
+
+const functionReport = (args: string[]) => {
+  const r = run(args)
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout) as {
+    unit: string
+    totalLines: number
+    logicLines: number
+    topLevelFunctions: number
+    importSegments: number
+    segmentLineSum: number
+    gapLines: number
+    overlapLines: number
+    segmentLogicSum: number
+    gapLogic: number
+    logicCoverageOk: boolean
+    coverageOk: boolean
+    callEdges: number
+    segments: Array<{
+      functions: number
+      raw: number
+      logic: number | null
+      callsInside: number
+      callsCrossing: number
+      publicCallers: number
+      inboundCallers: number
+    }>
+  }
+}
+
+test('function mode measures both large class-less files and its ranges add up', () => {
+  const auto = functionReport(['src/main/index.ts', '--json'])
+  const explicit = functionReport(['src/agent/index.ts', '--unit', 'function', '--json'])
+  for (const report of [auto, explicit]) {
+    assert.equal(report.unit, 'function')
+    assert.ok(report.topLevelFunctions > 10, `expected many top-level functions, got ${report.topLevelFunctions}`)
+    assert.ok(report.importSegments > 0, 'the import preamble must be its own segment')
+    assert.ok(report.logicLines > 0, 'the logic line total must be read')
+    assert.ok(report.callEdges > 0, 'a file this size with zero call edges means the graph was not read')
+    assert.equal(
+      report.segmentLineSum - report.overlapLines + report.gapLines,
+      report.totalLines,
+      'segment lines + gaps must equal wc -l'
+    )
+    assert.equal(report.coverageOk, true)
+    assert.equal(report.logicCoverageOk, true)
+    assert.equal(
+      report.segmentLogicSum + report.gapLogic,
+      report.logicLines,
+      'segment logic + gap logic must equal the arch-gates total'
+    )
+    for (const segment of report.segments) {
+      assert.equal(typeof segment.functions, 'number')
+      assert.ok(segment.raw > 0, 'a zero-line segment means the range missed everything')
+      assert.equal(typeof segment.callsInside, 'number')
+      assert.equal(typeof segment.callsCrossing, 'number')
+      assert.equal(typeof segment.publicCallers, 'number')
+      assert.equal(typeof segment.inboundCallers, 'number')
+    }
+  }
+})
+
+test('the class mode output is byte-identical with and without --unit class', () => {
+  const before = run(['--json'])
+  const after = run(['--unit', 'class', '--json'])
+  assert.equal(before.status, 0, before.stderr)
+  assert.equal(after.status, before.status, after.stderr)
+  assert.equal(after.stdout, before.stdout, '--unit class changed the class report')
+})
+
+const withFunctionTree = <T>(source: string, body: (dir: string) => T): T => {
+  const dir = mkdtempSync(join(tmpdir(), 'segments-functions-'))
+  mkdirSync(join(dir, 'scripts/lib'), { recursive: true })
+  mkdirSync(join(dir, 'src'), { recursive: true })
+  copyFileSync(join(ROOT, 'scripts/segments.mjs'), join(dir, 'scripts/segments.mjs'))
+  copyFileSync(join(ROOT, 'scripts/lib/code-only.cjs'), join(dir, 'scripts/lib/code-only.cjs'))
+  symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction')
+  writeFileSync(join(dir, 'src/functions.ts'), source)
+  try {
+    return body(dir)
+  } finally {
+    // The junction has to go before the directory, or removing the tree walks into the repository's packages.
+    rmSync(join(dir, 'node_modules'), { recursive: false, force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('a cross-segment call changes the edge count instead of leaving it empty', () => {
+  const read = (source: string) =>
+    withFunctionTree(source, (dir) => {
+      const r = spawnSync(
+        process.execPath,
+        ['scripts/segments.mjs', 'src/functions.ts', '--unit', 'function', '--segments', '1-1,2-2', '--json'],
+        { cwd: dir, encoding: 'utf8' }
+      )
+      assert.equal(r.status, 0, r.stderr)
+      return JSON.parse(r.stdout) as { callEdges: number; segments: Array<{ callsCrossing: number }> }
+    })
+  const before = read('function a(): void {}\nfunction b(): void {}\n')
+  const after = read('function a(): void { b() }\nfunction b(): void {}\n')
+  assert.equal(before.callEdges, 0, 'the control file must start with no call edge')
+  assert.equal(before.segments[0].callsCrossing, 0)
+  assert.equal(after.callEdges, 1, 'the injected call did not reach the graph')
+  assert.equal(after.segments[0].callsCrossing, 1, 'the injected call crossed the segment boundary')
+})

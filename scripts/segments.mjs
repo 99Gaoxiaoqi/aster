@@ -8,6 +8,8 @@
 //   node scripts/segments.mjs [file] --methods  one line per method
 //   node scripts/segments.mjs [file] --json     the same numbers, for a test
 //   node scripts/segments.mjs [file] --segments 1500-1999,2000-2499   measure your own split
+//   node scripts/segments.mjs [file] --unit function  top-level functions + import runs
+//   (with no --unit, a class file stays class mode and a class-less file uses function mode)
 //
 // Three readings, and why each one matters:
 //
@@ -44,7 +46,17 @@ const docAt = args.indexOf('--doc')
 // as numbers is the one part of a generated document that nobody regenerates - and `#121` showed what that
 // costs: after S1a moved two lines, the table still said `419-431` and still called it three methods.
 const anchorsAt = args.indexOf('--anchors')
-const positional = args.filter((a, i) => !a.startsWith('--') && !(segmentsAt !== -1 && i === segmentsAt + 1) && !(docAt !== -1 && i === docAt + 1) && !(anchorsAt !== -1 && i === anchorsAt + 1))
+// `--unit function` measures the file's top-level functions instead of one class. `--unit class`
+// keeps the original model even when the file also has top-level functions. With no flag, a file
+// that has a class is measured as a class, and a class-less file is measured as functions: the
+// original "declares no class" exit was the gap this mode exists to close.
+const unitAt = args.indexOf('--unit')
+const unitSpec = unitAt === -1 ? 'auto' : args[unitAt + 1]
+if (unitSpec !== 'auto' && unitSpec !== 'class' && unitSpec !== 'function') {
+  console.error('segments: --unit must be class, function or auto')
+  process.exit(2)
+}
+const positional = args.filter((a, i) => !a.startsWith('--') && !(segmentsAt !== -1 && i === segmentsAt + 1) && !(docAt !== -1 && i === docAt + 1) && !(anchorsAt !== -1 && i === anchorsAt + 1) && !(unitAt !== -1 && i === unitAt + 1))
 const file = positional[0] ?? 'src/main/browser-manager.ts'
 const mode = args.includes('--doc') ? 'doc' : args.includes('--methods') ? 'methods' : args.includes('--json') ? 'json' : 'segments'
 const custom = segmentsAt === -1 ? null : args[segmentsAt + 1]
@@ -79,9 +91,78 @@ for (const node of ast.program.body) {
     }
   }
 }
-if (!classNode) {
+const functionUnits = []
+const importRuns = []
+const exportedNames = new Set()
+let importRun = null
+let importRunNumber = 0
+const addFunctionUnit = (name, node, body, exported) => {
+  functionUnits.push({
+    name,
+    kind: 'function',
+    start: node.loc.start.line,
+    end: node.loc.end.line,
+    body,
+    exported
+  })
+}
+for (const node of ast.program.body) {
+  if (node.type === 'ImportDeclaration') {
+    if (importRun === null) {
+      importRunNumber += 1
+      importRun = {
+        name: importRunNumber === 1 ? '(imports)' : `(imports ${importRunNumber})`,
+        kind: 'imports',
+        start: node.loc.start.line,
+        end: node.loc.end.line
+      }
+      importRuns.push(importRun)
+    }
+    importRun.end = node.loc.end.line
+    continue
+  }
+  importRun = null
+
+  if (node.type === 'ExportNamedDeclaration' && node.specifiers) {
+    for (const specifier of node.specifiers) {
+      if (specifier.local && specifier.local.type === 'Identifier') exportedNames.add(specifier.local.name)
+    }
+  }
+  const exported =
+    node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration'
+  const decl = exported && node.declaration ? node.declaration : node
+  if (decl.type === 'FunctionDeclaration' && decl.id) {
+    addFunctionUnit(decl.id.name, decl, decl.body, exported)
+  }
+  if (decl.type === 'VariableDeclaration') {
+    for (const declarator of decl.declarations) {
+      if (
+        declarator.id.type === 'Identifier' &&
+        declarator.init &&
+        /Function|Arrow/.test(declarator.init.type)
+      ) {
+        addFunctionUnit(declarator.id.name, declarator, declarator.init, exported)
+      }
+    }
+  }
+}
+for (const unit of functionUnits) {
+  if (exportedNames.has(unit.name)) unit.exported = true
+}
+functionUnits.sort((a, b) => a.start - b.start || a.end - b.end)
+const topLevelUnits = [...importRuns, ...functionUnits].sort((a, b) => a.start - b.start || a.end - b.end)
+
+if (unitSpec === 'class' && !classNode) {
   console.error(`segments: ${file} declares no class`)
   process.exit(2)
+}
+const functionMode = unitSpec === 'function' || (unitSpec === 'auto' && !classNode && functionUnits.length > 0)
+if (!classNode && !functionMode) {
+  console.error(`segments: ${file} declares no class and no top-level functions`)
+  process.exit(2)
+}
+if (functionMode) {
+  process.exit(runFunctionMode())
 }
 
 const methods = []
@@ -455,4 +536,428 @@ if (mode === 'doc') {
     fs.writeFileSync(docPath, text, 'utf8')
     console.log(`segments: wrote ${docPath} (${report.segments.length} segments)`)
   }
+}
+
+﻿function runFunctionMode() {
+  if (functionUnits.length === 0) {
+    console.error(`segments: ${file} declares no top-level functions`)
+    return 2
+  }
+
+  const splitLines = src.split('\n')
+  const totalLines = src.endsWith('\n') ? splitLines.length - 1 : splitLines.length
+  const lineStarts = [0]
+  for (let index = 0; index < src.length; index += 1) {
+    if (src[index] === '\n') lineStarts.push(index + 1)
+  }
+
+  let logicAt = null
+  try {
+    const gatePath = path.join(path.dirname(path.resolve(process.argv[1])), 'arch-gates.mjs')
+    const gateText = fs.readFileSync(gatePath, 'utf8')
+    const start = gateText.indexOf('function logicLines(text)')
+    if (start >= 0) {
+      let depth = 0
+      let end = -1
+      for (let index = gateText.indexOf('{', start); index < gateText.length; index += 1) {
+        if (gateText[index] === '{') depth += 1
+        else if (gateText[index] === '}') {
+          depth -= 1
+          if (depth === 0) {
+            end = index + 1
+            break
+          }
+        }
+      }
+      if (end > start) {
+        logicAt = new Function(
+          `return (${gateText.slice(start, end).replace('function logicLines', 'function')})`
+        )()
+      }
+    }
+  } catch {
+    logicAt = null
+  }
+  const logicTotal = logicAt === null ? null : logicAt(src)
+  const logicInRange = (lo, hi) => {
+    if (logicAt === null) return null
+    const from = lineStarts[lo - 1] ?? src.length
+    const to = lineStarts[hi] ?? src.length
+    return logicAt(src.slice(0, to)) - logicAt(src.slice(0, from))
+  }
+
+  const functionNames = new Map(functionUnits.map((unit) => [unit.name, unit]))
+  for (const unit of functionUnits) {
+    const counts = new Map()
+    const external = new Set()
+    const walk = (node) => {
+      if (!isNode(node)) return
+      if (
+        (node.type === 'CallExpression' || node.type === 'OptionalCallExpression') &&
+        node.callee.type === 'Identifier'
+      ) {
+        counts.set(node.callee.name, (counts.get(node.callee.name) ?? 0) + 1)
+      }
+      if (node.type === 'Identifier' && imported.has(node.name)) external.add(imported.get(node.name))
+      for (const key of Object.keys(node)) {
+        if (key === 'loc') continue
+        const value = node[key]
+        if (Array.isArray(value)) for (const item of value) walk(item, node)
+        else if (isNode(value)) walk(value, node)
+      }
+    }
+    walk(unit.body)
+    unit.callCounts = new Map(
+      [...counts].filter(([name]) => functionNames.has(name) && functionNames.get(name) !== unit)
+    )
+    unit.calls = [...unit.callCounts.keys()].sort()
+    unit.external = [...external].sort()
+  }
+
+  const fanIn = new Map()
+  let callEdges = 0
+  for (const unit of functionUnits) {
+    for (const [name, count] of unit.callCounts) {
+      fanIn.set(name, (fanIn.get(name) ?? 0) + count)
+      callEdges += count
+    }
+  }
+
+  const repoRoot = path.resolve(path.dirname(path.resolve(process.argv[1])), '..')
+  const measuredPath = path.resolve(file)
+  const srcRoot = path.resolve(path.dirname(file), '..', '..', 'src')
+  const listTs = (dir, out = []) => {
+    if (!fs.existsSync(dir)) return out
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) listTs(full, out)
+      else if (entry.isFile() && entry.name.endsWith('.ts')) out.push(full)
+    }
+    return out
+  }
+  const scannedFiles = listTs(srcRoot).filter((p) => path.resolve(p) !== measuredPath)
+  const textOf = new Map()
+  const callSitesOf = (name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const needle = new RegExp(`\\b${escaped}\\s*\\(`, 'g')
+    let total = 0
+    for (const p of scannedFiles) {
+      let text = textOf.get(p)
+      if (text === undefined) {
+        text = strippedLines(fs.readFileSync(p, 'utf8')).join(String.fromCharCode(10))
+        textOf.set(p, text)
+      }
+      const hits = text.match(needle)
+      if (hits !== null) total += hits.length
+    }
+    return total
+  }
+
+  const resolveAnchor = (name) => {
+    const hits = functionUnits.filter((unit) => unit.name === name)
+    if (hits.length === 0) {
+      console.error(`segments: no top-level function named \`${name}\` in ${file} - the anchor does not resolve`)
+      process.exit(2)
+    }
+    if (hits.length > 1) {
+      console.error(`segments: \`${name}\` names ${hits.length} top-level functions in ${file} - an anchor must be unambiguous`)
+      process.exit(2)
+    }
+    return hits[0]
+  }
+
+  const ranges = anchorSpec
+    ? anchorSpec.split(',').map((part) => {
+        const [fromName, toName] = part.split('..')
+        if (fromName === undefined || toName === undefined) {
+          console.error(`segments: \`${part}\` is not a pair - write \`firstFunction..lastFunction\``)
+          process.exit(2)
+        }
+        const from = resolveAnchor(fromName.trim())
+        const to = resolveAnchor(toName.trim())
+        if (to.start < from.start) {
+          console.error(`segments: \`${part}\` ends before it starts (${to.start} < ${from.start})`)
+          process.exit(2)
+        }
+        return {
+          label: `${from.start}-${to.end}`,
+          lo: from.start,
+          hi: to.end,
+          anchor: `${from.name}..${to.name}`,
+          kind: 'function'
+        }
+      })
+    : custom
+      ? custom.split(',').map((part) => {
+          const [lo, hi] = part.split('-').map(Number)
+          return { label: `${lo}-${hi}`, lo, hi, kind: 'custom' }
+        })
+      : topLevelUnits.map((unit) => ({
+          label: `${unit.start}-${unit.end}`,
+          lo: unit.start,
+          hi: unit.end,
+          anchor: unit.kind === 'function' ? unit.name : null,
+          kind: unit.kind
+        }))
+
+  for (const range of ranges) {
+    if (!Number.isInteger(range.lo) || !Number.isInteger(range.hi) || range.lo < 1 || range.hi < range.lo) {
+      console.error(`segments: invalid range ${range.label}`)
+      process.exit(2)
+    }
+    if (range.hi > totalLines) {
+      console.error(`segments: ${range.label} ends after ${file}'s last line (${totalLines})`)
+      process.exit(2)
+    }
+  }
+
+  const covered = new Array(totalLines + 1).fill(0)
+  for (const range of ranges) {
+    for (let line = range.lo; line <= range.hi; line += 1) covered[line] += 1
+  }
+  const segmentLineSum = ranges.reduce((sum, range) => sum + (range.hi - range.lo + 1), 0)
+  const gapLines = covered.filter((count, line) => line > 0 && count === 0).length
+  const overlapLines = covered.reduce((sum, count) => sum + Math.max(0, count - 1), 0)
+  const coverageOk = segmentLineSum - overlapLines + gapLines === totalLines
+
+  const measure = (range) => {
+    const mine = functionUnits.filter((unit) => unit.start >= range.lo && unit.start <= range.hi)
+    const own = new Set(mine.map((unit) => unit.name))
+    let inside = 0
+    let crossing = 0
+    for (const unit of mine) {
+      for (const [name, count] of unit.callCounts) {
+        if (own.has(name)) inside += count
+        else crossing += count
+      }
+    }
+    const publicCallers = mine
+      .filter((unit) => unit.exported)
+      .reduce((sum, unit) => sum + callSitesOf(unit.name), 0)
+    let inboundCallers = 0
+    for (const unit of mine) {
+      for (const other of functionUnits) {
+        if (other.start >= range.lo && other.start <= range.hi) continue
+        inboundCallers += other.callCounts.get(unit.name) ?? 0
+      }
+    }
+    const external = [...new Set(mine.flatMap((unit) => unit.external))].sort()
+    const verdict =
+      range.kind === 'imports'
+        ? 'imports only: the file preamble'
+        : verdictOf(crossing, publicCallers, inboundCallers)
+    return {
+      label: range.label,
+      anchor: range.anchor ?? null,
+      kind: range.kind,
+      functions: mine.length,
+      raw: range.hi - range.lo + 1,
+      logic: logicInRange(range.lo, range.hi),
+      lines: mine.reduce((sum, unit) => sum + (unit.end - unit.start + 1), 0),
+      callsInside: inside,
+      callsCrossing: crossing,
+      siblingCallsInside: inside,
+      siblingCallsCrossing: crossing,
+      publicCallers,
+      inboundCallers,
+      external,
+      verdict
+    }
+  }
+
+  const topIndex = new Map(topLevelUnits.map((unit, index) => [unit, index]))
+  const cuts = []
+  for (let index = 0; index < topLevelUnits.length - 1; index += 1) {
+    let crossing = 0
+    for (const unit of functionUnits) {
+      const from = topIndex.get(unit)
+      for (const [name, count] of unit.callCounts) {
+        const to = topIndex.get(functionNames.get(name))
+        if (from === undefined || to === undefined) continue
+        if ((from <= index) !== (to <= index)) crossing += count
+      }
+    }
+    cuts.push({
+      after: topLevelUnits[index].name,
+      line: topLevelUnits[index].end,
+      left: index + 1,
+      right: topLevelUnits.length - index - 1,
+      crossing
+    })
+  }
+
+  const measuredSegments = ranges.map(measure)
+  const segmentLogicSum = measuredSegments.reduce((sum, segment) => sum + (segment.logic ?? 0), 0)
+  const uncoveredRanges = []
+  let uncoveredStart = null
+  for (let line = 1; line <= totalLines; line += 1) {
+    if (covered[line] === 0) {
+      if (uncoveredStart === null) uncoveredStart = line
+    } else if (uncoveredStart !== null) {
+      uncoveredRanges.push({ lo: uncoveredStart, hi: line - 1 })
+      uncoveredStart = null
+    }
+  }
+  if (uncoveredStart !== null) uncoveredRanges.push({ lo: uncoveredStart, hi: totalLines })
+  const gapLogic =
+    logicAt === null
+      ? null
+      : uncoveredRanges.reduce((sum, range) => sum + (logicInRange(range.lo, range.hi) ?? 0), 0)
+  const logicCoverageOk =
+    logicAt === null || overlapLines > 0 ? null : segmentLogicSum + gapLogic === logicTotal
+
+  const report = {
+    file,
+    unit: 'function',
+    totalLines,
+    splitLines: splitLines.length,
+    logicLines: logicTotal,
+    topLevelFunctions: functionUnits.length,
+    importSegments: importRuns.length,
+    callEdges,
+    segmentLineSum,
+    gapLines,
+    overlapLines,
+    coverageOk,
+    segmentLogicSum,
+    gapLogic,
+    logicCoverageOk,
+    segments: measuredSegments,
+    cheapestCut: cuts.filter((cut) => cut.left >= 3).sort((a, b) => a.crossing - b.crossing)[0] ?? null,
+    medianCrossing:
+      cuts.length === 0 ? 0 : cuts.map((cut) => cut.crossing).sort((a, b) => a - b)[Math.floor(cuts.length / 2)]
+  }
+
+  if (mode === 'json') {
+    console.log(JSON.stringify(report))
+    return 0
+  }
+
+  if (mode === 'methods') {
+    for (const unit of functionUnits) {
+      const outside = unit.exported ? callSitesOf(unit.name) : 0
+      console.log(
+        [
+          String(unit.start).padStart(5),
+          String(unit.end).padStart(5),
+          String(unit.end - unit.start + 1).padStart(5),
+          unit.name.padEnd(34),
+          String(fanIn.get(unit.name) ?? 0).padStart(3),
+          String(unit.calls.length).padStart(3),
+          String(unit.external.length).padStart(3),
+          (unit.exported ? 'exp' : 'int') + ' ' + String(outside).padStart(2),
+          unit.calls.join(',')
+        ].join(' | ')
+      )
+    }
+    console.log(`topLevelFunctions=${report.topLevelFunctions} imports=${report.importSegments} lines=${report.totalLines}`)
+    return 0
+  }
+
+  const tableRows = report.segments.map((segment) => {
+    const name = segment.anchor === null ? segment.label : `${segment.label} ${segment.anchor}`
+    return {
+      name,
+      raw: segment.raw,
+      logic: segment.logic === null ? 'n/a' : segment.logic,
+      functions: segment.functions,
+      calls: `${segment.callsInside}/${segment.callsCrossing}`,
+      outside: segment.publicCallers,
+      same: segment.inboundCallers,
+      verdict: segment.verdict,
+      external: segment.external
+    }
+  })
+  const widths = {
+    name: Math.max(7, ...tableRows.map((row) => row.name.length)),
+    raw: 4,
+    logic: 5,
+    functions: 9,
+    calls: 13,
+    outside: 7,
+    same: 9,
+    verdict: 6
+  }
+  console.log(
+    `${path.basename(file)}: function mode, ${report.topLevelFunctions} top-level functions, ${report.importSegments} import segment(s)`
+  )
+  console.log(
+    `  ${report.totalLines} lines (wc -l) · ` +
+      `${report.logicLines === null ? 'logic n/a' : `logic ${report.logicLines} (segments ${report.segmentLogicSum} + gaps ${report.gapLogic})`}` +
+      `${report.logicCoverageOk === false ? ' (MISMATCH)' : ''} · ` +
+      `segments ${report.segmentLineSum} + gaps ${report.gapLines}` +
+      `${report.overlapLines > 0 ? ` - overlaps ${report.overlapLines}` : ''} = ${report.totalLines}` +
+      `${report.coverageOk ? '' : ' (MISMATCH)'}`
+  )
+  console.log('')
+  console.log(
+    `  ${'segment'.padEnd(widths.name)}  ${'raw'.padStart(widths.raw)}  ${'logic'.padStart(widths.logic)}  ` +
+      `${'functions'.padStart(widths.functions)}  ${'calls in/cross'.padEnd(widths.calls)}  ` +
+      `${'outside'.padStart(widths.outside)}  ${'same-file'.padStart(widths.same)}  verdict`
+  )
+  for (const row of tableRows) {
+    console.log(
+      `  ${row.name.padEnd(widths.name)}  ${String(row.raw).padStart(widths.raw)}  ${String(row.logic).padStart(widths.logic)}  ` +
+        `${String(row.functions).padStart(widths.functions)}  ${row.calls.padEnd(widths.calls)}  ` +
+        `${String(row.outside).padStart(widths.outside)}  ${String(row.same).padStart(widths.same)}  ${row.verdict}`
+    )
+    if (row.external.length > 0) console.log(`    external: ${row.external.join(' ')}`)
+  }
+  if (report.cheapestCut) {
+    console.log('')
+    console.log(
+      `  cheapest internal cut: after \`${report.cheapestCut.after}\` (line ${report.cheapestCut.line}), ` +
+        `${report.cheapestCut.crossing} crossing calls, ${report.cheapestCut.left} units left / ${report.cheapestCut.right} right`
+    )
+    console.log(`  median boundary in this file: ${report.medianCrossing} crossing calls`)
+  }
+  if (mode === 'doc') {
+    const docPath = args[args.indexOf('--doc') + 1]
+    const lines = []
+    lines.push(`# ${path.basename(file)}: top-level functions and imports`)
+    lines.push('')
+    const command = anchorSpec
+      ? `node scripts/segments.mjs ${file} --unit function --anchors ${report.segments.map((s) => s.anchor).join(',')} --doc ${docPath}`
+      : custom
+        ? `node scripts/segments.mjs ${file} --unit function --segments ${report.segments.map((s) => s.label).join(',')} --doc ${docPath}`
+        : `node scripts/segments.mjs ${file} --unit function --doc ${docPath}`
+    lines.push(`Generated by \`${command}\`.`)
+    lines.push('Do not edit this file: regenerate it from the command above.')
+    lines.push('')
+    lines.push('## Table')
+    lines.push('')
+    lines.push('| segment | raw lines | logic lines | top-level functions | calls (inside / crossing) | call sites outside | call sites in this file | verdict |')
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |')
+    for (const segment of report.segments) {
+      lines.push(
+        `| ${segment.label}${segment.anchor ? ` (${segment.anchor})` : ''} | ${segment.raw} | ` +
+          `${segment.logic === null ? 'n/a' : segment.logic} | ${segment.functions} | ` +
+          `${segment.callsInside} / ${segment.callsCrossing} | ${segment.publicCallers} | ` +
+          `${segment.inboundCallers} | ${segment.verdict} |`
+      )
+    }
+    lines.push('')
+    lines.push('## External imports')
+    lines.push('')
+    for (const segment of report.segments) {
+      if (segment.external.length > 0) lines.push(`- ${segment.label}: ${segment.external.join(' ')}`)
+    }
+    lines.push('')
+    lines.push(`Logic coverage: ${report.segmentLogicSum} segment logic + ${report.gapLogic} gap logic = ${report.logicLines} (arch-gates logicLines).`)
+    lines.push(`Coverage: ${report.segmentLineSum} segment lines + ${report.gapLines} gap lines` +
+      `${report.overlapLines > 0 ? ` - ${report.overlapLines} overlap lines` : ''} = ${report.totalLines} (wc -l).`)
+    const text = lines.join('\n')
+    if (args.includes('--check')) {
+      const existing = fs.existsSync(docPath) ? fs.readFileSync(docPath, 'utf8').replace(/\r\n/g, '\n') : null
+      if (existing !== text) {
+        console.error(`segments: ${docPath} is out of date - run the command above and commit the result`)
+        return 1
+      }
+      console.log(`segments: ${docPath} is up to date`)
+      return 0
+    }
+    fs.writeFileSync(docPath, text, 'utf8')
+    console.log(`segments: wrote ${docPath} (${report.segments.length} segments)`)
+  }
+  return 0
 }
