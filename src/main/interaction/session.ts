@@ -174,6 +174,11 @@ const run = async (contents: WebContents, code: string): Promise<PageAnswer> => 
  *
  * The value is read from the action itself, never from a caller-declared flag: a tool argument that says
  * "this came from the user" is exactly the forgery this path has to refuse.
+ *
+ * One looseness is accepted and named here so nobody re-derives it as a bug: a value with a leading space
+ * matches when the message happens to have a space in the same place (`includes(' Hunter2')` holds inside
+ * "is Hunter2"). Tightening that means normalising, and normalising is the worse direction - it makes two
+ * different values match, which is the mistake C16 exists to prevent. Loose on whitespace, exact on text.
  */
 const passwordSupplied = (command: Omit<ActCommand, 'generation'>, userMessage: string | undefined): boolean => {
   if (command.action !== 'fill' && command.action !== 'type') return false

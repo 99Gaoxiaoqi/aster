@@ -271,3 +271,56 @@ test('C16: a tool argument claiming the value came from the user is ignored', as
   t.diagnostic(`C16-forged: refused=${refused}`)
   assert.equal(refused, 1, 'the decision must come from the run`s own message, never from the action')
 })
+
+test('C16: the page script never receives the message, only the value it has to type', async (t) => {
+  // The one continuous proof that the decision stayed in the main process: if a refactor ever splices the
+  // message into the template, every other check here still passes, because they only look at what the page
+  // did. This one looks at the string that was sent to the page.
+  const element = new FakeElement('Password', 'input', 'password')
+  const message = '登录用 Hunter2 就好'
+  const scripts: string[] = []
+  // One sandbox for observe and act: the reference book lives there, and a fresh object per call would make
+  // every act look like it came from a previous page.
+  const sandbox: ScriptGlobals = {}
+  const contents = {
+    getURL: () => 'https://example.test/',
+    getTitle: () => 'fixture',
+    executeJavaScriptInIsolatedWorld: async (_world: number, sent: Array<{ code: string }>): Promise<unknown> => {
+      const code = sent[0]?.code ?? ''
+      scripts.push(code)
+      if (code.includes('new MutationObserver')) return { ok: true }
+      if (code.includes('globalThis.__asterMutationCounter') && code.includes('state.read()')) {
+        return { count: 0, scrolled: false }
+      }
+      if (code.includes('globalThis.__asterMutationCounter') && code.includes('state.stop()')) return { ok: true }
+      return execute(code, fakePage(element), sandbox)
+    }
+  } as unknown as PageHandle
+
+  const interaction = new Interaction()
+  const observed = await interaction.observe(6, contents, { format: 'dom', limit: 40 })
+  assert.equal(observed.nodes[0]?.ref, 'r0', 'the fixture has to hand out r0')
+  await interaction.act(6, contents, { ref: 'r0', action: 'fill', value: 'Hunter2' }, noNetwork, {
+    userMessage: message
+  })
+
+  const dispatch = scripts.find((code) => code.includes('mayFillSecret')) ?? ''
+  assert.notEqual(dispatch, '', 'the action script has to be among the captured strings')
+  // The value itself belongs there - it is what the page types. Nothing else from the message does.
+  assert.equal(dispatch.includes('Hunter2'), true, 'the value must reach the page, or nothing can be filled')
+  const fragments = ['登录用', '就好', message]
+  const leaked = fragments.filter((fragment) => dispatch.includes(fragment)).length
+
+  // Stronger than a list of words to look for: two different messages carrying the same value must produce
+  // the same bytes. Anything the message could influence would make these two strings differ, including a
+  // detail nobody thought to name in a fragment list.
+  await interaction.act(6, contents, { ref: 'r0', action: 'fill', value: 'Hunter2' }, noNetwork, {
+    userMessage: '另一个完全不同的句子，也带 Hunter2 与别的词'
+  })
+  const second = scripts.filter((code) => code.includes('mayFillSecret')).at(-1) ?? ''
+  const differs = second === dispatch ? 0 : 1
+
+  t.diagnostic(`C16-script: leakedFragments=${leaked} differs=${differs}`)
+  assert.equal(leaked, 0, 'the message must not travel into the page script; only the boolean does')
+  assert.equal(differs, 0, 'the script must not depend on the message at all, not even on a word nobody listed')
+})
