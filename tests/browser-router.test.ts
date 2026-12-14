@@ -93,24 +93,24 @@ class FakeBrowser {
     return { tabId: found.id, title: found.title, url: found.url, dataUrl: 'data:', width: 1, height: 1 }
   }
 
-  async openAgentTab(url: string): Promise<TabInfo> {
-    const created = tab(100 + this.opened.length, url)
-    this.tabs.set(created.id, created)
-    this.active = created.id
-    this.opened.push(url)
-    return created
-  }
-
-  async navigateAgentTab(id: number, url: string): Promise<TabInfo> {
-    const found = this.tabs.get(id)
-    if (found === undefined) throw new Error('There is no such tab.')
-    const next = { ...found, url }
-    this.tabs.set(id, next)
-    return next
-  }
-
-  async closeAgentTab(id: number): Promise<{ closed: boolean }> {
-    return { closed: this.tabs.delete(id) }
+  // The router reaches the agent-tab policy through `manager.agentTabs` since #170; the fake keeps the
+  // same three answers it had when they were methods of the manager.
+  readonly agentTabs = {
+    open: async (url: string): Promise<TabInfo> => {
+      const created = tab(100 + this.opened.length, url)
+      this.tabs.set(created.id, created)
+      this.active = created.id
+      this.opened.push(url)
+      return created
+    },
+    navigate: async (id: number, url: string): Promise<TabInfo> => {
+      const found = this.tabs.get(id)
+      if (found === undefined) throw new Error('There is no such tab.')
+      const next = { ...found, url }
+      this.tabs.set(id, next)
+      return next
+    },
+    close: async (id: number): Promise<{ closed: boolean }> => ({ closed: this.tabs.delete(id) })
   }
 
   async confirmAction(_request: ConfirmActionRequest): Promise<ConfirmActionResult> {
