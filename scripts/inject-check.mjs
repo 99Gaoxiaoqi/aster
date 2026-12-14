@@ -328,7 +328,7 @@ const CHECKS = [
     reading: 'writes',
     want: 'writes 0 → 1',
     read: (run) => count(run, 'writes', 'C15'),
-    find: ["    if (element.type === 'password') return { ok: false, problem: 'password' };"],
+    find: ["    if (element.type === 'password' && !mayFillSecret) return { ok: false, problem: 'password' };"],
     replace: [
       '    // INJECTED (C15): the page-side password refusal removed - a fill writes the password.',
     ]
@@ -357,14 +357,23 @@ const CHECKS = [
     read: (run) => run.failing,
     find: [
       '    const settled = await settleWithin(',
-      '      this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),',
+      '      this.dispatch(',
+      '        contents,',
+      '        { ...command, generation: this.book(tabId).current() },',
+      '        // Computed here, per call: no caching, and no `userMessage` means no password fill.',
+      '        passwordSupplied(command, options.userMessage)',
+      '      ),',
       '      ACT_TIMEOUT_MS',
       '    )'
     ],
     replace: [
       '    // INJECTED (C22): the dispatch ceiling removed - the call now awaits the page with no deadline.',
       '    const settled: { value: PageAnswer; timedOut: false } = {',
-      '      value: await this.dispatch(contents, { ...command, generation: this.book(tabId).current() }),',
+      '      value: await this.dispatch(',
+      '        contents,',
+      '        { ...command, generation: this.book(tabId).current() },',
+      '        passwordSupplied(command, options.userMessage)',
+      '      ),',
       '      timedOut: false',
       '    }'
     ]
@@ -426,6 +435,36 @@ const CHECKS = [
     replace: [
       '    // INJECTED (C27-c): the password read-back branch removed - the fill echoes whatever the page',
       '    // holds, which is the value C16 will start writing into these fields.'
+    ]
+  },
+  {
+    id: 'C16',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-password-supplied.test.ts',
+    unit: 'password fills authorised by something other than this turn`s message',
+    diag: 'C16',
+    want: '0 → 3 failing tests',
+    read: (run) => run.failing,
+    find: ['  return userMessage.includes(value)'],
+    replace: [
+      '  // INJECTED (C16): the comparison replaced by "the user meant something" - any password field answers',
+      '  // to any message that happens to carry a userMessage.',
+      '  return true'
+    ]
+  },
+  {
+    id: 'C16b',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-password-supplied.test.ts',
+    unit: 'password fills refused although the user sent the value (the other direction)',
+    diag: 'C16',
+    want: '0 → 1 failing test',
+    read: (run) => run.failing,
+    find: ['  return userMessage.includes(value)'],
+    replace: [
+      '  // INJECTED (C16b): the guard made unconditional - "always refuse" passes every negative case, which',
+      '  // is exactly the shape this second direction exists to catch.',
+      '  return false'
     ]
   }
 ]

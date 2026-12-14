@@ -7,14 +7,11 @@
  * masked string still tells whoever finds it "this field's value is ***", and a model that finds it will
  * type it back into the page.
  *
- * C27-a and C27-b run through `Interaction.observe` / `Interaction.expect` and read the element itself
- * for the positive control. C27-c is a static scan today because the read-back sits behind C15's refusal:
- * nothing can reach it until C16 lets a password be filled. That is recorded here rather than papered over,
- * because a behavioural test for it would be a test of a branch that cannot execute.
+ * All three run through `Interaction.observe` / `Interaction.expect` / `Interaction.act` and read the element
+ * itself for the positive control. C27-c became behavioural with C16: until a password could be filled, its
+ * read-back sat behind C15's refusal and no test could reach it.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import test from 'node:test'
 
 import { Interaction } from '../src/main/interaction/session'
@@ -233,16 +230,28 @@ test('C27-b: expect may compare a password but never echoes it', async (t) => {
   assert.equal(plainKept, 1, 'a text input must still report what it holds when an expectation fails')
 })
 
-test('C27-c: the password read-back branch returns no value (static until C16 opens the write path)', async (t) => {
-  const source = readFileSync(join(process.cwd(), 'src/main/interaction/observe-script.ts'), 'utf8')
-  const guards = source
-    .split('\n')
-    .filter((line) => line.includes("element.type === 'password'") && line.includes('delivery'))
-  const echoing = guards.filter((line) => line.includes('actual:')).length
-  // No guard at all is also a defect: the read-back would then echo the value for every control.
-  const defects = guards.length === 0 ? 1 : echoing
+test('C27-c: a successful password fill still answers without the value', async (t) => {
+  // Behavioural since C16: before that this branch could not be reached, so the check read the source
+  // instead. Now a password fill can succeed, and the read-back is the thing that has to stay quiet.
+  const secret = new FakeElement('Password', 'input', 'password', '')
+  const contents = contentsFor(fakePage(secret), {}) as unknown as PageHandle
+  const interaction = new Interaction()
+  const observed = await interaction.observe(5, contents, { format: 'dom', limit: 40 })
+  assert.equal(observed.nodes[0]?.ref, 'r0', 'the fixture has to hand out r0')
 
-  t.diagnostic(`C27c-read: actEcho=${defects}`)
-  assert.equal(guards.length, 1, 'the fill/type read-back needs exactly one password branch')
-  assert.equal(defects, 0, 'the password branch must return no value, and the echoing return stays for the rest')
+  const answer = await interaction.act(
+    5,
+    contents,
+    { ref: 'r0', action: 'fill', value: 'hunter2-exact' },
+    noNetwork,
+    { userMessage: 'the password is hunter2-exact' }
+  )
+
+  // The fill really happened - otherwise "no read-back" would be true because nothing was written.
+  assert.equal(secret.value, 'hunter2-exact', 'the fixture has to hold the value for this to mean anything')
+  const echoed = Object.prototype.hasOwnProperty.call(answer, 'actual') ? 1 : 0
+
+  t.diagnostic(`C27c-read: actEcho=${echoed}`)
+  assert.equal(echoed, 0, 'a password fill must not read the value back, even when it succeeded')
 })
+

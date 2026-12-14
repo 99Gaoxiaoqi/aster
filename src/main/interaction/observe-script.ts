@@ -265,7 +265,7 @@ ${RUNTIME}
  * but showed nothing yet). Whether the page reacted is decided by the caller from DOM silence and the
  * network, never here.
  */
-export const actScript = (command: ActCommand): string => `
+export const actScript = (command: ActCommand, allowPassword = false): string => `
 (() => {
 ${RUNTIME}
   if (state.generation !== ${command.generation}) {
@@ -293,7 +293,10 @@ ${RUNTIME}
   const action = ${lit(command.action)};
   if (action === 'click') { element.click(); return { ok: true, delivery: 'dispatched' }; }
   if (action === 'fill' || action === 'type') {
-    if (element.type === 'password') return { ok: false, problem: 'password' };
+    // The main process decides this before dispatch; the page is only told whether it may proceed. The
+    // user's words never travel into the page (C16), and the boolean is per call, never cached.
+    const mayFillSecret = ${allowPassword ? 'true' : 'false'};
+    if (element.type === 'password' && !mayFillSecret) return { ok: false, problem: 'password' };
     const value = ${lit(command.value ?? '')};
     if (element.tagName === 'SELECT') {
       const wanted = value.trim().toLowerCase();
