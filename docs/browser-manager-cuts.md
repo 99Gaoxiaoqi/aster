@@ -30,6 +30,16 @@
    方法行数之和：生成器 doc 表里印的那个（例：422–557 印 50，区间长度是 136）。
 ```
 
+### `#161` 实测（selection overlay）
+
+```text
+整段 1016-1145 搬走 130 raw / 100 logic，随段常量 SELECTION_WORLD 3 raw / 1 logic。
+BrowserManager 实测 3,607 raw / 2,484 logic → 3,512 raw / 2,415 logic：净减 95 raw / 69 logic
+（diff 30 added / 125 removed raw；29 added / 98 removed logic）。
+稿子原估 90/60，少算的 5/9 来自三个状态读口：hasCard / parentTabId / setVisible；
+它们被 refreshAgentOverlay、noteAgentPoint、closeTab、bindTab、setPageHidden 五处消费。
+```
+
 ## 1. 表
 
 行号区间左闭右闭，取自 `e155a0a:src/main/browser-manager.ts`。`共享字段` 见第 2 节 ⑧ 的口径。
