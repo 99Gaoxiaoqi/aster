@@ -14,6 +14,7 @@ const ROOT = resolve(process.env.ASTER_REPO_ROOT ?? process.cwd())
 // 冻结了哪些真实文件而失效；真实清单由第一条“current tree”测试负责。
 const FIXTURE_FROZEN_KEY = 'renderer/src/__fixture-frozen.tsx'
 const FIXTURE_FROZEN_CEILING = 1400
+const FIXTURE_ROOT_CEILING = 3
 
 // 这些闸的判据在脚本里（导入图、文件上限、装配根不增长），测试只保证"它真的被跑到了"。
 // 一条没人执行的架构规则，等于一条不存在的规则——今晚已经因为"结构建完、没人接"吃过五次亏。
@@ -65,17 +66,31 @@ function makeFixture(): string {
   const dir = mkdtempSync(join(tmpdir(), 'aster-arch-gates-'))
   const scriptPath = join(dir, 'arch-gates.mjs')
   copyFileSync(join(ROOT, 'scripts', 'arch-gates.mjs'), scriptPath)
-  const script = readFileSync(scriptPath, 'utf8')
-  const marker = 'const GRANDFATHERED = new Map(['
-  assert.equal(script.split(marker).length, 2, 'the fixture needs one freeze-list insertion point')
+  let script = readFileSync(scriptPath, 'utf8')
   const eol = script.includes('\r\n') ? '\r\n' : '\n'
-  writeFileSync(
-    scriptPath,
-    script.replace(marker, `${marker}${eol}  ['${FIXTURE_FROZEN_KEY}', ${FIXTURE_FROZEN_CEILING}],`)
-  )
+
+  // The fixture brings its own freeze table instead of reading the real one: a fixture that mirrors the
+  // table under test only proves the table agrees with itself. The real current values are answered by
+  // the gates on the real tree, not here.
+  const mapPattern = /const GRANDFATHERED = new Map\(\[[\s\S]*?\n\]\)/
+  assert.equal(script.match(mapPattern)?.length, 1, 'the fixture needs exactly one freeze-list block')
+  const fixtureMap = [
+    'const GRANDFATHERED = new Map([',
+    `  ['${FIXTURE_FROZEN_KEY}', ${FIXTURE_FROZEN_CEILING}],`,
+    '])'
+  ].join(eol)
+  script = script.replace(mapPattern, fixtureMap)
+
+  // The composition-root gate is an equality now, so the fixture ceiling has to be the fixture's own
+  // count, not the real tree's 1,662.
+  const rootCeilingPattern = /const ROOT_CEILING = \d+/
+  assert.equal(script.match(rootCeilingPattern)?.length, 1, 'the fixture needs exactly one ROOT_CEILING')
+  script = script.replace(rootCeilingPattern, `const ROOT_CEILING = ${FIXTURE_ROOT_CEILING}`)
+  writeFileSync(scriptPath, script)
+
   mkdirSync(join(dir, 'src', 'main'), { recursive: true })
-  // Two of the three gates read this file; it has to exist and stay small for the fixture to be green.
-  writeFileSync(join(dir, 'src', 'main', 'index.ts'), 'export const assembled = true\n')
+  // Two of the gates read this file; it has to exist and equal the fixture's own ceiling.
+  writeSource(dir, join('src', 'main', 'index.ts'), FIXTURE_ROOT_CEILING, 0)
   return dir
 }
 
@@ -146,10 +161,12 @@ for (const [style, label] of [
 }
 
 // 冻结的是"逻辑行"，不是总行：注释是"下一次改动不必重新踩坑"的凭证，把说明算成熵，就会用闸挡住
-// 我们自己花钱买来的东西（199af75 给一条点击路径写了 13 行说明，闸就红了）。下面三条各看一件事：
+// 我们自己花钱买来的东西（199af75 给一条点击路径写了 13 行说明，闸就红了）。下面几条各看一件事：
 //   ① 注释再多也不涨（总行早过 1,000 也不涨）
 //   ② 冻结文件能加说明、不能加逻辑
-//   ③ 文件掉到线下之后，清单里的名字要点出来该删了
+//   ③ 表与现状任何不相等都红：> 是 grew，< 是 shrank（同一笔要下调）；掉到线下还要点名删
+//   ④ 装配根的 ROOT_CEILING 同样必须等于现量，两个方向都红
+//   夹具自己带表、自己写行数，不从被测物倒推。
 const FROZEN = join('src', FIXTURE_FROZEN_KEY)
 const FROZEN_CEILING = FIXTURE_FROZEN_CEILING
 
@@ -209,11 +226,56 @@ test('a frozen file that fell under the ceiling is named for deletion', () => {
   try {
     writeSource(dir, FROZEN, 900, 0)
     const run = runGate(dir)
-    assert.equal(run.status, 0, `a file under the ceiling is still green:\n${run.output}`)
+    assert.notEqual(run.status, 0, `a stale entry must be red, not a green hint:\n${run.output}`)
+    assert.deepEqual(run.failed, ['no-file-above-ceiling'], `only the ceiling gate may fail here:\n${run.output}`)
     // 清单等于现实：名字留着而文件已经不需要它，和少了名字一样是谎。
-    // 报错里同时会出现 main/index.ts：它也在冻结清单里，而 fixture 那个装配根只有一行。这两处是已知的
-    // 双源（ROOT_CEILING 与清单各管一半），所以这里只钉住"被测的那个名字出现过"。
-    assert.match(ceilingGate(run)?.detail ?? '', /drop from list: [^)]*renderer\/src\/__fixture-frozen\.tsx/, run.output)
+    // 报错里要同时出现差值和删名提示，两个都在才算说清。
+    const detail = ceilingGate(run)?.detail ?? ''
+    assert.match(detail, /shrank 1400->900 logic lines \(\d+ total\), -500/, detail)
+    assert.match(detail, /drop from list: [^)]*renderer\/src\/__fixture-frozen\.tsx/, run.output)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a frozen file that shrank above the ceiling is red, not silently accepted', () => {
+  const dir = makeFixture()
+  try {
+    writeSource(dir, FROZEN, FROZEN_CEILING - 1, 0)
+    const run = runGate(dir)
+    assert.notEqual(run.status, 0, `a table above the current count must be red:\n${run.output}`)
+    assert.deepEqual(run.failed, ['no-file-above-ceiling'], `only the ceiling gate may fail here:\n${run.output}`)
+    const detail = ceilingGate(run)?.detail ?? ''
+    assert.match(detail, /shrank 1400->1399 logic lines \(\d+ total\), -1 under the frozen value/, detail)
+    assert.doesNotMatch(detail, /drop from list:/, `it is still above the ceiling, so it must stay listed:\n${run.output}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the composition root must equal its ceiling in both directions', () => {
+  const dir = makeFixture()
+  try {
+    const main = join('src', 'main', 'index.ts')
+    writeSource(dir, main, FIXTURE_ROOT_CEILING + 1, 0)
+    const grown = runGate(dir)
+    assert.notEqual(grown.status, 0, `a root above ROOT_CEILING must be red:\n${grown.output}`)
+    assert.deepEqual(grown.failed, ['composition-root-does-not-grow'], `only the root gate may fail here:\n${grown.output}`)
+    assert.match(
+      grown.gates.find((r) => r.name === 'composition-root-does-not-grow')?.detail ?? '',
+      /grew 3->4 logic lines \(\d+ total\), \+1 over ROOT_CEILING/,
+      grown.output
+    )
+
+    writeSource(dir, main, FIXTURE_ROOT_CEILING - 1, 0)
+    const shrunk = runGate(dir)
+    assert.notEqual(shrunk.status, 0, `a root below ROOT_CEILING must be red:\n${shrunk.output}`)
+    assert.deepEqual(shrunk.failed, ['composition-root-does-not-grow'], `only the root gate may fail here:\n${shrunk.output}`)
+    assert.match(
+      shrunk.gates.find((r) => r.name === 'composition-root-does-not-grow')?.detail ?? '',
+      /shrank 3->2 logic lines \(\d+ total\), -1 under ROOT_CEILING/,
+      shrunk.output
+    )
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

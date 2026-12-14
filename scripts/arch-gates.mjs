@@ -260,7 +260,10 @@ function logicLines(text) {
 }
 
 /**
- * No file crosses the ceiling without being named here, and a named file may only shrink.
+ * No file crosses the ceiling without being named here, and a named file may only shrink - in the
+ * same commit that lowers its entry. Any disagreement between the table and the tree is red: a file
+ * that has quietly dropped below its frozen number is how the table turns into history (19 lines did
+ * exactly that between #154 and #155).
  *
  * Big files are not a style complaint: they are the merge surface. Two agents in the same 3,000-line
  * file cannot work in parallel, and every review of a diff that large is a review of nothing. The list
@@ -274,14 +277,23 @@ function logicLines(text) {
  * current one is the same lie as a list that keeps a name it no longer needs.
  */
 const FILE_CEILING = 1000
+function frozenMismatch(path, frozen, logic, total, label) {
+  const delta = logic - frozen
+  const direction = delta > 0 ? 'grew' : 'shrank'
+  const amount = delta > 0 ? `+${delta}` : `-${-delta}`
+  const relation = delta > 0 ? 'over' : 'under'
+  const fix = delta < 0 ? `; lower ${label} in the same commit` : ''
+  return `${path} ${direction} ${frozen}->${logic} logic lines (${total} total), ${amount} ${relation} ${label}${fix}`
+}
 const GRANDFATHERED = new Map([
   ['main/index.ts', 1662],
   ['main/browser-manager.ts', 2484],
-  ['agent/index.ts', 1790],
+  ['agent/index.ts', 1771],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])
 const overCeiling = []
+const frozenDrift = []
 const shrunk = []
 for (const file of files) {
   const path = rel(file)
@@ -293,15 +305,17 @@ for (const file of files) {
   if (frozen === undefined && total <= FILE_CEILING) continue
   const logic = logicLines(text)
   if (frozen === undefined && logic > FILE_CEILING) overCeiling.push(`${path} ${logic} logic lines (${total} total)`)
-  if (frozen !== undefined && logic > frozen) overCeiling.push(`${path} grew ${frozen}->${logic} logic lines (${total} total)`)
-  if (frozen !== undefined && logic <= FILE_CEILING) shrunk.push(path)
+  if (frozen !== undefined && logic !== frozen) frozenDrift.push(frozenMismatch(path, frozen, logic, total, 'the frozen value'))
+  if (frozen !== undefined && frozen > FILE_CEILING && logic <= FILE_CEILING) shrunk.push(path)
 }
+const violations = [...overCeiling, ...frozenDrift]
+if (shrunk.length > 0) violations.push(`drop from list: ${shrunk.join(', ')}`)
 gate(
   'no-file-above-ceiling',
-  overCeiling.length === 0,
-  overCeiling.length === 0
-    ? `ceiling ${FILE_CEILING} logic lines; ${GRANDFATHERED.size} frozen files` + (shrunk.length > 0 ? ` (under ceiling now, drop from list: ${shrunk.join(', ')})` : '')
-    : overCeiling.join(' | ')
+  violations.length === 0,
+  violations.length === 0
+    ? `ceiling ${FILE_CEILING} logic lines; ${GRANDFATHERED.size} frozen files`
+    : violations.join(' | ')
 )
 
 /**
@@ -310,8 +324,9 @@ gate(
  * moved the page services out). The import count that used to sit here was dropped in `#154`: the 100 in it
  * counted only the first import block (`^import ` up to line 163), while the file has 114 such lines spread to
  * line 186 - a number whose scope nobody could recompute is exactly what `#152` removed from the line above.
- * The gate holds the line at its own current number so extraction can only move it down,
- * and a reader quoting the numbers above must re-measure first - the same rule the shims table follows.
+ * The gate keeps the ceiling equal to the current count: a file that moves without the number moving
+ * is red in either direction, and a reader quoting the numbers above must re-measure first - the same
+ * rule the shims table follows.
  * Same measurement as above: a comment added to explain an assembly step is not growth.
  */
 const compositionRoot = join(SRC, 'main', 'index.ts')
@@ -321,8 +336,10 @@ const rootLogic = logicLines(rootText)
 const ROOT_CEILING = 1662
 gate(
   'composition-root-does-not-grow',
-  rootLogic <= ROOT_CEILING,
-  `src/main/index.ts ${rootLogic} logic lines, ${rootTotal} total (ceiling ${ROOT_CEILING} logic)`
+  rootLogic === ROOT_CEILING,
+  rootLogic === ROOT_CEILING
+    ? `src/main/index.ts ${rootLogic} logic lines, ${rootTotal} total (ceiling ${ROOT_CEILING} logic)`
+    : frozenMismatch('src/main/index.ts', ROOT_CEILING, rootLogic, rootTotal, 'ROOT_CEILING')
 )
 
 /**
