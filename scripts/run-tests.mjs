@@ -72,6 +72,50 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 
+/**
+ * Arguments are parsed before the runner touches the tree, the temp directories or the compiler.
+ *
+ * The old parser only looked for `--concurrency`; `--help` fell through and started the whole suite,
+ * which is exactly the shape this runner is supposed to prevent. A flag that asks a question must not
+ * start a two-minute run.
+ */
+const USAGE = `run-tests: compile the test tree and run it with node:test
+
+Usage: node scripts/run-tests.mjs [--concurrency N]
+
+  --concurrency N   number of test files to run at once (default 3)
+  -h, --help        print this text; no tests run
+  --version         print the runner version; no tests run
+
+Unknown flags exit 2 without compiling or running anything.`;
+
+let requestedConcurrency = null;
+for (let i = 2; i < process.argv.length; i += 1) {
+  const arg = process.argv[i];
+  if (arg === '-h' || arg === '--help') {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  if (arg === '--version') {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    console.log(`run-tests ${pkg.version}`);
+    process.exit(0);
+  }
+  if (arg === '--concurrency') {
+    const value = Number(process.argv[i + 1]);
+    if (!Number.isInteger(value) || value < 1) {
+      console.error('--concurrency needs a whole number of 1 or more');
+      process.exit(2);
+    }
+    requestedConcurrency = value;
+    i += 1;
+    continue;
+  }
+  console.error(`unknown option: ${arg}`);
+  console.error(USAGE);
+  process.exit(2);
+}
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(os.tmpdir(), `aster-tests-${process.pid}`);
 const RUN_TEMP = path.join(os.tmpdir(), `aster-run-${process.pid}`);
@@ -82,16 +126,7 @@ const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
  * to the default. The number is printed with the result, because a `0 fail` without it is a claim
  * about this machine's free memory rather than about the code.
  */
-const requested = process.argv.indexOf('--concurrency');
-const CONCURRENCY = (() => {
-  if (requested < 0) return 3;
-  const value = Number(process.argv[requested + 1]);
-  if (!Number.isInteger(value) || value < 1) {
-    console.error('--concurrency needs a whole number of 1 or more');
-    process.exit(2);
-  }
-  return value;
-})();
+const CONCURRENCY = requestedConcurrency ?? 3;
 const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /**
