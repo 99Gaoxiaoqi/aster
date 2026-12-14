@@ -182,7 +182,8 @@ test('the default budget is short enough for a UI to show it', () => {
  * the failure message says what breaks if either end drifts.
  */
 test('the capture reports its dimensions, and the policy is fed them', () => {
-  const manager = readSource('src/main/browser-manager.ts');
+  // The capture moved to page-tools.ts in #166; the contract is the same and still pinned as text.
+  const manager = readSource('src/main/page-tools.ts');
   const policy = readSource('src/agent/screenshot-policy.ts');
 
   assert.match(
