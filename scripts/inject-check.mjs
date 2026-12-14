@@ -33,8 +33,10 @@
  *   C27-b | src/main/interaction/observe-script.ts:347 | before=0 | after=1 | restored=green exit=0
  *   C27-c | src/main/interaction/observe-script.ts:313 | before=0 | after=1 | restored=green exit=0
  *
- * Each row also carries `fail=<n>` - how many tests the injection reddened - and every failing test's name is
- * printed above its row. One line per failure, not one per check: a check on `#89` reddened two tests while
+ * Each row also carries `fail=<n> lines=<n>` - how many tests the injection reddened, and how many `not ok`
+ * lines the TAP report held - and every failing test's name is printed above its row. The two numbers answer
+ * different questions: `lines` is what a reader sees, `fail` is what "a test failed" means, and they differ
+ * when a test nests subtests. One line per check, not per failure: a check on `#89` reddened two tests while
  * printing a single `not ok`, and that line was read as "one test". Counting lines instead of reading `fail=`
  * always gives a number that is too small, which is the direction that looks safer than reality.
  *
@@ -122,10 +124,21 @@ const OUT = path.join(os.tmpdir(), `aster-inject-${process.pid}`)
  * which is the one thing a before/after pair must never invent.
  */
 /**
- * The names of the failing tests in a TAP run, in order.
+ * How many tests TAP says failed: the `# fail` line, which counts nested subtests too.
  *
- * Top-level failures only (`not ok N - name` at column 0); nested subtests are indented and are reported
- * separately by the caller when the counts disagree.
+ * This is the authoritative number. Deriving it from lines misses every indented `not ok`, so the count a
+ * reader sees (`fail=`) must be the runner's own, or the row quietly under-reports.
+ */
+const tapFailures = (output) => {
+  const match = /^# fail (\d+)$/m.exec(output)
+  return match === null ? null : Number(match[1])
+}
+
+/**
+ * The names of the failing **top-level** tests in a TAP run, in order.
+ *
+ * Nested subtests are indented, so they are not named here. `# fail` counts them, and the row prints both
+ * numbers so the gap is visible instead of being resolved by whichever one the reader happened to trust.
  */
 function failingNames(output) {
   const names = []
@@ -508,9 +521,14 @@ const runTest = (check) => {
     }
   )
   const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
-  const failing = (output.match(/^not ok /gm) ?? []).length
+  // `failing` is the authoritative count everywhere: `read`, the already-red guard, the stayed-green
+  // assertion and the summary row all take it from here, so switching the source is one edit and not five.
+  // `lines` exists only to print what a reader sees; nothing branches on it.
+  const lines = (output.match(/^not ok /gm) ?? []).length
+  const failing = tapFailures(output)
+  if (failing === null) die(`the TAP report for ${check.test} has no # fail line, so the failing count is unknown`)
   const unit = (output.match(new RegExp(`^# ${check.diag}: .*$`, 'm')) ?? [''])[0]
-  return { compiled: true, output, exit: run.status, failing, unit: unit.replace(/^# /, '').trim() }
+  return { compiled: true, output, exit: run.status, failing, lines, unit: unit.replace(/^# /, '').trim() }
 }
 
 const only = () => {
@@ -609,10 +627,15 @@ for (const check of CHECKS) {
   // is", which is the hardest direction to notice. The count and the names are printed; `fail=` also goes
   // into the summary row, so a later grep cannot see the number without seeing how many it stands for.
   const redNames = failingNames(red.output)
-  console.log(`  fail=${red.failing}`)
+  // Two numbers from two sources, and the fixture that proves they can part (#89):
+  //   fail  = TAP's `# fail` line - every failing test, nested subtests included
+  //   lines = column-0 `not ok` lines - what a reader literally sees
+  // A test that nests a failing subtest makes fail > lines: measured 3 vs 2 on that fixture, not assumed.
+  // `red.failing` is already the authoritative `# fail`; runTest stops rather than guess when it is missing.
+  console.log(`  fail=${red.failing} lines=${red.lines}`)
   for (const name of redNames) console.log(`    - ${name}`)
-  if (redNames.length !== red.failing) {
-    console.log(`    ! ${red.failing} not-ok lines, ${redNames.length} named: some failures are nested subtests`)
+  if (red.failing !== red.lines) {
+    console.log(`    ! ${red.failing} tests failed but ${red.lines} not-ok lines: ${red.failing - red.lines} are nested subtests`)
   }
 
   // 5. Green again, same command, same file, bytes verified above.
@@ -626,7 +649,7 @@ for (const check of CHECKS) {
   const beforeLine = check.reading === undefined ? `before=${check.read(before)}` : `before: ${check.reading}=${check.read(before)}`
   const afterLine = check.reading === undefined ? `after=${check.read(red)}` : `after: ${check.reading}=${check.read(red)}`
   results.push(
-    `${check.id} | ${check.file}:${line} | ${beforeLine} | ${afterLine} | fail=${red.failing} | restored=green exit=0`
+    `${check.id} | ${check.file}:${line} | ${beforeLine} | ${afterLine} | fail=${red.failing} lines=${red.lines} | restored=green exit=0`
   )
 }
 
