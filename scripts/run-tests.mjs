@@ -67,6 +67,7 @@
  * cannot be used instead: node refuses that flag in the environment and exits immediately.
  */
 import { spawnSync } from 'node:child_process';
+import { acquireBenchLock } from './bench-lock.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,6 +152,21 @@ const positiveMs = (name, fallback) => {
 
 const TEST_TIMEOUT_MS = positiveMs('ASTER_TEST_TIMEOUT_MS', DEFAULT_TEST_TIMEOUT_MS);
 const RUN_TIMEOUT_MS = positiveMs('ASTER_RUN_TIMEOUT_MS', DEFAULT_RUN_TIMEOUT_MS);
+const benchLock = acquireBenchLock({
+  purpose: 'suite',
+  command: `node ${path.normalize(process.argv[1])} ${process.argv.slice(2).join(' ')}`.trim()
+})
+if (!benchLock.ok) {
+  console.error(benchLock.raw)
+  console.error(`BENCH_LOCK_CONFLICT: ${benchLock.reason}; two simultaneous runs make the numbers invalid`)
+  process.exit(2)
+}
+if (benchLock.warning) console.error(benchLock.warning)
+process.on('exit', benchLock.release)
+const releaseOnSignal = (code) => { benchLock.release(); process.exit(code) }
+process.on('SIGINT', () => releaseOnSignal(130))
+process.on('SIGTERM', () => releaseOnSignal(143))
+
 
 /**
  * Leftovers from runs that did not reach their own cleanup, removed on the way in.

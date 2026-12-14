@@ -22,7 +22,9 @@
  */
 
 import { spawnSync } from 'node:child_process'
+import { acquireBenchLock } from './bench-lock.mjs'
 import { createHash } from 'node:crypto'
+import fs from 'node:fs'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -90,7 +92,6 @@ mkdirSync(OUT, { recursive: true })
 
 const cells = []
 const addCell = (name, ok, summary, ref = null, details = []) => cells.push({ name, ok, summary, ref, details })
-
 function writeLog(name, text) {
   const file = path.join(OUT, `${name}.log`)
   writeFileSync(file, text)
@@ -118,12 +119,13 @@ function readSegmentsAnchors() {
   return match[1]
 }
 
-function run(name, command, args, { timeout = 5 * 60 * 1000 } = {}) {
+function run(name, command, args, { timeout = 5 * 60 * 1000, env = process.env } = {}) {
   const started = Date.now()
   const result = spawnSync(command, args, {
     cwd: ROOT,
     encoding: 'utf8',
     timeout,
+    env,
     maxBuffer: MAX_BUFFER,
     shell: process.platform === 'win32' && command === 'npm'
   })
@@ -204,6 +206,29 @@ addCell(
   'merge-head.log:1',
   mergeInFlight ? [`MERGE_HEAD ${mergeHead}; readings on this tree are not trustworthy (merge-head.log:1)`] : []
 )
+
+let benchLock = null
+let benchConflict = null
+if (!mergeInFlight) {
+  const candidate = acquireBenchLock({
+    purpose: 'lane-check',
+    command: `node ${path.normalize(process.argv[1])} ${process.argv.slice(2).join(' ')}`.trim()
+  })
+  if (candidate.ok) {
+    benchLock = candidate
+    writeLog('bench-lock', candidate.text || '')
+    if (candidate.warning) console.error(candidate.warning)
+    addCell('bench-lock', true, `owned by pid ${candidate.identity.pid}`, 'bench-lock.log:1', [])
+    process.on('exit', candidate.release)
+  } else {
+    benchConflict = candidate
+    const marker = `BENCH_LOCK_CONFLICT: ${candidate.reason}; two simultaneous runs make the numbers invalid`
+    writeLog('bench-lock', `${candidate.raw}\n${marker}\n`)
+    console.error(candidate.raw)
+    console.error(marker)
+    addCell('bench-lock', true, 'HELD BY OTHER', 'bench-lock.log:1', [])
+  }
+}
 
 // ---- frozen values: the same logicLines the gate uses, read from its source rather than copied.
 let frozenRows = []
@@ -401,6 +426,9 @@ let suiteSkipped = false
 if (mergeInFlight) {
   suiteSkipped = true
   addCell('suite', true, 'SKIPPED (MERGE_HEAD present)', 'merge-head.log:1', [])
+} else if (benchConflict) {
+  suiteSkipped = true
+  addCell('suite', true, 'SKIPPED (bench lock held by another)', 'bench-lock.log:1', [])
 } else if (!options.suite) {
   suiteSkipped = true
   addCell('suite', true, 'SKIPPED (--no-suite)', null, [])
@@ -411,7 +439,8 @@ if (mergeInFlight) {
 free=${freeGiB.toFixed(2)}GB
 `)
   const suite = run('suite', process.execPath, ['scripts/run-tests.mjs', '--concurrency', String(concurrency)], {
-    timeout: 20 * 60 * 1000
+    timeout: 20 * 60 * 1000,
+    env: { ...process.env, ASTER_BENCH_LOCK_NESTED: '1' }
   })
   const combinedMatch = /# combined: total from (\d+) file\(s\): tests (\d+) \/ pass (\d+) \/ fail (\d+) \/ skipped (\d+)/.exec(suite.text)
   const combinedLine = lineOf(suite.text, (line) => line.startsWith('# combined:'))
@@ -445,7 +474,7 @@ const otherFailed = failed.filter((cell) => cell.name !== 'merge')
 const cellText = cells
   .map((cell) => `${cell.name} ${cell.summary}${cell.ref ? `[${cell.ref}]` : ''}`)
   .join(' · ')
-const verdict = mergeInFlight ? 'INCOMPLETE' : failed.length > 0 ? 'FAIL' : suiteSkipped ? 'INCOMPLETE' : 'PASS'
+const verdict = benchConflict || mergeInFlight ? 'INCOMPLETE' : failed.length > 0 ? 'FAIL' : suiteSkipped ? 'INCOMPLETE' : 'PASS'
 console.log(`lane-check ${head}[head.log:1] tree=${tree}[head.log:2] · ${verdict} · ${cellText} · raw ${OUT}`)
 
 if (frozenRows.length > 0) {
@@ -462,6 +491,6 @@ if (frozenRows.length > 0) {
 for (const cell of failed) {
   for (const detail of cell.details) console.log(`RED ${cell.name}: ${detail}`)
 }
-if (suiteSkipped) console.log(`RED suite: SKIPPED by ${mergeInFlight ? 'MERGE_HEAD' : '--no-suite'}; this run is not green`)
+if (suiteSkipped) console.log(`RED suite: SKIPPED by ${mergeInFlight ? 'MERGE_HEAD' : benchConflict ? 'bench lock held by another' : '--no-suite'}; this run is not green`)
 console.log(`raw: ${OUT}`)
-process.exit(otherFailed.length > 0 ? 1 : mergeInFlight || suiteSkipped ? 2 : 0)
+process.exit(benchConflict ? 2 : otherFailed.length > 0 ? 1 : mergeInFlight || suiteSkipped ? 2 : 0)
