@@ -41,6 +41,14 @@ export default defineConfig({
   renderer: {
     root: 'src/renderer',
     plugins: [react()],
+    /**
+     * Dev-only scene setter for the agent panel (`docs/panel-fixture.md`).
+     *
+     * A compile-time constant rather than a runtime flag, because the requirement is that the entry does
+     * not exist in a normal build: a literal `false` here lets Rollup drop the branch in `main.tsx` and
+     * never emit the chunk it imports. `scripts/check-fixture-absent.mjs` proves both directions.
+     */
+    define: { __ASTER_PANEL_FIXTURE__: JSON.stringify(process.env.ASTER_PANEL_FIXTURE === '1') },
     build: {
       rollupOptions: {
         // Two documents, not two apps. The new-tab page is a tab and cannot reach the shell, so it gets its

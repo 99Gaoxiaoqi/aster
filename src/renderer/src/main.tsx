@@ -8,4 +8,7 @@ installFocusModality()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Aster shell root is missing.')
+// Dev-only scene setter for the agent panel (`docs/panel-fixture.md`). In a normal build the constant
+// is the literal `false`, so Rollup drops this branch and never emits the chunk it imports.
+if (__ASTER_PANEL_FIXTURE__) void import('./dev/panel-fixture')
 createRoot(root).render(<App />)
