@@ -17,7 +17,7 @@
  * changed: keys are written in a fixed order (not sorted - sorting would turn every future field addition into a
  * whole-file diff), boxes are rounded, and nothing in it is a timestamp or a per-run id.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, writeSync } from 'node:fs'
 import path from 'node:path'
 
 const arg = (name, fallback) => {
@@ -117,6 +117,37 @@ const SUMMARY = `(() => {
   }
 })()`
 
+/**
+ * Which document this reading came from.
+ *
+ * A reading that says "the panel is not there" cannot be told apart from "the document is not the one
+ * I posed" without this: a reload leaves `#root` empty for 21-101 ms (measured, 9/9 boots), and a
+ * discarded-then-reloaded page looks the same as a torn-down tree. `timeOrigin` is that document's
+ * birthday and `wasDiscarded` says whether the browser rebuilt it from scratch, so both name the
+ * document instead of the state - which is the half a structural reading cannot see.
+ *
+ * It goes to stderr, never into the JSON: the JSON's contract is "the same state reads byte-identically",
+ * and a timestamp in it would break the negative control (two independent calls, `cmp` identical).
+ */
+let fingerprint = null
+
+const readFingerprint = async (cdp) => {
+  try {
+    const fresh = await cdp.eval(`({ origin: performance.timeOrigin, discarded: document.wasDiscarded === true })`)
+    if (fresh !== null && typeof fresh === 'object' && typeof fresh.origin === 'number') fingerprint = fresh
+  } catch {
+    // Mid-navigation the evaluation can fail; the value read at connect still names the document.
+  }
+}
+
+const emitFingerprint = () => {
+  const doc = fingerprint === null ? 'unknown' : String(fingerprint.origin)
+  const discarded = fingerprint === null ? 'unknown' : String(fingerprint.discarded)
+  // writeSync, not console.error: every path below ends in process.exit(), and a piped stderr is
+  // asynchronous - the one line this exists for must not be the line that gets dropped.
+  writeSync(2, `panel-dom: doc=${doc} discarded=${discarded}${String.fromCharCode(10)}`)
+}
+
 const main = async () => {
   if (!STATES.includes(STATE)) throw new Error(`--state must be one of ${STATES.join(', ')}`)
 
@@ -130,6 +161,7 @@ const main = async () => {
   })
   const cdp = new Cdp(socket)
   await cdp.send('Runtime.enable')
+  await readFingerprint(cdp)
 
   const available = await cdp.eval('typeof window.__asterPanelFixture')
   if (available !== 'function') throw new Error(`window.__asterPanelFixture is ${available}: build with ASTER_PANEL_FIXTURE=1`)
@@ -171,6 +203,8 @@ const main = async () => {
   // The worst regression is the one that reads as data: a panel that is not in the page produced
   // {"messages":0} and exit 0 once, which is indistinguishable from an empty state. Say it instead.
   if (summary.elements.panel.rect === null || summary.counts.messages === null) {
+    await readFingerprint(cdp)
+    emitFingerprint()
     console.error('panel-dom: the panel is not in the page; this reading means nothing')
     process.exit(2)
   }
@@ -183,10 +217,13 @@ const main = async () => {
   console.log(path.relative(process.cwd(), OUT).replaceAll(path.sep, '/'))
   console.log(JSON.stringify(summary.counts))
   console.log('control=' + CONTROL + ' hasDraft=' + summary.elements.textarea.hasDraft)
+  await readFingerprint(cdp)
+  emitFingerprint()
   socket.close()
 }
 
 main().catch((error) => {
+  emitFingerprint()
   console.error(`panel-dom: ${error.message}`)
   process.exit(2)
 })
