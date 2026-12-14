@@ -12,6 +12,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import type { TabInfo } from '../src/shared/types.js'
+import { codeOnly } from './support/source-window.js'
 import { TOOL_TAB_ACCESS } from '../src/main/tool-tab-access.js'
 import {
   AccessRefusal,
@@ -240,14 +241,21 @@ test('an external caller is denied before any tab resolution', () => {
   assert.doesNotThrow(() => assertCallerAllowed('chat:A'))
 })
 
-test('the execute switch and the access table are the same set', () => {
-  const source = readFileSync(path.join(ROOT, 'src/main/agent-host.ts'), 'utf8')
+test('the execute switch and the access table are the same set', (t) => {
+  // Comments are stripped first: a commented-out `case 'x':` would otherwise count as a registered
+  // tool, and a comment naming `args.tabId` would fail the `doesNotMatch` below.
+  const source = codeOnly(readFileSync(path.join(ROOT, 'src/main/agent-host.ts'), 'utf8'))
   const executeAt = source.indexOf('private async executeBrowserMethod(')
   const executeEnd = source.indexOf('  private providerLabel(', executeAt)
   assert.ok(executeAt >= 0 && executeEnd > executeAt, 'executeBrowserMethod body was not found')
   const execute = source.slice(executeAt, executeEnd)
   const cases = [...execute.matchAll(/case '([^']+)':/g)].map((match) => match[1])
-  assert.deepEqual(new Set(cases), new Set(Object.keys(TOOL_TAB_ACCESS)))
+  const rows = Object.keys(TOOL_TAB_ACCESS)
+  const both = cases.filter((name) => rows.includes(name)).length
+  // Printed before the assertion so it is emitted on a red run as well; `both` is the number a
+  // missing row moves, and it is the number scripts/inject-check.mjs reads.
+  t.diagnostic(`C24-guard: switch=${cases.length} rows=${rows.length} both=${both}`)
+  assert.deepEqual(new Set(cases), new Set(rows))
   assert.doesNotMatch(execute, /args\.tabId|getTab\(|activeId/)
 })
 

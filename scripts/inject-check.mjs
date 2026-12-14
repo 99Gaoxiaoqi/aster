@@ -29,6 +29,9 @@
  *   C18 | src/main/interaction/observe-script.ts:317 | before: verifiedClaims=1 | after: verifiedClaims=0 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:371 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:252 | before=6 | after=5 | restored=green exit=0
+ *   C24 | src/main/tool-tab-access.ts:56 | before=16 | after=15 | restored=green exit=0
+ *   C26 | src/main/tool-tab-access.ts:57 | before=0 | after=1 | restored=green exit=0
+ *   C19 | src/main/tool-tab-guard.ts:138 | before=1 | after=0 | restored=green exit=0
  *   C27-a | src/main/interaction/observe-script.ts:177 | before=0 | after=2 | restored=green exit=0
  *   C27-b | src/main/interaction/observe-script.ts:350 | before=0 | after=1 | restored=green exit=0
  *   C27-c | src/main/interaction/observe-script.ts:316 | before=0 | after=1 | restored=green exit=0
@@ -63,6 +66,9 @@
  *   # C18 unit = inputs whose value was rewritten but reported as verified (want 1 → 0)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
+# C24 unit = tools registered in both the execute switch and the access table (want 16 → 15)
+# C26 unit = whether the real act row refuses the person`s active tab (want declared 1 → 0, dispatched 0 → 1)
+# C19 unit = the refusal given to a readable tab the caller does not own (want writeRefusals 1 → 0)
  *   # C27-a unit = password values present in an observe answer, key or text line (want 0 → 2)
  *   # C27-b unit = password values echoed by expect (want 0 → 1)
  *   # C27-c unit = password read-backs that would echo the value (want 0 → 1)
@@ -428,6 +434,52 @@ const CHECKS = [
       '    // INJECTED (C25): a second module taking an event that index.ts already owns - this replaces',
       '    // installAdblock\'s onCompleted, so the extension rules would never `forget` a request.',
       '    session.webRequest.onCompleted(() => undefined)'
+    ]
+  },
+  {
+    id: 'C24',
+    file: 'src/main/tool-tab-access.ts',
+    test: 'tests/private-tab-guard.test.ts',
+    unit: 'tools that are registered in both the execute switch and the access table',
+    diag: 'C24-guard',
+    want: '16 -> 15',
+    read: (run) => count(run, 'both', 'C24'),
+    find: ["  observe: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },"],
+    replace: [
+      '  // INJECTED (C24): the observe row deleted - the switch still dispatches observe, so the table no',
+      '  // longer describes every tool that reaches the main dispatch. This row is what a new tool is added to.'
+    ]
+  },
+  {
+    id: 'C26',
+    file: 'src/main/tool-tab-access.ts',
+    test: 'tests/tool-tab-writes-row.test.ts',
+    unit: 'whether the real act row stands between a write and the person`s active tab',
+    diag: 'C26-writes',
+    want: 'declared 1 -> 0, dispatched 0 -> 1',
+    read: (run) => count(run, 'dispatched', 'C26'),
+    // `writes` is a required key in ToolTabAccess, so deleting it is a type error, not a red: the edit
+    // that survives the compiler is the row that lies - `writes: false` on a tool that clicks.
+    find: ["  act: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: true },"],
+    replace: [
+      "  // INJECTED (C26): act's row says it does not write - the type keeps the key, nothing keeps the answer.",
+      '  // The guard never asks who owns the tab, so act clicks on the page the person is using.',
+      "  act: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: false },"
+    ]
+  },
+  {
+    id: 'C19',
+    file: 'src/main/tool-tab-guard.ts',
+    test: 'tests/tool-tab-own-decision.test.ts',
+    unit: 'the refusal given to a tab the caller may read but does not own',
+    diag: 'C19-own',
+    want: 'writeRefusals 1 -> 0',
+    read: (run) => count(run, 'writeRefusals', 'C19'),
+    find: ['    if (browser.ownsTab === undefined || !browser.ownsTab(caller, target.id)) throw new WriteRefusal()'],
+    replace: [
+      "    // INJECTED (C19): the ownership question replaced by the reach question - the person's own active",
+      '    // tab is readable, so it becomes writable too, and a click lands on the page they are using.',
+      '    if (!browser.accessibleToCaller(caller, target.id)) throw new WriteRefusal()'
     ]
   },
   {
