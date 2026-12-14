@@ -340,7 +340,11 @@ export class Interaction {
     contents: WebContents,
     command: Omit<ActCommand, 'generation'>,
     network: (tabId: number) => NetworkSource,
-    options: { settleMs?: number } = {}
+    options: {
+      settleMs?: number
+      /** Runtime-owned provenance. It is not a tool argument and is not persisted by this layer. */
+      userMessage?: string
+    } = {}
   ): Promise<ActAnswer> {
     const started = Date.now()
     const before = { url: contents.getURL(), scroll: 0 }

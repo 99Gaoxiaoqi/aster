@@ -101,12 +101,42 @@ export class AgentHost {
    * land in a different profile's session and lose the sign-in it was using.
    */
   private runProfile: string | null = null
+  /**
+   * The user's words for the turn currently in flight.
+   *
+   * This is runtime provenance, not a tool argument: the agent never supplies it and cannot change it.
+   * It lives only in memory, is cleared when the turn reaches idle/error, and is never written to a
+   * snapshot, log or error sentence. C16 is the criterion that will consume it; this host only owns
+   * the value and hands it to `Interaction.act`.
+   *
+   * The clear is tied to `AgentState.revision`, the child's monotonic per-process counter: an idle that
+   * is older than the newest state we have seen belongs to a turn that is already over, and must not
+   * erase the words of the one that replaced it.
+   */
+  private activeUserText: string | null = null
+  /**
+   * Text of accepted prompts the child has not started yet, in the order it will run them.
+   *
+   * Nothing here names a turn and nothing is persisted: the child runs accepted prompts in this order,
+   * so the next `running` event promotes the head. The cost is memory only, one short string per prompt
+   * the user sent while a reply was still running, dropped when that prompt starts or the run errors.
+   *
+   * Known limit: a queued message the user withdraws before it starts is not removed from here, because
+   * the child's queue event says which entries remain but a prompt call was answered with no id we could
+   * match against them. The direction is bounded and worth stating: a later turn could be offered the
+   * user's own earlier words, never words from anyone else.
+   */
+  private readonly pendingUserTexts: string[] = []
+  /** The revision at which `activeUserText` was installed; an older idle may not clear it. */
+  private activeUserRevision = -1
+  private lastStateRevision = -1
+  private agentStatus: AgentState['status'] = 'idle'
 
   /**
    * The interaction state: one generation book per tab (in `Interaction`) and one dialog record per tab.
    * Both live as long as the host, because a reference outlives one tool call by design.
    */
-  private readonly interaction = new Interaction()
+  private readonly interaction: Interaction
   private readonly dialogs = new DialogLog()
 
   constructor(
@@ -114,8 +144,12 @@ export class AgentHost {
     private readonly settings: SettingsStore,
     private readonly relay: (event: unknown) => void,
     /** Where the search key lives. Read on every configure, so a changed key reaches the agent. */
-    private readonly search: { config(): SearchConfig | null } | null = null
-  ) {}
+    private readonly search: { config(): SearchConfig | null } | null = null,
+    /** Injectable for the provenance test; production uses the one Interaction. */
+    interaction: Interaction = new Interaction()
+  ) {
+    this.interaction = interaction
+  }
 
   /** Set by index.ts. The host announces what the agent is doing to a tab; the manager holds the state. */
   presence: ((tabId: number, event: AgentEvent) => void) | null = null
@@ -136,28 +170,38 @@ export class AgentHost {
     })
     this.child = child
     child.on('message', (raw: unknown) => this.receive(raw))
-    child.on('exit', (code) => {
-      if (this.child !== child) return
-      this.child = null
-      for (const entry of this.pending.values()) entry.reject(new Error('The Aster agent process exited.'))
-      this.pending.clear()
-      if (!this.stoppedIntentionally) {
-        this.relay({
-          type: 'agent',
-          state: {
-            status: 'error',
-            configured: this.settings.isConfigured(),
-            providerLabel: this.providerLabel(),
-            model: this.settings.get().provider.model,
-            messages: [],
-            error: `The agent stopped with code ${code}. It will start again on your next prompt.`
-          }
-        })
-        const delay = Math.min(30_000, 500 * 2 ** this.restartCount++)
-        this.restartTimer = setTimeout(() => this.start(), delay)
-      }
-    })
+    child.on('exit', (code) => this.childExited(child, code))
     void this.configure(this.settings.get().provider).catch(() => undefined)
+  }
+
+  /**
+   * The child is gone: nothing it was going to say can still arrive, so the run's provenance goes with it.
+   * Split from `start` only so the exit path can be exercised without forking a real process.
+   */
+  private childExited(child: UtilityProcess, code: number): void {
+    if (this.child !== child) return
+    this.child = null
+    for (const entry of this.pending.values()) entry.reject(new Error('The Aster agent process exited.'))
+    this.pending.clear()
+    this.activeUserText = null
+    this.activeUserRevision = -1
+    this.pendingUserTexts.length = 0
+    this.agentStatus = 'error'
+    if (!this.stoppedIntentionally) {
+      this.relay({
+        type: 'agent',
+        state: {
+          status: 'error',
+          configured: this.settings.isConfigured(),
+          providerLabel: this.providerLabel(),
+          model: this.settings.get().provider.model,
+          messages: [],
+          error: `The agent stopped with code ${code}. It will start again on your next prompt.`
+        }
+      })
+      const delay = Math.min(30_000, 500 * 2 ** this.restartCount++)
+      this.restartTimer = setTimeout(() => this.start(), delay)
+    }
   }
 
   async configure(provider: ProviderConfig): Promise<void> {
@@ -194,7 +238,16 @@ export class AgentHost {
     this.restartCount = 0
     this.runProfile = this.browser.currentProfileId()
     if (!this.child) this.start()
-    return this.call('prompt', params) as Promise<{ accepted: boolean; queued?: boolean }>
+    return this.call('prompt', params).then((raw) => {
+      const answer = raw as { accepted: boolean; queued?: boolean }
+      if (answer.accepted) {
+        // Keep the FIFO even for a queued prompt: the child runs accepted prompts in this order, so the
+        // next `running` event promotes the text without asking the agent for a turn identifier.
+        this.pendingUserTexts.push(params.text)
+        if (answer.queued !== true) this.promoteUserText()
+      }
+      return answer
+    })
   }
 
   /** Switch the runner for the open conversation. Rejected by the agent while a reply is running. */
@@ -399,7 +452,38 @@ export class AgentHost {
       return
     }
 
-    if (message?.type === 'event') this.relay(message.event)
+    if (message?.type === 'event') {
+      const state = message.event.state
+      const revision = typeof state.revision === 'number' ? state.revision : undefined
+      // An older event can arrive after a newer one; it must not clear the newer turn's text.
+      if (revision !== undefined && revision < this.lastStateRevision) {
+        this.relay(message.event)
+        return
+      }
+      if (revision !== undefined) this.lastStateRevision = revision
+      this.agentStatus = state.status
+      if (state.status === 'running' || state.status === 'starting') {
+        this.promoteUserText()
+      } else if (state.status === 'idle' || state.status === 'error') {
+        if (this.activeUserText !== null && (revision === undefined || revision >= this.activeUserRevision)) {
+          this.activeUserText = null
+          this.activeUserRevision = -1
+        }
+        // An error ends the whole run, so queued prompts may never get their own running event.
+        if (state.status === 'error') this.pendingUserTexts.length = 0
+      }
+      this.relay(message.event)
+    }
+  }
+
+  /** Move one accepted prompt into the active slot when the child says a turn is running. */
+  private promoteUserText(): void {
+    if (this.activeUserText !== null) return
+    if (this.agentStatus !== 'running' && this.agentStatus !== 'starting') return
+    const next = this.pendingUserTexts.shift()
+    if (next === undefined) return
+    this.activeUserText = next
+    this.activeUserRevision = this.lastStateRevision
   }
 
   private async runBrowserMethod(id: number, method: string, params: unknown, owner: string): Promise<void> {
@@ -663,7 +747,8 @@ export class AgentHost {
             ...(key === undefined ? {} : { key }),
             ...(dy === undefined ? {} : { dy })
           },
-          (id) => networkSourceOf(this.browser, id)
+          (id) => networkSourceOf(this.browser, id),
+          this.activeUserText === null ? {} : { userMessage: this.activeUserText }
         )
         approvals.commit(repeat)
         return { ...answer, dialogs: await this.dialogs.report(tabId) }
