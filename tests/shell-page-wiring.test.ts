@@ -17,10 +17,16 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 import { zhCN } from '../src/renderer/src/messages.js'
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
-const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
+/**
+ * Read as code, not as text: each assertion here names a call inside a bounded window, and a commented-out
+ * call carries the same characters - `// window.close()` reads exactly like `window.close()` to `includes`.
+ */
+const read = (rel: string): string => codeOnly(readFileSync(path.join(REPO_ROOT, rel), 'utf8'))
 
 /**
  * The reload button's source, bounded by its own opening and closing tags rather than by a length.
