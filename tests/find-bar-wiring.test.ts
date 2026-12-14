@@ -22,6 +22,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+import { codeOnly, effectiveLines } from './support/source-window.js';
+
 import { findBarStatus } from '../src/renderer/src/find-bar-status';
 import { en, zhCN } from '../src/renderer/src/messages';
 
@@ -32,8 +34,12 @@ const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'u
  * Comments in this file's subject talk about the thing being checked - "never calls setPageHidden" is
  * a sentence a reviewer wants and a matcher must not see. Stripped before every text assertion, which
  * is the same rule the stylesheet checks already follow.
+ *
+ * The stripping is the shared `codeOnly`, not a local regular expression: a `/*` opened anywhere also ate
+ * `anchor.search(/[^/*]/)` and `'://*.'` - thirty real lines each - and a shortened window is the failure with
+ * no reading attached.
  */
-const code = (rel: string): string => read(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+const code = (rel: string): string => codeOnly(read(rel));
 
 const FIND_BAR = 'src/renderer/src/find-bar.tsx';
 const APP = 'src/renderer/src/App.tsx';
@@ -42,12 +48,18 @@ const STYLES = 'src/renderer/src/styles.css';
 
 test('the find bar is mounted where a user can reach it', () => {
   const app = read(APP);
-  const findBar = read(FIND_BAR);
+  const findBar = codeOnly(read(FIND_BAR));
 
   assert.match(findBar, /export function FindBar\(/, FIND_BAR + ' no longer exports FindBar; rename this check or the component');
 
   assert.match(app, /import\s*\{[^}]*\bFindBar\b[^}]*\}\s*from\s*['"]\.\/find-bar['"]/, APP + ' does not import FindBar');
-  assert.match(app, /<FindBar\s*\/>/, APP + ' imports FindBar but never renders it, so the file is unreachable');
+  // A line, not a substring: the way to comment a component out in a `.tsx` file is `{/* <FindBar /> */}`,
+  // which is neither a `//` nor a `/*` at the start of the line, so the stripped text still contains
+  // `<FindBar />`. Measured: with the mount commented, this test used to stay green.
+  assert.ok(
+    effectiveLines(app).includes('<FindBar />'),
+    APP + ' imports FindBar but never renders it, so the file is unreachable'
+  );
 });
 
 test('every class the bar uses has a rule, or it renders as plain text', () => {
