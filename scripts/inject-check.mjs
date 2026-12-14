@@ -29,6 +29,15 @@
  *   C18 | src/main/interaction/observe-script.ts:317 | before: verifiedClaims=1 | after: verifiedClaims=0 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:371 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:252 | before=6 | after=5 | restored=green exit=0
+ *   C24 | src/main/tool-tab-access.ts:56 | before=16 | after=15 | restored=green exit=0
+ *   C26 | src/main/tool-tab-access.ts:57 | before=0 | after=1 | restored=green exit=0
+ *   C19 | src/main/tool-tab-guard.ts:138 | before=1 | after=0 | restored=green exit=0
+ *   C23 | src/main/agent-host.ts:515 | before=0 | after=1 | restored=green exit=0
+ *   C21 | src/main/interaction/effect.ts:134 | before=2 | after=0 | restored=green exit=0
+ *   C20 | src/main/interaction/dialog-log.ts:176 | before=1 | after=0 | restored=green exit=0
+ *   C11 | src/main/interaction/session.ts:355 | before=0 | after=1 | restored=green exit=0
+ *   C7 | src/main/interaction/observe-script.ts:160 | before=0 | after=2 | restored=green exit=0
+ *   C6 | src/main/interaction/observe-script.ts:181 | before=2 | after=0 | restored=green exit=0
  *   C27-a | src/main/interaction/observe-script.ts:177 | before=0 | after=2 | restored=green exit=0
  *   C27-b | src/main/interaction/observe-script.ts:350 | before=0 | after=1 | restored=green exit=0
  *   C27-c | src/main/interaction/observe-script.ts:316 | before=0 | after=1 | restored=green exit=0
@@ -63,6 +72,15 @@
  *   # C18 unit = inputs whose value was rewritten but reported as verified (want 1 → 0)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
+# C24 unit = tools registered in both the execute switch and the access table (want 16 → 15)
+# C26 unit = whether the real act row refuses the person`s active tab (want declared 1 → 0, dispatched 0 → 1)
+# C19 unit = the refusal given to a readable tab the caller does not own (want writeRefusals 1 → 0)
+# C23 unit = private tabs answered as a page with no elements instead of as unreachable (want 0 → 1)
+# C21 unit = unavailable collectors that still answer "unavailable", two cases (want 2 → 0)
+# C20 unit = dialogs still blocking the page once the recorder saw them (want open 1 → 0)
+# C11 unit = submit clicks dispatched with no approval token (want clicks 0 → 1)
+# C7 unit = page elements carrying a reference as a DOM attribute (want 0 → 2)
+# C6 unit = warnings that name the iframes and shadow roots on the page (want 2 → 0)
  *   # C27-a unit = password values present in an observe answer, key or text line (want 0 → 2)
  *   # C27-b unit = password values echoed by expect (want 0 → 1)
  *   # C27-c unit = password read-backs that would echo the value (want 0 → 1)
@@ -428,6 +446,192 @@ const CHECKS = [
       '    // INJECTED (C25): a second module taking an event that index.ts already owns - this replaces',
       '    // installAdblock\'s onCompleted, so the extension rules would never `forget` a request.',
       '    session.webRequest.onCompleted(() => undefined)'
+    ]
+  },
+  {
+    id: 'C24',
+    file: 'src/main/tool-tab-access.ts',
+    test: 'tests/private-tab-guard.test.ts',
+    unit: 'tools that are registered in both the execute switch and the access table',
+    diag: 'C24-guard',
+    want: '16 -> 15',
+    read: (run) => count(run, 'both', 'C24'),
+    find: ["  observe: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },"],
+    replace: [
+      '  // INJECTED (C24): the observe row deleted - the switch still dispatches observe, so the table no',
+      '  // longer describes every tool that reaches the main dispatch. This row is what a new tool is added to.'
+    ]
+  },
+  {
+    id: 'C26',
+    file: 'src/main/tool-tab-access.ts',
+    test: 'tests/tool-tab-writes-row.test.ts',
+    unit: 'whether the real act row stands between a write and the person`s active tab',
+    diag: 'C26-writes',
+    want: 'declared 1 -> 0, dispatched 0 -> 1',
+    read: (run) => count(run, 'dispatched', 'C26'),
+    // `writes` is a required key in ToolTabAccess, so deleting it is a type error, not a red: the edit
+    // that survives the compiler is the row that lies - `writes: false` on a tool that clicks.
+    find: ["  act: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: true },"],
+    replace: [
+      "  // INJECTED (C26): act's row says it does not write - the type keeps the key, nothing keeps the answer.",
+      '  // The guard never asks who owns the tab, so act clicks on the page the person is using.',
+      "  act: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: false },"
+    ]
+  },
+  {
+    id: 'C19',
+    file: 'src/main/tool-tab-guard.ts',
+    test: 'tests/tool-tab-own-decision.test.ts',
+    unit: 'the refusal given to a tab the caller may read but does not own',
+    diag: 'C19-own',
+    want: 'writeRefusals 1 -> 0',
+    read: (run) => count(run, 'writeRefusals', 'C19'),
+    find: ['    if (browser.ownsTab === undefined || !browser.ownsTab(caller, target.id)) throw new WriteRefusal()'],
+    replace: [
+      "    // INJECTED (C19): the ownership question replaced by the reach question - the person's own active",
+      '    // tab is readable, so it becomes writable too, and a click lands on the page they are using.',
+      '    if (!browser.accessibleToCaller(caller, target.id)) throw new WriteRefusal()'
+    ]
+  },
+  {
+    id: 'C23',
+    file: 'src/main/agent-host.ts',
+    test: 'tests/tool-tab-observe-private.test.ts',
+    unit: 'private tabs answered as a page with no elements instead of as unreachable',
+    diag: 'C23-private',
+    want: 'emptyPage 0 -> 1',
+    read: (run) => count(run, 'emptyPage', 'C23'),
+    // The guard's own refusal path, not the later "the call threw" path: both post the same failure
+    // block, so the anchor has to carry the line that makes it this one.
+    find: [
+      '      this.child?.postMessage({',
+      "        type: 'browserResult',",
+      '        id,',
+      '        outcome: { ok: false, error: errorMessage(error) }',
+      '      } satisfies MainToAgent)',
+      '      return',
+      '    }'
+    ],
+    replace: [
+      '      // INJECTED (C23): a private tab is answered as an empty page. The model then reads "this page has',
+      '      // no elements" while the tab was never looked at - the shape A4 kept confusing.',
+      "      if (method === 'observe' && error.kind === 'private') {",
+      '        this.child?.postMessage({',
+      "          type: 'browserResult',",
+      '          id,',
+      '          outcome: {',
+      '            ok: true,',
+      "            result: { tabId: 0, url: '', title: '', generation: 0, lines: [], nodes: [], complete: true, next: null, total: 0, warnings: [] }",
+      '          }',
+      '        } satisfies MainToAgent)',
+      '        return',
+      '      }',
+      '      this.child?.postMessage({',
+      "        type: 'browserResult',",
+      '        id,',
+      '        outcome: { ok: false, error: errorMessage(error) }',
+      '      } satisfies MainToAgent)',
+      '      return',
+      '    }'
+    ]
+  },
+  {
+    id: 'C21',
+    file: 'src/main/interaction/effect.ts',
+    test: 'tests/effect.test.ts',
+    unit: 'unavailable collectors that still answer "unavailable" (two cases)',
+    diag: 'C21-effect',
+    want: 'unavailableReported 2 -> 0',
+    read: (run) => count(run, 'unavailableReported', 'C21'),
+    find: [
+      '    : {',
+      '        available: false,',
+      '        // A collector that is not running must say so where the answer is read. The caller repeats this',
+      '        // sentence to the model; an empty list here would read as "this action sent nothing".',
+      "        reason: signals.network.reason ?? 'request collection is not running for this tab'",
+      '      }'
+    ],
+    replace: [
+      '    : {',
+      '        // INJECTED (C21): the collector is not running, and the answer says the action sent nothing.',
+      '        available: true,',
+      '        entries: []',
+      '      }'
+    ]
+  },
+  {
+    id: 'C20',
+    file: 'src/main/interaction/dialog-log.ts',
+    test: 'tests/interaction-dialogs.test.ts',
+    unit: 'dialogs still blocking the page once the recorder has seen them',
+    diag: 'C20-dialogs',
+    want: 'open 1 -> 0',
+    read: (run) => count(run, 'open', 'C20'),
+    find: [
+      '      if (record.records.length > KEEP) record.records.splice(0, record.records.length - KEEP)',
+      '      return'
+    ],
+    replace: [
+      '      // INJECTED (C20): the recorder answers the dialog - accept:true decides, on the person`s behalf,',
+      '      // the very question the page asked them. Chromium then closes it and the page unblocks.',
+      "      void record.target.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: true })",
+      '      if (record.records.length > KEEP) record.records.splice(0, record.records.length - KEEP)',
+      '      return'
+    ]
+  },
+  {
+    id: 'C11',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/tool-tab-submit-approval.test.ts',
+    unit: 'submit clicks dispatched with no approval token',
+    diag: 'C11-submit',
+    want: 'clicks 0 -> 1',
+    read: (run) => count(run, 'clicks', 'C11'),
+    // The checklist says "delete §3.2①" - the pre-dispatch gate in agent-host. Emptying that block by
+    // writing `if (false)` does not compile: the block is what narrows `action` to click/press, and
+    // TypeScript keeps the declared types in unreachable code. So the injection lands on the line that
+    // makes the gate fire at all - the probe's answer - which is the same failure one step earlier.
+    find: ['      needsApproval: value.needsApproval === true,'],
+    replace: [
+      '      // INJECTED (C11): the probe never reports a control as needing approval, so the token gate in',
+      '      // agent-host never fires and the click on a submit button is dispatched unasked.',
+      '      needsApproval: false,'
+    ]
+  },
+  {
+    id: 'C7',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/observe-visibility.test.ts',
+    unit: 'page elements carrying a reference as a DOM attribute',
+    diag: 'C7-refs',
+    want: 'stamped 0 -> 2',
+    read: (run) => count(run, 'stamped', 'C7'),
+    find: ["    const ref = 'r' + index;"],
+    replace: [
+      "    const ref = 'r' + index;",
+      '    // INJECTED (C7): the reference written into the page as an attribute - readable by the site,',
+      '    // collides with its own markup, and a handle it can key on.',
+      "    element.setAttribute('data-aster-ref', ref);"
+    ]
+  },
+  {
+    id: 'C6',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/observe-visibility.test.ts',
+    unit: 'warnings that name the iframes and shadow roots on the page',
+    diag: 'C6-frames',
+    want: 'outOfReach 2 -> 0',
+    read: (run) => count(run, 'outOfReach', 'C6'),
+    find: [
+      "  const frames = document.querySelectorAll('iframe').length;",
+      "  const shadowHosts = Array.from(document.querySelectorAll('*')).filter((node) => node.shadowRoot).length;",
+      "  if (frames > 0) warnings.push('本页有 ' + frames + ' 个 iframe，本期不可寻址');",
+      "  if (shadowHosts > 0) warnings.push('本页有 ' + shadowHosts + ' 个 shadow root，本期不可寻址');"
+    ],
+    replace: [
+      '  // INJECTED (C6): the frame and shadow-root count removed - the page looks complete, and the control',
+      '  // a person can see inside an iframe is never mentioned as missing.'
     ]
   },
   {

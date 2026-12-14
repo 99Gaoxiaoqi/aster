@@ -141,27 +141,33 @@ test('C12: non-GET requests are listed after the action; GETs are not', (t) => {
 })
 
 // C21: an unavailable collector must not look like "this action sent nothing".
-// Injection: return `{ available: true, entries: [] }` when the source is unavailable => this test's
-// assertion on `available` fails, and the caller would print "0 requests" instead of "I cannot see".
-test('C21: an unavailable collector is reported as unavailable, with its reason', () => {
-  const verdict = judgeEffect(
+// Injection: return `{ available: true, entries: [] }` when the source is unavailable => both answers
+// below report `available: true`, and the caller would print "0 requests" instead of "I cannot see".
+//
+// Two cases, one test: the same injection reddens both, and two tests would print `not ok` twice for a
+// single criterion - which reads as two checks. The number below is how many of the two still say
+// "unavailable", so the reading is 2 -> 0 rather than a flag about whichever test ran first.
+test('C21: an unavailable collector is reported as unavailable, with its reason or a sentence of its own', (t) => {
+  const failed = judgeEffect(
     signals({ network: source([], { available: false, reason: 'debugger attach failed' }) })
   )
-  assert.equal(verdict.requestsAfter.available, false)
+  const silent = judgeEffect(signals({ network: source([], { available: false }) }))
+  const reported = (failed.requestsAfter.available ? 0 : 1) + (silent.requestsAfter.available ? 0 : 1)
+  // Printed before the assertions so a red run still carries the row inject-check reads.
+  t.diagnostic(`C21-effect: unavailableReported=${reported}`)
+
+  assert.equal(failed.requestsAfter.available, false)
   assert.equal(
-    verdict.requestsAfter.available ? '' : verdict.requestsAfter.reason,
+    failed.requestsAfter.available ? '' : failed.requestsAfter.reason,
     'debugger attach failed'
   )
-  assert.equal(verdict.pendingRequests, 0, 'nothing is claimed about requests when nothing is watched')
-  assert.match(describeEffect(verdict), /nothing changed|Observe again|reacted/)
-})
+  assert.equal(failed.pendingRequests, 0, 'nothing is claimed about requests when nothing is watched')
+  assert.match(describeEffect(failed), /nothing changed|Observe again|reacted/)
 
-// A missing reason still answers with a sentence rather than an empty field.
-test('C21: an unavailable collector without a reason still says something a model can repeat', () => {
-  const verdict = judgeEffect(signals({ network: source([], { available: false }) }))
-  assert.equal(verdict.requestsAfter.available, false)
+  // A missing reason still answers with a sentence rather than an empty field.
+  assert.equal(silent.requestsAfter.available, false)
   assert.ok(
-    (verdict.requestsAfter.available ? '' : verdict.requestsAfter.reason).length > 0,
+    (silent.requestsAfter.available ? '' : silent.requestsAfter.reason).length > 0,
     'the reason must survive as text'
   )
 })

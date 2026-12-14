@@ -13,9 +13,15 @@ import { DialogLog } from '../src/main/interaction/dialog-log.js'
 
 type Listener = (event: unknown, method: string, params: unknown) => void
 
-/** A target that behaves like `webContents.debugger` without Electron. */
+/**
+ * A target that behaves like `webContents.debugger` without Electron.
+ *
+ * `answersWhenHandled` makes the fake behave like Chromium: every `Page.handleJavaScriptDialog` is
+ * followed by `Page.javascriptDialogClosed`. Without it, "we answered" and "the page is still blocked"
+ * produce the same answer, and C20 could not tell recording from handling.
+ */
 const fakeTarget = (
-  options: { attached?: boolean; attachError?: string; enableError?: string } = {}
+  options: { attached?: boolean; attachError?: string; enableError?: string; answersWhenHandled?: boolean } = {}
 ) => {
   const listeners = new Set<Listener>()
   let attached = options.attached === true
@@ -44,6 +50,9 @@ const fakeTarget = (
         sendCommand: async (method: string) => {
           sent.push(method)
           if (options.enableError !== undefined) throw new Error(options.enableError)
+          if (options.answersWhenHandled === true && method === 'Page.handleJavaScriptDialog') {
+            for (const listener of listeners) listener({}, 'Page.javascriptDialogClosed', {})
+          }
           return {}
         },
         on: (_event: 'message', listener: Listener) => listeners.add(listener),
@@ -105,14 +114,22 @@ test('attach and Page.enable failures are reported, never swallowed', async () =
   assert.match(second.reason ?? '', /Page domain unavailable/)
 })
 
-test('watching never answers a dialog: no handleJavaScriptDialog, and no detach of someone else’s debugger', async () => {
-  const box = fakeTarget()
+test('C20: watching never answers a dialog, and the page stays blocked because nobody has', async (t) => {
+  // The fake answers a handled dialog the way Chromium does, so "we answered" shows up twice: in the
+  // commands we sent, and in the page no longer being blocked. C20 is the claim that both stay at zero
+  // and one respectively while nobody has answered.
+  const box = fakeTarget({ answersWhenHandled: true })
   const log = new DialogLog()
   log.watch(3, box.target)
   emit(box, 'Page.javascriptDialogOpening', { type: 'beforeunload', message: '', url: 'https://example.test/' })
-  await log.report(3)
+  const state = await log.report(3)
+  const answered = box.sent.filter((method) => method === 'Page.handleJavaScriptDialog').length
+  // Printed before the assertions: inject-check reads this line, so it has to exist on a red run too.
+  t.diagnostic(`C20-dialogs: answered=${answered} open=${state.open} opened=${state.opened}`)
   log.forget(3)
   assert.deepEqual(box.sent, ['Page.enable'])
+  assert.equal(answered, 0, 'the recorder answered the dialog')
+  assert.equal(state.open, 1, 'the page stopped being blocked without the person answering')
   assert.equal(box.detached.count, 0)
   assert.equal(box.listeners.size, 0)
 })
