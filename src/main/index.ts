@@ -1028,7 +1028,7 @@ function configureBrowser(context: WindowContext): void {
   manager.presenceSink = (snapshot) => sendTo(context, { type: 'presence', ...snapshot })
   manager.setUiLanguage(() => pageLanguage())
   manager.setAgentRunSource(() => agentRun.view())
-  manager.setTranslateHost(pageTranslateHost)
+  manager.pages.setTranslateHost(pageTranslateHost)
   manager.agentStopSource = () => {
     void agent?.stop()
   }

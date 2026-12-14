@@ -54,9 +54,9 @@ ipcMain.handle(
     return (context?.browser.activePageContents() ?? null) as never
   })
 )
-ipcMain.handle('aster:page:translatePage', (event, id?: number) => deps.browserFor(event)?.translatePage(id) ?? false)
-ipcMain.handle('aster:page:translateOriginal', (event, id?: number) => deps.browserFor(event)?.showOriginal(id) ?? false)
-ipcMain.handle('aster:page:translateSite', (event, id?: number) => deps.browserFor(event)?.toggleSiteTranslation(id) ?? false)
+ipcMain.handle('aster:page:translatePage', (event, id?: number) => deps.browserFor(event)?.pages.translatePage(id) ?? false)
+ipcMain.handle('aster:page:translateOriginal', (event, id?: number) => deps.browserFor(event)?.pages.showOriginal(id) ?? false)
+ipcMain.handle('aster:page:translateSite', (event, id?: number) => deps.browserFor(event)?.pages.toggleSiteTranslation(id) ?? false)
 
-ipcMain.handle('aster:page:reader', (event, id?: number) => deps.browserFor(event)?.openReader(id) ?? false)
+ipcMain.handle('aster:page:reader', (event, id?: number) => deps.browserFor(event)?.pages.openReader(id) ?? false)
 }

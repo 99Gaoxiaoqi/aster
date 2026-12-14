@@ -11,7 +11,7 @@ import type { AsterPageDeps } from '../types'
 export function readerPage(url: URL, deps: AsterPageDeps): Response | Promise<Response> {
   const id = Number(url.searchParams.get('id') ?? '')
   const article = Number.isFinite(id)
-    ? deps.windows().all().map((entry) => entry.value.browser.readerArticle(id)).find((value) => value !== undefined)
+    ? deps.windows().all().map((entry) => entry.value.browser.pages.readerArticle(id)).find((value) => value !== undefined)
     : undefined
   const reason = url.searchParams.get('reason')
   const html =

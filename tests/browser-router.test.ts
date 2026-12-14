@@ -8,7 +8,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import type { BrowserManager, PresenceResult, TabReadResult, TabScreenshotResult, TracedTab } from '../src/main/browser-manager.js'
+import type { BrowserManager, PresenceResult, TabReadResult, TracedTab } from '../src/main/browser-manager.js'
+import type { TabScreenshotResult } from '../src/main/page-tools.js'
 import { BrowserRouter } from '../src/main/browser-router.js'
 import { WindowRegistry } from '../src/main/window-registry.js'
 import type { ConfirmActionRequest, ConfirmActionResult, TabInfo } from '../src/shared/types.js'
