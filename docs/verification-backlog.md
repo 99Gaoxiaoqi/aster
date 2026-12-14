@@ -1041,8 +1041,10 @@ page-selection-noel:137 · private-window-prompt:101                      共 6 
                   否则会把"第一次没拍到"读成"通道坏了"
 ```
 
-工具：`scripts/red-control.mjs`（正对照：注入红块并读回红像素数/bbox/area 与 dpr 对账，不打印结论词）
-与 `scripts/probe-targets.mjs`（`--target <id 前 8 位>` 选文档、印 target id 与 url）。
+选文档用 `/json` 端点（`scripts/panel-shot.mjs:86` 就是从这里取 target）：
+`Invoke-RestMethod http://127.0.0.1:<debug port>/json | Select-Object id, type, url`，
+把那个 id 与 frame url 连着 sha 一起记。
+注：`#143` 用的 `red-control.mjs` / `probe-targets.mjs` **在工作区、尚未进仓库**，这里不引用它们。
 
 **同日的三条判别（`#135`，`main 7296770` · `ASTER_PANEL_FIXTURE=1`）**，把"为什么"收窄到一条：
 
