@@ -17,13 +17,27 @@
  *   node scripts/motion-probe.mjs --check toast|theme|reduced
  *   CHROME_PATH=... node scripts/motion-probe.mjs
  *
- * It is a gate. A run fails (exit 1 and a `failures` list) when any scenario's p95 is over 20ms, more
- * than 5% of its frames are over 20ms, or it records a long task; the check modes exit 1 when the
- * interaction they ask about does not hold. `tests/motion-gates.test.ts` runs all four in `npm test`,
- * so a regression fails the suite. The limits are loose enough for a software-composited headless
- * run (the real numbers sit at 16.7ms and zero long tasks) and tight enough to catch a transition
- * that re-lays out. A headless run is still a lower bound for GPU headroom: the Electron window
- * remains the final on-device check.
+ * It is a gate. A run fails (exit 1 and a `failures` list) when any scenario's p95 is over 20ms, or more
+ * than 5% of its frames are over 20ms; the check modes exit 1 when the interaction they ask about does not
+ * hold. `tests/motion-gates.test.ts` runs all four in `npm test`, so a regression fails the suite.
+ *
+ * What these two limits catch, and what they do not, was measured rather than assumed (2026-12-14):
+ *
+ *   catches   sustained layout thrash. `--prove-red` animates `letter-spacing` and `padding-left` forever on
+ *             the five hundred rows the scroll scenario scrolls, and every scenario then fails on p95 and on
+ *             the over-20ms ratio.
+ *   misses    a layout animation on a small element. The dialog entrance animating width/height across twenty
+ *             dialogs left p95 at 16.7ms. Fifty tab rows animating `margin-top`, then `letter-spacing`, also
+ *             left the frames at 16.7ms.
+ *
+ * A long task used to be a limit and is now only printed: it measured zero in 180 scenario runs on one machine,
+ * and in three runs on another, so as a limit it could not fail. Frame `max` used to be tolerated; it is now
+ * printed only too, because it reaches 517ms while the machine is idle and 17ms while sixteen processes run -
+ * it answers "was this machine busy", not "did this get slower".
+ *
+ * A headless run is still a lower bound for GPU headroom: the Electron window remains the final on-device
+ * check. And a timing gate in a concurrent harness is a contradiction - see `SERIAL_TESTS` in
+ * `scripts/run-tests.mjs` for why this file does not share a machine with other test files.
  *
  * No Electron: the browser instance a person sees is never started, which is the same constraint the
  * rest of the motion work is verified under.
@@ -35,10 +49,26 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const STYLES = readFileSync(path.join(ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8').replace(/^\uFEFF/, '')
 const TAB_COUNT = 50
 const ROW_COUNT = 500
 const JSON_OUT = process.argv.includes('--json')
+// `--prove-red` appends a regression to the stylesheet before the page loads it, so the claim "this gate would
+// catch a real one" can be re-run by the next person instead of trusted. Without it that claim is a paragraph
+// in a commit message, which is not a reading.
+//
+// What it appends animates a layout property forever on the five hundred rows the scroll scenario scrolls.
+// The gate then fails on all five scenarios. The milder regressions that do NOT trip it are named in the
+// note above `thresholds`, because a gate whose blind spots are unstated is trusted for the wrong things.
+const PROVE_RED = `
+.newtab-row { animation: degrade-thrash 900ms linear infinite; }
+@keyframes degrade-thrash {
+  from { letter-spacing: 0; padding-left: 8px; }
+  to   { letter-spacing: 1.5px; padding-left: 20px; }
+}
+`
+const STYLES =
+  readFileSync(path.join(ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8').replace(/^\uFEFF/, '') +
+  (process.argv.includes('--prove-red') ? PROVE_RED : '')
 
 const chromePath = () => {
   const candidates = [
@@ -623,9 +653,21 @@ const main = async () => {
        * so the gap is the renderer not being asked for a frame (throttling, or the driver's own round
        * trip), not main-thread work. Using it as a limit would make the gate red for the environment.
        *
-       * The cost, stated rather than implied: a regression that costs one frame and leaves p95 and the
-       * over-20ms ratio alone is no longer caught here. That is a real loss, accepted because the
-       * alternative was two numbers that answered "is this machine busy" instead of "did this get slower".
+       * The cost, stated as a measurement rather than a promise: what these two limits catch is *sustained*
+       * layout thrash. Adding `--prove-red` animates `letter-spacing` and `padding-left` forever on the five
+       * hundred rows the scroll scenario scrolls, and the gate then fails on all five scenarios
+       * (p95 33.3-33.4ms, five to fifteen frames over 20ms each).
+       *
+       * What they do NOT catch, measured the same day:
+       *   - the dialog entrance animating width/height across twenty dialogs: p95 never moved, and it recorded
+       *     one long task in one run out of four
+       *   - fifty tab rows animating `height` (0 -> auto does not interpolate, so it never animated at all)
+       *   - fifty tab rows animating `margin-top`, then `letter-spacing`: frames stayed at 16.7ms; fifty short
+       *     rows are cheap enough that animating a layout property on them is free at this scale
+       *
+       * So a single-frame stall, or a layout animation on a small element, is no longer caught here. That is a
+       * real loss, accepted because the alternative was two numbers that answered "is this machine busy"
+       * instead of "did this get slower".
        */
       const thresholds = { p95: 20, over20Ratio: 0.05 }
       const failures = []
@@ -710,6 +752,16 @@ const main = async () => {
   }
   for (const item of failures) console.error(`motion-probe: ${item}`)
   if (failures.length > 0) process.exitCode = 1
+  // `--prove-red` is a claim, not a decoration: it says the injected regression makes this gate fail. If the
+  // gate passes anyway, the recipe stopped working and saying nothing would turn "the red was not reproduced"
+  // into "the gate is fine". Exit 2, which is the code for "the harness could not make the claim", not 1.
+  if (process.argv.includes('--prove-red') && failures.length === 0) {
+    console.error(
+      'motion-probe: --prove-red was asked for and the gate passed. The injected regression is not taking '
+      + 'effect (it is appended to the stylesheet before the page loads), so this run proves nothing.'
+    )
+    process.exitCode = 2
+  }
 }
 
 main().catch((error) => {
