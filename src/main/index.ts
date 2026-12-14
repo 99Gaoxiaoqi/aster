@@ -12,7 +12,7 @@ import { initDownloadRuntime } from './downloads/install'
 import { createAsterHandler } from './protocol/aster-router'
 import { pageTokens } from './protocol/page-tokens'
 import { SelectionCards } from './selection-cards'
-import { BrowserManager, inMemorySessionFor, privateSessionFor, setExtensionTabs } from './browser-manager'
+import { BrowserManager, inMemorySessionFor, privateSessionFor } from './browser-manager'
 import { BrowserRouter } from './browser-router'
 import { AgentRunTracker } from './agent-run'
 import { AgentNotifications } from './agent-notifications'
@@ -24,11 +24,8 @@ import { createWindow, type CreateWindowOptions, type WindowContext, type Window
 import { appArguments, classifyPath, launchTargets } from './launch-targets'
 import { ExtensionManager } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
-import { setUpExtensions } from './extensions/setup'
 import { DnrManager } from './extensions/dnr/manager'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
-import type { ExtensionPrompt, ExtensionResult, ExtensionState } from '../shared/extensions'
-import type { InstallTarget } from './extensions/install'
 import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session'
 import { userDataDecision, defaultProfilePath } from './user-data-override'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
@@ -166,6 +163,7 @@ import { readSiteJobs } from './site-jobs'
 import { ActivityRuntime } from './activity-runtime'
 import { createPageServices } from './page-services'
 import { createNetServices } from './net'
+import { createExtensionServices } from './extensions/services'
 import { ACTIVITY_WORLD } from './activity-recorder'
 import type { AgentState } from '../shared/types'
 import { toElectronProxy } from './proxy'
@@ -326,8 +324,6 @@ let extensionShims: ExtensionShims | null = null
 let extensionError: string | null = null
 /** A store install that was allowed and has not reported back yet. */
 let installingExtension: { id: string; name: string } | null = null
-/** An install waiting for an answer from the shell, by prompt id. */
-const pendingExtensionPrompts = new Map<string, (allowed: boolean) => void>()
 
 /**
  * The `isFile` answer the launcher gets: a real file, never a directory.
@@ -1166,140 +1162,46 @@ const downloadRuntime = initDownloadRuntime({
   broadcast
 })
 
-/** How long an install waits for an answer before it is treated as a refusal. */
-const EXTENSION_PROMPT_TIMEOUT_MS = 120_000
-const promptTimers = new Map<string, ReturnType<typeof setTimeout>>()
-let activeExtensionPrompt: ExtensionPrompt | null = null
-
-/**
- * Run a bookmark mutation and tell extension listeners what changed.
- *
- * The extension listeners belong to Default's session, so only Default's bookmarks produce their events:
- * telling an extension about a row from another profile would hand it a url it cannot otherwise read.
- */
-const mutateBookmarks = <T>(profileId: string, work: (store: BookmarkStore) => T): T => {
-  const store = storesFor(profileId).bookmarks
-  const before = profileId === DEFAULT_PROFILE_ID ? store.list() : []
-  const result = work(store)
-  if (profileId === DEFAULT_PROFILE_ID) extensionShims?.bookmarksChanged(before)
-  return result
-}
-
-const extensionState = (): ExtensionState => ({
-  available: extensionError === null && extensions !== null,
-  error: extensionError,
-  list: extensions?.list() ?? [],
-  prompt: activeExtensionPrompt,
-  installing: installingExtension
-})
-
-const broadcastExtensionState = (): void => {
-  broadcast({ type: 'extensions', state: extensionState() })
-}
-
-/**
- * Ask before an extension is installed, and wait for the shell's answer.
- *
- * A prompt that is never answered becomes a refusal after two minutes: a store install that waits on a
- * closed window would otherwise leave the store page in "installing" for ever, which is the silent
- * hang this codebase treats as a defect. No answer is not a yes.
- */
-const askExtensionPrompt = (prompt: ExtensionPrompt): Promise<boolean> =>
-  new Promise<boolean>((resolve) => {
-    activeExtensionPrompt = prompt
-    pendingExtensionPrompts.set(prompt.id, resolve)
-    promptTimers.set(
-      prompt.id,
-      setTimeout(() => settleExtensionPrompt(prompt.id, false), EXTENSION_PROMPT_TIMEOUT_MS)
-    )
-    broadcastExtensionState()
-  })
-
-const settleExtensionPrompt = (id: string, allowed: boolean): void => {
-  const resolver = pendingExtensionPrompts.get(id)
-  if (resolver === undefined) return
-  const timer = promptTimers.get(id)
-  if (timer !== undefined) clearTimeout(timer)
-  promptTimers.delete(id)
-  pendingExtensionPrompts.delete(id)
-  if (activeExtensionPrompt?.id === id) activeExtensionPrompt = null
-  resolver(allowed)
-  broadcastExtensionState()
-}
-
-/** The result of an install, for the surface that asked and for anyone watching the list. */
-const reportExtensionResult = (result: ExtensionResult): void => {
-  broadcast({ type: 'extensionResult', result })
-  broadcastExtensionState()
-}
-
-/**
- * Extension support for the browsing session, and only that session.
- *
- * A private tab lives in its own session created in `browser-manager.ts`; it is never passed here, no
- * preload is registered on it, and no extension is loaded in it. Chrome's incognito behaves the same
- * way by default, and nothing in this build offers to turn extensions on for a private page.
- */
-const runExtensionSetup = (): Promise<void> =>
-  setUpExtensions({
-    browser: () => browser,
-    mainWindow: () => mainWindow,
-    pageSession: pageSession(),
-    userDataDir: app.getPath('userData'),
-    preloadShimPath: join(__dirname, '../preload/extension-shims.js'),
-    dnr,
-    bookmarks,
-    history,
-    downloads,
-    settings,
-    startExtensionDownload,
-    liveDownload: (id) => downloadRuntime.live(id),
-    applyProxyToSessions,
-    askExtensionPrompt,
-    reportExtensionResult,
-    broadcastExtensionState,
-    extensionShims: () => extensionShims,
-    installingExtension: () => installingExtension,
-    setInstallingExtension: (value) => {
+const {
+  mutateBookmarks,
+  extensionState,
+  settleExtensionPrompt,
+  reportExtensionResult,
+  runExtensionSetup,
+  extensionInstallTarget
+} = createExtensionServices({
+  broadcast,
+  storesFor,
+  extensionShims: () => extensionShims,
+  extensions: () => extensions,
+  extensionError: () => extensionError,
+  installingExtension: () => installingExtension,
+  setInstallingExtension: (value) => {
     installingExtension = value
-    },
-    setExtensions: (value) => {
+  },
+  setExtensions: (value) => {
     extensions = value
-    },
-    setExtensionShims: (value) => {
+  },
+  setExtensionShims: (value) => {
     extensionShims = value
-    },
-    setExtensionError: (value) => {
+  },
+  setExtensionError: (value) => {
     extensionError = value
-    },
-    setExtensionTabs
-  })
-
-/** The install target the IPC handlers share: one window, one manager, one Extensions folder. */
-const extensionInstallTarget = async (
-  work: (target: InstallTarget) => Promise<ExtensionResult>
-): Promise<ExtensionState> => {
-  if (extensions === null) {
-    reportExtensionResult({ code: 'failed', detail: extensionError ?? 'Extensions are not available.' })
-    return extensionState()
-  }
-  const target = {
-    manager: extensions,
-    session: { extensions: pageSession().extensions },
-    extensionsPath: join(app.getPath('userData'), 'Extensions'),
-    confirm: askExtensionPrompt,
-    window: mainWindow
-  }
-  try {
-    reportExtensionResult(await work(target))
-  } catch (error) {
-    reportExtensionResult({
-      code: 'failed',
-      detail: error instanceof Error ? error.message : String(error)
-    })
-  }
-  return extensionState()
-}
+  },
+  browser: () => browser,
+  mainWindow: () => mainWindow,
+  pageSession,
+  userDataDir: () => app.getPath('userData'),
+  preloadShimPath: join(__dirname, '../preload/extension-shims.js'),
+  dnr: () => dnr,
+  bookmarks: () => bookmarks,
+  history: () => history,
+  downloads: () => downloads,
+  settings: () => settings,
+  startExtensionDownload,
+  downloadRuntime: () => downloadRuntime,
+  applyProxyToSessions
+})
 
 /**
  * Reload an open generated page after an undo changed what it shows.
