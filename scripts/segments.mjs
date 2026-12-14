@@ -70,7 +70,7 @@ if (!fs.existsSync(file)) {
 }
 
 const src = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-const ast = parse(src, { sourceType: 'module', plugins: ['typescript'] })
+const ast = parse(src, { sourceType: 'module', plugins: ['typescript', 'jsx'] })
 const isNode = (v) => v !== null && typeof v === 'object' && typeof v.type === 'string'
 
 const imported = new Map()

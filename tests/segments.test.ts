@@ -132,12 +132,16 @@ const functionReport = (args: string[]) => {
   }
 }
 
-test('function mode measures both large class-less files and its ranges add up', () => {
+test('function mode measures class-less source, including a renderer .tsx file', () => {
   const auto = functionReport(['src/main/index.ts', '--json'])
   const explicit = functionReport(['src/agent/index.ts', '--unit', 'function', '--json'])
-  for (const report of [auto, explicit]) {
+  const renderer = functionReport(['src/renderer/src/chrome.tsx', '--unit', 'function', '--json'])
+  assert.ok(auto.topLevelFunctions > 10)
+  assert.ok(explicit.topLevelFunctions > 10)
+  assert.ok(renderer.topLevelFunctions > 0)
+  for (const report of [auto, explicit, renderer]) {
     assert.equal(report.unit, 'function')
-    assert.ok(report.topLevelFunctions > 10, `expected many top-level functions, got ${report.topLevelFunctions}`)
+    assert.ok(report.topLevelFunctions > 0, `expected top-level functions, got ${report.topLevelFunctions}`)
     assert.ok(report.importSegments > 0, 'the import preamble must be its own segment')
     assert.ok(report.logicLines > 0, 'the logic line total must be read')
     assert.ok(report.callEdges > 0, 'a file this size with zero call edges means the graph was not read')
