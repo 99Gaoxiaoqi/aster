@@ -57,9 +57,30 @@ export const lineOf = (source: string, signature: string, minChars: number): str
  * an exotic one - test-verification demonstrated it on two files before this helper existed. Every window that
  * is asked "is this code here" should go through this first.
  *
- * Trailing `//` comments are not stripped: a `//` inside a string literal (`'aster://newtab'`) is common in
- * this tree, and cutting there would silently shorten the window. Only whole-line comments and whole block
- * comments go - the two shapes a commented-out statement actually takes.
+ * Three rules, each one taken from a real line in this tree:
+ *
+ * - a block comment opens only at the start of a line. Opening it anywhere cut `anchor.search(/[^/*]/)` and
+ *   `const marker = '://*.'` - a character class and a string - and took thirty lines of real code with them.
+ *   A shortened window is the failure with no reading attached: `assert.equal(x, false)` over it passes.
+ * - a whole-line `//` goes.
+ * - a trailing `//` goes too, but only outside quotes and only when the character before it is not a
+ *   backslash. `'aster://newtab'` is a string; in `replace(/^\//, '')` the two slashes are an escape and a
+ *   regex delimiter, and cutting there leaves `/^\` - a shortened line rather than a commented-out one.
+ *   This is why `return null // return tabIdOf...` no longer survives.
+ *
+ * How many lines the backslash condition is worth, measured on 8633964 in this tree - the way the number was
+ * taken is part of the number: `src/` and `scripts/`, every `.ts`/`.tsx`/`.mts` except `*.test.ts`, whole-line
+ * `//` and block-comment lines skipped, only the first `//` outside quotes on each line considered:
+ *
+ *     lines a trailing-stripper would cut   107
+ *     of those, the `//` is a `\/` + `/`     49   (`/^https?:\/\//i.test(url)` and 48 siblings)
+ *     the rest, ordinary trailing comments   58
+ *
+ * Re-measure before changing the condition: the 49 are regex literals, and without that condition this rule
+ * would shorten fifty lines that nothing else in this repository would report.
+ *
+ * Not handled: a JSX comment (`{/* ... *\/}`), which starts with `{` and is neither shape above. A mount is
+ * asserted as a whole line instead - see `effectiveLines`.
  */
 export const codeOnly = (text: string): string => {
   const kept: string[] = []
@@ -74,25 +95,50 @@ export const codeOnly = (text: string): string => {
       if (!trimmed.includes('*/')) inBlock = true
       continue
     }
-    if (trimmed.startsWith('//')) continue
-    kept.push(line)
+    const code = line.slice(0, commentAt(line))
+    if (code.trim() !== '') kept.push(code.trimEnd())
   }
   return kept.join('\n')
 }
 
+const BACKSLASH = String.fromCharCode(92)
+
 /**
- * The lines of a window that do something: blank lines dropped, every line trimmed. Run it after `codeOnly`.
+ * Where a `//` comment starts on this line, or the line's length when there is none.
  *
- * `includes` answers "did this text appear in the window", and a trailing comment still satisfies it:
+ * Two conditions, both measured: the `//` must be outside a quote, and the character before it must not be a
+ * backslash. Without the second one, the 49 lines in this tree that carry a regular expression such as
+ * `/^\//` or `/^https?:\/\//` lose their tail - `/^\` is what is left of `replace(/^\//, '')`.
+ */
+const commentAt = (line: string): number => {
+  let quote: string | null = null
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index]
+    if (quote !== null) {
+      if (character === BACKSLASH) index += 1
+      else if (character === quote) quote = null
+      continue
+    }
+    if (character === "'" || character === '"' || character === '`') {
+      quote = character
+      continue
+    }
+    if (character === '/' && line[index + 1] === '/' && line[index - 1] !== BACKSLASH) return index
+  }
+  return line.length
+}
+
+/**
+ * The lines of a window that do something: every line trimmed, blank lines dropped. Run it after `codeOnly`.
  *
- *     return null // return tabIdOfWebContents(this.tabs, contentsId)
+ * `includes` answers "did this text appear in the window", and a mount in a `.tsx` file is the case that
+ * needs more: the way to comment a component out is `{\/* <FindBar /> *\/}`, one line, starting with `{` -
+ * neither a `//` nor a `/*` at the start, so `codeOnly` leaves it. The mount is still a line of its own, so
+ * ask for the line: `effectiveLines(chrome).includes('<SpacesBar />')` is false for the commented-out form and
+ * true for the real one, at any indentation.
  *
- * `codeOnly` does not strip that line, and must not: `'aster://newtab'` is in this tree, and cutting at a `//`
- * inside a string literal silently shortens the window - which is the failure mode with no reading attached.
- *
- * So for a body that should be *nothing but* one hand-off, the assertion asks for the exact lines instead of a
- * substring. That closes the trailing-comment shape without knowing anything about comments or strings, but it
- * is only sound where "this body should be exactly this short" is true. A long body stays with `codeOnly`.
+ * Sound only where the answer *should* be exactly these lines - a one-line hand-off, a mount, an import. A
+ * long body still uses `codeOnly` with `includes`.
  */
 export const effectiveLines = (text: string): string[] =>
   text
