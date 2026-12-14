@@ -71,9 +71,11 @@ test('a public setter with outside callers is not called moveable', () => {
 // gets a junction to `node_modules` because the generator imports `@babel/parser`.
 const withTempTree = (source: string, body: (dir: string) => void) => {
   const dir = mkdtempSync(join(tmpdir(), 'segments-anchor-'))
-  mkdirSync(join(dir, 'scripts'), { recursive: true })
+  mkdirSync(join(dir, 'scripts/lib'), { recursive: true })
   mkdirSync(join(dir, 'src'), { recursive: true })
   copyFileSync(join(ROOT, 'scripts/segments.mjs'), join(dir, 'scripts/segments.mjs'))
+  // The comment stripper is a separate module now; copying only the script would make the copy fail on import.
+  copyFileSync(join(ROOT, 'scripts/lib/code-only.cjs'), join(dir, 'scripts/lib/code-only.cjs'))
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction')
   writeFileSync(join(dir, 'src/class.ts'), source)
   try {

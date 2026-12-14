@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 // The repository is handed to the tests by scripts/run-tests.mjs.
 const ROOT = resolve(process.env.ASTER_REPO_ROOT ?? process.cwd())
@@ -55,4 +57,46 @@ test('a missing file is an error rather than an empty report', () => {
   assert.equal(r.status, 2, 'a missing file should fail loudly')
   assert.match(r.stderr, /does not exist/)
   assert.equal(r.stdout, '', 'nothing should be printed as if it were a reading')
+})
+
+// A mention of a call inside a comment is not a call site. The old text scan counted it: one doc comment in
+// `test-hooks.ts` moved a row of the table from 27 to 29 and made that segment look as though it needed a port.
+// Measured on this fixture: before the stripper the inbound count is 2, after it is 1.
+//
+// Both directions are asserted in one number, because a stripper that removes too much passes "the comment is
+// gone" just as easily as one that removes nothing: the comment mention must not count, and the real call in
+// the same method must.
+test('a call in a comment is not a call site, and a real one still is', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'segments-comment-'))
+  mkdirSync(join(dir, 'scripts/lib'), { recursive: true })
+  mkdirSync(join(dir, 'src'), { recursive: true })
+  copyFileSync(join(ROOT, 'scripts/segments.mjs'), join(dir, 'scripts/segments.mjs'))
+  copyFileSync(join(ROOT, 'scripts/lib/code-only.cjs'), join(dir, 'scripts/lib/code-only.cjs'))
+  symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction')
+  writeFileSync(
+    join(dir, 'src/class.ts'),
+    [
+      'export class Probe {',
+      '  public one(): void {}',
+      '  public two(): void {',
+      '    // this.one() in a comment is not a call site',
+      '    const f = (): void => this.one()',
+      '    f()',
+      '  }',
+      '}',
+      ''
+    ].join(String.fromCharCode(10))
+  )
+  try {
+    const r = spawnSync(process.execPath, ['scripts/segments.mjs', 'src/class.ts', '--segments', '1-2', '--json'], {
+      cwd: dir,
+      encoding: 'utf8'
+    })
+    assert.equal(r.status, 0, r.stderr)
+    const report = JSON.parse(r.stdout) as { segments: { inboundCallers: number }[] }
+    assert.equal(report.segments[0].inboundCallers, 1, 'one real call, one mention inside a comment: 2 means the comment counted')
+  } finally {
+    rmSync(join(dir, 'node_modules'), { recursive: false, force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

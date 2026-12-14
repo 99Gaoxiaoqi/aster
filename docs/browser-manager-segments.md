@@ -27,9 +27,9 @@ calling 13 module-level functions of the same file.
 | 559-920 | 319 | 14 | 7 / **13** | 27 | **27** | **29** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-visuals electron link-status-view node:path pages profiles tab-owner types user-groups | write the shape down first |
 | 932-1000 | 52 | 4 | 0 / **1** | 2 | **1** | **4** | profiles tab-wake | needs a port designed first |
 | 1008-1155 | 107 | 9 | 4 / **3** | 8 | **9** | **7** | electron selection-bar-script selection-card selection-card-view translate | write the shape down first |
-| 1158-1250 | 58 | 9 | 1 / **3** | 2 | **27** | **2** | agent-presence tab-lookup | needs a port designed first |
+| 1158-1250 | 58 | 9 | 1 / **3** | 2 | **26** | **2** | agent-presence tab-lookup | needs a port designed first |
 | 1252-1406 | 129 | 6 | 2 / **17** | 12 | **9** | **9** | electron profiles quick-look quick-look-view split-layout | write the shape down first |
-| 1408-1882 | 372 | 32 | 15 / **28** | 18 | **103** | **19** | agent-presence clear-tabs node:path page-hang profiles site-search-probe tab-drag tab-ownership tab-reconcile types user-groups | write the shape down first |
+| 1408-1882 | 372 | 32 | 15 / **28** | 18 | **101** | **19** | agent-presence clear-tabs node:path page-hang profiles site-search-probe tab-drag tab-ownership tab-reconcile types user-groups | write the shape down first |
 | 1922-2427 | 348 | 29 | 16 / **32** | 20 | **52** | **12** | agent-presence electron input-probe link-routes page-hang pages record-protocol record-script tab-lifecycle | write the shape down first |
 | 2429-2901 | 404 | 20 | 10 / **10** | 11 | **23** | **4** | agent-presence electron page-translate-model page-translate-script reader tab-ownership translate | write the shape down first |
 | 2903-3395 | 476 | 11 | 5 / **30** | 29 | **46** | **6** | activity-log agent-cursor agent-page-view agent-pointer agent-presence browser-identity confirm-tab context-menu electron node:crypto profiles quick-look tidy types window-open | write the shape down first |
