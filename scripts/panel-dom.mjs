@@ -27,6 +27,8 @@ const STATE = arg('state', 'empty')
 const OUT = path.resolve(arg('out', `panel-${STATE}.json`))
 const DRAFT = arg('draft', 'A draft that has to be on screen under the card')
 const STATES = ['empty', 'messages', 'tools', 'typing']
+const REPEAT = Number(arg('repeat', '1'))
+const CONTROL = arg('control', 'none')
 
 class Cdp {
   constructor(socket, timeoutMs = 20_000) {
@@ -142,12 +144,30 @@ const main = async () => {
     await sleep(300)
   }
 
+  if (CONTROL === 'remove-message') {
+    const removed = await cdp.eval(`(() => { const rows = document.querySelectorAll('.agent-panel .message'); if (rows.length === 0) return 0; rows[rows.length - 1].remove(); return rows.length - 1 })()`)
+    if (removed === 0) throw new Error('--control remove-message needs at least one message: pose a state with messages')
+    await sleep(100)
+  } else if (CONTROL === 'panel-width') {
+    await cdp.eval(`(() => { const panel = document.querySelector('.agent-panel'); if (panel === null) return 'missing'; panel.style.width = (panel.getBoundingClientRect().width + 12) + 'px'; return 'widened' })()`)
+    await sleep(150)
+  } else if (CONTROL !== 'none') {
+    throw new Error('--control must be one of none | remove-message | panel-width')
+  }
+
   const summary = await cdp.eval(SUMMARY)
-  summary.state = { ...summary.state, state: STATE, posed }
+  summary.state = { ...summary.state, state: STATE, posed, control: CONTROL }
   mkdirSync(path.dirname(OUT), { recursive: true })
-  writeFileSync(OUT, `${JSON.stringify(summary, null, 2)}\n`)
-  console.log(path.relative(process.cwd(), OUT).replaceAll(path.sep, '/'))
+  const body = JSON.stringify(summary, null, 2) + String.fromCharCode(10)
+  const files = []
+  for (let index = 0; index < Math.max(1, REPEAT); index += 1) {
+    const file = REPEAT <= 1 ? OUT : OUT.replace(/\.json$/, '-' + index + '.json')
+    writeFileSync(file, body)
+    files.push(path.relative(process.cwd(), file).replaceAll(path.sep, '/'))
+  }
+  console.log(files.join(' '))
   console.log(JSON.stringify(summary.counts))
+  console.log('control=' + CONTROL + ' repeat=' + REPEAT + ' hasDraft=' + summary.elements.textarea.hasDraft)
   socket.close()
 }
 
