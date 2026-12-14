@@ -16,7 +16,7 @@
  * `list_tabs` reaches a real browser-manager tab.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -26,7 +26,37 @@ type AnyMessage = Record<string, unknown>
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-test('a prompt drives the real agent loop: model -> tool -> browser -> model -> idle', async () => {
+/**
+ * The suite's only entry point, `scripts/run-tests.mjs`, compiles to a directory under the OS temp dir.
+ * `tsconfig.test.json` also carries `outDir: ".test-dist"`, so a bare `tsc -p tsconfig.test.json` compiles
+ * a second, complete tree back inside the repository - and a run from *that* copy failed here on
+ * 2026-12-14 (#44) for a reason that had nothing to do with the loop: the agent ends in `error`
+ * ("Stream ended without finish_reason") after a single model request, idle or not, at any concurrency,
+ * while the byte-identical tree run from outside the repository finishes in 0.9-3.9 s.
+ *
+ * A test that reports "wrong entry point" as "the product is broken" is more expensive than no test, so
+ * this one skips and names the right entry. The cost, written down rather than assumed away: under a bare
+ * `tsc && node --test` this coverage disappears - only the runner actually exercises it.
+ */
+const compiledInsideRepository = ((): boolean => {
+  let dir = __dirname
+  for (;;) {
+    if (existsSync(path.join(dir, 'tsconfig.test.json')) && existsSync(path.join(dir, 'src', 'agent', 'index.ts'))) {
+      return true
+    }
+    const parent = path.dirname(dir)
+    if (parent === dir) return false
+    dir = parent
+  }
+})()
+
+const INSIDE_REPOSITORY_REASON =
+  'compile artifacts live inside the repository; run node scripts/run-tests.mjs, which compiles to a temp dir'
+
+test(
+  'a prompt drives the real agent loop: model -> tool -> browser -> model -> idle',
+  { skip: compiledInsideRepository ? INSIDE_REPOSITORY_REASON : false },
+  async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'aster-loop-'))
   const chats = path.join(root, 'chats')
   const skills = path.join(root, 'skills')
@@ -154,6 +184,23 @@ test('a prompt drives the real agent loop: model -> tool -> browser -> model -> 
         .pop()
       if (idle !== undefined) break
       await wait(25)
+    }
+    // A missing idle state and a crashed run look identical in the assertion below, and the first person to
+    // read the generic message reached for "the window is too short". Print the terminal state, the number of
+    // model requests and whether the tool call ever happened, so the next reader sees the cause, not a symptom.
+    if (idle === undefined) {
+      const agentStates = posted
+        .slice(markFrom)
+        .filter((entry) => entry.type === 'event')
+        .map((entry) => entry.event as { type?: string; state?: { status?: string; error?: string } })
+        .filter((event) => event.type === 'agent')
+        .map((event) => `${event.state?.status ?? '?'}${event.state?.error ? `(${event.state.error})` : ''}`)
+      const browserCalls = posted.filter((entry) => entry.type === 'browser').length
+      assert.fail(
+        'the loop must reach an idle state: ' +
+          `the agent ended as [${agentStates.join(' -> ') || 'no agent event'}] after ` +
+          `${bodies.length} model request(s) and ${browserCalls} browser call(s)`
+      )
     }
     assert.ok(idle !== undefined, 'the loop must reach an idle state')
 
