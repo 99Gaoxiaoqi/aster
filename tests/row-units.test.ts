@@ -32,7 +32,6 @@ import test from 'node:test';
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const STYLES = 'src/renderer/src/styles.css';
-const MAIN = 'src/main/index.ts';
 
 const read = (rel: string): string => {
   assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
