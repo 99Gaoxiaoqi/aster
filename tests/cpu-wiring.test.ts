@@ -22,6 +22,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 
 /**
@@ -33,7 +35,7 @@ const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
 
 /** Comments mention `watchCpu` in prose; only calls count as evidence. */
-const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+const code = codeOnly
 
 test('the banner starts the CPU watch, or the whole alarm chain is dead', () => {
   const banner = code(read('src/renderer/src/cpu-banner.tsx'))

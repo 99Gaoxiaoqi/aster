@@ -19,7 +19,9 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test from 'node:test'
+
+import { codeOnly } from './support/source-window.js';
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const PRELOAD = 'src/preload/index.ts';
@@ -36,7 +38,7 @@ const walk = (dir: string): string[] => {
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
 /** Comments mention channel names in prose, so they are not evidence that a channel exists. */
-const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+const code = codeOnly;
 
 const handled = (): Set<string> => {
   const found = new Set<string>();

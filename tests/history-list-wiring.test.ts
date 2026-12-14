@@ -20,11 +20,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 import { mergeHistoryRows } from '../src/main/history-import.js'
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
-const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+const code = codeOnly
 
 /** Every file that may register a handler: the root plus one file per family under `src/main/ipc/`. */
 const handlerCorpus = (): string => {
