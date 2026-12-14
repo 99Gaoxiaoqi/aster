@@ -40,7 +40,7 @@ import { splitRects } from './split-layout'
 import { LINK_MODE_CHANNEL, QUICK_LOOK_CONTROLS_URL, behindRect } from '../shared/quick-look'
 import { QuickLookView } from './quick-look-view'
 import { LinkStatusView } from './link-status-view'
-import { SWEEP_POLICY, pickForSweep, type TabSignals } from './tab-lifecycle'
+import { TabPresence, type HangActionResult, type PresenceResult } from './tab-presence'
 import { join } from 'node:path'
 import { identitySource, presentsAsChrome } from './browser-identity'
 import { RECORD_WORLD } from '../shared/record-protocol'
@@ -58,11 +58,10 @@ import {
   type AgentDockState,
   type AgentRunView
 } from '../shared/agent-visuals'
-import { next, presenceOf, shouldSettleAfterStop, SETTLE_EVENT_ON_STOP, type AgentEvent, type Presence } from '../shared/agent-presence'
+import { presenceOf, type AgentEvent, type Presence } from '../shared/agent-presence'
 import { glideMs, pointerOnCursor, type CursorPoint } from '../shared/agent-cursor'
 import { planClear } from './clear-tabs'
-import { INPUT_PROBE } from './input-probe'
-import { chooseStop, hangDialog } from './page-hang'
+import { hangDialog } from './page-hang'
 import { SEARCH_PROBE_SCRIPT } from './site-search-probe'
 import { chooseConfirmTab, placeConfirmCard } from './confirm-tab'
 import { tidyTitle } from './tidy'
@@ -116,10 +115,7 @@ export type ActivityTraceEvent =
   | { kind: 'navigate'; tabId: number; url: string; isSameDocument: boolean; index: number; length: number }
   | { kind: 'closed'; tabId: number }
 
-/** The answer to the unresponsive dialog. Refusals are values so a click that does nothing can say why. */
-export type HangActionResult =
-  | { stopped: true; tabId: number }
-  | { stopped: false; reason: 'waiting' | 'not-hanging' | 'already-recovered' }
+export type { HangActionResult, PresenceResult }
 
 /** What `readTab` hands an agent or a remote session: the page, already reduced to text. */
 export interface TabReadResult {
@@ -130,12 +126,6 @@ export interface TabReadResult {
   truncated: boolean
 }
 
-
-/** The state machine's answer when presence is applied to a tab. */
-export interface PresenceResult {
-  ok: boolean
-  reason?: string
-}
 
 /** The little a navigation trace needs, named so the router can forward it without repeating the shape. */
 export interface TracedTab {
@@ -210,6 +200,16 @@ export class BrowserManager {
     presenceChanged: () => this.emitPresence(),
     hangChanged: () => this.publishHang()
   })
+  /** Presence and rest policy. The ports are the objects and methods below, not a view of them (#178). */
+  private readonly presence = new TabPresence({
+    store: this.tabs,
+    behaviourSource: () => this.behaviourSource?.() ?? null,
+    closeTab: (tabId) => this.closeTab(tabId),
+    emitPresence: () => this.emitPresence(),
+    refreshAgentOverlay: () => this.refreshAgentOverlay(),
+    publish: () => this.publish(),
+    splitId: () => this.splitId
+  })
   /** Refuses a second bind on one page, and logs the caller when it happens (see `bind-once.ts`). */
   private readonly bindTabOnce = createBindTabGuard()
   /** True while a caller is replacing the window's tabs; closing the last one must not make a new tab. */
@@ -254,13 +254,6 @@ export class BrowserManager {
   /** The agent's own tabs: the quota, the global ceiling and the private-window refusal (#170). */
   readonly agentTabs: AgentTabs
   private zoomStore: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number } | null = null
-  /**
-   * The behaviour settings, read through a function rather than held as a copy: a tidy rule or a
-   * route can be changed while a tab is open, and a copy taken at startup would keep applying the
-   * setting the user has just turned off.
-   */
-  /** Tabs whose page holds unsent form input, refreshed by a probe before each sweep. */
-  private readonly inputHolding = new Set<number>()
   /** Where page content loads. Defaults to the default session, which is the layout every install starts in. */
 
   setWebSession(source: () => Electron.Session): void {
@@ -357,6 +350,11 @@ export class BrowserManager {
     return this.permissionStoreSource?.(profileId ?? DEFAULT_PROFILE_ID) ?? this.permissionStore
   }
 
+  /**
+   * The behaviour settings, read through a function rather than held as a copy: a tidy rule or a
+   * route can be changed while a tab is open, and a copy taken at startup would keep applying the
+   * setting the user has just turned off.
+   */
   private behaviourSource: (() => BehaviourSettings) | null = null
   private saveTimer: NodeJS.Timeout | undefined
   private restored = false
@@ -1705,44 +1703,14 @@ export class BrowserManager {
 
   private presenceSeq = 0
 
-  /**
-   * Applies one event to one tab and pushes the result.
-   *
-   * A refusal is returned rather than swallowed: `next()` says why in a code, and a caller that ignores the
-   * return value is choosing to lose the information, which is at least a visible choice.
-   */
+  /** One event, one tab. The table and the push live in `tab-presence.ts` (#178). */
   applyPresence(tabId: number, event: AgentEvent): PresenceResult {
-    const current = this.tabs.presenceOf(tabId) ?? 'idle'
-    const result = next(current, event)
-    if (!result.ok) return { ok: false, reason: result.code }
-    if (result.state !== current) {
-      this.tabs.setPresence(tabId, result.state)
-      this.emitPresence()
-      this.refreshAgentOverlay()
-    }
-    return { ok: true }
+    return this.presence.applyPresence(tabId, event)
   }
 
-  /**
-   * The round is over because the person stopped it.
-   *
-   * Without this, a tab whose tool call was cut off keeps saying "Working" forever: the call's promise is the
-   * only thing that would have sent `task:finish` or `task:fail`, and a stopped round never resolves it. The
-   * event is `session:reset`, not a state written from outside: the table already says a reset abandons a
-   * round from `running` and from `awaiting-input`, which is exactly what the person just asked for.
-   *
-   * States that are already settled are left alone - an error stays readable, and an unread `done` result
-   * stays unread - so stopping cannot quietly erase something the person has not looked at yet.
-   */
+  /** A stopped round settles the states that were in progress, and nothing else. */
   settlePresenceAfterStop(): number {
-    let settled = 0
-    for (const tabId of [...this.tabs.keys()]) {
-      const state = this.tabs.presenceOf(tabId)
-      if (state === undefined) continue
-      if (!shouldSettleAfterStop(state)) continue
-      if (this.applyPresence(tabId, SETTLE_EVENT_ON_STOP).ok) settled += 1
-    }
-    return settled
+    return this.presence.settlePresenceAfterStop()
   }
 
   /** Set by index.ts: the manager decides the states, the shell decides where they go. */
@@ -1845,15 +1813,7 @@ export class BrowserManager {
 
   /** The user's answer to the dialog: keep waiting, or end the page. */
   hangAction(op: 'wait' | 'stop'): HangActionResult {
-    if (op === 'wait') {
-      this.tabs.waitHang()
-      return { stopped: false, reason: 'waiting' }
-    }
-    const result = chooseStop(this.tabs.hangState)
-    // Closing the tab is the "end it" Chromium offered: the renderer is stuck, so asking it to stop loading is a
-    // message it may never process. `closeTab` also clears this same state and republishes null.
-    if (result.stopped) this.closeTab(result.tabId)
-    return result
+    return this.presence.hangAction(op)
   }
 
 
@@ -2043,99 +2003,16 @@ export class BrowserManager {
     return resolveRoute(url, compileRoutes(rules))
   }
 
-  /**
-   * Unload tabs that have been idle longer than the setting says, and reload them on return.
-   *
-   * Suspending rather than closing, because closing loses the tab and the user never asked for
-   * that. What is lost is what a reload loses: scroll position and unsaved form state. The active
-   * tab and any tab the agent is driving are never touched - suspending the page someone is
-   * looking at would be a visible bug, and suspending an agent's page would break its work.
-   *
-   * Called on a timer, so it must be cheap and must do nothing when the setting is off.
-   */
-  /**
-   * Ask every page whether it holds unsent input, and remember the answer per tab.
-   *
-   * This is the one sleep condition the main process cannot see: it lives in the DOM. Asking on a timer
-   * rather than listening means a field the page itself cleared is noticed too - the alternative is a
-   * tab pinned open forever by a chat box the page already emptied.
-   */
+  /** Ask every page whether it holds unsent input; the answer lives in `tab-presence.ts` (#178). */
   async refreshInputHolding(): Promise<void> {
-    for (const record of this.tabs.values()) {
-      const wc = record.view.webContents
-      if (wc.isDestroyed()) continue
-      try {
-        const holding = (await wc.executeJavaScript(INPUT_PROBE, true)) === true
-        if (holding) this.inputHolding.add(record.id)
-        else this.inputHolding.delete(record.id)
-      } catch {
-        // A page that will not answer is not a page holding your input.
-        this.inputHolding.delete(record.id)
-      }
-    }
+    await this.presence.refreshInputHolding()
   }
 
+  /** Unload pages idle past the setting. The seven-condition decision lives in `tab-presence.ts` (#178). */
   suspendIdleTabs(now: number = Date.now()): number[] {
-    const minutes = this.behaviourSource?.().cleanAfterMinutes ?? 0
-    if (minutes <= 0) return []
-
-    // The decision is a pure function in `tab-lifecycle`: seven conditions, each with a sentence, rather
-    // than a handful of `continue`s here that nobody can enumerate later.
-    const ordered = this.orderedForSweep()
-    const policy = { ...SWEEP_POLICY, idleMs: minutes * 60_000 }
-    const chosen = new Set(
-      pickForSweep(
-        ordered.map((record, index) => this.signalsFor(record, now, index)),
-        now,
-        policy
-      )
-    )
-
-    const suspended: number[] = []
-    for (const record of ordered) {
-      if (!chosen.has(record.id)) continue
-      const url = record.view.webContents.getURL()
-      // A blank or internal page has nothing worth keeping loaded; `sleepVerdict` already refuses it,
-      // but the url is re-read here because the record's may be the pre-navigation one.
-      if (url === '' || url.startsWith('aster://')) continue
-      record.suspendedUrl = url
-      void record.view.webContents.loadURL('about:blank').catch(() => undefined)
-      suspended.push(record.id)
-    }
-    if (suspended.length > 0) this.publish()
-    return suspended
+    return this.presence.suspendIdleTabs(now)
   }
 
-  /** The tabs in the order `pickForSweep` wants them: most recently used first, so rank is the index. */
-  private orderedForSweep(): TabRecord[] {
-    return [...this.tabs.values()].sort((left, right) => right.lastActiveAt - left.lastActiveAt)
-  }
-
-  /**
-   * What the lifecycle rules need to know about one tab.
-   *
-   * `playing`, `capturing` and `holdsInput` are asked of the page rather than remembered, because they
-   * change without an event this process listens to: a video starts, a call ends, a field is emptied by
-   * the page itself. They are cheap - two synchronous calls - and this runs once a minute.
-   */
-  private signalsFor(record: TabRecord, now: number, rank = 0): TabSignals {
-    const wc = record.view.webContents
-    const alive = !wc.isDestroyed()
-    return {
-      id: record.id,
-      active: record.id === this.tabs.activeId,
-      pinned: record.pinned,
-      agent: record.agent,
-      agentNeeds: record.agent || this.splitId === record.id,
-      playing: alive ? wc.isCurrentlyAudible() : false,
-      muted: record.muted,
-      capturing: alive ? wc.isBeingCaptured() : false,
-      asking: false,
-      holdsInput: this.inputHolding.has(record.id),
-      lastActiveAt: record.lastActiveAt,
-      rank
-    }
-  }
   /**
    * Mute or unmute one tab.
    *
