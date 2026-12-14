@@ -86,7 +86,7 @@ test('the list pages speak the requested language and keep user text escaped', (
 test('an unknown internal address follows the interface language', () => {
   const english = pageCopy('en').unknown
   assert.ok(!CJK.test(english.title + english.heading + english.newTab + english.history))
-  const source = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/index.ts'), 'utf8')
+  const source = readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/internal-pages.ts'), 'utf8')
   const start = source.indexOf('function unknownInternalPage')
   assert.ok(start >= 0)
   const body = source.slice(start, source.indexOf('\n}', start))

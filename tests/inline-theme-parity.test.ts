@@ -31,7 +31,7 @@ import test from 'node:test';
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const STYLES = 'src/renderer/src/styles.css';
-const MAIN = 'src/main/index.ts';
+const MAIN = 'src/main/internal-pages.ts';
 // #116: the palette and the history page moved out of the root. The scan surface is explicit: a page
 // that moves again has to be added here, and a scan that finds fewer blocks than this list says so.
 const TOKENS = 'src/main/protocol/page-tokens.ts';

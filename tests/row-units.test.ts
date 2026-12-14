@@ -32,7 +32,6 @@ import test from 'node:test';
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const STYLES = 'src/renderer/src/styles.css';
-const MAIN = 'src/main/index.ts';
 
 const read = (rel: string): string => {
   assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
@@ -287,9 +286,9 @@ test('the gate reports how much of the file it does not judge', () => {
   );
 });
 
-// #116: the history page moved to protocol/pages/history.ts. The order is the unit table's key:
-// block 1 is the unknown-address page (still in the root), block 2 is history.
-const INLINE_PAGE_FILES = [MAIN, 'src/main/protocol/pages/history.ts'];
+// #116: the history page moved to protocol/pages/history.ts; #151 cut 4 moved the unknown-address
+// page to internal-pages.ts. The order is the unit table's key: block 1 is unknown, block 2 is history.
+const INLINE_PAGE_FILES = ['src/main/internal-pages.ts', 'src/main/protocol/pages/history.ts'];
 const inlineBlocks = (): string[] =>
   INLINE_PAGE_FILES.flatMap((rel) => [...read(rel).matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]));
 
