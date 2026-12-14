@@ -1,18 +1,16 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 import { useExitWhenClosed } from './use-exit-presence'
-import { MarkdownTableCell, MarkdownTableHeader, StopButton, readImage } from './agent-panel-parts'
+import { readImage, StopButton } from './agent-panel-parts'
+import { MessageStream } from './agent-message-stream'
 import { EngineFailureNote, readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
 import { applyChatChange, ChatListDialog } from './agent-chat-list'
-import { RunTabsOffer, SkillQuestionCard, SkillSavedCard, ReplyOfferCard } from './agent-cards'
 import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import type { EngineInfo } from '../../shared/engines'
 import { FIRST_ENGINE_MENU_PAGE, menuModelsEngine, menuOtherEngines, modelRowTag, type EngineMenuPage } from '../../shared/engine-menu'
@@ -31,10 +29,9 @@ import {
   type SkillRunEvent,
   type SkillRunState
 } from '../../shared/skill-run'
-import { offerForReply, welcomeModel } from '../../shared/skill-suggestions'
+import { welcomeModel } from '../../shared/skill-suggestions'
 import type { SkillListRow } from '../../shared/ipc'
 import { effortLabelKey } from '../../shared/effort'
-import { PersistedToolRow } from './tool-row'
 import { SkillRunCard } from './skill-run-card'
 import { arrivalsFor, type ArrivalState } from './message-arrival'
 import {
@@ -820,94 +817,19 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             </div>
           </div>
         ) : (
-          agent.messages.map((message) => {
-            if (message.kind === 'engine-switch') {
-              return (
-                <div className="agent-divider" key={message.id}>
-                  <span>{t('agent.switchedTo', { engine: message.engineName ?? message.engineId ?? '', model: message.model ?? '' })}</span>
-                  {message.omitted ? <small>{t('agent.switchOmitted', { count: message.omitted })}</small> : null}
-                </div>
-              )
-            }
-            if (message.kind === 'skill-question') {
-              return <SkillQuestionCard
-                key={message.id}
-                message={message}
-                enter={entering.has(message.id)}
-                onState={(state) => { if (state) setAgent(state) }}
-                onError={setActionError}
-              />
-            }
-            if (message.kind === 'skill-saved') {
-              return <SkillSavedCard
-                key={message.id}
-                message={message}
-                enter={entering.has(message.id)}
-                onState={(state) => { if (state) setAgent(state) }}
-                onError={setActionError}
-              />
-            }
-            if (message.role === 'tool') return <PersistedToolRow key={message.id} message={message} enter={entering.has(message.id)} />
-            const replyOffer = message.role === 'assistant' ? offerForReply(suggestions, agent.chatId, message.id) : undefined
-            return (
-              <article className={`message ${message.role}${entering.has(message.id) ? ' message-enter' : ''}`} key={message.id}>
-                <div className="message-body">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    components={{ td: MarkdownTableCell, th: MarkdownTableHeader }}
-                  >{message.text}</ReactMarkdown>
-                  {replyOffer !== undefined && agent.chatId !== undefined ? (
-                    <ReplyOfferCard
-                      chatId={agent.chatId}
-                      offer={replyOffer}
-                      onState={(state) => { if (state) setAgent(state) }}
-                      onDismiss={(view) => { if (view) setSuggestions(view) }}
-                      onError={setActionError}
-                    />
-                  ) : null}
-                  {message.skill ? <span className="message-chip">{t('agent.skillChip', { name: message.skill })}</span> : null}
-                  {message.references && message.references.length > 0 ? (
-                    <div className="message-chips">
-                      {message.references.map((reference) => (
-                        <span className="message-chip" key={reference.url} title={reference.url}>{reference.title}</span>
-                      ))}
-                    </div>
-                  ) : null}
-                  {message.images && message.images.length > 0 ? (
-                    <div className="message-images">
-                      {message.images.map((image, index) => (
-                        <img
-                          alt={t('agent.imageAlt', { index: index + 1 })}
-                          key={`${message.id}-${index}`}
-                          src={`data:${image.mediaType};base64,${image.data}`}
-                        />
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-                {message.role === 'assistant' && message.status !== 'running' ? (
-                  // Under the reply, not beside every paragraph: a branch starts from the whole answer,
-                  // and a control inside the answer's own text would read as part of what was said.
-                  <div className="message-actions">
-                    <button
-                      className="message-branch"
-                      onClick={() => branchFrom(message.id)}
-                      title={t('agent.branchHint')}
-                      type="button"
-                    >
-                      {t('agent.branch')}
-                    </button>
-                  </div>
-                ) : null}
-                {runTabs !== null && runTabs.replyId === message.id
-                  ? (() => {
-                      const live = runTabs.tabIds.filter((id) => tabs.some((tab) => tab.id === id))
-                      return live.length === 0 ? null : <RunTabsOffer replyId={runTabs.replyId} count={live.length} />
-                    })()
-                  : null}
-              </article>
-            )
-          })
+          <MessageStream
+            messages={agent.messages}
+            chatId={agent.chatId}
+            entering={entering}
+            suggestions={suggestions}
+            runTabs={runTabs}
+            tabs={tabs}
+            t={t}
+            onState={(state) => { if (state) setAgent(state) }}
+            onError={setActionError}
+            onDismissSuggestions={(view) => { if (view) setSuggestions(view) }}
+            onBranch={branchFrom}
+          />
         )}
       </div>
 
