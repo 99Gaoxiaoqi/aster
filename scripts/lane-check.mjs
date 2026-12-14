@@ -22,6 +22,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
+import { acquireBenchLock } from './bench-lock.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -91,64 +92,6 @@ mkdirSync(OUT, { recursive: true })
 
 const cells = []
 const addCell = (name, ok, summary, ref = null, details = []) => cells.push({ name, ok, summary, ref, details })
-const BENCH_LOCK_PATH = process.env.ASTER_BENCH_LOCK || 'D:/tmp/bench-owner.txt'
-const BENCH_OWNER = process.env.ASTER_BENCH_OWNER || process.env.SLOCK_CURRENT_AGENT_ID || process.env.SLOCK_AGENT_ID || process.env.USERNAME || `pid-${process.pid}`
-const BENCH_STALE_MS = 2 * 60 * 60 * 1000
-
-function benchLockText(purpose) {
-  const command = `node ${path.normalize(process.argv[1])} ${process.argv.slice(2).join(' ')}`.trim()
-  return `${BENCH_OWNER}\n${new Date().toISOString()}\ncommand: ${command}; purpose: ${purpose}\n`
-}
-
-function readBenchLock(raw) {
-  const lines = raw.replace(/\r\n/g, '\n').split('\n')
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  if (lines.length !== 3 || lines.some((line) => line.trim() === '')) return null
-  return { lines, holder: lines[0], at: Date.parse(lines[1]) }
-}
-
-function ownBenchLock(text) {
-  let released = false
-  return {
-    text,
-    release: () => {
-      if (released) return
-      released = true
-      try {
-        if (fs.readFileSync(BENCH_LOCK_PATH, 'utf8') === text) fs.unlinkSync(BENCH_LOCK_PATH)
-      } catch {
-        // Another writer already removed or replaced it.
-      }
-    }
-  }
-}
-
-function tryBenchLock(purpose) {
-  const text = benchLockText(purpose)
-  fs.mkdirSync(path.dirname(BENCH_LOCK_PATH), { recursive: true })
-  try {
-    fs.writeFileSync(BENCH_LOCK_PATH, text, { encoding: 'utf8', flag: 'wx' })
-    return { ok: true, ...ownBenchLock(text) }
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error
-  }
-  const raw = fs.readFileSync(BENCH_LOCK_PATH, 'utf8')
-  const parsed = readBenchLock(raw)
-  if (!parsed) return { ok: false, raw: raw.trimEnd(), reason: 'lock file is not three readable lines' }
-  if (parsed.holder === BENCH_OWNER) {
-    fs.writeFileSync(BENCH_LOCK_PATH, text)
-    return { ok: true, ...ownBenchLock(text) }
-  }
-  if (!Number.isFinite(parsed.at)) return { ok: false, raw: raw.trimEnd(), reason: 'lock time is not an ISO timestamp' }
-  if (Date.now() - parsed.at > BENCH_STALE_MS) {
-    console.error(`bench lock: stale lock (${parsed.lines[1]}) taken over by ${BENCH_OWNER}`)
-    fs.writeFileSync(BENCH_LOCK_PATH, text)
-    return { ok: true, ...ownBenchLock(text) }
-  }
-  return { ok: false, raw: raw.trimEnd(), reason: 'another bench is running' }
-}
-
-
 function writeLog(name, text) {
   const file = path.join(OUT, `${name}.log`)
   writeFileSync(file, text)
@@ -267,11 +210,15 @@ addCell(
 let benchLock = null
 let benchConflict = null
 if (!mergeInFlight) {
-  const candidate = tryBenchLock('lane-check')
+  const candidate = acquireBenchLock({
+    purpose: 'lane-check',
+    command: `node ${path.normalize(process.argv[1])} ${process.argv.slice(2).join(' ')}`.trim()
+  })
   if (candidate.ok) {
     benchLock = candidate
-    writeLog('bench-lock', candidate.text)
-    addCell('bench-lock', true, `owned by ${BENCH_OWNER}`, 'bench-lock.log:1', [])
+    writeLog('bench-lock', candidate.text || '')
+    if (candidate.warning) console.error(candidate.warning)
+    addCell('bench-lock', true, `owned by pid ${candidate.identity.pid}`, 'bench-lock.log:1', [])
     process.on('exit', candidate.release)
   } else {
     benchConflict = candidate
@@ -544,6 +491,6 @@ if (frozenRows.length > 0) {
 for (const cell of failed) {
   for (const detail of cell.details) console.log(`RED ${cell.name}: ${detail}`)
 }
-if (suiteSkipped) console.log(`RED suite: SKIPPED by ${mergeInFlight ? 'MERGE_HEAD' : '--no-suite'}; this run is not green`)
+if (suiteSkipped) console.log(`RED suite: SKIPPED by ${mergeInFlight ? 'MERGE_HEAD' : benchConflict ? 'bench lock held by another' : '--no-suite'}; this run is not green`)
 console.log(`raw: ${OUT}`)
 process.exit(benchConflict ? 2 : otherFailed.length > 0 ? 1 : mergeInFlight || suiteSkipped ? 2 : 0)
