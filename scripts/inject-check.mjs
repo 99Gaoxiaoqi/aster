@@ -117,13 +117,6 @@ const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
 const OUT = path.join(os.tmpdir(), `aster-inject-${process.pid}`)
 
 /**
- * Read `name=<number>` out of the diagnostic line the test printed.
- *
- * The number belongs to the test, not to this script. If the diagnostic stops carrying it the check has
- * nothing to report, and stopping is the honest outcome: a default of 0 would read as "nothing changed",
- * which is the one thing a before/after pair must never invent.
- */
-/**
  * How many tests TAP says failed: the `# fail` line, which counts nested subtests too.
  *
  * This is the authoritative number. Deriving it from lines misses every indented `not ok`, so the count a
@@ -146,6 +139,13 @@ function failingNames(output) {
   return names
 }
 
+/**
+ * Read `name=<number>` out of the diagnostic line the test printed.
+ *
+ * The number belongs to the test, not to this script. If the diagnostic stops carrying it the check has
+ * nothing to report, and stopping is the honest outcome: a default of 0 would read as "nothing changed",
+ * which is the one thing a before/after pair must never invent.
+ */
 function count(run, name, id) {
   const match = new RegExp(`${name}=(\\d+)`).exec(run.unit)
   if (match === null) die(`${id} ran but printed no ${name}= count - the diagnostic line moved:\n${run.output.slice(-2000)}`)
