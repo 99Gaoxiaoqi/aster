@@ -780,7 +780,7 @@ FIFO（2026-12-13 试到这一步停下，#123）——下一个人不必再走�
 与哪一条同族　这是**“出口建了没人接”的返回值版**。“有模块 ≠ 功能生效”是**调用不存在**；
 这里是调用存在、返回值没人接——同一个坑的两种形状。
 
-## Y. `window.includes(代码片段)` 这类 wiring 断言：注释就能满足它（**已收口**：20 个文件，逐行有读数）
+## Y. `window.includes(代码片段)` 这类 wiring 断言：注释就能满足它（**按下面的判据收口 23 个文件 + 1 个按行处理已点名**）
 
 形态　一个 wiring 测试读源文件、切出一个窗口、然后 `assert.ok(window.includes('这行代码'))`。窗口没剥注释时，
 这条断言等价于"这段文字在文件里出现过"，不是"这行还在跑"。三种最普通的中间态都能满足它：
@@ -804,7 +804,7 @@ codeOnly + includes         挡整行注释、整块注释、行尾注释；挡�
 effectiveLines 恰好等于     最强，但只适用于"本来就应该恰好这么短"的东西：一行委托、一个挂载、一条 import
 ```
 
-### 20 个文件：守什么、红在哪条上、用什么写法（每行都有读数）
+### 23 个文件：守什么、红在哪条上、用什么写法（每行都有读数）
 
 表里"剥"一列是这一轮之后的状态。读数全部取自 lane `lane-89-guards`（base `8633964`），做法都是**在副本上改一行源码再跑这一个文件**，
 不是读代码推断。
@@ -849,7 +849,19 @@ presence-consumer             presence={presence[tab.id]}                       
                                                                                   not a second guess
 shell-pages                   const shellPage = shellPageOf(url)                 main loads no document for a shell page and     codeOnly          是
                                                                                   keeps its view out of the window
+page-style-tokens             export const PAGE_TOKENS = `                       the real token table has one scale            codeOnly          是
+                                                                                  declaration, in the light :root
+test-hooks                    if (process.env.ASTER_TEST_HOOKS === '1') {        the debug channel is registered only inside     codeOnly          是
+                                                                                  the guarded block
+webrequest-owners             target.webRequest.onBeforeRequest(                 C25: every webRequest event is registered by   codeOnly          是
+                                                                                  exactly one module, and the scan sees all six
+i18n-catalog（按行处理）      const s = '/*中文*/' 这种"长得像注释的字符串"       no converted file still contains bare Chinese   同文件内逐行、带引号感知  不适用
 ```
+
+`i18n-catalog` 为什么是"按行处理"而不是 `codeOnly`：它按**行号**报告问题，而 `codeOnly` 是整文件的
+（会丢掉注释行、让后面每个行号漂移）。它的规则也是刻意保持的——**行尾注释仍然算数**，宁可假红不可假绿。
+所以只修了它里面那一处真正的洞：单行里去 `/* … */` 用的是正则，`const s = '/*中文*/'` 这种字符串会被整段剥掉。
+读数（真文件里插入那一行）：改前 **10/0 绿**（没报出来），改后 **9/1 红**（`no converted file still contains bare Chinese`）。
 
 ### 这 4 个是怎么漏到第二轮的（扫描器的读取范围决定它看得见什么）
 
@@ -931,3 +943,32 @@ git grep -n '\[\^:\]' -- tests src          # 会连 src 里两处不相干的 [
 ```
 
 **为什么顶部那行值得单独存在**：七组都写"待验证"时，它们长得一样，于是没人能区分「从没验过」「验过但版本太旧」「验了但没记录」——**这三件事的代价不同，而一样的灰色把它们拉平成同一件**。
+
+### 收口的判据，以及能找变体的扫描命令
+
+判据（PM 2026-12-14 定，此后按它扫，不再卡在这张卡上）：
+
+```
+一个测试从磁盘读 TS/TSX 源码并剥注释 ⇒ 必须用共享 codeOnly；
+只读 CSS 的、或按行处理且已写明理由的 ⇒ 不算违规，但要在本节点名 + 写理由。
+"文件里有个剥注释函数" 不能作为证据；只有"注释掉它守的那行 ⇒ 红"的读数能。
+```
+
+两条命令，都在仓库根跑，**不截断、不按文件名过滤**：
+
+```bash
+git grep -nF '/\*[\s\S]' -- tests          # 找所有"剥块注释"的写法，不限于某一种形状
+git grep -nE 'replace\(/\*/' -- tests src # 找另一种写法
+```
+
+在 `ff1b741` 上第一条命中 14 处，按**输入是什么**分类：
+
+```
+CSS（合法：CSS 没有 // 行注释，/* */ 出现在哪都对）  ink-surface-matrix ×4 · motion ×2 · page-layers ·
+                                                  panel-layout · style-ladder · skills-actions      共 10
+TS/TSX 源码 + 剥注释                             page-style-tokens · test-hooks · webrequest-owners  共 3  → 已换成 codeOnly
+行级、只剥块注释一条线                            i18n-catalog                                      共 1  → 按行处理，已点名
+```
+
+收口后同一条命令只剩上面那 10 处 CSS；第二条命令命中 0。
+命中数会随文件增加而变，**数变了就按上面两条命令重跑并重新分类**，不要引用"23"这个数当结论。

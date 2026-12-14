@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test from 'node:test'
+
+import { codeOnly } from './support/source-window.js';
 
 /**
  * @kind regression
@@ -43,7 +45,9 @@ const ENV = 'ASTER_TEST_HOOKS';
 const readSource = (file: string): string => {
   assert.ok(REPO_ROOT, 'ASTER_REPO_ROOT is not set - run the suite through `npm test`');
   assert.ok(existsSync(file), `source not found at ${file}`);
-  return readFileSync(file, 'utf8');
+  // Read as code. The two assertions that use these files ask "is this registration inside the guard" and
+  // "is this call here" - a commented-out guard line answers yes to both as text.
+  return codeOnly(readFileSync(file, 'utf8'));
 };
 
 /**
@@ -146,7 +150,7 @@ test('the flag is not read anywhere except preload and main', () => {
   // the correct behaviour is worse than no check, because it teaches people to delete comments.
   const src = path.join(REPO_ROOT, 'src');
   const strip = (code: string): string =>
-    code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
+    codeOnly(code);
   const offenders: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {

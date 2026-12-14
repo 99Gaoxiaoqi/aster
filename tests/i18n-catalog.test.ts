@@ -136,6 +136,45 @@ test('a translation is not just the key repeated, unless it is deliberately iden
 })
 
 /**
+ * One line with its block comments removed - but only where a block comment can start, i.e. outside quotes.
+ *
+ * A plain block-comment regex over a single line also matches `'*\/中文*\/'`-style string literals that look like
+ * a comment: the line then reads as containing no Chinese and the gate goes quiet. Measured before this existed:
+ * `const s = '\/*中文*\/'` produced `const s = ''` and was not reported.
+ *
+ * `codeOnly` is not used here because it also strips a trailing `//`, and this gate deliberately keeps those
+ * (see the doc comment below). Only the block-comment question is answered here, one line at a time.
+ */
+const withoutBlockComments = (line: string): string => {
+  let out = ''
+  let quote: string | null = null
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index]
+    if (quote !== null) {
+      out += character
+      if (character === '\\') {
+        out += line[index + 1] ?? ''
+        index += 1
+      } else if (character === quote) quote = null
+      continue
+    }
+    if (character === "'" || character === '"' || character === '`') {
+      quote = character
+      out += character
+      continue
+    }
+    if (character === '/' && line[index + 1] === '*') {
+      const close = line.indexOf('*/', index + 2)
+      if (close === -1) break
+      index = close + 1
+      continue
+    }
+    out += character
+  }
+  return out
+}
+
+/**
  * Lines that hold Chinese a person reads, ignoring comments.
  *
  * Comments in this codebase are written in Chinese on purpose, so a gate that counted them would be red for
@@ -150,7 +189,7 @@ const chineseCodeLines = (source: string): Array<{ text: string; index: number }
   lines.forEach((line, position) => {
     const trimmed = line.trim()
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return
-    const withoutBlock = line.replace(/\/\*[\s\S]*?\*\//g, '')
+    const withoutBlock = withoutBlockComments(line)
     if (/[\u4e00-\u9fff]/.test(withoutBlock)) out.push({ text: line.trim(), index: position + 1 })
   })
   return out
