@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { codeOnly } from './support/source-window.js'
+import { codeOnly, effectiveLines } from './support/source-window.js'
 
 import {
   processIdOf,
@@ -133,10 +133,19 @@ test('tabIdOfProcess names the tab whose process it is, and stops answering when
  * the alternative is no check at all. Without it the rules would be pinned in one file while the class grew
  * a second copy of them, or stopped calling the module entirely, and every test above would stay green.
  *
- * The body is read with its comments removed. Without that, `// return tabIdOfWebContents(this.tabs, contentsId)`
- * followed by `return null` satisfies a plain `includes` - and commenting the real line out while trying a
- * temporary return value is the most ordinary half-finished state there is. A check that a comment can
- * satisfy is a check on spelling, not on behaviour.
+ * The body is read with its comments removed, and then as its exact effective lines. Two layers, because
+ * "the text appeared in the window" has two ways to be true without the call running:
+ *
+ *     // return tabIdOfWebContents(this.tabs, contentsId)     a whole-line comment - `codeOnly` removes it
+ *     return null
+ *
+ *     return null // return tabIdOfWebContents(this.tabs, contentsId)   a trailing comment - `codeOnly` keeps it
+ *
+ * Commenting the real line out while trying a temporary return value is the most ordinary half-finished state
+ * there is, and the same edit produces both shapes. The second one cannot be stripped (a `//` inside
+ * `'aster://newtab'` is in this tree), so this assertion stops asking "did the text appear" and asks for the
+ * lines: a body that should be one hand-off has to be exactly the signature, the `return`, and the brace.
+ * That only works because these five bodies are meant to be that short - a long body still needs `codeOnly`.
  */
 const bodyOf = (source: string, signature: string): string => {
   const lines = source.split(/\r?\n/)
@@ -152,14 +161,18 @@ const bodyOf = (source: string, signature: string): string => {
 test('each class lookup hands off to tab-lookup instead of keeping its own copy of the rule', () => {
   const source = readFileSync(join(process.env.ASTER_REPO_ROOT ?? join(__dirname, '..'), 'src/main/browser-manager.ts'), 'utf8')
   const handOffs: Array<[string, string]> = [
-    ['tabIdOfWebContents(contentsId: number)', 'return tabIdOfWebContents(this.tabs, contentsId)'],
-    ['viewportOf(id: number)', 'return viewportOf(this.tabs, id)'],
-    ['webContentsOf(id: number)', 'return webContentsOf(this.tabs, id)'],
-    ['processIdOf(id: number)', 'return processIdOf(this.tabs, id)'],
-    ['tabIdOfProcess(pid: number)', 'return tabIdOfProcess(this.tabs, pid)']
+    ['tabIdOfWebContents(contentsId: number): number | null {', 'return tabIdOfWebContents(this.tabs, contentsId)'],
+    ['viewportOf(id: number): { width: number; height: number } | null {', 'return viewportOf(this.tabs, id)'],
+    ['webContentsOf(id: number): Electron.WebContents | null {', 'return webContentsOf(this.tabs, id)'],
+    ['processIdOf(id: number): number | null {', 'return processIdOf(this.tabs, id)'],
+    ['tabIdOfProcess(pid: number): number | null {', 'return tabIdOfProcess(this.tabs, pid)']
   ]
-  for (const [signature, expected] of handOffs) {
-    assert.ok(bodyOf(source, signature).includes(expected), `${signature} no longer hands off to tab-lookup: ${expected}`)
+  for (const [declaration, call] of handOffs) {
+    assert.deepEqual(
+      effectiveLines(bodyOf(source, declaration)),
+      [declaration, call, '}'],
+      `${declaration} is no longer exactly the hand-off to tab-lookup. Expected its whole body to be the \`return\` and the brace`
+    )
   }
   // Positive control: the extractor reads method bodies, not comments. `capturePage` keeps real work in it.
   assert.match(bodyOf(source, 'async capturePage(id: number, width: number)'), /capturePage\(\{ x: 0, y: 0/)

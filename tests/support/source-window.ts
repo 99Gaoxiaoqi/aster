@@ -79,3 +79,23 @@ export const codeOnly = (text: string): string => {
   }
   return kept.join('\n')
 }
+
+/**
+ * The lines of a window that do something: blank lines dropped, every line trimmed. Run it after `codeOnly`.
+ *
+ * `includes` answers "did this text appear in the window", and a trailing comment still satisfies it:
+ *
+ *     return null // return tabIdOfWebContents(this.tabs, contentsId)
+ *
+ * `codeOnly` does not strip that line, and must not: `'aster://newtab'` is in this tree, and cutting at a `//`
+ * inside a string literal silently shortens the window - which is the failure mode with no reading attached.
+ *
+ * So for a body that should be *nothing but* one hand-off, the assertion asks for the exact lines instead of a
+ * substring. That closes the trailing-comment shape without knowing anything about comments or strings, but it
+ * is only sound where "this body should be exactly this short" is true. A long body stays with `codeOnly`.
+ */
+export const effectiveLines = (text: string): string[] =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
