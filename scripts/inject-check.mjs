@@ -29,6 +29,9 @@
  *   C18 | src/main/interaction/observe-script.ts:305 | before: verifiedClaims=1 | after: verifiedClaims=0 | restored=green exit=0
  *   C22 | src/main/interaction/session.ts:349 | before=0 | after=2 | restored=green exit=0
  *   C25 | src/main/media-manager.ts:251 | before=6 | after=5 | restored=green exit=0
+ *   C27-a | src/main/interaction/observe-script.ts:177 | before=0 | after=2 | restored=green exit=0
+ *   C27-b | src/main/interaction/observe-script.ts:347 | before=0 | after=1 | restored=green exit=0
+ *   C27-c | src/main/interaction/observe-script.ts:313 | before=0 | after=1 | restored=green exit=0
  *
  * The five columns are, in order: which check, where the injection lands, the quantity before, the same
  * quantity after, and whether the bytes came back. `before` and `after` do not share a unit across rows -
@@ -50,6 +53,9 @@
  *   # C18 unit = inputs whose value was rewritten but reported as verified (want 1 → 0)
  *   # C22 unit = failing tests (want 0 → 3)
  *   # C25 unit = webRequest events with exactly one owning module (want 6 → 5)
+ *   # C27-a unit = password values present in an observe answer, key or text line (want 0 → 2)
+ *   # C27-b unit = password values echoed by expect (want 0 → 1)
+ *   # C27-c unit = password read-backs that would echo the value (want 0 → 1)
  *
  * Why the unit is printed rather than assumed: "before=0 after=2" is a claim about a particular command
  * on a particular tree, and a number without its unit is how two people end up quoting different facts.
@@ -377,6 +383,49 @@ const CHECKS = [
       '    // INJECTED (C25): a second module taking an event that index.ts already owns - this replaces',
       '    // installAdblock\'s onCompleted, so the extension rules would never `forget` a request.',
       '    session.webRequest.onCompleted(() => undefined)'
+    ]
+  },
+  {
+    id: 'C27-a',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/interaction-password-read.test.ts',
+    unit: 'password values present in an observe answer (key or text line)',
+    diag: 'C27a-read',
+    want: 'leakedValues 0 → 2',
+    read: (run) => count(run, 'leakedValues', 'C27-a'),
+    find: ["    if (!secret && 'value' in element && typeof element.value === 'string') node.value = element.value.slice(0, 120);"],
+    replace: [
+      '    // INJECTED (C27-a): the password check dropped - the value is collected for every control again,',
+      '    // which is the shape that put plaintext into the node list and into the text lines.',
+      "    if ('value' in element && typeof element.value === 'string') node.value = element.value.slice(0, 120);"
+    ]
+  },
+  {
+    id: 'C27-b',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/interaction-password-read.test.ts',
+    unit: 'password values echoed by expect',
+    diag: 'C27b-read',
+    want: 'echoedValues 0 → 1',
+    read: (run) => count(run, 'echoedValues', 'C27-b'),
+    find: ["  if (wanted !== null && 'value' in element && String(element.value) !== String(wanted)) return secret ? { met: false } : { met: false, actual: String(element.value) };"],
+    replace: [
+      '  // INJECTED (C27-b): a failed expectation on a password field says what the page really holds again.',
+      "  if (wanted !== null && 'value' in element && String(element.value) !== String(wanted)) return { met: false, actual: String(element.value) };"
+    ]
+  },
+  {
+    id: 'C27-c',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/interaction-password-read.test.ts',
+    unit: 'password read-backs that would echo the value',
+    diag: 'C27c-read',
+    want: 'actEcho 0 → 1',
+    read: (run) => count(run, 'actEcho', 'C27-c'),
+    find: ["    if (element.type === 'password') return { ok: true, delivery: 'applied', controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };"],
+    replace: [
+      '    // INJECTED (C27-c): the password read-back branch removed - the fill echoes whatever the page',
+      '    // holds, which is the value C16 will start writing into these fields.'
     ]
   }
 ]

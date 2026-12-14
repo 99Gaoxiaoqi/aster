@@ -159,18 +159,23 @@ ${RUNTIME}
     state.names[index] = name;
     const ref = 'r' + index;
     const parts = stateOf(element);
-    nodes.push({
+    // A password field's current text is the user's secret, not a description of the control. The key is
+    // left out entirely rather than masked: a masked string still reads as "this field's value is ***" to
+    // whoever finds it, and one of them will type it back into the field (C27-a).
+    const secret = element.tagName === 'INPUT' && element.type === 'password';
+    const node = {
       ref,
       name,
       role: roleOf(element),
       tag: element.tagName.toLowerCase(),
       state: parts.filter(Boolean),
       disabled: element.disabled === true,
-      value: 'value' in element && typeof element.value === 'string' ? element.value.slice(0, 120) : undefined,
       id: element.id || undefined,
       type: element.tagName === 'INPUT' ? element.type : undefined,
       className: ${options.format === 'dom'} ? String(element.className || '').slice(0, 80) || undefined : undefined
-    });
+    };
+    if (!secret && 'value' in element && typeof element.value === 'string') node.value = element.value.slice(0, 120);
+    nodes.push(node);
   }
   if (invisible > 0) warnings.push(invisible + ' 个控件当前不可见，未列入清单');
   const frames = document.querySelectorAll('iframe').length;
@@ -302,6 +307,10 @@ ${RUNTIME}
     const previous = 'value' in element ? String(element.value ?? '') : '';
     setValue(action === 'type' ? previous + value : value);
     const now = 'value' in element ? String(element.value ?? '') : '';
+    // A password's value never travels back, not even as "what the page actually holds": the caller
+    // already has the words it sent, and the readback is the only place the page's version would leave
+    // (C27-c). controlState stays because it is a verdict, not text (C18 needs it on every fill).
+    if (element.type === 'password') return { ok: true, delivery: 'applied', controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };
     return { ok: true, delivery: 'applied', actual: now, controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };
   }
   if (action === 'press') {
@@ -333,10 +342,13 @@ ${RUNTIME}
   const wantChecked = ${lit(query.checked)};
   const wantEnabled = ${lit(query.enabled)};
   const wantText = ${lit(query.text)};
-  if (wanted !== null && 'value' in element && String(element.value) !== String(wanted)) return { met: false, actual: String(element.value) };
+  // Same rule as observe: a password field can be compared but never echoed (C27-b).
+  const secret = element.tagName === 'INPUT' && element.type === 'password';
+  if (wanted !== null && 'value' in element && String(element.value) !== String(wanted)) return secret ? { met: false } : { met: false, actual: String(element.value) };
   if (wantChecked !== null && Boolean(element.checked) !== wantChecked) return { met: false, actual: Boolean(element.checked) };
   if (wantEnabled !== null && Boolean(element.disabled) === wantEnabled) return { met: false, actual: !element.disabled ? 'enabled' : 'disabled' };
   if (wantText !== null && !text(element.textContent).includes(String(wantText))) return { met: false, actual: text(element.textContent).slice(0, 160) };
+  if (secret) return { met: true };
   return { met: true, actual: wantText !== null ? text(element.textContent).slice(0, 160) : wanted ?? (wantChecked ?? undefined) };
 })()
 `
