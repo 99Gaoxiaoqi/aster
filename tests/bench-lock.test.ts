@@ -50,6 +50,17 @@ test('a reused pid with a different start time is stale', () => {
   assert.match(verdict.reason ?? '', /reused/)
 })
 
+test('the same pid and start time is a reentrant owner', () => {
+  const verdict = judgeLock(lock(4242, 1_000_000), {
+    selfPid: 4242,
+    selfStartedAt: 1_001_000,
+    now: 1_001_000,
+    isAlive: () => true,
+    startedAtOf: () => 1_000_000
+  })
+  assert.equal(verdict.kind, 'reentrant')
+})
+
 test('NESTED=1 bypasses the lock for the lane-check child', () => {
   assert.equal(nestedLockBypass({ ASTER_BENCH_LOCK_NESTED: '1' }), true)
   assert.equal(nestedLockBypass({ ASTER_BENCH_LOCK_NESTED: '0' }), false)
