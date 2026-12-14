@@ -229,6 +229,22 @@ const html = () => {
         }
       })
     }
+    if (name === 'blind') {
+      // The blind spot the header describes is twenty dialogs animating a layout property, all mounted and
+      // all kept. The overlay scenario mounts one and removes it every 18 frames, so reusing it would prove
+      // something narrower than the claim - which is how the first version of --prove-blind shipped a
+      // number it had not measured. Nothing is removed here; the animation runs for the whole window.
+      layer.innerHTML = ''
+      for (let i = 0; i < 20; i++) {
+        const dialog = document.createElement('div')
+        dialog.className = 'dialog'
+        dialog.innerHTML = '<h2>Settings</h2><p>Body</p>'
+        layer.appendChild(dialog)
+      }
+      const mounted = layer.querySelectorAll('.dialog').length
+      const measured = await measure(90, () => {})
+      return { ...measured, mounted }
+    }
     if (name === 'entrance-check') {
       tabList.innerHTML = ''
       await new Promise((resolve) => requestAnimationFrame(resolve))
@@ -492,7 +508,7 @@ const evaluate = async (cdp, expression) => {
 /** The scenarios after navigation. Split out so the `--check` mode reuses the same browser setup. */
 const runScenarios = async (cdp) => {
   const results = {}
-  for (const name of ['entrance', 'scroll', 'overlay', 'agent']) {
+  for (const name of ['entrance', 'scroll', 'overlay', 'agent', ...(process.argv.includes('--prove-blind') ? ['blind'] : [])]) {
     results[name] = await evaluate(cdp, `window.probe(${JSON.stringify(name)})`)
   }
   results.hover = await measureHover(cdp)
@@ -780,23 +796,26 @@ const main = async () => {
     process.exitCode = 2
   }
   // The inverse claim, with the inverse exit code: passing is the result we are after, and a red means this
-  // instrument could not show its own blind spot - which is a failure of the instrument, not of the stylesheet.
   if (process.argv.includes('--prove-blind')) {
+    const blind = report.results ? report.results.blind : undefined
+    // The number in the header and the number this run printed have to be the same number. A mount that
+    // silently became one dialog would leave the gate green for the same reason twenty does - and "green"
+    // is the default state, not evidence.
+    if (blind === undefined || blind.mounted !== 20) {
+      const shown = blind === undefined ? 'no measurement' : String(blind.mounted)
+      console.error(`motion-probe: --prove-blind mounted ${shown} dialog(s); the claim is twenty, so this run proves nothing about it`)
+      process.exitCode = 2
+      return
+    }
+    console.log(`motion-probe: blind spot reading - mounted=${blind.mounted} frames=${blind.frames} p95=${blind.p95}ms over20=${blind.over20} max=${blind.max}ms`)
     if (failures.length === 0) {
-      console.log(
-        'motion-probe: blind spot confirmed - a layout animation on a small element (the dialog, width/height) '
-        + 'left p95 and the over-20ms ratio alone, and the gate passed as expected'
-      )
+      console.log('motion-probe: blind spot confirmed - twenty dialogs animating width/height left p95 and the over-20ms ratio alone, and the gate passed as expected')
     } else {
-      console.error(
-        'motion-probe: --prove-blind expected the gate to pass and it failed. Either the recipe stopped taking '
-        + 'effect, or this gate is no longer blind where the note in this file says it is. Both need a person.'
-      )
+      console.error('motion-probe: --prove-blind expected the gate to pass and it failed, so the blind spot moved. The note in this file says a layout animation on small elements is not caught; it was, this time. Report the reading rather than restoring the claim.')
       process.exitCode = 2
     }
   }
 }
-
 main().catch((error) => {
   console.error(`motion-probe: ${error.message}`)
   process.exit(2)
