@@ -1030,6 +1030,8 @@ PrintWindow（scripts/capture-window.ps1，PW_RENDERFULLCONTENT）
 同一态再比差异时必须配一条负对照（同态两次逐字相同），否则“零差异”可能只是“每次都一样地空”。
 只比哈希、不先证"图里有界面"的截图判据，永远会因为两张空白图相同而"通过"。
 
+其余细节（四态、两条对照、缺席证明、五条边界）见 `docs/panel-fixture.md`——一份事实一个地方。
+
 工具（dev-only，普通构建里不存在）：
 `src/renderer/src/dev/panel-fixture.ts`（四态灌入）· `src/main/ipc/test-hooks.ts` 的 `schedulePanelCapture`
 （`ASTER_PANEL_CAPTURE=<file>` 起窗即拍）· `scripts/check-fixture-absent.mjs`（两个方向证明它不在普通构建里）。
