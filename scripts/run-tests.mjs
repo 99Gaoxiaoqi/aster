@@ -224,20 +224,84 @@ fs.mkdirSync(RUN_TEMP, { recursive: true });
 // loader honours NODE_PATH: the test tree sees the same packages the app does.
 console.log(`# run concurrency=${CONCURRENCY} free-memory=${gigabytes(os.freemem())} files=${files.length}`)
 console.log(`# ceiling per-test=${TEST_TIMEOUT_MS}ms run=${RUN_TIMEOUT_MS}ms`)
-const run = spawnSync(process.execPath, [`--test-concurrency=${CONCURRENCY}`, `--test-timeout=${TEST_TIMEOUT_MS}`, '--test', ...files], {
-  cwd: ROOT,
-  stdio: 'inherit',
-  // Backstop only: the per-test ceiling is what normally ends a hung run, and it names the file.
-  timeout: RUN_TIMEOUT_MS,
-  killSignal: 'SIGTERM',
-  env: {
-    ...process.env,
-    ASTER_REPO_ROOT: ROOT,
-    NODE_PATH: path.join(ROOT, 'node_modules'),
-    TEMP: RUN_TEMP,
-    TMP: RUN_TEMP,
-  },
-});
+
+/*
+ * A timing gate cannot share a machine with other test files. `motion-gates` measures frames on a real
+ * headless Chrome; while three test files run at once, the measurement window contains other people's work,
+ * and the gate reports it as the page's cost. Measured 2026-12-14: the same tree in isolation gave 16.8ms
+ * frames and no long task three times in a row; inside the concurrent suite it once read a long task.
+ *
+ * So the file is named here and run after the batch, alone. The list is explicit rather than inferred from
+ * "looks like it measures time", because a rule that guesses would quietly pull in the next file that
+ * happens to touch a timer, and each addition costs the whole suite a serial segment.
+ *
+ * This bounds one source of interference - this repository's own suite - and not the machine: another
+ * build, another agent's run, still shares the hardware. That half has no reading today, so it is not
+ * claimed.
+ */
+const SERIAL_TESTS = ['motion-gates.test.js']
+const serial = files.filter((file) => SERIAL_TESTS.includes(path.basename(file)))
+const concurrent = files.filter((file) => !serial.includes(file))
+for (const name of SERIAL_TESTS) {
+  if (!serial.some((file) => path.basename(file) === name)) {
+    console.error(`# serial: ${name} is named in SERIAL_TESTS but no compiled test file matches it`)
+    process.exit(2)
+  }
+}
+const baseEnv = {
+  ...process.env,
+  ASTER_REPO_ROOT: ROOT,
+  NODE_PATH: path.join(ROOT, 'node_modules'),
+  TEMP: RUN_TEMP,
+  TMP: RUN_TEMP
+}
+// The plan is printed before anything runs: "the code splits the batch" is not the same claim as "this run
+// split it", and only the second one can be checked by whoever reads the output.
+console.log(`# plan: ${concurrent.length} file(s) concurrent (concurrency=${CONCURRENCY}), then ${serial.length} serial: ${serial.map((f) => path.basename(f)).join(', ')}`)
+
+const summarise = (text) => {
+  const out = { tests: 0, pass: 0, fail: 0, skipped: 0 }
+  for (const line of text.split('\n')) {
+    const m = /^# (tests|pass|fail|skipped) (\d+)$/.exec(line.trim())
+    if (m) out[m[1]] = Number(m[2])
+  }
+  return out
+}
+
+const runSegment = (label, segmentFiles, concurrency) => {
+  if (segmentFiles.length === 0) return { status: 0, signal: null, error: undefined, stdout: '', stderr: '', counts: { tests: 0, pass: 0, fail: 0, skipped: 0 } }
+  const child = spawnSync(
+    process.execPath,
+    [`--test-concurrency=${concurrency}`, `--test-timeout=${TEST_TIMEOUT_MS}`, '--test', ...segmentFiles],
+    { cwd: ROOT, encoding: 'utf8', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGTERM', env: baseEnv }
+  )
+  if (child.stdout) process.stdout.write(child.stdout)
+  if (child.stderr) process.stderr.write(child.stderr)
+  return {
+    status: child.status,
+    signal: child.signal,
+    error: child.error,
+    stdout: child.stdout ?? '',
+    stderr: child.stderr ?? '',
+    counts: summarise(child.stdout ?? '')
+  }
+}
+
+const parallelRun = runSegment('concurrent', concurrent, CONCURRENCY)
+// One file, one worker: `--test-concurrency=1` is what makes this segment exclusive rather than merely last.
+const serialRun = runSegment('serial', serial, 1)
+const run = {
+  status: parallelRun.status === 0 ? serialRun.status : parallelRun.status,
+  signal: parallelRun.signal ?? serialRun.signal,
+  error: parallelRun.error ?? serialRun.error
+}
+// Two TAP streams would leave a reader counting the wrong summary, so the total is printed once, last, in the
+// same shape the rest of the toolchain reads.
+const total = ['tests', 'pass', 'fail', 'skipped'].reduce((acc, key) => {
+  acc[key] = parallelRun.counts[key] + serialRun.counts[key]
+  return acc
+}, {})
+console.log(`# total from ${concurrent.length + serial.length} file(s): ${['tests', 'pass', 'fail', 'skipped'].map((k) => `${k} ${total[k]}`).join(' / ')}`)
 
 const killedByCeiling = run.status === null && run.error !== undefined;
 if (killedByCeiling) {

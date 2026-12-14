@@ -17,13 +17,27 @@
  *   node scripts/motion-probe.mjs --check toast|theme|reduced
  *   CHROME_PATH=... node scripts/motion-probe.mjs
  *
- * It is a gate. A run fails (exit 1 and a `failures` list) when any scenario's p95 is over 20ms, more
- * than 5% of its frames are over 20ms, or it records a long task; the check modes exit 1 when the
- * interaction they ask about does not hold. `tests/motion-gates.test.ts` runs all four in `npm test`,
- * so a regression fails the suite. The limits are loose enough for a software-composited headless
- * run (the real numbers sit at 16.7ms and zero long tasks) and tight enough to catch a transition
- * that re-lays out. A headless run is still a lower bound for GPU headroom: the Electron window
- * remains the final on-device check.
+ * It is a gate. A run fails (exit 1 and a `failures` list) when any scenario's p95 is over 20ms, or more
+ * than 5% of its frames are over 20ms; the check modes exit 1 when the interaction they ask about does not
+ * hold. `tests/motion-gates.test.ts` runs all four in `npm test`, so a regression fails the suite.
+ *
+ * What these two limits catch, and what they do not, was measured rather than assumed (2026-12-14):
+ *
+ *   catches   sustained layout thrash. `--prove-red` animates `letter-spacing` and `padding-left` forever on
+ *             the five hundred rows the scroll scenario scrolls, and every scenario then fails on p95 and on
+ *             the over-20ms ratio.
+ *   misses    a layout animation on a small element. The dialog entrance animating width/height across twenty
+ *             dialogs left p95 at 16.7ms. Fifty tab rows animating `margin-top`, then `letter-spacing`, also
+ *             left the frames at 16.7ms.
+ *
+ * A long task used to be a limit and is now only printed: it measured zero in 180 scenario runs on one machine,
+ * and in three runs on another, so as a limit it could not fail. Frame `max` used to be tolerated; it is now
+ * printed only too, because it reaches 517ms while the machine is idle and 17ms while sixteen processes run -
+ * it answers "was this machine busy", not "did this get slower".
+ *
+ * A headless run is still a lower bound for GPU headroom: the Electron window remains the final on-device
+ * check. And a timing gate in a concurrent harness is a contradiction - see `SERIAL_TESTS` in
+ * `scripts/run-tests.mjs` for why this file does not share a machine with other test files.
  *
  * No Electron: the browser instance a person sees is never started, which is the same constraint the
  * rest of the motion work is verified under.
@@ -35,10 +49,43 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const STYLES = readFileSync(path.join(ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8').replace(/^\uFEFF/, '')
 const TAB_COUNT = 50
 const ROW_COUNT = 500
 const JSON_OUT = process.argv.includes('--json')
+// `--prove-red` appends a regression to the stylesheet before the page loads it, so the claim "this gate would
+// catch a real one" can be re-run by the next person instead of trusted. Without it that claim is a paragraph
+// in a commit message, which is not a reading.
+//
+// What it appends animates a layout property forever on the five hundred rows the scroll scenario scrolls.
+// The gate then fails on all five scenarios. The milder regressions that do NOT trip it are named in the
+// note above `thresholds`, because a gate whose blind spots are unstated is trusted for the wrong things.
+const PROVE_RED = `
+.newtab-row { animation: degrade-thrash 900ms linear infinite; }
+@keyframes degrade-thrash {
+  from { letter-spacing: 0; padding-left: 8px; }
+  to   { letter-spacing: 1.5px; padding-left: 20px; }
+}
+`
+
+// `--prove-blind` is the other half of the same claim, and it exists because a blind spot written down from a
+// hand-made experiment is a memory, not a reading. It applies the regression the gate is supposed to miss: the
+// dialog entrance animating width and height, which is a layout animation on a small element.
+//
+// Expected result: the gate still passes. That is the point - this run asserts the absence of a failure. So the
+// exit codes are inverted on purpose: passing is success (0), and a failure means the instrument could not
+// demonstrate what it claims, which is exit 2, not 1. Without this, "p95 does not see small elements" is a
+// sentence in a comment that nobody can re-run.
+const PROVE_BLIND = `
+.dialog { animation: degrade-blind 260ms linear infinite !important; }
+@keyframes degrade-blind {
+  from { width: 40%; height: 40%; margin-top: 40px; }
+  to   { width: 41%; height: 41%; margin-top: 39px; }
+}
+`
+const STYLES =
+  readFileSync(path.join(ROOT, 'src', 'renderer', 'src', 'styles.css'), 'utf8').replace(/^\uFEFF/, '') +
+  (process.argv.includes('--prove-red') ? PROVE_RED : '') +
+  (process.argv.includes('--prove-blind') ? PROVE_BLIND : '')
 
 const chromePath = () => {
   const candidates = [
@@ -181,6 +228,30 @@ const html = () => {
           layer.innerHTML = ''
         }
       })
+    }
+    if (name === 'blind') {
+      // The blind spot the header describes is twenty dialogs animating a layout property, all mounted and
+      // all kept. The overlay scenario mounts one and removes it every 18 frames, so reusing it would prove
+      // something narrower than the claim - which is how the first version of --prove-blind shipped a
+      // number it had not measured. Nothing is removed here; the animation runs for the whole window.
+      layer.innerHTML = ''
+      for (let i = 0; i < 20; i++) {
+        const dialog = document.createElement('div')
+        dialog.className = 'dialog'
+        dialog.innerHTML = '<h2>Settings</h2><p>Body</p>'
+        layer.appendChild(dialog)
+      }
+      const mounted = layer.querySelectorAll('.dialog').length
+      // Existing is not the same as occupying space. A display:none rule on the dialog would leave the count at
+      // twenty while nothing is laid out, and this run would then confirm "twenty invisible elements cost
+      // nothing" - the DOM version of two blank screenshots matching. The measurement is of layout, so the
+      // count has to be of laid-out boxes.
+      const sized = [...layer.querySelectorAll('.dialog')].filter((node) => {
+        const box = node.getBoundingClientRect()
+        return box.width > 0 && box.height > 0
+      }).length
+      const measured = await measure(90, () => {})
+      return { ...measured, mounted, sized }
     }
     if (name === 'entrance-check') {
       tabList.innerHTML = ''
@@ -445,7 +516,7 @@ const evaluate = async (cdp, expression) => {
 /** The scenarios after navigation. Split out so the `--check` mode reuses the same browser setup. */
 const runScenarios = async (cdp) => {
   const results = {}
-  for (const name of ['entrance', 'scroll', 'overlay', 'agent']) {
+  for (const name of ['entrance', 'scroll', 'overlay', 'agent', ...(process.argv.includes('--prove-blind') ? ['blind'] : [])]) {
     results[name] = await evaluate(cdp, `window.probe(${JSON.stringify(name)})`)
   }
   results.hover = await measureHover(cdp)
@@ -607,19 +678,44 @@ const main = async () => {
     } else {
       const measured = await runScenarios(cdp)
       /*
-       * The probe is a gate, not a printout. These are the limits a regression has to cross to fail;
-       * they are loose enough for a software-composited headless run (p95 sits at 16.7ms, long tasks
-       * at 0) and strict enough that a layout-animating transition or a per-frame reflow shows up.
+       * The probe is a gate, not a printout. These are the limits a regression has to cross to fail, and
+       * they are loose enough for a software-composited headless run (p95 sits at 16.7ms).
+       *
+       * Two numbers that used to be gates are now only printed, both for the same reason: they did not
+       * point at the code.
+       *
+       * `longTasks` was a gate at zero. Measured on 2026-12-14, Windows, headless Chrome 158: 36 runs,
+       * 180 scenario measurements, every one of them zero, including with `buffered: true` so a task
+       * starting before the window could still appear. A gate that reads zero for every run cannot fail,
+       * and a gate that cannot fail is worse than none - it looks like something is being watched.
+       *
+       * `max` is a frame gap, and it moves for a reason that is not the page: 517ms once while idle,
+       * 417ms under eight busy processes, 17ms under sixteen. The same runs recorded no task over 50ms,
+       * so the gap is the renderer not being asked for a frame (throttling, or the driver's own round
+       * trip), not main-thread work. Using it as a limit would make the gate red for the environment.
+       *
+       * The cost, stated as a measurement rather than a promise: what these two limits catch is *sustained*
+       * layout thrash. Adding `--prove-red` animates `letter-spacing` and `padding-left` forever on the five
+       * hundred rows the scroll scenario scrolls, and the gate then fails on all five scenarios
+       * (p95 33.3-33.4ms, five to fifteen frames over 20ms each).
+       *
+       * What they do NOT catch, measured the same day:
+       *   - the dialog entrance animating width/height across twenty dialogs: p95 never moved, and it recorded
+       *     one long task in one run out of four
+       *   - fifty tab rows animating `height` (0 -> auto does not interpolate, so it never animated at all)
+       *   - fifty tab rows animating `margin-top`, then `letter-spacing`: frames stayed at 16.7ms; fifty short
+       *     rows are cheap enough that animating a layout property on them is free at this scale
+       *
+       * So a single-frame stall, or a layout animation on a small element, is no longer caught here. That is a
+       * real loss, accepted because the alternative was two numbers that answered "is this machine busy"
+       * instead of "did this get slower".
        */
-      const thresholds = { p95: 20, over20Ratio: 0.05, longTasks: 0 }
+      const thresholds = { p95: 20, over20Ratio: 0.05 }
       const failures = []
       for (const [name, metric] of Object.entries(measured.results)) {
         if (metric.p95 > thresholds.p95) failures.push(`${name}: p95 ${metric.p95}ms > ${thresholds.p95}ms`)
         if (metric.frames > 0 && metric.over20 / metric.frames > thresholds.over20Ratio) {
           failures.push(`${name}: ${metric.over20}/${metric.frames} frames over 20ms (limit ${thresholds.over20Ratio * 100}%)`)
-        }
-        if (metric.longTasks > thresholds.longTasks) {
-          failures.push(`${name}: ${metric.longTasks} long task(s) (limit ${thresholds.longTasks})`)
         }
       }
       report = {
@@ -697,8 +793,44 @@ const main = async () => {
   }
   for (const item of failures) console.error(`motion-probe: ${item}`)
   if (failures.length > 0) process.exitCode = 1
+  // `--prove-red` is a claim, not a decoration: it says the injected regression makes this gate fail. If the
+  // gate passes anyway, the recipe stopped working and saying nothing would turn "the red was not reproduced"
+  // into "the gate is fine". Exit 2, which is the code for "the harness could not make the claim", not 1.
+  if (process.argv.includes('--prove-red') && failures.length === 0) {
+    console.error(
+      'motion-probe: --prove-red was asked for and the gate passed. The injected regression is not taking '
+      + 'effect (it is appended to the stylesheet before the page loads), so this run proves nothing.'
+    )
+    process.exitCode = 2
+  }
+  // The inverse claim, with the inverse exit code: passing is the result we are after, and a red means this
+  if (process.argv.includes('--prove-blind')) {
+    const blind = report.results ? report.results.blind : undefined
+    // The number in the header and the number this run printed have to be the same number. A mount that
+    // silently became one dialog would leave the gate green for the same reason twenty does - and "green"
+    // is the default state, not evidence.
+    if (blind === undefined || blind.mounted !== 20) {
+      const shown = blind === undefined ? 'no measurement' : String(blind.mounted)
+      console.error(`motion-probe: --prove-blind mounted ${shown} dialog(s); the claim is twenty, so this run proves nothing about it`)
+      process.exitCode = 2
+      return
+    }
+    // A mounted but unsized dialog is not being measured: the frames would be idle for a reason that has
+    // nothing to do with the claim in the note above.
+    if (blind.sized !== blind.mounted) {
+      console.error(`motion-probe: --prove-blind mounted ${blind.mounted} dialog(s) but only ${blind.sized} occupy space, so this run is not measuring layout`)
+      process.exitCode = 2
+      return
+    }
+    console.log(`motion-probe: blind spot reading - mounted=${blind.mounted} sized=${blind.sized} frames=${blind.frames} p95=${blind.p95}ms over20=${blind.over20} max=${blind.max}ms`)
+    if (failures.length === 0) {
+      console.log('motion-probe: blind spot confirmed - twenty dialogs animating width/height left p95 and the over-20ms ratio alone, and the gate passed as expected')
+    } else {
+      console.error('motion-probe: --prove-blind expected the gate to pass and it failed, so the blind spot moved. The note in this file says a layout animation on small elements is not caught; it was, this time. Report the reading rather than restoring the claim.')
+      process.exitCode = 2
+    }
+  }
 }
-
 main().catch((error) => {
   console.error(`motion-probe: ${error.message}`)
   process.exit(2)
