@@ -17,9 +17,11 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly, effectiveLines } from './support/source-window.js'
+
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? ''
 const read = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), 'utf8')
-const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+const code = codeOnly
 
 /** Every file that may register a handler: the root plus one file per family under `src/main/ipc/`. */
 const handlerCorpus = (): string => {
@@ -53,7 +55,10 @@ test('the renderer draws the prompt and both buttons answer main', () => {
   assert.match(prompt, /window\.aster\.page\.hang\('wait'\)|answer\('wait'\)/, 'the wait button does nothing')
   assert.match(prompt, /answer\('stop'\)/, 'the stop button does nothing')
   assert.match(prompt, /hang\.recovered/, 'a stop after recovery is silent')
-  assert.match(code(read('src/renderer/src/App.tsx')), /<PageHangPrompt \/>/, 'the prompt is never mounted')
+  // Whole line, not a substring: `{/* <PageHangPrompt /> */}` is how this component would be commented
+  // out, and the old local `code()` stripped it only because it opened a block at any `/*` - the same rule
+  // that ate thirty real lines elsewhere in this tree.
+  assert.ok(effectiveLines(read('src/renderer/src/App.tsx')).includes('<PageHangPrompt />'), 'the prompt is never mounted')
 })
 
 test('closing the hung tab withdraws its question', () => {
