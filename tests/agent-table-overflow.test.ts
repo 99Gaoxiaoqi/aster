@@ -78,7 +78,7 @@ test('the reply renderer hands every cell its full text as a title', () => {
   // Two files, two claims: the panel must hand react-markdown the cell renderers, and the renderers
   // themselves must add title/url-cell. Read separately so an unrelated line in either file cannot
   // satisfy the other's assertion.
-  const panel = read('src/renderer/src/agent-panel.tsx')
+  const panel = read('src/renderer/src/agent-panel.tsx') + read('src/renderer/src/agent-message-stream.tsx')
   assert.match(
     panel,
     /components=\{\{ td: MarkdownTableCell, th: MarkdownTableHeader \}\}/,
