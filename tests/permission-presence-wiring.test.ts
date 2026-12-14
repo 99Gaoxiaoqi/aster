@@ -11,14 +11,15 @@
  *
  * This is a source-window test on purpose. Fixing it in the manager would need an Electron window, a
  * renderer and a ten-minute clock; the rule itself is "the single exit answers", and that is what the
- * window checks. Injection: delete the `applyPresence` line from `resolvePermission` => this test fails.
+ * window checks. Injection: comment the `applyPresence` line out of `resolvePermission` => this test fails.
+ * It used to say "delete", which was also red - the comment is the shape that used to stay green.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { bodyOf } from './support/source-window.js'
+import { bodyOf, codeOnly } from './support/source-window.js'
 
 const ROOT = process.env.ASTER_REPO_ROOT
 if (ROOT === undefined) throw new Error('the test runner must pass ASTER_REPO_ROOT')
@@ -27,7 +28,9 @@ const managerSource = (): string =>
   readFileSync(path.join(ROOT, 'src/main/browser-manager.ts'), 'utf8')
 
 test('the single exit from a confirmation card answers the tab that was waiting on it', () => {
-  const body = bodyOf(managerSource(), 'private resolvePermission(', 400)
+  // `codeOnly`: the header used to say "delete the line and this fails", which was true - but the ordinary
+  // half-finished edit is to comment it out, and a plain `bodyOf` window keeps the text either way.
+  const body = codeOnly(bodyOf(managerSource(), 'private resolvePermission(', 400))
   assert.match(
     body,
     /if \(card\.tabId !== undefined\) this\.applyPresence\(card\.tabId, 'input:answer'\)/,
