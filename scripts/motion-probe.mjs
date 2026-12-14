@@ -242,8 +242,16 @@ const html = () => {
         layer.appendChild(dialog)
       }
       const mounted = layer.querySelectorAll('.dialog').length
+      // Existing is not the same as occupying space. A display:none rule on the dialog would leave the count at
+      // twenty while nothing is laid out, and this run would then confirm "twenty invisible elements cost
+      // nothing" - the DOM version of two blank screenshots matching. The measurement is of layout, so the
+      // count has to be of laid-out boxes.
+      const sized = [...layer.querySelectorAll('.dialog')].filter((node) => {
+        const box = node.getBoundingClientRect()
+        return box.width > 0 && box.height > 0
+      }).length
       const measured = await measure(90, () => {})
-      return { ...measured, mounted }
+      return { ...measured, mounted, sized }
     }
     if (name === 'entrance-check') {
       tabList.innerHTML = ''
@@ -807,7 +815,14 @@ const main = async () => {
       process.exitCode = 2
       return
     }
-    console.log(`motion-probe: blind spot reading - mounted=${blind.mounted} frames=${blind.frames} p95=${blind.p95}ms over20=${blind.over20} max=${blind.max}ms`)
+    // A mounted but unsized dialog is not being measured: the frames would be idle for a reason that has
+    // nothing to do with the claim in the note above.
+    if (blind.sized !== blind.mounted) {
+      console.error(`motion-probe: --prove-blind mounted ${blind.mounted} dialog(s) but only ${blind.sized} occupy space, so this run is not measuring layout`)
+      process.exitCode = 2
+      return
+    }
+    console.log(`motion-probe: blind spot reading - mounted=${blind.mounted} sized=${blind.sized} frames=${blind.frames} p95=${blind.p95}ms over20=${blind.over20} max=${blind.max}ms`)
     if (failures.length === 0) {
       console.log('motion-probe: blind spot confirmed - twenty dialogs animating width/height left p95 and the over-20ms ratio alone, and the gate passed as expected')
     } else {
