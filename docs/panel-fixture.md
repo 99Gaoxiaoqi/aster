@@ -87,9 +87,12 @@ first `captureScreenshot`, which otherwise times out. The tool keeps its own pos
 can be two pictures of two different things:
 
 ```powershell
-node scripts/probe-targets.mjs            # prints every target id and frame url
-node scripts/probe-targets.mjs --target 1a2b3c4d   # narrows to one document; the id printed is the one you shot
+# every document the browser has open, with the one field that names it
+Invoke-RestMethod http://127.0.0.1:<debug port>/json | Select-Object id, type, url
 ```
+
+(`scripts/panel-shot.mjs` already reads that same endpoint at line 86 to pick its target, so this is the data
+it connects with, not a second source.)
 
 The requirement ("the picture must be of the page you changed") becomes a check the moment both shas carry a
 target id next to them.
