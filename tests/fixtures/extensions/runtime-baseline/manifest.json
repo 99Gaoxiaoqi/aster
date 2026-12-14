@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Aster extensions runtime baseline",
+  "version": "1.0.0",
+  "description": "Read-only fixture used by scripts/extensions-runtime-baseline.mjs to freeze the extension assembly layer.",
+  "permissions": [
+    "bookmarks",
+    "history",
+    "tabs",
+    "tabGroups",
+    "downloads",
+    "management",
+    "identity",
+    "offscreen",
+    "debugger"
+  ],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "runner.html",
+    "open_in_tab": true
+  }
+}

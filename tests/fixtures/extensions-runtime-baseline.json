@@ -1,0 +1,689 @@
+{
+  "extensionId": "__self__",
+  "families": {
+    "bookmarks": {
+      "bookmarks.getTree": {
+        "ok": true,
+        "value": [
+          {
+            "id": "0",
+            "title": "",
+            "dateAdded": 0,
+            "syncing": false,
+            "children": [
+              {
+                "id": "1",
+                "parentId": "0",
+                "index": 0,
+                "title": "Bookmarks bar",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "bookmarks-bar"
+              },
+              {
+                "id": "2",
+                "parentId": "0",
+                "index": 1,
+                "title": "Other bookmarks",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "other",
+                "children": [
+                  {
+                    "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 0,
+                    "title": "A",
+                    "url": "https://a.test/",
+                    "dateAdded": 20,
+                    "syncing": false
+                  },
+                  {
+                    "id": "u_aHR0cHM6Ly9iLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 1,
+                    "title": "B",
+                    "url": "https://b.test/",
+                    "dateAdded": 10,
+                    "syncing": false
+                  },
+                  {
+                    "id": "u_aHR0cHM6Ly9jLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 2,
+                    "title": "C",
+                    "url": "https://c.test/",
+                    "dateAdded": 30,
+                    "syncing": false
+                  }
+                ]
+              },
+              {
+                "id": "3",
+                "parentId": "0",
+                "index": 2,
+                "title": "Mobile bookmarks",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "mobile"
+              }
+            ]
+          }
+        ]
+      },
+      "bookmarks.get.root": {
+        "ok": true,
+        "value": [
+          {
+            "id": "0",
+            "title": "",
+            "dateAdded": 0,
+            "syncing": false,
+            "children": [
+              {
+                "id": "1",
+                "parentId": "0",
+                "index": 0,
+                "title": "Bookmarks bar",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "bookmarks-bar"
+              },
+              {
+                "id": "2",
+                "parentId": "0",
+                "index": 1,
+                "title": "Other bookmarks",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "other",
+                "children": [
+                  {
+                    "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 0,
+                    "title": "A",
+                    "url": "https://a.test/",
+                    "dateAdded": 20,
+                    "syncing": false
+                  },
+                  {
+                    "id": "u_aHR0cHM6Ly9iLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 1,
+                    "title": "B",
+                    "url": "https://b.test/",
+                    "dateAdded": 10,
+                    "syncing": false
+                  },
+                  {
+                    "id": "u_aHR0cHM6Ly9jLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 2,
+                    "title": "C",
+                    "url": "https://c.test/",
+                    "dateAdded": 30,
+                    "syncing": false
+                  }
+                ]
+              },
+              {
+                "id": "3",
+                "parentId": "0",
+                "index": 2,
+                "title": "Mobile bookmarks",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "mobile"
+              }
+            ]
+          }
+        ]
+      },
+      "bookmarks.getChildren.root": {
+        "ok": true,
+        "value": [
+          {
+            "id": "1",
+            "parentId": "0",
+            "index": 0,
+            "title": "Bookmarks bar",
+            "dateAdded": 0,
+            "syncing": false
+          },
+          {
+            "id": "2",
+            "parentId": "0",
+            "index": 1,
+            "title": "Other bookmarks",
+            "dateAdded": 0,
+            "syncing": false,
+            "folderType": "other"
+          },
+          {
+            "id": "3",
+            "parentId": "0",
+            "index": 2,
+            "title": "Mobile bookmarks",
+            "dateAdded": 0,
+            "syncing": false
+          }
+        ]
+      },
+      "bookmarks.getSubTree.root": {
+        "ok": true,
+        "value": [
+          {
+            "id": "0",
+            "title": "",
+            "dateAdded": 0,
+            "syncing": false,
+            "children": [
+              {
+                "id": "1",
+                "parentId": "0",
+                "index": 0,
+                "title": "Bookmarks bar",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "bookmarks-bar"
+              },
+              {
+                "id": "2",
+                "parentId": "0",
+                "index": 1,
+                "title": "Other bookmarks",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "other",
+                "children": [
+                  {
+                    "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 0,
+                    "title": "A",
+                    "url": "https://a.test/",
+                    "dateAdded": 20,
+                    "syncing": false
+                  },
+                  {
+                    "id": "u_aHR0cHM6Ly9iLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 1,
+                    "title": "B",
+                    "url": "https://b.test/",
+                    "dateAdded": 10,
+                    "syncing": false
+                  },
+                  {
+                    "id": "u_aHR0cHM6Ly9jLnRlc3Qv",
+                    "parentId": "2",
+                    "index": 2,
+                    "title": "C",
+                    "url": "https://c.test/",
+                    "dateAdded": 30,
+                    "syncing": false
+                  }
+                ]
+              },
+              {
+                "id": "3",
+                "parentId": "0",
+                "index": 2,
+                "title": "Mobile bookmarks",
+                "dateAdded": 0,
+                "syncing": false,
+                "folderType": "mobile"
+              }
+            ]
+          }
+        ]
+      },
+      "bookmarks.getRecent.2": {
+        "ok": true,
+        "value": [
+          {
+            "id": "u_aHR0cHM6Ly9jLnRlc3Qv",
+            "parentId": "2",
+            "index": 2,
+            "title": "C",
+            "url": "https://c.test/",
+            "dateAdded": 30,
+            "syncing": false
+          },
+          {
+            "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+            "parentId": "2",
+            "index": 0,
+            "title": "A",
+            "url": "https://a.test/",
+            "dateAdded": 20,
+            "syncing": false
+          }
+        ]
+      },
+      "bookmarks.search.text": {
+        "ok": true,
+        "value": [
+          {
+            "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+            "parentId": "2",
+            "index": 0,
+            "title": "A",
+            "url": "https://a.test/",
+            "dateAdded": 20,
+            "syncing": false
+          }
+        ]
+      },
+      "bookmarks.search.url": {
+        "ok": true,
+        "value": [
+          {
+            "id": "u_aHR0cHM6Ly9hLnRlc3Qv",
+            "parentId": "2",
+            "index": 0,
+            "title": "A",
+            "url": "https://a.test/",
+            "dateAdded": 20,
+            "syncing": false
+          }
+        ]
+      },
+      "bookmarks.get.missing": {
+        "ok": false,
+        "error": "Can't find bookmark for id."
+      },
+      "bookmarks.move.refused": {
+        "ok": false,
+        "error": "chrome.bookmarks.move is not supported: Aster bookmarks have no folders."
+      }
+    },
+    "history": {
+      "history.search.text": {
+        "ok": true,
+        "value": [
+          {
+            "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+            "url": "https://example.com/",
+            "title": "Example",
+            "lastVisitTime": 2000,
+            "visitCount": 2,
+            "typedCount": 0
+          }
+        ]
+      },
+      "history.search.range": {
+        "ok": true,
+        "value": [
+          {
+            "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+            "url": "https://example.com/",
+            "title": "Example",
+            "lastVisitTime": 2000,
+            "visitCount": 2,
+            "typedCount": 0
+          }
+        ]
+      },
+      "history.getVisits.example": {
+        "ok": true,
+        "value": [
+          {
+            "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+            "visitId": "v2",
+            "visitTime": 2000,
+            "referringVisitId": "0",
+            "transition": "link",
+            "isLocal": true
+          },
+          {
+            "id": "h_aHR0cHM6Ly9leGFtcGxlLmNvbS8",
+            "visitId": "v1",
+            "visitTime": 1000,
+            "referringVisitId": "0",
+            "transition": "link",
+            "isLocal": true
+          }
+        ]
+      },
+      "history.getVisits.unknown": {
+        "ok": true,
+        "value": []
+      },
+      "history.addUrl.refused": {
+        "ok": false,
+        "error": "Only http and https pages are recorded."
+      }
+    },
+    "tabs": {
+      "tabs.query.all": {
+        "ok": true,
+        "value": [
+          {
+            "id": "tab:1",
+            "windowId": "window:1",
+            "active": false,
+            "autoDiscardable": true,
+            "discarded": false,
+            "groupId": -1,
+            "highlighted": false,
+            "incognito": false,
+            "index": 0,
+            "pinned": false,
+            "selected": true,
+            "status": "complete",
+            "title": "Aster",
+            "url": "aster://newtab/"
+          },
+          {
+            "id": "tab:2",
+            "windowId": "window:1",
+            "active": true,
+            "autoDiscardable": true,
+            "discarded": false,
+            "groupId": -1,
+            "highlighted": false,
+            "incognito": false,
+            "index": 1,
+            "pinned": false,
+            "selected": true,
+            "status": "complete",
+            "title": "Aster extensions runtime baseline",
+            "url": "chrome-extension://__self__/runner.html"
+          }
+        ]
+      },
+      "tabs.query.active": {
+        "ok": true,
+        "value": [
+          {
+            "id": "tab:2",
+            "windowId": "window:1",
+            "active": true,
+            "autoDiscardable": true,
+            "discarded": false,
+            "groupId": -1,
+            "highlighted": false,
+            "incognito": false,
+            "index": 1,
+            "pinned": false,
+            "selected": true,
+            "status": "complete",
+            "title": "Aster extensions runtime baseline",
+            "url": "chrome-extension://__self__/runner.html"
+          }
+        ]
+      },
+      "tabs.get.first": {
+        "ok": true,
+        "value": {
+          "id": "tab:1",
+          "windowId": "window:1",
+          "active": false,
+          "autoDiscardable": true,
+          "discarded": false,
+          "groupId": -1,
+          "highlighted": false,
+          "incognito": false,
+          "index": 0,
+          "pinned": false,
+          "selected": true,
+          "status": "complete",
+          "title": "Aster",
+          "url": "aster://newtab/"
+        }
+      },
+      "tabs.group.invalid": {
+        "ok": false,
+        "error": "No tab with id: 999999999."
+      },
+      "tabs.group.roundtrip": {
+        "ok": true,
+        "value": {
+          "groupId": "group:1",
+          "group": {
+            "id": "group:1",
+            "collapsed": false,
+            "color": "blue",
+            "title": "Group",
+            "windowId": "window:1"
+          }
+        }
+      }
+    },
+    "downloads": {
+      "downloads.search.all": {
+        "ok": true,
+        "value": []
+      },
+      "downloads.search.complete": {
+        "ok": true,
+        "value": []
+      },
+      "downloads.download.refused": {
+        "ok": false,
+        "error": "Invalid URL"
+      },
+      "downloads.pause.invalid": {
+        "ok": false,
+        "error": "Invalid download id 2000000000"
+      },
+      "downloads.erase.invalid": {
+        "ok": true,
+        "value": []
+      },
+      "downloads.download.complete": {
+        "ok": true,
+        "value": {
+          "id": "download:1",
+          "url": "http://127.0.0.1:9601/aster-runtime-baseline.txt",
+          "filename": "__downloaded_file__",
+          "state": "complete",
+          "paused": false,
+          "canResume": false,
+          "bytesReceived": 33,
+          "totalBytes": 33,
+          "fileSize": 33,
+          "startTime": "__start_time__",
+          "exists": true,
+          "incognito": false,
+          "danger": "safe"
+        }
+      }
+    },
+    "management": {
+      "management.getAll": {
+        "ok": true,
+        "value": [
+          {
+            "id": "__self__",
+            "name": "Aster extensions runtime baseline",
+            "shortName": "Aster extensions runtime baseline",
+            "description": "Read-only fixture used by scripts/extensions-runtime-baseline.mjs to freeze the extension assembly layer.",
+            "version": "1.0.0",
+            "mayDisable": true,
+            "mayEnable": true,
+            "enabled": true,
+            "isApp": false,
+            "type": "extension",
+            "offlineEnabled": false,
+            "optionsUrl": "chrome-extension://__self__/runner.html",
+            "homepageUrl": "",
+            "icons": [],
+            "permissions": [
+              "bookmarks",
+              "history",
+              "tabs",
+              "tabGroups",
+              "downloads",
+              "management",
+              "identity",
+              "offscreen",
+              "debugger"
+            ],
+            "hostPermissions": [
+              "http://127.0.0.1/*"
+            ],
+            "installType": "development",
+            "availableLaunchTypes": []
+          }
+        ]
+      },
+      "management.getSelf": {
+        "ok": true,
+        "value": {
+          "id": "__self__",
+          "name": "Aster extensions runtime baseline",
+          "shortName": "Aster extensions runtime baseline",
+          "description": "Read-only fixture used by scripts/extensions-runtime-baseline.mjs to freeze the extension assembly layer.",
+          "version": "1.0.0",
+          "mayDisable": true,
+          "mayEnable": true,
+          "enabled": true,
+          "isApp": false,
+          "type": "extension",
+          "offlineEnabled": false,
+          "optionsUrl": "chrome-extension://__self__/runner.html",
+          "homepageUrl": "",
+          "icons": [],
+          "permissions": [
+            "bookmarks",
+            "history",
+            "tabs",
+            "tabGroups",
+            "downloads",
+            "management",
+            "identity",
+            "offscreen",
+            "debugger"
+          ],
+          "hostPermissions": [
+            "http://127.0.0.1/*"
+          ],
+          "installType": "development",
+          "availableLaunchTypes": []
+        }
+      },
+      "management.get.self": {
+        "ok": true,
+        "value": {
+          "id": "__self__",
+          "name": "Aster extensions runtime baseline",
+          "shortName": "Aster extensions runtime baseline",
+          "description": "Read-only fixture used by scripts/extensions-runtime-baseline.mjs to freeze the extension assembly layer.",
+          "version": "1.0.0",
+          "mayDisable": true,
+          "mayEnable": true,
+          "enabled": true,
+          "isApp": false,
+          "type": "extension",
+          "offlineEnabled": false,
+          "optionsUrl": "chrome-extension://__self__/runner.html",
+          "homepageUrl": "",
+          "icons": [],
+          "permissions": [
+            "bookmarks",
+            "history",
+            "tabs",
+            "tabGroups",
+            "downloads",
+            "management",
+            "identity",
+            "offscreen",
+            "debugger"
+          ],
+          "hostPermissions": [
+            "http://127.0.0.1/*"
+          ],
+          "installType": "development",
+          "availableLaunchTypes": []
+        }
+      },
+      "management.get.missing": {
+        "ok": false,
+        "error": "Failed to find extension with id missing-extension"
+      },
+      "management.permissionWarnings": {
+        "ok": true,
+        "value": []
+      }
+    },
+    "identity": {
+      "identity.profile": {
+        "ok": true,
+        "value": {
+          "id": "",
+          "email": ""
+        }
+      },
+      "identity.token.refused": {
+        "ok": false,
+        "error": "getAuthToken needs Chrome’s own sign-in; use launchWebAuthFlow instead"
+      },
+      "identity.redirectUrl": {
+        "ok": true,
+        "value": "https://__self__.chromiumapp.org/callback"
+      }
+    },
+    "offscreen": {
+      "offscreen.has.before": {
+        "ok": true,
+        "value": false
+      },
+      "offscreen.create": {
+        "ok": true
+      },
+      "offscreen.has.during": {
+        "ok": true,
+        "value": true
+      },
+      "runtime.getContexts.offscreen": {
+        "ok": true,
+        "value": [
+          {
+            "contextType": "OFFSCREEN_DOCUMENT",
+            "documentOrigin": "null",
+            "documentUrl": "chrome-extension://__self__/offscreen.html",
+            "frameId": 0,
+            "incognito": false,
+            "tabId": -1,
+            "windowId": -1
+          }
+        ]
+      },
+      "offscreen.close": {
+        "ok": true
+      },
+      "offscreen.has.after": {
+        "ok": true,
+        "value": false
+      }
+    },
+    "debugger": {
+      "debugger.getTargets": {
+        "ok": true,
+        "value": [
+          {
+            "id": "target:1",
+            "tabId": "tab:1",
+            "type": "page",
+            "title": "Aster",
+            "url": "aster://newtab/"
+          },
+          {
+            "id": "target:2",
+            "tabId": "tab:2",
+            "type": "page",
+            "title": "Aster extensions runtime baseline",
+            "url": "chrome-extension://__self__/runner.html"
+          }
+        ]
+      },
+      "debugger.attach.invalid": {
+        "ok": false,
+        "error": "No tab with id: 999999999."
+      }
+    }
+  }
+}
