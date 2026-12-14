@@ -1,4 +1,4 @@
-# `src/main/browser-manager.ts` 八列分段表（3,620 行）
+# `src/main/browser-manager.ts` 八列分段表（3,512 行）
 
 > 作者 @Aster_dev · 卡 `#133` 第一步 · 基线 `e155a0a`（树 `3e4baa2b`）· **写这张表之前没有动任何代码**
 > 数分两种，不混：**量** = 脚本印的；**判** = 我读完那一段写的一句话。
@@ -22,12 +22,12 @@
    ⇒ 所以分刀的收益要从"要搬几个字段、要改几个调用点"算，不能从"有没有跨段调用"算。
 
 ③ 缝还在最上面
-   最便宜的内部边界在 `setShortcutBinder` 之后（第 431 行；`e155a0a` 时是 429，`c929ea4` 加了两行 import）：0 个跨段调用，左边 3 个方法、右边 157 个。
-   中位边界跨 66 个调用 —— 一个中部有缝的文件，中位边界不该是 66。
+   最便宜的内部边界在 `setShortcutBinder` 之后（第 427 行；`e155a0a` 时是 429，`c929ea4` 加两行 import，此后两次搬刀净减 2）：0 个跨段调用，左边 3 个方法、右边 156 个。
+   中位边界跨 65 个调用 —— 一个中部有缝的文件，中位边界不该是 65。
 
 ④ 同一段有两个"行数"，都对，别互相替代
    区间长度（本表 ②）：右闭 − 左闭 + 1，含方法之间的空行与注释 —— 搬的时候这些一起搬。
-   方法行数之和：生成器 doc 表里印的那个（例：422–557 印 50，区间长度是 136）。
+   方法行数之和：生成器 doc 表里印的那个（例：420–555 印 50，区间长度是 136）。
 ```
 
 ### `#161` 实测（selection overlay）
@@ -42,27 +42,27 @@ BrowserManager 实测 3,607 raw / 2,484 logic → 3,512 raw / 2,415 logic：净�
 
 ## 1. 表
 
-行号区间左闭右闭，取自 `e155a0a:src/main/browser-manager.ts`。`共享字段` 见第 2 节 ⑧ 的口径。
+行号区间左闭右闭，取自 `8114534:src/main/browser-manager.ts`（`#165` 全表重测；此前各行是 `e155a0a` / `31838b2` 的读数，两处换基线的来龙去脉见开头的说明）。`共享字段` 见第 2 节 ⑧ 的口径。
 
 | # | ① 段名 | ② raw 行数 | ③ 逻辑行（闸口径） | ④ 这段干什么 | ⑤ 谁在用（源码 / 测试 / 外部调用点） | ⑥ 入向（文件内 / 文件外） | ⑦ 可搬性 | ⑧ 约束 |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `setPrivateSession` → `setShortcutBinder` | 422–429 · **8** | **6** | 窗口来源注入的第一对：私有会话来源、键盘 binder | 源码 3（`index.ts` `ipc/keybindings.ts` `window/create.ts`）· 测试 0 · 外部 4 | **0 / 4** | 需先设计端口（0 跨段调用） | 只碰 1 个字段（`sources`），而它与第 2 段是同一个注入面 —— 单独搬没有意义，跟着第 2 段 |
-| 2 | `setPrivateSession` → `agentRunChanged` | 422–557 · **136** | **71** | 注入面：会话 / 日志 / 媒体 / 语言 / 权限库 / agent-run 的来源 setter，以及直接读它们的几行 getter（15 个方法） | 源码 5 · 测试 0 · 外部 18 | **8 / 18** | 需先设计端口（1 跨段调用） | 11 个字段，**7 个跨段共用**（`sources` `networkLog` `agentRunSource` `mediaWatchSink` `saver` `permissionStore` `uiLanguage`）⇒ 抽走要一次性把 7 个读取方改到一个 port 上 |
-| 3 | `constructor` → `createTab` | 559–920 · **362** | **267** | 构造 + agent 覆盖层 / 光标 / 图标 + `restore` + `adoptGroups` + `createTab`（14 个方法） | 源码 13（`index.ts`、6 个 `ipc/*`、4 个 `extensions`/`import`/`window`、2 个 renderer）· 测试 5 · 外部 27 | **29 / 27** | 需先设计端口（13 跨段调用） | 27 个字段，25 个跨段共用（`tabs` `groups` `activeId` `win` `quickLook` `selectionCard` `pageViews` …）—— 构造与建标签几乎摸遍所有字段，这一段不是"一段"，是类的初始化面 |
-| 4a | `adoptOpenTab` | 934–957 · **24** | **24** | 页面开的窗口：把 opener 的 contents 收养成一个标签，沿用它的 profile / 组 / owner | 源码 0 · 测试 0 · 外部 0（同文件 1 处调用） | 1 / 0 | **不能搬** | 出向踩 `createTab` 与 `TabRecord` —— 这是**类型边界**，不是端口问题 |
-| 4b | `reviveSuspended` | 960–965 · **6** | **6** | 把一个睡着的标签叫醒：读 `suspendedUrl`、清空它、`loadURL` 回那一页 | 源码 0 · 测试 0 · 外部 0（同文件 1 处调用） | 1 / 0 | **不能搬** | 同上：要 `TabRecord.view.webContents`，搬走等于给一个私有类型开口子 |
-| 4c | `applyWakeBudget` | 974–976 · **3** | **3** | 一行 hand-off：把这一窗的标签与钉住列表交给 `tab-wake` 的 `wakeForTab` | 源码 0 · 测试 1（`agent-wake-wiring.test.ts`）· 外部 0（同文件 2 处调用） | 2 / 0 | **不能搬（已知约束）** | 它的 body 被 `tests/agent-wake-wiring.test.ts:110-116` 钉住：110 取体 · 111 `codeOnly(...).includes('wakeForTab(')` · 112-115 `assert.deepEqual(effectiveLines(handOff), [...])` · 115 失败文案。**动它必须把断言一起搬，且不许简化成 `includes`**（`return [] // return wakeForTab(...)` 能把文本留在窗口里而不调用） |
-| 4d | `sleepCandidates` | 985–987 · **3** | **3** | 一行 hand-off：`sleepCandidatesOf(records, activeId, pinnedUrls)` | 源码 1（`ipc/sleep.ts:44`）· 测试 1（`tests/tab-sleep-view.test.ts`，6 条）· 外部 **1** | 0 / 1 | **已搬**（`c929ea4` → `src/main/tab-sleep-view.ts`） | 映射 27 行搬走、类里留一行委托，**文件外调用点一个字不改**。`pinnedUrls` 从每个 tab 读一次变成每次调用读一次（有意，一次快照）。**买到的**：27 行逻辑脱离 Electron 可测 + 一份后面能照抄的端口形状。**没买到的**：类的对外方法一个没少，**接口面积一点没窄** —— 而接口面积才是这份文件真正的问题（56 行的一段散在 14 个文件里） |
-| 5 | `sleepTab` → `relayoutSelectionCard` | 1008–1155 · **148** | **107** | 取词与选中卡：`sleepTab` + selection bar / card 全流程（9 个方法） | 源码 3（`ipc/selection-events.ts` `ipc/sleep.ts` `selection-cards.ts`）· 测试 0 · 外部 9 | 7 / 9 | 需先设计端口（3 跨段调用） | 8 个字段，7 个跨段（`selectionCard` `selectionCardAnchor` `selectionCardParentId` `activeId` `tabs` …）—— 卡片三件套是这一段自己的，其余是读别人的 |
-| 6 | `capturePage` → `tabIdOfProcess` | 1158–1250 · **93** | **56** | tab 查找与分组基础件：`capturePage` / `tabIdOfWebContents` / `assignGroup` / 可见性 / 视口 / 进程 id（9 个方法） | 源码 **14** · 测试 1（`tab-lookup.test.ts`）· 外部 **26** | **2 / 26** | 需先设计端口（3 跨段调用） | 只碰 2 个字段（`tabs` `groups`），但文件外 26 处、14 个文件在调 —— 字段少不等于便宜，**入向才是它的成本** |
-| 7 | `activate` → `refreshLinkMode` | 1252–1406 · **155** | **112** | 激活与 Quick Look：`activate` / `pageAreaFor` / `openQuickLook` / 链接状态（6 个方法） | 源码 14（含 6 个 renderer）· 测试 2 · 外部 9 | 9 / 9 | 需先设计端口（17 跨段调用） | 12 个字段**全部**跨段共用（`activeId` `contentBounds` `quickLook` `quickLookParentId` `splitId` `pageHidden` …）⇒ 这一段没有自己的状态 |
-| 8 | `discardQuickLook` → `applyReconciled` | 1408–1882 · **475** | **358** | 关闭 / 分组 / 排序 + 标签归属（32 个方法） | 源码 26 · 测试 3 · 外部 **101** | 19 / **101** | 需先设计端口（28 跨段调用） | 18 个字段，16 个跨段（`tabs` `groups` `liveOwners` `closedStack` `hangState` …）—— 全仓调用点最多的那一段 |
-| 9 | `applyPresence` → `readTab` | 1922–2427 · **506** | **317** | presence 与挂起状态机 + 导航 / shell 页 + 空闲挂起 + `readTab`（29 个方法） | 源码 29（含 8 个 renderer）· 测试 8 · 外部 52 | 12 / 52 | 需先设计端口（32 跨段调用） | 20 个字段，13 个跨段（`presence` `hangState` `hangTimer` `tabs` `liveOwners` …）。状态机四件套是一起的 |
-| 10 | `screenshotTab` → `closeAgentTab` | 2429–2901 · **473** | **365** | 截图 / 阅读器 / 翻译 / agent 标签（20 个方法） | 源码 9 · 测试 1 · 外部 23 | 4 / 23 | 需先设计端口（10 跨段调用） | 11 个字段，**只有 5 个跨段** —— `readerResults` `readerKey` `translateHost` `translateRuns` `translateBusy` 都是这一段自己的 |
-| 11 | `confirmAction` → `splitTabId` | 2903–3395 · **493** | **357** | 权限卡与确认动作 + 窗口生命周期（`close` `sessionState` `bindTab`）+ 分屏（11 个方法） | 源码 30 · 测试 11 · 外部 46 | 6 / 46 | 需先设计端口（30 跨段调用） | 29 个字段，18 个跨段（`permissions` `activeCards` `permissionTimers` `win` `tabs` …）—— 权限三张表是这一段自己的，但 `close`/`bindTab` 把窗口与标签都拉了进来 |
-| 12 | `setPageHidden` → `saveNow` | 3405–3544 · **140** | **101** | 布局 / 缩放 / `info` / 会话保存（10 个方法） | 源码 4（`ipc/layout.ts` `ipc/page.ts` `ipc/zoom.ts` `App.tsx`）· 测试 0 · 外部 4 | **63** / 4 | 需先设计端口（4 跨段调用） | 15 个字段，13 个跨段。**文件内入向 63 是全表最高** —— 这一段不属于"谁"，它是"谁都在调"的尾段（`publish` `scheduleSave` `saveNow` `info`） |
+| 1 | `setPrivateSession` → `setShortcutBinder` | 420–427 · **8** | **6** | 窗口来源注入的第一对：私有会话来源、键盘 binder | 源码 3（`index.ts` `ipc/keybindings.ts` `window/create.ts`）· 测试 0 · 外部 4 | **0 / 4** | 需先设计端口（0 跨段调用） | 只碰 1 个字段（`sources`），而它与第 2 段是同一个注入面 —— 单独搬没有意义，跟着第 2 段 |
+| 2 | `setPrivateSession` → `agentRunChanged` | 420–555 · **136** | **71** | 注入面：会话 / 日志 / 媒体 / 语言 / 权限库 / agent-run 的来源 setter，以及直接读它们的几行 getter（15 个方法） | 源码 5 · 测试 0 · 外部 18 | **8 / 18** | 需先设计端口（1 跨段调用） | 11 个字段，**7 个跨段共用**（`sources` `networkLog` `agentRunSource` `mediaWatchSink` `saver` `permissionStore` `uiLanguage`）⇒ 抽走要一次性把 7 个读取方改到一个 port 上 |
+| 3 | `constructor` → `createTab` | 557–933 · **377** | **282** | 构造 + agent 覆盖层 / 光标 / 图标 + `restore` + `adoptGroups` + `createTab`（14 个方法） | 源码 13（`index.ts`、6 个 `ipc/*`、4 个 `extensions`/`import`/`window`、2 个 renderer）· 测试 5 · 外部 27 | **29 / 27** | 需先设计端口（13 跨段调用） | 28 个字段（`#165` 现量；原表记 27，跨段数未重测），`tabs` `groups` `activeId` `win` `quickLook` `selectionCard` `pageViews` … —— 构造与建标签几乎摸遍所有字段，这一段不是"一段"，是类的初始化面 |
+| 4a | `adoptOpenTab` | 945–968 · **24** | **24** | 页面开的窗口：把 opener 的 contents 收养成一个标签，沿用它的 profile / 组 / owner | 源码 0 · 测试 0 · 外部 0（同文件 1 处调用） | 1 / 0 | **不能搬** | 出向踩 `createTab` 与 `TabRecord` —— 这是**类型边界**，不是端口问题 |
+| 4b | `reviveSuspended` | 971–976 · **6** | **6** | 把一个睡着的标签叫醒：读 `suspendedUrl`、清空它、`loadURL` 回那一页 | 源码 0 · 测试 0 · 外部 0（同文件 1 处调用） | 1 / 0 | **不能搬** | 同上：要 `TabRecord.view.webContents`，搬走等于给一个私有类型开口子 |
+| 4c | `applyWakeBudget` | 985–987 · **3** | **3** | 一行 hand-off：把这一窗的标签与钉住列表交给 `tab-wake` 的 `wakeForTab` | 源码 0 · 测试 1（`agent-wake-wiring.test.ts`）· 外部 0（同文件 2 处调用） | 2 / 0 | **不能搬（已知约束）** | 它的 body 被 `tests/agent-wake-wiring.test.ts:110-116` 钉住：110 取体 · 111 `codeOnly(...).includes('wakeForTab(')` · 112-115 `assert.deepEqual(effectiveLines(handOff), [...])` · 115 失败文案。**动它必须把断言一起搬，且不许简化成 `includes`**（`return [] // return wakeForTab(...)` 能把文本留在窗口里而不调用） |
+| 4d | `sleepCandidates` | 996–998 · **3** | **3** | 一行 hand-off：`sleepCandidatesOf(records, activeId, pinnedUrls)` | 源码 1（`ipc/sleep.ts:44`）· 测试 1（`tests/tab-sleep-view.test.ts`，6 条）· 外部 **1** | 0 / 1 | **已搬**（`c929ea4` → `src/main/tab-sleep-view.ts`） | 映射 27 行搬走、类里留一行委托，**文件外调用点一个字不改**。`pinnedUrls` 从每个 tab 读一次变成每次调用读一次（有意，一次快照）。**买到的**：27 行逻辑脱离 Electron 可测 + 一份后面能照抄的端口形状。**没买到的**：类的对外方法一个没少，**接口面积一点没窄** —— 而接口面积才是这份文件真正的问题（56 行的一段散在 14 个文件里） |
+| 5 | `sleepTab` → `selectionAction` | 1006–1030 · **25** | **13** | 取词入口与选中动作：`sleepTab` / `installSelectionBar` / `selectionAction`（3 个方法）。卡片三件套已随 `#161` 搬到 `selection-surface.ts`，这一行只剩取词那一段 | 源码 2（`ipc/selection-events.ts` `ipc/sleep.ts`）· 测试 0 · 外部 2 | 1 / 2 | 需先设计端口（0 跨段调用；仍要端口，因为文件外有 2 处调用） | 2 个字段。原表记的"8 个字段、7 个跨段"混进了已搬走的卡片三件套的字段（`selectionCard` `selectionCardAnchor` `selectionCardParentId`），现在这一段只剩取词入口那点状态 |
+| 6 | `capturePage` → `tabIdOfProcess` | 1053–1145 · **93** | **56** | tab 查找与分组基础件：`capturePage` / `tabIdOfWebContents` / `assignGroup` / 可见性 / 视口 / 进程 id（9 个方法） | 源码 **14** · 测试 1（`tab-lookup.test.ts`）· 外部 **26** | **2 / 26** | 需先设计端口（3 跨段调用） | 只碰 2 个字段（`tabs` `groups`），但文件外 26 处、14 个文件在调 —— 字段少不等于便宜，**入向才是它的成本** |
+| 7 | `activate` → `refreshLinkMode` | 1147–1301 · **155** | **112** | 激活与 Quick Look：`activate` / `pageAreaFor` / `openQuickLook` / 链接状态（6 个方法） | 源码 14（含 6 个 renderer）· 测试 2 · 外部 9 | 9 / 9 | 需先设计端口（17 跨段调用） | 12 个字段**全部**跨段共用（`activeId` `contentBounds` `quickLook` `quickLookParentId` `splitId` `pageHidden` …）⇒ 这一段没有自己的状态 |
+| 8 | `discardQuickLook` → `applyReconciled` | 1303–1777 · **475** | **358** | 关闭 / 分组 / 排序 + 标签归属（32 个方法） | 源码 26 · 测试 3 · 外部 **101** | 19 / **101** | 需先设计端口（28 跨段调用） | 18 个字段，16 个跨段（`tabs` `groups` `liveOwners` `closedStack` `hangState` …）—— 全仓调用点最多的那一段 |
+| 9 | `applyPresence` → `readTab` | 1817–2322 · **506** | **317** | presence 与挂起状态机 + 导航 / shell 页 + 空闲挂起 + `readTab`（29 个方法） | 源码 29（含 8 个 renderer）· 测试 8 · 外部 53 | 12 / 53 | 需先设计端口（32 跨段调用） | 20 个字段，13 个跨段（`presence` `hangState` `hangTimer` `tabs` `liveOwners` …）。状态机四件套是一起的 |
+| 10 | `screenshotTab` → `closeAgentTab` | 2324–2796 · **473** | **365** | 截图 / 阅读器 / 翻译 / agent 标签（20 个方法） | 源码 9 · 测试 1 · 外部 23 | 4 / 23 | 需先设计端口（10 跨段调用） | 11 个字段，**只有 5 个跨段** —— `readerResults` `readerKey` `translateHost` `translateRuns` `translateBusy` 都是这一段自己的 |
+| 11 | `confirmAction` → `splitTabId` | 2798–3287 · **490** | **354** | 权限卡与确认动作 + 窗口生命周期（`close` `sessionState` `bindTab`）+ 分屏（11 个方法） | 源码 30 · 测试 11 · 外部 49 | 6 / 49 | 需先设计端口（30 跨段调用） | 29 个字段，18 个跨段（`permissions` `activeCards` `permissionTimers` `win` `tabs` …）—— 权限三张表是这一段自己的，但 `close`/`bindTab` 把窗口与标签都拉了进来 |
+| 12 | `setPageHidden` → `saveNow` | 3297–3436 · **140** | **101** | 布局 / 缩放 / `info` / 会话保存（10 个方法） | 源码 4（`ipc/layout.ts` `ipc/page.ts` `ipc/zoom.ts` `App.tsx`）· 测试 0 · 外部 4 | **63** / 4 | 需先设计端口（4 跨段调用） | 15 个字段，13 个跨段。**文件内入向 63 是全表最高** —— 这一段不属于"谁"，它是"谁都在调"的尾段（`publish` `scheduleSave` `saveNow` `info`） |
 
-合计：12 段 **2,169** 逻辑行；文件 **2,499**。差 **330** = import / 常量 / 类字段声明 / 13 个模块级函数 / 段与段之间的空隙（430–431、558、921–931、1001–1007、1156–1157、1251、1407、1883–1921、2428、2902、3396–3404）。
+合计：12 段 **2,071** 逻辑行（其中第 1 段 6 行与第 2 段重叠，按并集是 2,065）；文件 **2,415**。两者之差 **344** = 段外部分 **350** − 重叠 **6**，其中 prologue 1–419 **287** · 尾段 3437–3512 **38** · 段间空隙 1031–1052 **15** 与 1778–1816 **10**（其余空隙 556 / 934–944 / 999–1005 / 1146 / 1302 / 2323 / 2797 / 3288–3296 的 logic 全为 0）。
 
 ## 2. 每格的数怎么来的
 
