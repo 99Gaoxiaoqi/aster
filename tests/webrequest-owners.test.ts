@@ -7,14 +7,14 @@
  * working when someone takes `onResponseStarted` (media-sniffer only guards itself: `if
  * (this.sessions.has(session)) return`).
  *
- * Occupancy, measured on main eba45cd (line numbers drift; the module is the fact):
+ * Occupancy after #151 cut 2 (2026-12-14; line numbers drift, the module is the fact):
  *
  *   event                 module                    what it does
- *   onBeforeSendHeaders   src/main/index.ts         identity headers + extension rules + built-in blocker
- *   onHeadersReceived     src/main/index.ts         extension response-header rules
- *   onBeforeRequest       src/main/index.ts         frame URL bookkeeping + built-in blocker
- *   onCompleted           src/main/index.ts         extension rules `forget`
- *   onErrorOccurred       src/main/index.ts         extension rules `forget`
+ *   onBeforeSendHeaders   src/main/net.ts           identity headers + extension rules + built-in blocker
+ *   onHeadersReceived     src/main/net.ts           extension response-header rules
+ *   onBeforeRequest       src/main/net.ts           frame URL bookkeeping + built-in blocker
+ *   onCompleted           src/main/net.ts           extension rules `forget`
+ *   onErrorOccurred       src/main/net.ts           extension rules `forget`
  *   onResponseStarted     src/main/media-sniffer.ts media sniffing (browsing session only)
  *
  * What this gate does not prove, said out loud so nobody reads more into a green:

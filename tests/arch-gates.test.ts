@@ -238,6 +238,29 @@ test('a frozen file that fell under the ceiling is named for deletion', () => {
   }
 })
 
+test('a frozen entry at or under the ceiling is named for deletion even when it equals the count', () => {
+  const dir = makeFixture()
+  try {
+    // The gap this pins: equality alone would accept `40 = 40`, but a file under 1,000 never needed a
+    // freeze entry in the first place. The hint must not depend on the count having moved.
+    const scriptPath = join(dir, 'arch-gates.mjs')
+    const script = readFileSync(scriptPath, 'utf8')
+    const marker = 'const GRANDFATHERED = new Map(['
+    const eol = script.includes('\r\n') ? '\r\n' : '\n'
+    assert.equal(script.split(marker).length, 2, 'the fixture needs one freeze-list insertion point')
+    writeFileSync(scriptPath, script.replace(marker, `${marker}${eol}  ['renderer/src/__fixture-small.tsx', 40],`))
+    writeSource(dir, join('src', 'renderer', 'src', '__fixture-small.tsx'), 40, 0)
+
+    const run = runGate(dir)
+    assert.notEqual(run.status, 0, `an entry under the ceiling must be named for deletion:\n${run.output}`)
+    assert.deepEqual(run.failed, ['no-file-above-ceiling'], `only the ceiling gate may fail here:\n${run.output}`)
+    const detail = ceilingGate(run)?.detail ?? ''
+    assert.match(detail, /drop from list: [^)]*renderer\/src\/__fixture-small\.tsx/, detail)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('a frozen file that shrank above the ceiling is red, not silently accepted', () => {
   const dir = makeFixture()
   try {
