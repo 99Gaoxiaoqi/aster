@@ -305,9 +305,11 @@ gate(
 )
 
 /**
- * The composition root stays a composition root. `src/main/index.ts` is the assembly line: 162 imports
- * and 2,201 logic lines today. The gate holds the line at today's number so extraction can only move it
- * down. Same measurement as above: a comment added to explain an assembly step is not growth.
+ * The composition root stays a composition root. `src/main/index.ts` is the assembly line; the numbers
+ * below belong to a tree, not to today: **100 imports / 1,746 logic lines** on `59521d1`
+ * (2026-12-14). The gate holds the line at its own current number so extraction can only move it down,
+ * and a reader quoting the numbers above must re-measure first - the same rule the shims table follows.
+ * Same measurement as above: a comment added to explain an assembly step is not growth.
  */
 const compositionRoot = join(SRC, 'main', 'index.ts')
 const rootText = readFileSync(compositionRoot, 'utf8')
