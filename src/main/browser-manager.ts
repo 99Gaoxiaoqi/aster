@@ -104,6 +104,8 @@ import { accessFor, decideOpenAgentTab, openTabRefusal, USER_TAB_OWNER, type Ext
 import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
 import { processIdOf, tabIdOfProcess, tabIdOfWebContents, viewportOf, webContentsOf } from './tab-lookup'
+import type { SleepCandidate } from './tab-sleep'
+import { sleepCandidatesOf } from './tab-sleep-view'
 import { wakeForTab } from './tab-wake'
 import { createSources, type WindowSources } from './sources'
 
@@ -976,27 +978,12 @@ export class BrowserManager {
   /**
    * What the sleep planner needs, in its own words.
    *
-   * Gathered here rather than in the handler because every field is a tab fact the manager already knows, and a
-   * handler that re-derives "is it pinned" from two places is how the plan and the record drift apart.
+   * The mapping lives in `tab-sleep-view` (#133): every field is a tab fact, and the shape it produces is
+   * `tab-sleep`'s. The method stays because the ipc handler asks the window's own manager for this, and a
+   * one-line hand-off is what keeps `TabRecord` private - the same shape as `applyWakeBudget` above.
    */
-  sleepCandidates(activeId: number | null): Array<{
-    id: string
-    url: string
-    suspended: boolean
-    pinned: boolean
-    active: boolean
-    agent: boolean
-    lastActiveAt: number
-  }> {
-    return [...this.tabs.values()].map((record) => ({
-      id: String(record.id),
-      url: record.suspendedUrl ?? record.view.webContents.getURL(),
-      suspended: record.suspendedUrl !== null,
-      pinned: (this.pinnedUrls?.() ?? []).includes(record.suspendedUrl ?? record.url),
-      active: record.id === activeId,
-      agent: record.agent,
-      lastActiveAt: record.lastActiveAt
-    }))
+  sleepCandidates(activeId: number | null): SleepCandidate[] {
+    return sleepCandidatesOf(this.tabs.values(), activeId, this.pinnedUrls?.() ?? [])
   }
 
   /**
