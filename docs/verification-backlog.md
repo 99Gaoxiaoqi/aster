@@ -780,89 +780,107 @@ FIFO（2026-12-13 试到这一步停下，#123）——下一个人不必再走�
 与哪一条同族　这是**“出口建了没人接”的返回值版**。“有模块 ≠ 功能生效”是**调用不存在**；
 这里是调用存在、返回值没人接——同一个坑的两种形状。
 
-## Y. `window.includes(代码片段)` 这类 wiring 断言：注释就能满足它（记录，修了两处，两层）
+## Y. `window.includes(代码片段)` 这类 wiring 断言：注释就能满足它（**已收口**：16 个文件，逐行有读数）
 
-形态　一个 wiring 测试读源文件、切出一个窗口、然后 `assert.ok(window.includes('这行代码'))`。窗口**没有剥注释**时，
-这条断言等价于“这段文字在文件里出现过”，不是“这行还在跑”。最普通的中间态就能满足它：
+形态　一个 wiring 测试读源文件、切出一个窗口、然后 `assert.ok(window.includes('这行代码'))`。窗口没剥注释时，
+这条断言等价于"这段文字在文件里出现过"，不是"这行还在跑"。三种最普通的中间态都能满足它：
 
 ```
-    // return tabIdOfWebContents(this.tabs, contentsId)
+    // return tabIdOfWebContents(this.tabs, contentsId)     整行注释
     return null
+
+    return null // return tabIdOfWebContents(…)             行尾注释
+    return []
+
+    {/* <FindBar /> */}                                    JSX 注释（.tsx 里的标准写法）
+    （组件根本没有挂载）
 ```
 
-实测　三处，都先 `tsc -p tsconfig.test.json --noEmit` 拿到 exit 0，所以红/绿都不是类型错误顶出来的：
+三种写法对应三种修法，强弱不同，**写的时候先问这段代码"应该多长"，再选写法**：
 
 ```
-tests/tab-lookup.test.ts（今晚新写）      委托行注释掉 + `return null` ⇒ 修前 **7 pass / 0 fail（绿）**
-                                         修后（过 codeOnly）⇒ not ok 7，6 pass / 1 fail
-tests/agent-wake-wiring.test.ts（旧文件）  `createTab` 里 `if (options.agent === true …) this.applyWakeBudget(id)`
-                                         注释掉 ⇒ 修前 **3 pass / 0 fail**（这一行是“agent 标签建页前先问预算”的**唯一**守卫）
-tests/agent-wake-wiring.test.ts（A 段那条）`applyWakeBudget` 的 `return wakeForTab(...)` 注释掉 + `return []`
-                                         修前绿；修后 not ok 3（`a tab parked on about:blank is not suspended…`）
-                                         同一个文件把委托整行删掉 + `return []` ⇒ 也是 not ok 3（两向都红）
-第二层（行尾注释）  剥整行注释挡不住“注释里写着旧代码”，同一个中间态的另一种写法：
-
-```
-委托行换成 `return null // return tabIdOfWebContents(this.tabs, contentsId)`
-  tests/tab-lookup.test.ts        修前（过 codeOnly 仍判 `includes`）⇒ **7 pass / 0 fail（绿）**——洞在
-  tests/agent-wake-wiring.test.ts 同上，`codeOnly(...).includes('wakeForTab(')` 也为真
-  ⇒ 改为“有效行恰好等于”后两处都红（委托体必须是 [签名行, `return …`, `}`] 三行），
-    红的是新那一条断言，报错把两行并列打出来：
-      + 'return [] // return wakeForTab(id, this.tabs, this.pinnedUrls?.() ?? [])'
-      - 'return wakeForTab(id, this.tabs, this.pinnedUrls?.() ?? [])'
+includes(片段)              最弱：注释、字符串、别处同名都能顶替
+codeOnly + includes         挡整行注释、整块注释、行尾注释；挡不住 JSX 注释
+effectiveLines 恰好等于     最强，但只适用于"本来就应该恰好这么短"的东西：一行委托、一个挂载、一条 import
 ```
 
-范围　`tests/*wiring*.test.ts` 共 18 个，其中 **12 个**有代码字面量且不剥注释（扫描报告里写作 11，按它自己那张表逐行数是 12；
-差的一行是 `agent-wake-wiring`——它既是今晚 A 段改过的、也在这张表里）：
+### 16 个文件：守什么、红在哪条上、用什么写法（每行都有读数）
+
+表里"剥"一列是这一轮之后的状态。读数全部取自 lane `lane-89-guards`（base `8633964`），做法都是**在副本上改一行源码再跑这一个文件**，
+不是读代码推断。
 
 ```
-agent-wake-wiring 4 · agent-wiring 22 · appearance-wiring 6 · extensions-wiring 17 · find-bar-wiring 25
-page-hang-wiring 9 · permission-presence-wiring 3 · record-wiring 7 · schedule-wiring 4 · shell-page-wiring 9
-skill-recorder-wiring 7 · spaces-wiring 2
-（browser-wiring / ipc-wiring / ipc-assembly-wiring 没有代码字面量，不在这类里）
-（agent-wiring 里 `/status = 'idle'/` 在 src/agent/index.ts:2175 的注释里已经出现过——不是潜在，是现在就成立）
+文件                          守的那一行（原文）                                 注释掉后红在的测试标题                          写法              剥
+agent-wiring                  if (options.deferEmit !== true) markStopReason('user')  a stop ends the run, records why, and is not  codeOnly（floor 之后再剥）  是
+                                                                                  published as an error
+appearance-wiring             <SettingsPage />                                  the settings surface is mounted where a user    effectiveLines     是
+                                                                                  can reach it
+extensions-wiring             await runExtensionSetup()                          extension support starts on the browsing        codeOnly           是
+                                                                                  session, before the saved tabs come back
+find-bar-wiring               <FindBar />                                        the find bar is mounted where a user can reach  effectiveLines     是
+                                                                                  it
+history-list-wiring           deps.historyListRows(options).rows                 the list handler reads the imported file, and   codeOnly           是
+                                                                                  the page draws the same rows
+ipc-wiring                    ipcMain.handle('aster:history:list'                every channel the preload calls has a handler   codeOnly           是
+internal-protocol-sessions    if (served.has(target)) return                     one installer registers both schemes, once per  codeOnly           是
+                                                                                  session
+page-hang-wiring              <PageHangPrompt />                                 the renderer draws the prompt and both buttons  effectiveLines     是
+                                                                                  answer main
+permission-presence-wiring    if (card.tabId !== undefined) this.applyPresence(…,  the single exit from a confirmation card        codeOnly           是
+                                'input:answer')                                    answers the tab that was waiting on it
+record-wiring                 this.installRecordingCapture(record, url)          every navigation while recording installs into  codeOnly           是
+                                                                                  that page
+remote-wiring                 ipcMain.handle('aster:remote:turnOn'               every remote channel is both invoked by the      codeOnly           是
+                                                                                  preload and handled by main
+schedule-wiring               window.aster.scheduled.list()                      the view reads window.aster.scheduled, with no  codeOnly           是
+                                                                                  cast standing in for the missing member
+shell-page-wiring             setSettingsOpen(false)                             the settings button closes the dialog before it codeOnly           是
+                                                                                  opens the page
+skill-recorder-wiring         recorder = new SkillRecorderSession()              main owns one session, the navigation sink      codeOnly           是
+                                                                                  feeds it, and the channel serves it
+spaces-wiring                 <SpacesBar />                                      both sidebar components are mounted in the shell effectiveLines    是
+cpu-wiring                    ipcMain.handle('aster:cpu:watch'                   the handler registers an interval, and replaces  codeOnly          是
+                                                                                  one before making a new one
 ```
 
-已修　两处，**两层修法**：
+`effectiveLines` 用在哪、不用在哪：
 
 ```
-① 剥整行注释   `tests/support/source-window.ts` 的 `codeOnly(text)`（滤 `//` 整行与整块 `/* … */`；
-                行尾 `//` 不动，因为 `'aster://newtab'` 这种字面量会把窗口剪短）
-                用的地方：
-                  tests/tab-lookup.test.ts        bodyOf 切完片过 codeOnly
-                  tests/agent-wake-wiring.test.ts “委托还在”那条断言过 codeOnly
-② 逐行相等     同一文件的 `effectiveLines(text)`：去空行、trim、必须**恰好等于**期望的那几行
-                只用在“一行委托”这种方法体上（五个查找 + `applyWakeBudget`），不是通用写法：
-                “恰好等于”只在“这个体应该恰好这么短”成立时才成立，长方法体仍然靠 codeOnly
+用    挂载、import、一行委托 —— 答案本来就应该是"恰好这一行"
+不用  长方法体（capturePage、createStream 那种）、handlerCorpus、多行链 —— 那里只能用 codeOnly + includes
 ```
 
-边界　`codeOnly` 挡的是“**整行被注释掉**”，不是“注释里出现该文本”。五条直接读数（`tests/source-window.test.ts`，
-每次改这个 helper 都会跑）：
+### `codeOnly` 的三条规则，以及它们各自的读数
 
 ```
-整行 `//` 含被断言的文本         ⇒ 那一行被去掉                     洞被堵
-行尾 `//` 含被断言的文本         ⇒ 原样保留（连同注释）             洞还在，故意的 ⇒ 交给“逐行相等”关
-字符串里的 `//`（`aster://newtab`）⇒ 原样保留                        没有过度剥
-跨行块注释                       ⇒ 整块去掉                         洞被堵
-行中 `/*`（`text/html,*/*;q=0.5`）⇒ 原样保留                        没有过度剥
+① 块注释只在行首开（跨行配对）
+    行中 /* 一律不碰：anchor.search(/[^/*]/)（src/main/adblock.ts:139）与 const marker = '://*.'（src/agent/
+    external-permissions.ts:151）。旧实现按任意位置配对，这两行各自吞掉三十行真代码 —— 而窗口变短是**没有读数的坏法**：
+    短窗口上的 assert.equal(x, false) 会通过。
+② 整行 // 去掉
+③ 行尾 // 去掉，但只在引号外，且前一个字符不是反斜杠
+    'aster://newtab' 是字符串；replace(/^\//, '') 里那两个斜杠是一个转义 + 正则的分隔符，切在那里整行剩 `/^\`。
+    口径（量它的树 8633964）：src/ 与 scripts/ 的 .ts/.tsx/.mts，跳过 *.test.ts，跳过整行 // 与块注释行，
+    每行只看第一个引号外的 //：会被切的行 107 · 其中是 \/ + / 的 49 · 正常行尾注释 58
 ```
 
-行中 `/*` 一律不碰是故意的：仓里 68 行含行中 `/*`（字符串、正则、URL、注释正文），当开头就会吞掉整行，
-窗口悄悄变短，而短窗口上的断言**会通过**——这是这一节唯一没有读数的坏法。所以行尾注释那个洞不靠改 `codeOnly` 关。
+单测在 `tests/source-window.test.ts`，七个用例各对应上面一条：整行注释去掉 / 行尾注释去掉 / `aster://newtab` 原样 /
+`replace(/^\//, '')` 原样 / 跨行块注释整块去掉 / `/[^/*]/` 原样 / `'://*.'` 原样。**三条真用例是先摆上去的**，
+`codeOnly` 是照着它们改的，不是反过来。
 
-未修　其余 **11** 个（12 减去 `agent-wake-wiring`），**今晚不修**。理由不是“不急”，是这一笔的差异面已经跨了
-`src/` `tests/` `docs/` 三处，一次改 12 个会把“搬了 5 个方法”这件事埋掉；而这一类的修法要逐个文件给**两次读数**（真调用在 ⇒ 绿，
-该调用被注释掉 ⇒ 红），那不是顺手能做完的。
+`codeOnly` 不处理 JSX 注释（`{/* … */}`），这是故意的：它既不是 `//` 也不是行首 `/*`。挂载类断言因此走 `effectiveLines`。
 
-修法形状　`codeOnly(text)` 已经落在 `tests/support/source-window.ts`（和 `bodyOf`/`lineOf` 同一个文件：那一层就是
-“读源码窗口”的地方，下次不必再决定放哪）。所有 bodyOf 类窗口过它。样例已经有了：`tests/cpu-wiring.test.ts`
-本来就剥注释，它是“修好了长什么样”的样子。
+### 判据与纪律
 
-陷阱　剥注释之后如果有断言变红，**那条原本是靠注释里的文字通过的**。这条要单独报，
-不许把断言放宽到“注释也算”来让它变绿——那不是修，是把洞做大。
-
-与哪一条同族　“判据要能对整体形状成立，不是对我记住的字段名成立”（C27 之后立的）。这里同形：一条断言应当对
-“这行代码还在跑”成立，而不是对“这段文字出现过”成立；前者在注释里不成立，后者在注释里成立。
+- **一条读数的形状**：真调用在 ⇒ 绿；把表里那一行注释掉 ⇒ 红，并且**红在表里写的那条测试上**。
+  近邻对照：同一文件里另改一行（不是表里守的那行）⇒ 必须仍绿。否则"注释掉就红"和"这个测试对任何编辑都红"分不开。
+- **不许放宽收绿**：剥注释之后若有断言变红，那是"原来靠注释里的文字通过"的发现，单独报，不许把断言改松。
+  这一轮真的遇到一次：`agent-wiring` 把 `codeOnly` 加在 `read()` 上时，`bodyOf` 的下限从 1,500 掉到 971 而红——
+  那张下限是按"带注释的原文"量的，所以改法是**下限留在原文上、剥注释在下限之后**，不是把 1,500 调小。
+- **规矩（新增）**：新写的 wiring 断言**从一开始**就用 `codeOnly` / `effectiveLines`；
+  "文件里有个剥注释函数"**不能**作为"这条断言已经安全"的证据——只有"注释掉它守的行 ⇒ 红"的读数能。
+  这一轮就是这条的实例：4 个"已经有 `code()`"的文件里，`find-bar` 的挂载检查读的是原文，`page-hang` 能红是
+  因为旧正则把 JSX 注释也吞了——都不是"已经有了牙"。
 
 ## 记录规则
 
