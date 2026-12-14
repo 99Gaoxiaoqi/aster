@@ -264,34 +264,36 @@ R13 采集不可用     fail-loud（§3.4 A5），不给空列表
 
 > **注入点是设计意图，不是已核事实。** 每条接进门时先核"现在靠什么成立"——C1–C4 已核并改成实际注入点，C5 起同办；找不到那一行就说明判据要重写，不要写一条永远绿的检查。
 
-| # | 判据 | 注入点 |
-|---|---|---|
-| C1 | 不可见元素不进清单，且以 warnings 计数上报 | 删可见性过滤 ⇒ 折叠区元素出现、warnings 变 0 |
-| C2 | label 包 input 只留 input | 把 `label` 加进 INTERACTIVE ⇒ 同一控件两条（名字相同、两个 ref） |
-| C3 | 导航后旧 ref 失效并报"页面已经换了" | 去掉 `actScript` 的 generation 闸 ⇒ 预检仍拒、但 act 自己会把旧 ref 点到新元素上（refusals 2→1、click-through 0→1） |
-| C4 | 元素被移除后 ref 失效（不自动改指） | 去掉 `actScript` 的 `isConnected` 闸 ⇒ 三道拒绝变两道、被移除的控件仍被派发（clicks 0→1）；今天没有 WeakRef，答案也不是 `none` |
-| C5 | `complete` 只描述分页：截断时 false 且 next 可续 | complete 写死 true ⇒ "还有"变成"就这些" |
-| C6 | iframe / shadow root 计数上报 | 删 §1.5 检测 ⇒ 提示消失 |
-| C7 | **ref 不出现在页面 DOM** | 改回 `setAttribute('data-aster-ref')` ⇒ 页面 querySelector 能查到 ⇒ 红 |
-| C8 | `none` 与 `changed` 分开 | 判定窗口去掉 DOM 静默 ⇒ 无副作用点击返回 changed |
-| C9 | 持续动画/在飞请求 ⇒ settled:false + pendingRequests>0 | 删"到点未静默"分支 ⇒ 变 none |
-| C10 | `pendingRequests` 计入 XHR/fetch，不含图片（口径写明） | 改成只统计 mainFrame ⇒ fetch 后恒 0；改成统计图片 ⇒ 有个图片挂着就永远不 settle |
-| C11 | 提交控件无令牌 ⇒ 被拒且**没有请求发出** | 删 §3.2① ⇒ 未授权提交真的发出 |
-| C12 | form 外 SPA 提交：拦不住但 act 列出该 POST | 删 §3.4 ⇒ 结果里没有那行 POST |
-| C13 | 令牌绑 tabId | 去掉 tabId 比对 ⇒ 跨标签通过 |
-| C14 | 令牌单次 | 去掉"用掉即作废" ⇒ 第二次通过 |
-| C15 | 密码框 fill 默认拒绝（负控） | 去掉拒绝分支 ⇒ 密码被写入 |
-| C16 | 密码值来自用户消息时放行（正控） | 逐字查找改恒 false ⇒ 正控失败 |
-| C17 | 5 s 内同参数第二次 ⇒ 拒绝 | 删 R3 ⇒ 两次都执行 |
-| C18 | `controlState:'unverified'` 时返回 actual，不覆盖 | 回读断言恒 verified ⇒ 被格式化掉的输入报成功 |
-| C19 | **act 对任何用户标签都拒绝（含 active）** | 把准入从 `record.agent` 改回 `accessibleToAgent` ⇒ 对 active 用户标签成功（A1） |
-| C20 | 原生 dialog 只记录不自答 | 让 dialog 自动 dismiss ⇒ 记录计数变 0 |
-| C21 | **#63 采集未挂上时 fail-loud** | 把 `network.available` 恒 true、entries 恒 [] ⇒ "我没在看"被读成"没发请求"（A5） |
-| C22 | **每个工具都超时返回，且 stop 仍可用** | 去掉 act 的超时 ⇒ 挂起页面上工具不返回、stop 无效（A3） |
-| C23 | 私密标签返回"不可达"而非空清单 | 让 observe 对私密标签返回 `{nodes:[]}` ⇒ 与"页面没元素"不可区分（A4） |
-| C24 | 新工具在 TOOL_TAB_ACCESS 里必须有行 | 删掉 observe/act/expect 的行 ⇒ `tests/private-tab-guard.test.ts:241` 的集合比对直接红 |
-| C26 | **`writes` 这一维必须真的挡住写操作**：act 在用户 active 标签上成功 ⇒ 红 | 把 act 行里的 `writes:true` 删掉 ⇒ 它退化成 `byArg,required:false`，集合比对（C24）仍然通过，而 act 点到了用户的标签（A1 的第二半） |
-| C25 | **不许新注册 webRequest listener** | 加一行 `target.webRequest.onCompleted(...)` ⇒ 广告拦截的 `forget` 不再被调用 ⇒ 既有行为红（A2，`src/main/index.ts:1870-1873` 的注释就是依据） |
+> **入口层 = 该判据的断言第一次被触发时所在的函数**：页面脚本（`observe-script.ts` 里那条被注入的脚本）· Interaction（`session.ts` 的 `observe`/`act`）· 模块（被直接调用的模块函数，如 `effect.ts` 的 `judgeEffect`、`approval.ts` 的 `Approvals`）· 静态扫描（测试自己读源码，不执行被测函数）。**`—` = 未核，不是“没有入口”。**
+
+| # | 判据 | 注入点 | 入口层 |
+|---|---|---|---|
+| C1 | 不可见元素不进清单，且以 warnings 计数上报 | 删可见性过滤 ⇒ 折叠区元素出现、warnings 变 0 | 页面脚本 |
+| C2 | label 包 input 只留 input | 把 `label` 加进 INTERACTIVE ⇒ 同一控件两条（名字相同、两个 ref） | 页面脚本 |
+| C3 | 导航后旧 ref 失效并报"页面已经换了" | 去掉 `actScript` 的 generation 闸 ⇒ 预检仍拒、但 act 自己会把旧 ref 点到新元素上（refusals 2→1、click-through 0→1） | 页面脚本 |
+| C4 | 元素被移除后 ref 失效（不自动改指） | 去掉 `actScript` 的 `isConnected` 闸 ⇒ 三道拒绝变两道、被移除的控件仍被派发（clicks 0→1）；今天没有 WeakRef，答案也不是 `none` | 页面脚本 |
+| C5 | `complete` 只描述分页：截断时 false 且 next 可续 | complete 写死 true ⇒ "还有"变成"就这些" | Interaction |
+| C6 | iframe / shadow root 计数上报 | 删 §1.5 检测 ⇒ 提示消失 | — |
+| C7 | **ref 不出现在页面 DOM** | 改回 `setAttribute('data-aster-ref')` ⇒ 页面 querySelector 能查到 ⇒ 红 | — |
+| C8 | `none` 与 `changed` 分开 | 判定窗口去掉 DOM 静默 ⇒ 无副作用点击返回 changed | 模块 |
+| C9 | 持续动画/在飞请求 ⇒ settled:false + pendingRequests>0 | 删"到点未静默"分支 ⇒ 变 none | 模块 |
+| C10 | `pendingRequests` 计入 XHR/fetch，不含图片（口径写明） | 改成只统计 mainFrame ⇒ fetch 后恒 0；改成统计图片 ⇒ 有个图片挂着就永远不 settle | 模块 |
+| C11 | 提交控件无令牌 ⇒ 被拒且**没有请求发出** | 删 §3.2① ⇒ 未授权提交真的发出 | — |
+| C12 | form 外 SPA 提交：拦不住但 act 列出该 POST | 删 §3.4 ⇒ 结果里没有那行 POST | 模块 |
+| C13 | 令牌绑 tabId | 去掉 tabId 比对 ⇒ 跨标签通过 | 模块 |
+| C14 | 令牌单次 | 去掉"用掉即作废" ⇒ 第二次通过 | 模块 |
+| C15 | 密码框 fill 默认拒绝（负控） | 去掉拒绝分支 ⇒ 密码被写入 | Interaction |
+| C16 | 密码值来自用户消息时放行（正控） | 逐字查找改恒 false ⇒ 正控失败 | — |
+| C17 | 5 s 内同参数第二次 ⇒ 拒绝 | 删 R3 ⇒ 两次都执行 | 模块 |
+| C18 | `controlState:'unverified'` 时返回 actual，不覆盖 | 回读断言恒 verified ⇒ 被格式化掉的输入报成功 | Interaction |
+| C19 | **act 对任何用户标签都拒绝（含 active）** | 把准入从 `record.agent` 改回 `accessibleToAgent` ⇒ 对 active 用户标签成功（A1） | — |
+| C20 | 原生 dialog 只记录不自答 | 让 dialog 自动 dismiss ⇒ 记录计数变 0 | — |
+| C21 | **#63 采集未挂上时 fail-loud** | 把 `network.available` 恒 true、entries 恒 [] ⇒ "我没在看"被读成"没发请求"（A5） | — |
+| C22 | **每个工具都超时返回，且 stop 仍可用** | 去掉 act 的超时 ⇒ 挂起页面上工具不返回、stop 无效（A3） | Interaction |
+| C23 | 私密标签返回"不可达"而非空清单 | 让 observe 对私密标签返回 `{nodes:[]}` ⇒ 与"页面没元素"不可区分（A4） | — |
+| C24 | 新工具在 TOOL_TAB_ACCESS 里必须有行 | 删掉 observe/act/expect 的行 ⇒ `tests/private-tab-guard.test.ts:241` 的集合比对直接红 | — |
+| C26 | **`writes` 这一维必须真的挡住写操作**：act 在用户 active 标签上成功 ⇒ 红 | 把 act 行里的 `writes:true` 删掉 ⇒ 它退化成 `byArg,required:false`，集合比对（C24）仍然通过，而 act 点到了用户的标签（A1 的第二半） | — |
+| C25 | **不许新注册 webRequest listener** | 加一行 `target.webRequest.onCompleted(...)` ⇒ 广告拦截的 `forget` 不再被调用 ⇒ 既有行为红（A2，`src/main/index.ts:1870-1873` 的注释就是依据） | 静态扫描 |
 
 C19 与 C26 是两件事：C19 钉"准入判断用的是 `record.agent` 而不是 `accessibleToAgent`"，
 C26 钉"**表里根本没有这一维时，前者写得再对也没有闸**"。两条都必须在。
