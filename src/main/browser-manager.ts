@@ -3,6 +3,8 @@ import { createBindTabGuard } from './bind-once'
 import { SelectionSurface } from './selection-surface'
 import { PageTools } from './page-tools'
 import { AgentTabs, type AgentTabView } from './agent-tabs'
+import { TabStore } from './tab-store'
+import type { TabRecord } from './tab-record'
 import { BrowserWindow, Menu, WebContentsView, clipboard, session, shell } from 'electron'
 import type { WebContents } from 'electron'
 import type { NetworkLog } from './network-log'
@@ -56,20 +58,11 @@ import {
   type AgentDockState,
   type AgentRunView
 } from '../shared/agent-visuals'
-import { next, presenceOf, shouldSettleAfterStop, SETTLE_EVENT_ON_STOP, type AgentEvent, type AgentState, type Presence } from '../shared/agent-presence'
+import { next, presenceOf, shouldSettleAfterStop, SETTLE_EVENT_ON_STOP, type AgentEvent, type Presence } from '../shared/agent-presence'
 import { glideMs, pointerOnCursor, type CursorPoint } from '../shared/agent-cursor'
 import { planClear } from './clear-tabs'
 import { INPUT_PROBE } from './input-probe'
-import {
-  HANG_GRACE_MS,
-  applyHangEvent,
-  chooseStop,
-  chooseWait,
-  dialogDue,
-  hangDialog,
-  initialHangState,
-  type HangState
-} from './page-hang'
+import { chooseStop, hangDialog } from './page-hang'
 import { SEARCH_PROBE_SCRIPT } from './site-search-probe'
 import { chooseConfirmTab, placeConfirmCard } from './confirm-tab'
 import { tidyTitle } from './tidy'
@@ -81,52 +74,10 @@ import { scrubUrl, type ActivityInput } from './activity-log'
 import { accessFor, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
 import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
-import { processIdOf, tabIdOfProcess, tabIdOfWebContents, viewportOf, webContentsOf } from './tab-lookup'
 import type { SleepCandidate } from './tab-sleep'
 import { sleepCandidatesOf } from './tab-sleep-view'
 import { wakeForTab } from './tab-wake'
 import { createSources, type WindowSources } from './sources'
-
-interface TabRecord {
-  id: number
-  view: WebContentsView
-  title: string
-  url: string
-  displayUrl: string
-  loading: boolean
-  canGoBack: boolean
-  canGoForward: boolean
-  agent: boolean
-  /** Whether the agent opened this tab. Survives a take-over; `agent` is the current owner. */
-  agentOwned: boolean
-  /** The session that currently owns this tab; user-created and legacy tabs are 'user'. */
-  owner: string
-  /** The session that opened it; survives a user take-over. */
-  openedBy?: string
-  group: string
-  color: string
-  crashed: boolean
-  muted: boolean
-  private: boolean
-  /** The profile whose session this tab browses in; null for a private tab, which has no profile. */
-  profileId: string | null
-  /** Fixed to the sidebar's tile strip. Independent of ownership: it changes where a tab is drawn. */
-  pinned: boolean
-  /** A user group id, or '' for ungrouped. Separate from `group`, which is the agent's own label. */
-  groupId: string
-  /**
-   * The shell page this tab shows, or null for an ordinary document.
-   *
-   * Not a document at all: the view exists (a tab has one) but is never put in front, and the renderer
-   * draws the page in the content rectangle instead. `url` still names it, so the address bar, the
-   * session file and the closed-tab stack treat it as a tab like any other.
-   */
-  shellPage: ShellPage | null
-  /** Set when the tab was unloaded for being idle; the url to come back to. */
-  suspendedUrl: string | null
-  /** Last time this tab was the active one, used by the idle sweep. */
-  lastActiveAt: number
-}
 
 /** What `createTab` accepts in main: the IPC options plus a page's own contents to adopt. */
 interface CreateTabInput extends CreateTabOptions {
@@ -254,7 +205,11 @@ const approvalFor = (tabId: number | undefined, request: ConfirmActionRequest): 
 export class BrowserManager {
   /** This window's three sources. Per instance, not per process: two windows must not share a binder. */
   private readonly sources: WindowSources = createSources()
-  private readonly tabs = new Map<number, TabRecord>()
+  /** The window's tabs. Every write goes through its overridden set/delete/clear (#176). */
+  private readonly tabs = new TabStore({
+    presenceChanged: () => this.emitPresence(),
+    hangChanged: () => this.publishHang()
+  })
   /** Refuses a second bind on one page, and logs the caller when it happens (see `bind-once.ts`). */
   private readonly bindTabOnce = createBindTabGuard()
   /** True while a caller is replacing the window's tabs; closing the last one must not make a new tab. */
@@ -285,8 +240,6 @@ export class BrowserManager {
    */
   private readonly lastInputAt = new WeakMap<WebContents, number>()
   /** User-defined groups, in creation order. The tabs refer to these by id. */
-  private readonly groups: TabGroupInfo[] = []
-  private activeId: number | null = null
   private contentBounds: Rect | null = null
   private pageHidden = false
   /** The tab shown beside the active one. Null means one pane. */
@@ -490,7 +443,7 @@ export class BrowserManager {
           ? null
           : { id: record.id, contents: record.view.webContents, bounds: () => record.view.getBounds() }
       },
-      activeId: () => this.activeId,
+      activeId: () => this.tabs.activeId,
       contentBounds: () => this.contentBounds,
       pageHidden: () => this.pageHidden,
       pageArea: (id) => this.pageAreaFor(id),
@@ -587,7 +540,7 @@ export class BrowserManager {
    */
   private refreshAgentOverlay(): void {
     if (this.win.isDestroyed()) return
-    const active = this.activeId === null ? undefined : this.tabs.get(this.activeId)
+    const active = this.tabs.activeId == null ? undefined : this.tabs.get(this.tabs.activeId)
     const area = active === undefined ? null : this.pageAreaFor(active.id)
     const covered = this.quickLook !== null || this.selection.hasCard()
     const run: AgentRunView = this.agentRunSource?.() ?? {
@@ -596,7 +549,7 @@ export class BrowserManager {
       startedAt: 0,
       step: null
     }
-    const presence = active === undefined ? undefined : presenceOf(this.presence.get(active.id) ?? 'idle')
+    const presence = active === undefined ? undefined : presenceOf(this.tabs.presenceOf(active.id) ?? 'idle')
     let state: AgentDockState | null = null
     if (active !== undefined) {
       const tab = {
@@ -669,7 +622,7 @@ export class BrowserManager {
     const record = this.tabs.get(tabId)
     if (
       record === undefined ||
-      tabId !== this.activeId ||
+      tabId !== this.tabs.activeId ||
       (!record.agent && !record.agentOwned) ||
       this.pageHidden ||
       this.quickLook !== null ||
@@ -755,8 +708,7 @@ export class BrowserManager {
    */
   private adoptGroups(raw: readonly TabGroupInfo[]): void {
     const groups = sanitizeGroups(raw)
-    this.groups.length = 0
-    this.groups.push(...groups)
+    this.tabs.replaceGroups(groups)
     let highest = 0
     for (const group of groups) {
       const match = /^g(\d+)$/.exec(group.id)
@@ -1010,14 +962,7 @@ export class BrowserManager {
 
   /** A tab's page as a data url, for the hover card. Null when the page cannot be captured. */
   async capturePage(id: number, width: number): Promise<string | null> {
-    const record = this.tabs.get(id)
-    if (!record || record.view.webContents.isDestroyed()) return null
-    try {
-      const image = await record.view.webContents.capturePage({ x: 0, y: 0, width, height: Math.round(width * 0.62) })
-      return image.isEmpty() ? null : image.toDataURL()
-    } catch {
-      return null
-    }
+    return this.tabs.capturePage(id, width)
   }
 
   /**
@@ -1030,7 +975,7 @@ export class BrowserManager {
    * The rule lives in `tab-lookup`; `tabForWebContents` below needs this one to stay callable on the class.
    */
   tabIdOfWebContents(contentsId: number): number | null {
-    return tabIdOfWebContents(this.tabs, contentsId)
+    return this.tabs.tabIdOfWebContents(contentsId)
   }
 
   /** The tab whose view is this webContents, for extension APIs that name tabs by webContents id. */
@@ -1051,7 +996,7 @@ export class BrowserManager {
    * never see it, so they cannot name it.
    */
   assignGroup(contentsIds: readonly number[], groupId: string | null): boolean {
-    if (groupId !== null && !this.groups.some((group) => group.id === groupId)) return false
+    if (groupId !== null && !this.tabs.groups.some((group) => group.id === groupId)) return false
     const wanted = new Set(contentsIds)
     let changed = false
     for (const tab of this.tabs.values()) {
@@ -1080,7 +1025,7 @@ export class BrowserManager {
 
   /** A tab's viewport in CSS pixels, for placing something over the page. Null when there is no tab. */
   viewportOf(id: number): { width: number; height: number } | null {
-    return viewportOf(this.tabs, id)
+    return this.tabs.viewportOf(id)
   }
 
   /**
@@ -1090,17 +1035,17 @@ export class BrowserManager {
    * else on this path should be able to reach a tab's internals through it.
    */
   webContentsOf(id: number): Electron.WebContents | null {
-    return webContentsOf(this.tabs, id)
+    return this.tabs.webContents(id)
   }
 
   /** The OS process behind a tab, so CPU samples can be attributed to it. */
   processIdOf(id: number): number | null {
-    return processIdOf(this.tabs, id)
+    return this.tabs.processIdOf(id)
   }
 
   /** The tab id a process id belongs to, when it is one of ours. */
   tabIdOfProcess(pid: number): number | null {
-    return tabIdOfProcess(this.tabs, pid)
+    return this.tabs.tabIdOfProcess(pid)
   }
 
   activate(id: number): TabInfo | null {
@@ -1109,7 +1054,7 @@ export class BrowserManager {
     // Bringing a tab to the front is the person looking at it. If a finished round left an unread result
     // behind (`done`), this is the moment it stops being unread - the machine is told with an event rather
     // than having its state written here, so `done` keeps exactly one way out (see the table row).
-    if (this.presence.get(id) === 'done') void this.applyPresence(id, 'user:seen')
+    if (this.tabs.presenceOf(id) === 'done') void this.applyPresence(id, 'user:seen')
     // A card belongs to the page it was opened over. Switching tabs is leaving that page, so the card
     // goes before the next page is put in front - a hidden card kept per tab would be six renderers for
     // a glance, and the memory this browser is careful about.
@@ -1131,7 +1076,7 @@ export class BrowserManager {
     } else {
       this.win.contentView.removeChildView(record.view)
     }
-    this.activeId = id
+    this.tabs.setActive(id)
     record.lastActiveAt = Date.now()
     if (this.extensionVisible && !record.private && record.shellPage === null && record.profileId === DEFAULT_PROFILE_ID) extensionTabs?.selectTab(record.view.webContents)
     this.reviveSuspended(record)
@@ -1171,7 +1116,7 @@ export class BrowserManager {
    * and the agent cannot see it - it exists for as long as somebody is glancing at it.
    */
   openQuickLook(url: string, options: { parentId?: number; origin?: Rect | null } = {}): boolean {
-    const parentId = options.parentId ?? this.activeId
+    const parentId = options.parentId ?? this.tabs.activeId
     const record = parentId === null ? undefined : this.tabs.get(parentId)
     if (record === undefined || record === null || record.view.webContents.isDestroyed()) return false
     if (!/^https?:/i.test(url)) return false
@@ -1236,7 +1181,7 @@ export class BrowserManager {
     rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   ): boolean {
     const record = this.tabs.get(tabId)
-    if (!record || record.id !== this.activeId || !record.view.getVisible()) return false
+    if (!record || record.id !== this.tabs.activeId || !record.view.getVisible()) return false
     const bounds = record.view.getBounds()
     const zoom = record.view.webContents.isDestroyed() ? 1 : record.view.webContents.getZoomFactor()
     return this.openQuickLook(url, {
@@ -1306,7 +1251,7 @@ export class BrowserManager {
 
   closeOtherTabs(pinnedUrls: readonly string[] = []): { closed: number; restorable: Array<{ url: string; title: string }> } {
     const tabs = [...this.tabs.values()]
-    const activeId = this.activeId
+    const activeId = this.tabs.activeId
     const plan = planClear(
       tabs.map((record) => ({
         id: String(record.id),
@@ -1360,14 +1305,8 @@ export class BrowserManager {
       extensionTabs?.removeTab(record.view.webContents)
       extensionTabs?.tabClosed()
     }
-    // A closed tab has no presence: keeping it would be a state about something that no longer exists.
-    if (this.presence.delete(id)) this.emitPresence()
-    // The dialog is about one tab; if that tab is gone, the question is gone with it.
-    if (this.hangState.tabId === id) {
-      this.clearHangTimer()
-      this.hangState = initialHangState()
-      this.publishHang()
-    }
+    // The presence, active id and hang state about this tab go with it: `tabs.delete` is the one place
+    // those three rules are written now (#176), and it tells the sinks as it goes.
     if (this.splitId === id) this.splitId = null
     this.withdrawTabPermissions(id)
     // The buffer dies with the tab: it was never on disk, and an id reused later must not inherit it.
@@ -1379,9 +1318,9 @@ export class BrowserManager {
     this.linkStatus.pageChanged()
     this.refreshAgentOverlay()
 
-    if (this.activeId === id) {
+    if (this.tabs.activeId === id) {
       const next = remaining.findLast((tab) => !tab.agent) ?? remaining.at(-1)
-      this.activeId = null
+      this.tabs.setActive(null)
       if (next) this.activate(next.id)
       else if (!this.replacingTabs) this.createTab({ active: true })
     }
@@ -1445,34 +1384,34 @@ export class BrowserManager {
    * and the next push is the only way a change becomes visible.
    */
   listGroups(): TabGroupInfo[] {
-    return copyGroups(this.groups)
+    return copyGroups(this.tabs.groups)
   }
 
   createGroup(name: string, color: string): TabGroupInfo | null {
     const clean = normalizeGroupName(name)
     if (clean === '') return null
     let id = `g${this.nextGroupId++}`
-    while (this.groups.some((group) => group.id === id)) id = `g${this.nextGroupId++}`
+    while (this.tabs.groups.some((group) => group.id === id)) id = `g${this.nextGroupId++}`
     const group: TabGroupInfo = {
       id,
       name: clean,
       color: isGroupColor(color) ? color : DEFAULT_GROUP_COLOR,
       collapsed: false
     }
-    this.replaceGroups([...this.groups, group])
+    this.replaceGroups([...this.tabs.groups, group])
     return { ...group }
   }
 
   renameGroup(id: string, name: string): TabGroupInfo[] {
-    return this.replaceGroups(withGroupName(this.groups, id, name))
+    return this.replaceGroups(withGroupName(this.tabs.groups, id, name))
   }
 
   setGroupColor(id: string, color: string): TabGroupInfo[] {
-    return this.replaceGroups(withGroupColor(this.groups, id, color))
+    return this.replaceGroups(withGroupColor(this.tabs.groups, id, color))
   }
 
   setGroupCollapsed(id: string, collapsed: boolean): TabGroupInfo[] {
-    return this.replaceGroups(withGroupCollapsed(this.groups, id, collapsed))
+    return this.replaceGroups(withGroupCollapsed(this.tabs.groups, id, collapsed))
   }
 
   /** Dissolving keeps the tabs: a group is an arrangement, and deleting the pages with it is not asked for. */
@@ -1480,15 +1419,14 @@ export class BrowserManager {
     for (const tab of this.tabs.values()) {
       if (tab.groupId === id) tab.groupId = ''
     }
-    return this.replaceGroups(withoutGroup(this.groups, id))
+    return this.replaceGroups(withoutGroup(this.tabs.groups, id))
   }
 
   private replaceGroups(next: TabGroupInfo[]): TabGroupInfo[] {
-    this.groups.length = 0
-    this.groups.push(...next)
+    this.tabs.replaceGroups(next)
     this.publish()
     this.scheduleSave()
-    return copyGroups(this.groups)
+    return copyGroups(this.tabs.groups)
   }
 
   /** Pin or unpin one tab. Pinning clears group membership; the fixed strip is not inside a group. */
@@ -1543,18 +1481,19 @@ export class BrowserManager {
     const queue = order.map((tabId) => this.tabs.get(tabId)).filter((record): record is TabRecord => record !== undefined && !record.agent)
     if (queue.length !== users.length) return
     let cursor = 0
-    const next = new Map<number, TabRecord>()
+    const ordered: number[] = []
     for (const record of records) {
       if (record.agent) {
-        next.set(record.id, record)
+        ordered.push(record.id)
         continue
       }
       const replacement = queue[cursor]
       cursor += 1
-      if (replacement !== undefined) next.set(replacement.id, replacement)
+      if (replacement !== undefined) ordered.push(replacement.id)
     }
-    this.tabs.clear()
-    for (const [tabId, record] of next) this.tabs.set(tabId, record)
+    // Reordering is not closing: `reorder` rebuilds the entries and leaves presence, activeId and the
+    // hang state untouched (#176). A clear + set here wiped all three.
+    this.tabs.reorder(ordered)
   }
 
   listTabs(): TabInfo[] {
@@ -1562,14 +1501,14 @@ export class BrowserManager {
   }
 
   activeTab(): TabInfo | null {
-    const active = this.activeId == null ? null : this.tabs.get(this.activeId)
+    const active = this.tabs.activeId === null ? null : this.tabs.get(this.tabs.activeId)
     return active ? this.info(active) : null
   }
 
   /** The active tab of the focused window, or null: attention is only attention while the browser is in front. */
   frontTabId(): number | null {
     if (!this.win.isFocused() || this.win.isMinimized()) return null
-    return this.activeId
+    return this.tabs.activeId
   }
 
   /** The facts the recorder needs about one tab, read now rather than copied at creation. */
@@ -1604,7 +1543,7 @@ export class BrowserManager {
     const urls = users
       .map((record) => record.suspendedUrl ?? record.url)
       .filter((url) => url !== '' && url !== 'about:blank' && !url.startsWith('aster://'))
-    const at = users.findIndex((record) => record.id === this.activeId)
+    const at = users.findIndex((record) => record.id === this.tabs.activeId)
     this.replacingTabs = true
     try {
       for (const record of affected) this.closeTab(record.id)
@@ -1633,21 +1572,21 @@ export class BrowserManager {
   }
 
   getTab(id?: number) {
-    const target = id == null ? this.activeId : id
+    const target = id == null ? this.tabs.activeId : id
     return target == null ? null : this.tabs.get(target) ?? null
   }
 
   accessibleToAgent(id: number): boolean {
     const record = this.tabs.get(id)
     if (!record) return false
-    return record.agent || id === this.activeId
+    return record.agent || id === this.tabs.activeId
   }
 
   /** The owner rule: own tabs, plus the active tab for the built-in agent or a granted external session. */
   accessibleToCaller(caller: string, id: number, grant?: ExternalGrant, externalActiveId?: number | null): boolean {
     const record = this.tabs.get(id)
     if (!record) return false
-    const activeId = grant === undefined ? this.activeId : externalActiveId ?? null
+    const activeId = grant === undefined ? this.tabs.activeId : externalActiveId ?? null
     return accessFor(
       caller,
       {
@@ -1764,7 +1703,6 @@ export class BrowserManager {
 
   private static readonly CLOSED_STACK_LIMIT = 12
 
-  private readonly presence = new Map<number, AgentState>()
   private presenceSeq = 0
 
   /**
@@ -1774,11 +1712,11 @@ export class BrowserManager {
    * return value is choosing to lose the information, which is at least a visible choice.
    */
   applyPresence(tabId: number, event: AgentEvent): PresenceResult {
-    const current = this.presence.get(tabId) ?? 'idle'
+    const current = this.tabs.presenceOf(tabId) ?? 'idle'
     const result = next(current, event)
     if (!result.ok) return { ok: false, reason: result.code }
     if (result.state !== current) {
-      this.presence.set(tabId, result.state)
+      this.tabs.setPresence(tabId, result.state)
       this.emitPresence()
       this.refreshAgentOverlay()
     }
@@ -1798,7 +1736,9 @@ export class BrowserManager {
    */
   settlePresenceAfterStop(): number {
     let settled = 0
-    for (const [tabId, state] of [...this.presence]) {
+    for (const tabId of [...this.tabs.keys()]) {
+      const state = this.tabs.presenceOf(tabId)
+      if (state === undefined) continue
       if (!shouldSettleAfterStop(state)) continue
       if (this.applyPresence(tabId, SETTLE_EVENT_ON_STOP).ok) settled += 1
     }
@@ -1877,8 +1817,6 @@ export class BrowserManager {
    * not a question a person can answer. `page-hang.ts` decides that a second tab takes the dialog over.
    */
   hangSink: ((dialog: { title: string; body: string; since: number } | null) => void) | null = null
-  private hangState: HangState = initialHangState()
-  private hangTimer: NodeJS.Timeout | null = null
 
   /** What the panel reads when it opens. The sequence number is what stops a stale answer overwriting a push. */
   presenceSnapshot(): { seq: number; tabs: Record<number, Presence> } {
@@ -1886,7 +1824,7 @@ export class BrowserManager {
     // Every open tab, not just the ones an event has touched: the return type says each tab has a state, and a
     // map that omits the untouched ones makes the type a comfort rather than a contract. A tab nobody has
     // touched is idle, which is a fact about it, not a missing value.
-    for (const id of this.tabs.keys()) tabs[id] = presenceOf(this.presence.get(id) ?? 'idle')
+    for (const id of this.tabs.keys()) tabs[id] = presenceOf(this.tabs.presenceOf(id) ?? 'idle')
     return { seq: this.presenceSeq, tabs }
   }
 
@@ -1902,45 +1840,25 @@ export class BrowserManager {
    * dialog that is only evaluated when an event arrives would never appear for a page that hangs and stays silent.
    */
   private noteHang(tabId: number, type: 'unresponsive' | 'responsive'): void {
-    const at = Date.now()
-    this.hangState = applyHangEvent(this.hangState, { type, tabId, at })
-    this.clearHangTimer()
-    if (this.hangState.phase !== 'hanging' || this.hangState.since === null) {
-      this.publishHang()
-      return
-    }
-    const delay = Math.max(0, this.hangState.since + HANG_GRACE_MS - at)
-    this.hangTimer = setTimeout(() => {
-      this.hangTimer = null
-      if (dialogDue(this.hangState, Date.now())) this.publishHang()
-    }, delay)
-    this.hangTimer.unref()
+    this.tabs.hangEvent({ type, tabId, at: Date.now() })
   }
 
   /** The user's answer to the dialog: keep waiting, or end the page. */
   hangAction(op: 'wait' | 'stop'): HangActionResult {
     if (op === 'wait') {
-      this.hangState = chooseWait(this.hangState)
-      this.clearHangTimer()
-      this.publishHang()
+      this.tabs.waitHang()
       return { stopped: false, reason: 'waiting' }
     }
-    const result = chooseStop(this.hangState)
+    const result = chooseStop(this.tabs.hangState)
     // Closing the tab is the "end it" Chromium offered: the renderer is stuck, so asking it to stop loading is a
     // message it may never process. `closeTab` also clears this same state and republishes null.
     if (result.stopped) this.closeTab(result.tabId)
     return result
   }
 
-  private clearHangTimer(): void {
-    if (this.hangTimer !== null) {
-      clearTimeout(this.hangTimer)
-      this.hangTimer = null
-    }
-  }
 
   private publishHang(): void {
-    this.hangSink?.(hangDialog(this.hangState))
+    this.hangSink?.(hangDialog(this.tabs.hangState))
   }
 
   takeOverTab(id: number): TabInfo {
@@ -2063,7 +1981,7 @@ export class BrowserManager {
     if (!record.view.webContents.isDestroyed()) {
       void record.view.webContents.loadURL('about:blank').catch(() => undefined)
     }
-    if (this.activeId === record.id) {
+    if (this.tabs.activeId === record.id) {
       this.win.contentView.removeChildView(record.view)
       this.win.webContents.focus()
     }
@@ -2205,7 +2123,7 @@ export class BrowserManager {
     const alive = !wc.isDestroyed()
     return {
       id: record.id,
-      active: record.id === this.activeId,
+      active: record.id === this.tabs.activeId,
       pinned: record.pinned,
       agent: record.agent,
       agentNeeds: record.agent || this.splitId === record.id,
@@ -2236,7 +2154,7 @@ export class BrowserManager {
 
   setContentBounds(bounds: Rect): void {
     this.contentBounds = bounds
-    const active = this.activeId == null ? null : this.tabs.get(this.activeId)
+    const active = this.tabs.activeId === null ? null : this.tabs.get(this.tabs.activeId)
     if (active) this.applyBounds(active.view)
     const area = this.pageAreaFor(this.quickLookParentId)
     if (area !== null) this.quickLook?.relayout(area)
@@ -2386,7 +2304,7 @@ export class BrowserManager {
     // Private tabs are not saved. A session file that lists the pages somebody opened privately is the
     // one place where "private" would be a lie that survives a restart.
     const records = [...this.tabs.values()].filter((tab) => !tab.private && (!isNewTabUrl(tab.url) || tab.pinned || tab.groupId !== ''))
-    const activeIndex = Math.max(0, records.findIndex((tab) => tab.id === this.activeId))
+    const activeIndex = Math.max(0, records.findIndex((tab) => tab.id === this.tabs.activeId))
     return {
       // A suspended tab is saved at the address it will come back to, not at the about:blank it is
       // sitting on.
@@ -2754,7 +2672,7 @@ export class BrowserManager {
    * visible in the returned state, which is what the UI renders.
    */
   setSplit(id: number | null): number | null {
-    if (id !== null && (id === this.activeId || !this.tabs.has(id))) return this.splitId
+    if (id !== null && (id === this.tabs.activeId || !this.tabs.has(id))) return this.splitId
     this.splitId = id
     for (const record of this.tabs.values()) this.applyBounds(record.view)
     // The card was laid out inside the active pane; a split moves that pane to the left half.
@@ -2804,13 +2722,13 @@ export class BrowserManager {
    * an exception in place of a sentence.
    */
   activePageContents(): Electron.WebContents | null {
-    const record = this.activeId == null ? null : this.tabs.get(this.activeId)
+    const record = this.tabs.activeId === null ? null : this.tabs.get(this.tabs.activeId)
     if (!record || record.view.webContents.isDestroyed()) return null
     return record.view.webContents
   }
 
   stepZoom(direction: 1 | -1): number {
-    const record = this.activeId == null ? null : this.tabs.get(this.activeId)
+    const record = this.tabs.activeId === null ? null : this.tabs.get(this.tabs.activeId)
     if (!record || record.view.webContents.isDestroyed()) return 1
     const url = record.view.webContents.getURL()
     const next = stepZoom(this.zoomStore?.levelFor(url) ?? 1, direction)
@@ -2821,7 +2739,7 @@ export class BrowserManager {
 
   /** Back to 100%, forgetting the site's level. */
   resetZoom(): number {
-    const record = this.activeId == null ? null : this.tabs.get(this.activeId)
+    const record = this.tabs.activeId === null ? null : this.tabs.get(this.tabs.activeId)
     if (!record || record.view.webContents.isDestroyed()) return 1
     this.zoomStore?.setLevel(record.view.webContents.getURL(), 1)
     record.view.webContents.setZoomFactor(1)
@@ -2900,7 +2818,7 @@ export class BrowserManager {
   }
 
   private publish(): void {
-    this.emit({ type: 'tabs', tabs: this.listTabs(), activeId: this.activeId, groups: this.listGroups() })
+    this.emit({ type: 'tabs', tabs: this.listTabs(), activeId: this.tabs.activeId, groups: this.listGroups() })
   }
 
   private scheduleSave(): void {

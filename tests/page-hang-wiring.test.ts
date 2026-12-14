@@ -33,12 +33,16 @@ const handlerCorpus = (): string => {
 }
 
 test('browser-manager listens to both reports and feeds the state machine', () => {
+  // #176 moved the state machine into TabStore; the listener stays in the manager and the reducer stays
+  // in page-hang, so the four hops now span two files.
   const manager = code(read('src/main/browser-manager.ts'))
-  assert.match(manager, /import\s*\{[\s\S]*?applyHangEvent[\s\S]*?\}\s*from '\.\/page-hang'/, 'page-hang is not imported')
+  const store = code(read('src/main/tab-store.ts'))
+  assert.match(store, /import\s*\{[\s\S]*?applyHangEvent[\s\S]*?\}\s*from '\.\/page-hang'/, 'page-hang is not imported')
   assert.match(manager, /wc\.on\('unresponsive'/, 'no unresponsive listener: a hang would be silent')
   assert.match(manager, /wc\.on\('responsive'/, 'no responsive listener: a recovered page would leave its dialog up')
-  assert.match(manager, /applyHangEvent\(/, 'the events are heard but never applied')
-  assert.match(manager, /dialogDue\(/, 'the grace period is not consulted, so the row would appear instantly')
+  assert.match(manager, /\.hangEvent\(/, 'the events are heard but never handed to the state machine')
+  assert.match(store, /applyHangEvent\(/, 'the store keeps a hang state it never advances')
+  assert.match(store, /dialogDue\(/, 'the grace period is not consulted, so the row would appear instantly')
 })
 
 test('the dialog is broadcast, and the answer comes back through one channel', () => {
@@ -62,8 +66,13 @@ test('the renderer draws the prompt and both buttons answer main', () => {
 })
 
 test('closing the hung tab withdraws its question', () => {
+  // The reset moved with the state: `TabStore.delete` is now the one place that knows a tab is gone.
   const manager = code(read('src/main/browser-manager.ts'))
   const close = /closeTab\(id: number\): void \{[\s\S]*?\n  \}/.exec(manager)
   assert.ok(close !== null, 'closeTab is missing')
-  assert.match(close[0], /initialHangState\(\)/, 'a closed tab leaves the dialog pointing at a tab that no longer exists')
+  assert.match(close[0], /this\.tabs\.delete\(/, 'closeTab no longer removes the tab through the store')
+  const store = code(read('src/main/tab-store.ts'))
+  const del = /override delete\(id: number\): boolean \{[\s\S]*?\n  \}/.exec(store)
+  assert.ok(del !== null, 'TabStore.delete is missing')
+  assert.match(del[0], /resetHang\(\)/, 'a closed tab leaves the dialog pointing at a tab that no longer exists')
 })

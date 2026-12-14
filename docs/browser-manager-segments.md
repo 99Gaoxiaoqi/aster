@@ -15,28 +15,28 @@ when the two differ. To change a line, change the code and regenerate.
 | call sites in this file, outside the segment | `.name(` occurrences of the segment methods in this same file but outside its line range. The first column counts who is *outside*; this one counts who is *above and below* - the callers that a move has to re-point |
 | verdict | the worse of three dimensions: crossing at most 2, no outside caller and at most 2 same-file callers is a move; 3-6 on either call count, or any outside caller, needs a port designed first; more needs the shape written down |
 
-The class runs from line 254 to 2922 and holds 139 methods,
+The class runs from line 205 to 2840 and holds 138 methods,
 calling 10 module-level functions of the same file.
 
 ## Segments
 
 | segment | lines | methods | sibling calls (inside / crossing) | state fields | call sites outside | call sites in this file | external | verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 318-325 | 6 | 2 | 0 / **0** | 1 | **4** | **0** | (none) | needs a port designed first |
-| 318-453 | 50 | 15 | 1 / **1** | 11 | **18** | **8** | electron profiles | write the shape down first |
-| 455-892 | 395 | 14 | 8 / **21** | 32 | **31** | **24** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-tabs agent-visuals electron link-status-view node:path page-tools pages profiles selection-surface tab-owner types user-groups | write the shape down first |
-| 904-957 | 36 | 4 | 0 / **1** | 2 | **1** | **4** | profiles tab-sleep-view tab-wake | needs a port designed first |
-| 965-989 | 13 | 3 | 0 / **0** | 2 | **2** | **1** | (none) | needs a port designed first |
-| 1012-1104 | 58 | 9 | 1 / **3** | 2 | **28** | **0** | agent-presence tab-lookup | needs a port designed first |
-| 1106-1260 | 129 | 6 | 2 / **17** | 12 | **9** | **9** | electron profiles quick-look quick-look-view split-layout | write the shape down first |
-| 1262-1736 | 372 | 32 | 15 / **28** | 18 | **102** | **19** | agent-presence clear-tabs node:path page-hang profiles site-search-probe tab-drag tab-ownership tab-reconcile types user-groups | write the shape down first |
-| 1776-2281 | 348 | 29 | 16 / **32** | 20 | **55** | **12** | agent-presence electron input-probe link-routes page-hang pages record-protocol record-script tab-lifecycle | write the shape down first |
-| 2283-2772 | 473 | 11 | 5 / **27** | 30 | **51** | **6** | activity-log agent-cursor agent-page-view agent-pointer agent-presence browser-identity confirm-tab context-menu electron node:crypto profiles quick-look tidy types window-open | write the shape down first |
-| 2782-2921 | 110 | 10 | 1 / **4** | 15 | **4** | **63** | agent-presence quick-look split-layout types zoom | write the shape down first |
+| 271-278 | 6 | 2 | 0 / **0** | 1 | **4** | **0** | (none) | needs a port designed first |
+| 271-406 | 50 | 15 | 1 / **1** | 11 | **18** | **8** | electron profiles | write the shape down first |
+| 408-844 | 394 | 14 | 8 / **21** | 29 | **31** | **24** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-tabs agent-visuals electron link-status-view node:path page-tools pages profiles selection-surface tab-owner tab-record types user-groups | write the shape down first |
+| 856-909 | 36 | 4 | 0 / **1** | 2 | **1** | **4** | profiles tab-sleep-view tab-wake | needs a port designed first |
+| 917-941 | 13 | 3 | 0 / **0** | 2 | **2** | **1** | (none) | needs a port designed first |
+| 964-1049 | 51 | 9 | 1 / **3** | 1 | **29** | **0** | agent-presence | needs a port designed first |
+| 1051-1205 | 129 | 6 | 2 / **17** | 10 | **9** | **9** | agent-presence electron profiles quick-look quick-look-view split-layout | write the shape down first |
+| 1207-1675 | 366 | 32 | 15 / **25** | 14 | **102** | **20** | agent-presence clear-tabs node:path profiles site-search-probe tab-drag tab-ownership tab-reconcile tab-record types user-groups | write the shape down first |
+| 1714-2199 | 330 | 28 | 12 / **32** | 16 | **55** | **11** | agent-presence electron input-probe link-routes page-hang pages record-protocol record-script tab-lifecycle | write the shape down first |
+| 2201-2690 | 473 | 11 | 5 / **27** | 29 | **51** | **6** | activity-log agent-cursor agent-page-view agent-pointer agent-presence browser-identity confirm-tab context-menu electron node:crypto profiles quick-look tab-record tidy types window-open | write the shape down first |
+| 2700-2839 | 110 | 10 | 1 / **4** | 14 | **4** | **63** | agent-presence quick-look split-layout types zoom | write the shape down first |
 
 ## The seams
 
-The cheapest internal cut that leaves at least three methods on its left sits after `setShortcutBinder` (line 325): **0** calls would cross it, with 3 methods on one side and 136 on the other.
+The cheapest internal cut that leaves at least three methods on its left sits after `setShortcutBinder` (line 278): **0** calls would cross it, with 3 methods on one side and 135 on the other.
 
 The median boundary in this file crosses **59** calls. A file with a seam has boundaries near zero in the middle as well as at the ends; a low number only at the very start is a preamble, not a seam.
 
