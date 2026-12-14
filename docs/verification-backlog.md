@@ -1022,3 +1022,49 @@ page-selection-noel:137 · private-window-prompt:101                      共 6 
 **不剥行尾 `//`、也不会在行中开块**。所以它们的错误方向是**假红**（把注释里的字当成代码），不是假绿：
 窗口不会因此变短，`assert.equal(x, false)` 也不会因此通过。方向安全 ⇒ 不改；点名是为了让"收口了多少个"能对上账——
 按"23 个"去数会数到 29，然后以为漏了。
+
+## Z. 像素验证在这台机器上不可用（三条通道都返回同一张空白帧）
+
+**2026-12-14 现量。** 起因是 `#95` 的 C2「截图逐格不变」：三套通道拍出来的图和界面对不上。
+
+三条通道、同一台机器、三个不同构建/三个不同 profile：
+
+```
+CDP  Page.captureScreenshot（shell 页 target；visibilityState=visible、hasFocus=true、bringToFront）
+     1440×920 · 13px 步长扫全图 **33 种颜色** · 采样的每个点都是 #f5f5f5（空白页）
+     改 body/html 背景 #ff0000、面板 padding ±12/40px、面板背景 #00ff00、面板与 html 的 display 切换、
+     html opacity 0.999、fromSurface:false、captureBeyondViewport:true ⇒ **哈希一律不变**
+     唯一会变的一张操作：`document.body.innerHTML = '<h1>XXXX</h1>'`（52b52c18… → d3785e5d…）
+     ⇒ 传输是通的，"当前页面"没有被合成进这张图
+PrintWindow（scripts/capture-window.ps1，PW_RENDERFULLCONTENT）
+     1456×928 · 面板 opacity 0.5 前后 **0 个像素不同**
+主进程 webContents.capturePage()（dev-only，见下）
+     1440×920 · 33 种颜色 · 与 CDP 那张同尺寸同体积（18,021 字节）
+```
+
+起窗方式也换过，不改结论：`ShowWindow(SW_RESTORE)+SetForegroundWindow`、`MoveWindow` 真改尺寸、
+`--disable-features=CalculateNativeWinOcclusion`、`--disable-renderer-backgrounding`、
+`--disable-backgrounding-occluded-windows`、`--disable-gpu --disable-gpu-compositing`。
+
+**结论**：不是"布局没变"，是这台机器/这套起窗方式下**窗口的合成结果拿不到**。
+凡是以截图为判据的验收，在这一点解决之前都只能退化为"逐字相同 + tsc + 套件"，并在这里记一条开口。
+
+复活的判据（任何一条成立即说明通道活了）：拍一张图，**先断言图里有界面**。采样参数与阈值都做成参数，不写常数：
+
+```
+--stride 13 · --min-colors 100（默认）· --probe 8
+空帧基准，三个数各自量在哪一版：
+  33 种颜色 / 8 个采样点全 #f5f5f5    scripts/panel-shot.mjs（0c9aad7）+ 逐点采样
+  18,021 字节                        同一张图，与 CDP 那张同尺寸同体积
+  0 像素差（1456×928）               scripts/capture-window.ps1，在 391203e 上现量
+```
+
+判据：颜色种类数 ≥ `--min-colors` **且** `--probe` 个采样点里至少一个不是 `#f5f5f5`，两个条件都印在输出里；
+同一态再比差异时必须配一条负对照（同态两次逐字相同），否则“零差异”可能只是“每次都一样地空”。
+只比哈希、不先证"图里有界面"的截图判据，永远会因为两张空白图相同而"通过"。
+
+其余细节（四态、两条对照、缺席证明、五条边界）见 `docs/panel-fixture.md`——一份事实一个地方。
+
+工具（dev-only，普通构建里不存在）：
+`src/renderer/src/dev/panel-fixture.ts`（四态灌入）· `src/main/ipc/test-hooks.ts` 的 `schedulePanelCapture`
+（`ASTER_PANEL_CAPTURE=<file>` 起窗即拍）· `scripts/check-fixture-absent.mjs`（两个方向证明它不在普通构建里）。

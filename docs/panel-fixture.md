@@ -1,0 +1,93 @@
+# The agent panel's dev-only scene setter
+
+The agent panel is the largest renderer surface in this repo, and the one thing every split of it has to
+prove is "the picture did not change". A fresh profile shows it empty, and the states that matter (messages,
+tool rows, a draft under a card) need a real agent turn - an engine, a backend, and a conversation. Until now
+that meant nobody could pose those states on purpose, so a move was verified by `tsc` and by reading code.
+
+This is the fixture that poses them. It is **not shipped**: the entry does not exist in a normal build.
+
+## 1. What it is
+
+A compile-time constant, `__ASTER_PANEL_FIXTURE__`, defined in `electron.vite.config.ts` for both the renderer
+and the main bundle as `process.env.ASTER_PANEL_FIXTURE === '1'`. In `src/renderer/src/main.tsx`:
+
+```ts
+if (__ASTER_PANEL_FIXTURE__) void import('./dev/panel-fixture')
+```
+
+A normal build substitutes a literal `false`, so the branch is dead and the bundler never emits the chunk.
+The module sets `window.__asterPanelFixture(name)`; a script calls it, the store is filled, the panel renders.
+
+## 2. How to run it
+
+```bash
+ASTER_PANEL_FIXTURE=1 npm run build
+ASTER_USER_DATA=<temp dir> node_modules/electron/dist/electron.exe . --remote-debugging-port=9499
+```
+
+Then either script below, with `--port 9499`.
+
+## 3. The four states
+
+```
+empty     no messages, panel and composer present - the welcome surface
+messages  six messages (user 2 / assistant 3 / tool 1) + one question card + one queue item + an EngineFailure
+tools     three tool rows (running / done / error) between two short replies
+typing    `messages`, then a real Input.insertText into the composer - the draft lives in the composer's own
+          useState, so it can only arrive through an input event, and this is the state where a draft and a
+          card are on screen at once
+```
+
+## 4. The two scripts, and the control each one owes
+
+`scripts/panel-dom.mjs` - a structural reading. JSON with counts (messages / users / assistants / tool rows /
+tool errors / cards / queue items / empty state), boxes for the panel, scroller, composer, textarea and last
+message, computed `display`/`visibility`/`opacity`, and the scroll height. Keys are written in a **fixed order**
+(not sorted: sorting would turn every future field addition into a whole-file diff), boxes are rounded, and
+nothing in it is a timestamp or a per-run id.
+
+```
+--repeat 2                       negative control: the same state twice must be byte-identical
+--control remove-message         positive control: messages 6 -> 5 (users 2 -> 1)
+--control panel-width            positive control: panel width 380 -> 392
+                                (run again without --control: back to 6 / 380)
+```
+
+`scripts/panel-shot.mjs` - the pixel channel, through `Page.captureScreenshot`. On this machine it returns a
+blank frame; see §Z of `docs/verification-backlog.md`. It stays because it is the path that will work once the
+capture problem is solved, and because it carries its own positive control (`--control`: a 2px change must be
+visible, or the tool reports that it cannot see and fails).
+
+## 5. Proving it is not in a normal build
+
+```bash
+node scripts/check-fixture-absent.mjs
+```
+
+Builds three times and greps the whole of `out/` for the marker `PANEL-FIXTURE-4F1A`:
+
+```
+normal build                       0 files
+ASTER_PANEL_FIXTURE=1              out/main/index.js and out/renderer/assets/panel-fixture-*.js
+rebuilt without the flag           0 files
+```
+
+`tests/panel-fixture-guard.test.ts` pins the three ways that could rot without a rebuild: the define turning
+into a constant, a second static import of the fixture, and the check script searching for a string the
+fixture no longer contains.
+
+## 6. What this cannot show
+
+```
+colour            a --dom reading has no colour in it
+anti-aliasing     no glyph or edge rendering
+2px spacing       boxes are rounded to whole pixels, and a 2px change inside a box is invisible here
+stacking          an element behind another still reports the same box
+the pixel channel itself is broken on this machine today (§Z), so "no visual change" is not established by
+                  any screenshot taken here until that is fixed
+```
+
+The boundary is the point: this instrument answers "is the same structure in the same place", which is what a
+move has to preserve. It does not answer "does it look the same", and no reading here should be quoted as if
+it did.

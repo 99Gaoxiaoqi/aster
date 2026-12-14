@@ -90,6 +90,9 @@ const configuredEntries = (): string[] => {
  */
 // Empty: the ad-blocker engine and its store are on the request path now, so no record is honest.
 const AWAITING_WIRING: Record<string, string> = {
+  'src/renderer/src/dev/panel-fixture.ts':
+    'dev-only scene setter for the agent panel (#124). Its one importer is src/renderer/src/main.tsx, as a guarded dynamic import; this gate reads static import statements, so it cannot see that edge - but the edge is real in a build made with ASTER_PANEL_FIXTURE=1 and absent in every other build, which scripts/check-fixture-absent.mjs proves in both directions. It waits on nothing: a static import is exactly what would put the chunk in every production bundle',
+
   'src/renderer/src/page-layers.ts':
     'the table is read by the gate in tests/page-layers.test.ts, never by src/renderer/src at runtime: each row names the file and the expression that already carries its disposition out, so importing the table into the app would add a dependency that does nothing. It waits on nothing - it is a registry of decisions, like ACTIONS in src/shared/actions.ts, and the day a row needs a shared helper, that helper is what gets imported',
 
