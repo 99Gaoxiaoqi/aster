@@ -277,7 +277,7 @@ const GRANDFATHERED = new Map([
   ['main/browser-manager.ts', 2572],
   ['agent/index.ts', 1846],
   ['renderer/src/messages.ts', 1972],
-  ['renderer/src/agent-panel.tsx', 1142]
+  ['renderer/src/agent-panel.tsx', 1084]
 ])
 const overCeiling = []
 const shrunk = []

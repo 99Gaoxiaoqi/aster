@@ -75,7 +75,9 @@ test('the url cell stays on one line and ellipsizes', () => {
 })
 
 test('the reply renderer hands every cell its full text as a title', () => {
-  const source = read('src/renderer/src/agent-panel.tsx')
+  // The cells moved to their own module in #95, so both files are read: the panel still has to hand
+  // react-markdown the right components, and the parts file has to be the one that adds title/url-cell.
+  const source = read('src/renderer/src/agent-panel.tsx') + read('src/renderer/src/agent-panel-parts.tsx')
   assert.match(
     source,
     /components=\{\{ td: MarkdownTableCell, th: MarkdownTableHeader \}\}/,
