@@ -42,8 +42,10 @@ Usage: node scripts/lane-check.mjs [--out <dir>] [--concurrency N] [--no-suite]
   --no-suite        skip the suite while its slot is busy (summary says SKIPPED, exit 2)
   -h, --help        this text
 
-Cells: frozen values, four gates, tsc node/web/test, build, suite, porcelain before/after.
-Tracked files are never written. The build goes to <out>/build, not the repository's out/.`)
+Cells: frozen values, in-flight merge, four gates, tsc node/web/test, build, suite, porcelain
+before/after. An in-flight merge makes the summary INCOMPLETE and exits non-zero: readings on a
+half-merged tree are not readings. Tracked files are never written. The build goes to
+<out>/build, not the repository's out/.`)
 }
 
 function parseArgs(argv) {
@@ -180,6 +182,19 @@ addCell(
   before.clean ? [] : before.text.trim().split(String.fromCharCode(10)).slice(0, 5).map((line) => `${line} (porcelain-before.log:1)`)
 )
 
+// ---- in-flight merge: a half-merged tree must not read as a lane.
+const mergeHeadResult = gitOutput(['rev-parse', '-q', '--verify', 'MERGE_HEAD'])
+const mergeHead = mergeHeadResult.code === 0 ? mergeHeadResult.text.trim() : 'none'
+const mergeInFlight = mergeHead !== 'none'
+writeLog('merge-head', `${mergeHead}\n`)
+addCell(
+  'merge',
+  !mergeInFlight,
+  mergeInFlight ? `IN-FLIGHT ${mergeHead.slice(0, 8)}` : 'none',
+  'merge-head.log:1',
+  mergeInFlight ? [`MERGE_HEAD ${mergeHead}; readings on this tree are not trustworthy (merge-head.log:1)`] : []
+)
+
 // ---- frozen values: the same logicLines the gate uses, read from its source rather than copied.
 let frozenRows = []
 let frozenOk = true
@@ -300,7 +315,10 @@ addCell(
 
 // ---- suite: one slot, auto concurrency from free memory.
 let suiteSkipped = false
-if (!options.suite) {
+if (mergeInFlight) {
+  suiteSkipped = true
+  addCell('suite', true, 'SKIPPED (MERGE_HEAD present)', 'merge-head.log:1', [])
+} else if (!options.suite) {
   suiteSkipped = true
   addCell('suite', true, 'SKIPPED (--no-suite)', null, [])
 } else {
@@ -340,10 +358,11 @@ addCell(
 
 // ---- summary: one reading-head line, then the rows that do not fit on one line.
 const failed = cells.filter((cell) => !cell.ok)
+const otherFailed = failed.filter((cell) => cell.name !== 'merge')
 const cellText = cells
   .map((cell) => `${cell.name} ${cell.summary}${cell.ref ? `[${cell.ref}]` : ''}`)
   .join(' · ')
-const verdict = failed.length > 0 ? 'FAIL' : suiteSkipped ? 'INCOMPLETE' : 'PASS'
+const verdict = mergeInFlight ? 'INCOMPLETE' : failed.length > 0 ? 'FAIL' : suiteSkipped ? 'INCOMPLETE' : 'PASS'
 console.log(`lane-check ${head}[head.log:1] tree=${tree}[head.log:2] · ${verdict} · ${cellText} · raw ${OUT}`)
 
 if (frozenRows.length > 0) {
@@ -360,6 +379,6 @@ if (frozenRows.length > 0) {
 for (const cell of failed) {
   for (const detail of cell.details) console.log(`RED ${cell.name}: ${detail}`)
 }
-if (suiteSkipped) console.log('RED suite: SKIPPED by --no-suite; this run is not green')
+if (suiteSkipped) console.log(`RED suite: SKIPPED by ${mergeInFlight ? 'MERGE_HEAD' : '--no-suite'}; this run is not green`)
 console.log(`raw: ${OUT}`)
-process.exit(failed.length > 0 ? 1 : suiteSkipped ? 2 : 0)
+process.exit(otherFailed.length > 0 ? 1 : mergeInFlight || suiteSkipped ? 2 : 0)
