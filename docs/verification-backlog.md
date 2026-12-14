@@ -780,6 +780,90 @@ FIFO（2026-12-13 试到这一步停下，#123）——下一个人不必再走�
 与哪一条同族　这是**“出口建了没人接”的返回值版**。“有模块 ≠ 功能生效”是**调用不存在**；
 这里是调用存在、返回值没人接——同一个坑的两种形状。
 
+## Y. `window.includes(代码片段)` 这类 wiring 断言：注释就能满足它（记录，修了两处，两层）
+
+形态　一个 wiring 测试读源文件、切出一个窗口、然后 `assert.ok(window.includes('这行代码'))`。窗口**没有剥注释**时，
+这条断言等价于“这段文字在文件里出现过”，不是“这行还在跑”。最普通的中间态就能满足它：
+
+```
+    // return tabIdOfWebContents(this.tabs, contentsId)
+    return null
+```
+
+实测　三处，都先 `tsc -p tsconfig.test.json --noEmit` 拿到 exit 0，所以红/绿都不是类型错误顶出来的：
+
+```
+tests/tab-lookup.test.ts（今晚新写）      委托行注释掉 + `return null` ⇒ 修前 **7 pass / 0 fail（绿）**
+                                         修后（过 codeOnly）⇒ not ok 7，6 pass / 1 fail
+tests/agent-wake-wiring.test.ts（旧文件）  `createTab` 里 `if (options.agent === true …) this.applyWakeBudget(id)`
+                                         注释掉 ⇒ 修前 **3 pass / 0 fail**（这一行是“agent 标签建页前先问预算”的**唯一**守卫）
+tests/agent-wake-wiring.test.ts（A 段那条）`applyWakeBudget` 的 `return wakeForTab(...)` 注释掉 + `return []`
+                                         修前绿；修后 not ok 3（`a tab parked on about:blank is not suspended…`）
+                                         同一个文件把委托整行删掉 + `return []` ⇒ 也是 not ok 3（两向都红）
+第二层（行尾注释）  剥整行注释挡不住“注释里写着旧代码”，同一个中间态的另一种写法：
+
+```
+委托行换成 `return null // return tabIdOfWebContents(this.tabs, contentsId)`
+  tests/tab-lookup.test.ts        修前（过 codeOnly 仍判 `includes`）⇒ **7 pass / 0 fail（绿）**——洞在
+  tests/agent-wake-wiring.test.ts 同上，`codeOnly(...).includes('wakeForTab(')` 也为真
+  ⇒ 改为“有效行恰好等于”后两处都红（委托体必须是 [签名行, `return …`, `}`] 三行），
+    红的是新那一条断言，报错把两行并列打出来：
+      + 'return [] // return wakeForTab(id, this.tabs, this.pinnedUrls?.() ?? [])'
+      - 'return wakeForTab(id, this.tabs, this.pinnedUrls?.() ?? [])'
+```
+
+范围　`tests/*wiring*.test.ts` 共 18 个，其中 **12 个**有代码字面量且不剥注释（扫描报告里写作 11，按它自己那张表逐行数是 12；
+差的一行是 `agent-wake-wiring`——它既是今晚 A 段改过的、也在这张表里）：
+
+```
+agent-wake-wiring 4 · agent-wiring 22 · appearance-wiring 6 · extensions-wiring 17 · find-bar-wiring 25
+page-hang-wiring 9 · permission-presence-wiring 3 · record-wiring 7 · schedule-wiring 4 · shell-page-wiring 9
+skill-recorder-wiring 7 · spaces-wiring 2
+（browser-wiring / ipc-wiring / ipc-assembly-wiring 没有代码字面量，不在这类里）
+（agent-wiring 里 `/status = 'idle'/` 在 src/agent/index.ts:2175 的注释里已经出现过——不是潜在，是现在就成立）
+```
+
+已修　两处，**两层修法**：
+
+```
+① 剥整行注释   `tests/support/source-window.ts` 的 `codeOnly(text)`（滤 `//` 整行与整块 `/* … */`；
+                行尾 `//` 不动，因为 `'aster://newtab'` 这种字面量会把窗口剪短）
+                用的地方：
+                  tests/tab-lookup.test.ts        bodyOf 切完片过 codeOnly
+                  tests/agent-wake-wiring.test.ts “委托还在”那条断言过 codeOnly
+② 逐行相等     同一文件的 `effectiveLines(text)`：去空行、trim、必须**恰好等于**期望的那几行
+                只用在“一行委托”这种方法体上（五个查找 + `applyWakeBudget`），不是通用写法：
+                “恰好等于”只在“这个体应该恰好这么短”成立时才成立，长方法体仍然靠 codeOnly
+```
+
+边界　`codeOnly` 挡的是“**整行被注释掉**”，不是“注释里出现该文本”。五条直接读数（`tests/source-window.test.ts`，
+每次改这个 helper 都会跑）：
+
+```
+整行 `//` 含被断言的文本         ⇒ 那一行被去掉                     洞被堵
+行尾 `//` 含被断言的文本         ⇒ 原样保留（连同注释）             洞还在，故意的 ⇒ 交给“逐行相等”关
+字符串里的 `//`（`aster://newtab`）⇒ 原样保留                        没有过度剥
+跨行块注释                       ⇒ 整块去掉                         洞被堵
+行中 `/*`（`text/html,*/*;q=0.5`）⇒ 原样保留                        没有过度剥
+```
+
+行中 `/*` 一律不碰是故意的：仓里 68 行含行中 `/*`（字符串、正则、URL、注释正文），当开头就会吞掉整行，
+窗口悄悄变短，而短窗口上的断言**会通过**——这是这一节唯一没有读数的坏法。所以行尾注释那个洞不靠改 `codeOnly` 关。
+
+未修　其余 **11** 个（12 减去 `agent-wake-wiring`），**今晚不修**。理由不是“不急”，是这一笔的差异面已经跨了
+`src/` `tests/` `docs/` 三处，一次改 12 个会把“搬了 5 个方法”这件事埋掉；而这一类的修法要逐个文件给**两次读数**（真调用在 ⇒ 绿，
+该调用被注释掉 ⇒ 红），那不是顺手能做完的。
+
+修法形状　`codeOnly(text)` 已经落在 `tests/support/source-window.ts`（和 `bodyOf`/`lineOf` 同一个文件：那一层就是
+“读源码窗口”的地方，下次不必再决定放哪）。所有 bodyOf 类窗口过它。样例已经有了：`tests/cpu-wiring.test.ts`
+本来就剥注释，它是“修好了长什么样”的样子。
+
+陷阱　剥注释之后如果有断言变红，**那条原本是靠注释里的文字通过的**。这条要单独报，
+不许把断言放宽到“注释也算”来让它变绿——那不是修，是把洞做大。
+
+与哪一条同族　“判据要能对整体形状成立，不是对我记住的字段名成立”（C27 之后立的）。这里同形：一条断言应当对
+“这行代码还在跑”成立，而不是对“这段文字出现过”成立；前者在注释里不成立，后者在注释里成立。
+
 ## 记录规则
 
 ```

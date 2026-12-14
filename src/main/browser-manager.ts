@@ -103,6 +103,7 @@ import { scrubUrl, type ActivityInput } from './activity-log'
 import { accessFor, decideOpenAgentTab, openTabRefusal, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
 import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
+import { processIdOf, tabIdOfProcess, tabIdOfWebContents, viewportOf, webContentsOf } from './tab-lookup'
 import { wakeForTab } from './tab-wake'
 import { createSources, type WindowSources } from './sources'
 
@@ -1166,24 +1167,16 @@ export class BrowserManager {
   }
 
   /**
-   * A tab's web contents, for the one caller that has to ask the session about its connection.
-   *
-   * Narrower than handing out the record: the certificate question needs `webContents.session`, and nothing
-   * else on this path should be able to reach a tab's internals through it.
-   */
-  /**
    * The tab a `webContents` id belongs to, or null when it is not one of ours.
    *
    * Needed because an IPC `event.sender` is a webContents, and every action of the selection bar arrives that
    * way: without this the handler would have to guess a tab from the payload, and a page can put anything in
    * a payload. The lookup answers with what the tab really is.
+   *
+   * The rule lives in `tab-lookup`; `tabForWebContents` below needs this one to stay callable on the class.
    */
   tabIdOfWebContents(contentsId: number): number | null {
-    for (const record of this.tabs.values()) {
-      if (record.view.webContents.isDestroyed()) continue
-      if (record.view.webContents.id === contentsId) return record.id
-    }
-    return null
+    return tabIdOfWebContents(this.tabs, contentsId)
   }
 
   /** The tab whose view is this webContents, for extension APIs that name tabs by webContents id. */
@@ -1233,35 +1226,27 @@ export class BrowserManager {
 
   /** A tab's viewport in CSS pixels, for placing something over the page. Null when there is no tab. */
   viewportOf(id: number): { width: number; height: number } | null {
-    const record = this.tabs.get(id)
-    if (!record || record.view.webContents.isDestroyed()) return null
-    const bounds = record.view.getBounds()
-    return { width: bounds.width, height: bounds.height }
+    return viewportOf(this.tabs, id)
   }
 
+  /**
+   * A tab's web contents, for the one caller that has to ask the session about its connection.
+   *
+   * Narrower than handing out the record: the certificate question needs `webContents.session`, and nothing
+   * else on this path should be able to reach a tab's internals through it.
+   */
   webContentsOf(id: number): Electron.WebContents | null {
-    const record = this.tabs.get(id)
-    if (!record || record.view.webContents.isDestroyed()) return null
-    return record.view.webContents
+    return webContentsOf(this.tabs, id)
   }
 
   /** The OS process behind a tab, so CPU samples can be attributed to it. */
   processIdOf(id: number): number | null {
-    const record = this.tabs.get(id)
-    if (!record || record.view.webContents.isDestroyed()) return null
-    try {
-      return record.view.webContents.getOSProcessId()
-    } catch {
-      return null
-    }
+    return processIdOf(this.tabs, id)
   }
 
   /** The tab id a process id belongs to, when it is one of ours. */
   tabIdOfProcess(pid: number): number | null {
-    for (const record of this.tabs.values()) {
-      if (this.processIdOf(record.id) === pid) return record.id
-    }
-    return null
+    return tabIdOfProcess(this.tabs, pid)
   }
 
   activate(id: number): TabInfo | null {

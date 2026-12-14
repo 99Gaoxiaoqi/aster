@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly, effectiveLines } from './support/source-window.js'
+
 /**
  * The wake budget must be asked on the path that creates an agent tab, before that tab's page loads.
  *
@@ -101,9 +103,15 @@ test('a tab parked on about:blank is not suspended, because that would be its ur
   assert.ok(body.includes("url === 'about:blank'"), 'the victim guard lost its about:blank clause: a tab parked there would be suspended with a blank url to restore')
   // Positive control: the guard is the one that reads the tab's current address, not some other check.
   assert.ok(body.includes('webContents.getURL()'), 'the window does not contain the url read the guard belongs to')
-  // And the class still reaches it: a guard in a module nobody calls would pass everything above.
-  assert.ok(
-    methodBody(SOURCE, 'private applyWakeBudget(').includes('wakeForTab('),
-    'the class no longer calls the moved budget, so the guard above can never run'
+  // And the class still reaches it: a guard in a module nobody calls would pass everything above. The body is
+  // checked as its exact effective lines, not with `includes`: `return [] // return wakeForTab(...)` keeps the
+  // text in the window while removing the call, and a trailing comment cannot be stripped without also cutting
+  // `'aster://newtab'`. This body is meant to be one hand-off, so "exactly the hand-off" is the honest check.
+  const handOff = methodBody(SOURCE, 'private applyWakeBudget(')
+  assert.ok(codeOnly(handOff).includes('wakeForTab('), 'the class no longer calls the moved budget, so the guard above can never run')
+  assert.deepEqual(
+    effectiveLines(handOff),
+    ['private applyWakeBudget(id: number): string[] {', 'return wakeForTab(id, this.tabs, this.pinnedUrls?.() ?? [])', '}'],
+    'applyWakeBudget is meant to be nothing but the wakeForTab hand-off, and its body is something else now'
   )
 });

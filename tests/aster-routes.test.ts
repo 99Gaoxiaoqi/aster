@@ -15,25 +15,39 @@
  * What it does not check: what a page looks like. That is the page modules' own tests.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import test from 'node:test'
+import test, { after, before } from 'node:test'
 
 import { createAsterHandler } from '../src/main/protocol/aster-router.js'
 
 const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (c) => c)
 
-/** A renderer root with the one file the new-tab page reads, so the route can answer. */
-const rendererRoot = (): string => {
+/**
+ * A renderer root with the one file the new-tab page reads, so the route can answer.
+ *
+ * Built in `before` and removed in `after`, not at module load. The first version called `mkdtempSync`
+ * inside the `deps` literal, which runs once when the file is imported and never cleaned up: every suite
+ * run left one `aster-routes-*` directory behind, and importing the file without running it created one
+ * for nothing. A test that creates a directory owns removing it, and "owns" has to mean the lifetime of
+ * the tests rather than the lifetime of the process.
+ */
+let rendererRootDir = ''
+
+before(() => {
   const dir = mkdtempSync(path.join(tmpdir(), 'aster-routes-'))
   writeFileSync(
     path.join(dir, 'newtab.html'),
     '<!doctype html><html><body><script id="newtab-data">{}</script></body></html>',
     'utf8'
   )
-  return dir
-}
+  rendererRootDir = dir
+})
+
+after(() => {
+  if (rendererRootDir !== '') rmSync(rendererRootDir, { recursive: true, force: true })
+})
 
 const deps = {
   selectionCards: () => ({ page: () => new Response('<card/>', { headers: { 'content-type': 'text/html' } }) }),
@@ -50,7 +64,11 @@ const deps = {
   mediaManager: () => ({ allItems: () => [], downloadItem: async () => undefined }),
   favicons: () => ({ urlFor: () => null }),
   windows: () => ({ all: () => [], regular: () => [] }),
-  rendererRoot: rendererRoot(),
+  // A getter: the handler reads it per request, so it must see the directory `before` created rather than
+  // the empty string that stood here when the module was imported.
+  get rendererRoot(): string {
+    return rendererRootDir
+  },
   pageLanguage: () => 'zh-CN' as const,
   pageFontScale: () => 1,
   pageTokens: (scale: number) => `--font-scale: ${scale};`,
