@@ -2,7 +2,7 @@
 
 This file was 3,721 lines and was cut six times in one night. Each cut lifted a group of Chrome APIs out
 into its own module and left the shim as a router. The numbers below are raw line counts of
-**at that commit**, with the two commands named in the table header. `wc -l` and `Measure-Object -Line`
+`src/main/extensions/shims.ts` at that commit, with the two commands named in the table header. `wc -l` and
 do **not** count the same way (239 vs 222 at `ee3e013`), so only `wc -l` is called "raw" on this page.
 
 | cut | commit | what left the file | raw (`wc -l`) | non-blank | blank |
