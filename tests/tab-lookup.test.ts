@@ -1,0 +1,123 @@
+/**
+ * The rules that turn a handle into a tab, and nothing else.
+ *
+ * These five answers used to be methods on `BrowserManager`, where no test could reach them: the class
+ * imports `electron` and `rg "new BrowserManager" src/ tests/` finds nothing, so every one of them ran in
+ * production and none of them ran in the suite. Written before the move, not after, so that the assertions
+ * describe the behaviour that was there rather than the behaviour the move produced.
+ *
+ * Each rule cites the line it came from in `e1785b4:src/main/browser-manager.ts` - the tree the move
+ * started from. A line number means nothing in another tree, so the citation carries the method name and
+ * the line's own text as well; the number is the part that is allowed to rot.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  processIdOf,
+  tabIdOfProcess,
+  tabIdOfWebContents,
+  viewportOf,
+  webContentsOf,
+  type LookupRecord
+} from '../src/main/tab-lookup.js'
+
+type FakeRecordOptions = {
+  readonly contentsId: number
+  readonly destroyed?: boolean
+  readonly bounds?: { width: number; height: number }
+  readonly pid?: number
+  readonly pidThrows?: boolean
+}
+
+/**
+ * One record shaped like the part of a `TabRecord` this module reads.
+ *
+ * `reads` counts `getOSProcessId` calls so a test can tell "answered the right id" from "answered the right
+ * id by asking every tab".
+ */
+const record = (id: number, options: FakeRecordOptions) => {
+  const reads = { pid: 0 }
+  return {
+    reads,
+    value: {
+      id,
+      view: {
+        webContents: {
+          id: options.contentsId,
+          isDestroyed: () => options.destroyed ?? false,
+          getOSProcessId: () => {
+            reads.pid += 1
+            if (options.pidThrows === true) throw new Error('the process is gone')
+            return options.pid ?? 0
+          }
+        },
+        getBounds: () => options.bounds ?? { width: 0, height: 0 }
+      }
+    }
+  }
+}
+
+// The fake carries only the members these functions read; a real `WebContents` has 150 more, and naming
+// them here would be a copy of the electron API that drifts. The cast is the test's, not the module's.
+const recordsOf = (...entries: Array<ReturnType<typeof record>>): Map<number, LookupRecord> =>
+  new Map(entries.map((entry) => [entry.value.id, entry.value as unknown as LookupRecord]))
+
+test('the same webContents maps to its own tab id every time, and a stranger maps to nothing', () => {
+  // tabIdOfWebContents - if (record.view.webContents.id === contentsId) return record.id (e1785b4:1268)
+  // tabIdOfWebContents - 循环外 return null (e1785b4:1270)
+  const records = recordsOf(record(1, { contentsId: 101 }), record(2, { contentsId: 202 }))
+  assert.equal(tabIdOfWebContents(records, 101), 1)
+  assert.equal(tabIdOfWebContents(records, 101), 1, 'the lookup must not depend on how many times it runs')
+  assert.equal(tabIdOfWebContents(records, 202), 2)
+  assert.equal(tabIdOfWebContents(records, 999), null, 'a webContents that is not ours answers null')
+})
+
+test('a destroyed view answers null for the id lookup, and does not shadow a live one', () => {
+  // tabIdOfWebContents - if (record.view.webContents.isDestroyed()) continue (e1785b4:1267)
+  const dead = record(1, { contentsId: 101, destroyed: true })
+  const live = record(2, { contentsId: 101 })
+  assert.equal(tabIdOfWebContents(recordsOf(dead), 101), null, 'a destroyed view still claimed its id')
+  assert.equal(tabIdOfWebContents(recordsOf(dead, live), 101), 2, 'the destroyed record was answered instead of skipped')
+})
+
+test('viewportOf answers the view bounds, and null when there is no live tab', () => {
+  // viewportOf - if (!record || record.view.webContents.isDestroyed()) return null (e1785b4:1321)
+  // viewportOf - const bounds = record.view.getBounds(); { width, height } (e1785b4:1322-1323)
+  const bounds = { width: 812, height: 503 }
+  const records = recordsOf(record(1, { contentsId: 101, bounds }))
+  assert.deepEqual(viewportOf(records, 1), { width: 812, height: 503 })
+  assert.equal(viewportOf(records, 999), null, 'an unknown tab answered a viewport')
+  assert.equal(viewportOf(recordsOf(record(2, { contentsId: 202, bounds, destroyed: true })), 2), null, 'a destroyed tab answered a viewport')
+})
+
+test('webContentsOf hands out the live contents, never a destroyed one', () => {
+  // webContentsOf - 同一前置判断 (e1785b4:1328) · return record.view.webContents (e1785b4:1329)
+  const live = record(1, { contentsId: 101 })
+  const records = recordsOf(live)
+  assert.equal(webContentsOf(records, 1), live.value.view.webContents)
+  assert.equal(webContentsOf(records, 999), null)
+  assert.equal(webContentsOf(recordsOf(record(3, { contentsId: 303, destroyed: true })), 3), null)
+})
+
+test('processIdOf gives up quietly when the process is gone, because the tab is still there', () => {
+  // processIdOf - getOSProcessId() (e1785b4:1337) · catch { return null } (e1785b4:1338-1339)
+  const alive = record(1, { contentsId: 101, pid: 4242 })
+  assert.equal(processIdOf(recordsOf(alive), 1), 4242)
+  assert.equal(processIdOf(recordsOf(alive), 999), null, 'an unknown tab answered a pid')
+  const gone = record(2, { contentsId: 202, pidThrows: true })
+  assert.equal(processIdOf(recordsOf(gone), 2), null, 'a throwing process answered a number instead of null')
+  assert.equal(processIdOf(recordsOf(record(3, { contentsId: 303, pid: 1, destroyed: true })), 3), null, 'a destroyed tab answered a pid')
+})
+
+test('tabIdOfProcess names the tab whose process it is, and stops answering when the others are gone', () => {
+  // tabIdOfProcess - if (this.processIdOf(record.id) === pid) return record.id (e1785b4:1346)
+  const first = record(1, { contentsId: 101, pid: 500 })
+  const second = record(2, { contentsId: 202, pid: 900 })
+  const records = recordsOf(first, second)
+  assert.equal(tabIdOfProcess(records, 500), 1)
+  assert.equal(tabIdOfProcess(records, 900), 2)
+  assert.equal(tabIdOfProcess(records, 1234), null, 'an unknown pid answered a tab')
+  // A destroyed tab is not "ours" any more: the pid loop goes through processIdOf, which answers null for it.
+  assert.equal(tabIdOfProcess(recordsOf(record(4, { contentsId: 404, pid: 500, destroyed: true })), 500), null)
+})
