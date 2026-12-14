@@ -274,7 +274,7 @@ function logicLines(text) {
 const FILE_CEILING = 1000
 const GRANDFATHERED = new Map([
   ['main/index.ts', 2356],
-  ['main/browser-manager.ts', 2572],
+  ['main/browser-manager.ts', 2485],
   ['agent/index.ts', 1846],
   ['renderer/src/messages.ts', 1972],
   ['renderer/src/agent-panel.tsx', 1096]
