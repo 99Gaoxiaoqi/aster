@@ -14,8 +14,16 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 const ROOT = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
-const source = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
+/**
+ * Read as code. The subjects are read once at module load, so the stripper has to be in this one function or
+ * five later assertions are back to asking whether the characters appear. A commented-out registration is the
+ * shape that matters here: half of extension support is "this is attached to the browsing session, not the
+ * private one", and both halves look identical as text.
+ */
+const source = (rel: string): string => codeOnly(readFileSync(join(ROOT, rel), 'utf8'))
 
 const sectionOf = (text: string, start: string, end: string): string => {
   const from = text.indexOf(start)
