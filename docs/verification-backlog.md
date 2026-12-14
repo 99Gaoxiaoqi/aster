@@ -780,7 +780,7 @@ FIFO（2026-12-13 试到这一步停下，#123）——下一个人不必再走�
 与哪一条同族　这是**“出口建了没人接”的返回值版**。“有模块 ≠ 功能生效”是**调用不存在**；
 这里是调用存在、返回值没人接——同一个坑的两种形状。
 
-## Y. `window.includes(代码片段)` 这类 wiring 断言：注释就能满足它（**已收口**：16 个文件，逐行有读数）
+## Y. `window.includes(代码片段)` 这类 wiring 断言：注释就能满足它（**已收口**：20 个文件，逐行有读数）
 
 形态　一个 wiring 测试读源文件、切出一个窗口、然后 `assert.ok(window.includes('这行代码'))`。窗口没剥注释时，
 这条断言等价于"这段文字在文件里出现过"，不是"这行还在跑"。三种最普通的中间态都能满足它：
@@ -804,7 +804,7 @@ codeOnly + includes         挡整行注释、整块注释、行尾注释；挡�
 effectiveLines 恰好等于     最强，但只适用于"本来就应该恰好这么短"的东西：一行委托、一个挂载、一条 import
 ```
 
-### 16 个文件：守什么、红在哪条上、用什么写法（每行都有读数）
+### 20 个文件：守什么、红在哪条上、用什么写法（每行都有读数）
 
 表里"剥"一列是这一轮之后的状态。读数全部取自 lane `lane-89-guards`（base `8633964`），做法都是**在副本上改一行源码再跑这一个文件**，
 不是读代码推断。
@@ -841,7 +841,43 @@ skill-recorder-wiring         recorder = new SkillRecorderSession()             
 spaces-wiring                 <SpacesBar />                                      both sidebar components are mounted in the shell effectiveLines    是
 cpu-wiring                    ipcMain.handle('aster:cpu:watch'                   the handler registers an interval, and replaces  codeOnly          是
                                                                                   one before making a new one
+application-menu              Menu.setApplicationMenu(                           the window installs the menu, and rows go out   codeOnly          是
+                                                                                  on the event the renderer listens to
+newtab-url                    const NEW_TAB_PATTERN = /^aster:\/\/newtab…        the new-tab predicate is defined as often as    codeOnly          是
+                                                                                  the record says
+presence-consumer             presence={presence[tab.id]}                        the tab row draws the state main reported,      codeOnly          是
+                                                                                  not a second guess
+shell-pages                   const shellPage = shellPageOf(url)                 main loads no document for a shell page and     codeOnly          是
+                                                                                  keeps its view out of the window
 ```
+
+### 这 4 个是怎么漏到第二轮的（扫描器的读取范围决定它看得见什么）
+
+第一轮结束时报的是 16。这份是第二轮的补充，**它们四个在第一轮里没被看见**，原因不是同一个：
+
+```
+① 两条被输出截断
+   grep -rn "const code = " tests/*.test.ts | head      ← 只看了前 10 行
+   被截掉的是 presence-consumer:22 与 shell-pages:24（它们长得和已列的完全一样）
+② 两条换了个写法，按名字扫不到
+   application-menu.test.ts   function code(text: string): string {  ← 函数声明 + 换行，不是 const code =
+   newtab-url.test.ts         const withoutComments = (text: string): string =>  ← 换个名字
+```
+
+正确的扫法按**表达式**扫，不按名字扫（命令原文，在仓库根、树 `cbb0dad` 上跑）：
+
+```bash
+git grep -n '\[\^:\]' -- tests src          # 会连 src 里两处不相干的 [^:] 一起命中，人工过一眼
+```
+
+命中 6 行：`src/main/proxy.ts:53`、`src/shared/extensions.ts:145`（都与本类无关）、以及上面四个文件。
+**口径**：`[^:]` 是这个式子的特征片段（`(^|[^:])\/\/[^\n]*` 里的 `[^:]`）；扫 `tests/` 与 `src/` 全部文件，
+不按文件名过滤，不截断输出。日期 2026-12-14，树 `cbb0dad`。
+
+这 4 个与其余 16 个的差别只在**读的是什么**：它们不是 wiring 测试，是读 `src/` 真实文件的普通测试
+（`browser-manager.ts` · `index.ts` · `App.tsx` · `chrome.tsx`），而那几个文件正是行中 `/*` 会把窗口剪短的地方。
+它们的整行 `//` 本来就被旧式子挡住（读数：注释掉各自守的那行，改前也是红的），所以这次换掉它们得的不是「由绿变红」，
+而是**不再有“剪短三十行”那个方向**——那个方向在 `codeOnly` 的用例里已经钉住了（`/[^/*]/` 与 `'://*.'`）。
 
 `effectiveLines` 用在哪、不用在哪：
 

@@ -16,6 +16,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { codeOnly } from './support/source-window.js'
+
 import { ACTIONS, actionById, type ActionId } from '../src/shared/actions.js'
 import { buildAppMenuTemplate, type AppMenuItem } from '../src/main/app-menu.js'
 
@@ -103,7 +105,7 @@ test('the menu reads its language and recording when built, and the target windo
 
 /** Comments mention things in prose; a channel or menu call is only evidence when it is code. */
 function code(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+  return codeOnly(text)
 }
 
 /**

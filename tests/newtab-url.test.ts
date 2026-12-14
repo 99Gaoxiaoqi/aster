@@ -37,7 +37,9 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test from 'node:test'
+
+import { codeOnly } from './support/source-window.js';
 
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
 const SRC = 'src';
@@ -56,8 +58,7 @@ const sources = (): Array<{ rel: string; text: string }> =>
   walk(SRC).map((rel) => ({ rel, text: readFileSync(path.join(REPO_ROOT, rel), 'utf8') }));
 
 /** Comments describe this bug, so they must not be counted as instances of it. */
-const withoutComments = (text: string): string =>
-  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+const withoutComments = (text: string): string => codeOnly(text);
 
 /**
  * Identifiers in this file that were assigned the new-tab URL, so a comparison spelled through one of
