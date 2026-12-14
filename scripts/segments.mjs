@@ -246,6 +246,32 @@ const callSitesOf = (name) => {
   return total
 }
 
+// The other half of "can this move": call sites **in this same file but outside the segment**. The column
+// above counts callers in other files, and on `#89` that column read 0 for a segment whose three callers were
+// all in the same class - the verdict then said "moveable as it stands" while every caller would have to be
+// re-pointed. Outbound and inbound are different questions: outbound is "what does this code need", inbound is
+// "who needs this code", and moving is governed by the second one.
+//
+// Same counting rule as `callSitesOf` - `.name(` only, so a type signature is not a call - and the same
+// reason for stating it: "0 callers" and "I did not look" must never read the same.
+const fileLines = fs.readFileSync(measuredPath, 'utf8').split(String.fromCharCode(10))
+const inboundCallsOf = (name, lo, hi) => {
+  const needle = '.' + name + '('
+  let total = 0
+  for (let index = 0; index < fileLines.length; index += 1) {
+    const line = fileLines[index]
+    if (line === undefined) continue
+    const lineNumber = index + 1
+    if (lineNumber >= lo && lineNumber <= hi) continue
+    let at = line.indexOf(needle)
+    while (at !== -1) {
+      total += 1
+      at = line.indexOf(needle, at + needle.length)
+    }
+  }
+  return total
+}
+
 const measure = ({ label, lo, hi, anchor }) => {
   const mine = methods.filter((m) => m.start >= lo && m.start <= hi)
   const own = new Set(mine.map((m) => m.name))
@@ -255,6 +281,7 @@ const measure = ({ label, lo, hi, anchor }) => {
   // Public callers are summed over the segment's public methods: a private method has none by construction,
   // so counting them would only add zeros and hide which method actually holds the callers.
   const publicCallers = mine.filter((m) => m.public).reduce((sum, m) => sum + callSitesOf(m.name), 0)
+  const inboundCallers = mine.reduce((sum, m) => sum + inboundCallsOf(m.name, lo, hi), 0)
   return {
     label,
     anchor,
@@ -264,9 +291,10 @@ const measure = ({ label, lo, hi, anchor }) => {
     siblingCallsInside: inside,
     siblingCallsCrossing: crossing,
     publicCallers,
+    inboundCallers,
     // Carried in the JSON as well as the table: anything that branches on the verdict reads the same one the
     // document shows, instead of keeping a second copy of the rule.
-    verdict: verdictOf(crossing, publicCallers),
+    verdict: verdictOf(crossing, publicCallers, inboundCallers),
     moduleFunctions: new Set(mine.flatMap((m) => m.outer)).size,
     external: [...new Set(mine.flatMap((m) => m.external))].sort()
   }
@@ -303,7 +331,8 @@ if (mode === 'json') {
     console.log(`    same-file module functions used: ${s.moduleFunctions}`)
     console.log(`    external: ${s.external.length === 0 ? '(none)' : s.external.join(' ')}`)
     console.log(`    call sites outside this file: ${s.publicCallers}`)
-    console.log(`    -> ${verdictOf(s.siblingCallsCrossing, s.publicCallers)}`)
+    console.log(`    call sites in this file, outside the segment: ${s.inboundCallers}`)
+    console.log(`    -> ${verdictOf(s.siblingCallsCrossing, s.publicCallers, s.inboundCallers)}`)
   }
   if (report.cheapestCut) {
     console.log('')
@@ -320,18 +349,23 @@ if (mode === 'json') {
 // The document contains only what can be measured. Judgements that need the implementation read ("this
 // constructor is really assembly, not a slice") stay in the card: putting them here would make half the
 // file regenerable and the other half quietly wrong.
-// The verdict takes the worse of two dimensions, it does not multiply them. Multiplying looks like "both
+// The verdict takes the worse of three dimensions, it does not multiply them. Multiplying looks like "both
 // matter", but a segment with zero crossing calls multiplies to zero whatever its callers are - and that is
 // exactly the reading that called `setShortcutBinder` moveable while files outside were calling it.
 //
 //   crossing: at most 2 is a move, 3-6 needs a port designed first, more needs the shape written down
-//   callers:  none is free; any caller outside the file has to be re-pointed, so it needs a port
+//   callers outside the file: any one has to be re-pointed, so it needs a port
+//   callers in this file: the same threshold as crossing. A handful is an edit; more means the segment is
+//     load-bearing and the "what is this now" question has to be answered before it moves. Counting this
+//     dimension is the correction from `#89`: the parents of `reviveSuspended` and `applyWakeBudget` were all
+//     in the same class, so both of the other columns read 0 and the verdict said "moveable as it stands".
 // A function declaration, not a `const`: the text mode above calls it before this point in the file, and a
 // `const` would be in its temporal dead zone there.
-function verdictOf(crossing, callers) {
+function verdictOf(crossing, callers, inbound) {
   const byCrossing = crossing <= 2 ? 0 : crossing <= 6 ? 1 : 2
   const byCallers = callers === 0 ? 0 : 1
-  const level = Math.max(byCrossing, byCallers)
+  const byInbound = inbound <= 2 ? 0 : inbound <= 6 ? 1 : 2
+  const level = Math.max(byCrossing, byCallers, byInbound)
   return level === 0 ? 'moveable as it stands' : level === 1 ? 'needs a port designed first' : 'write the shape down first'
 }
 if (mode === 'doc') {
@@ -364,18 +398,19 @@ if (mode === 'doc') {
   lines.push('| sibling calls, crossing | calls that would leave the segment: **these are what needs a port** |')
   lines.push('| state fields | distinct `this.x` fields the segment reads or writes |')
   lines.push('| call sites outside | `.name(` occurrences of the segment\'s public methods under `src/`, minus this file. A bare `name(` is a module-level function with the same name and is not counted; a type signature is not a call |')
-  lines.push('| verdict | the worse of the two dimensions: crossing at most 2 and no outside caller is a move; 3-6 crossing, or any outside caller, needs a port designed first; more needs the shape written down |')
+  lines.push('| call sites in this file, outside the segment | `.name(` occurrences of the segment methods in this same file but outside its line range. The first column counts who is *outside*; this one counts who is *above and below* - the callers that a move has to re-point |')
+  lines.push('| verdict | the worse of three dimensions: crossing at most 2, no outside caller and at most 2 same-file callers is a move; 3-6 on either call count, or any outside caller, needs a port designed first; more needs the shape written down |')
   lines.push('')
   lines.push(`The class runs from line ${report.classStart} to ${report.classEnd} and holds ${report.methods} methods,`)
   lines.push(`calling ${report.moduleFunctions} module-level functions of the same file.`)
   lines.push('')
   lines.push('## Segments')
   lines.push('')
-  lines.push('| segment | lines | methods | sibling calls (inside / crossing) | state fields | call sites outside | external | verdict |')
-  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |')
+  lines.push('| segment | lines | methods | sibling calls (inside / crossing) | state fields | call sites outside | call sites in this file | external | verdict |')
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
   for (const s of report.segments) {
     const external = s.external.length === 0 ? '(none)' : s.external.join(' ')
-    lines.push(`| ${s.label} | ${s.lines} | ${s.methods} | ${s.siblingCallsInside} / **${s.siblingCallsCrossing}** | ${s.stateFields} | **${s.publicCallers}** | ${external} | ${verdictOf(s.siblingCallsCrossing, s.publicCallers)} |`)
+    lines.push(`| ${s.label} | ${s.lines} | ${s.methods} | ${s.siblingCallsInside} / **${s.siblingCallsCrossing}** | ${s.stateFields} | **${s.publicCallers}** | **${s.inboundCallers}** | ${external} | ${verdictOf(s.siblingCallsCrossing, s.publicCallers, s.inboundCallers)} |`)
   }
   lines.push('')
   lines.push('## The seams')

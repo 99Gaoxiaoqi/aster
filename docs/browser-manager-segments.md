@@ -12,27 +12,28 @@ when the two differ. To change a line, change the code and regenerate.
 | sibling calls, crossing | calls that would leave the segment: **these are what needs a port** |
 | state fields | distinct `this.x` fields the segment reads or writes |
 | call sites outside | `.name(` occurrences of the segment's public methods under `src/`, minus this file. A bare `name(` is a module-level function with the same name and is not counted; a type signature is not a call |
-| verdict | the worse of the two dimensions: crossing at most 2 and no outside caller is a move; 3-6 crossing, or any outside caller, needs a port designed first; more needs the shape written down |
+| call sites in this file, outside the segment | `.name(` occurrences of the segment methods in this same file but outside its line range. The first column counts who is *outside*; this one counts who is *above and below* - the callers that a move has to re-point |
+| verdict | the worse of three dimensions: crossing at most 2, no outside caller and at most 2 same-file callers is a move; 3-6 on either call count, or any outside caller, needs a port designed first; more needs the shape written down |
 
 The class runs from line 354 to 3560 and holds 160 methods,
 calling 13 module-level functions of the same file.
 
 ## Segments
 
-| segment | lines | methods | sibling calls (inside / crossing) | state fields | call sites outside | external | verdict |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 421-428 | 6 | 2 | 0 / **0** | 1 | **4** | (none) | needs a port designed first |
-| 421-556 | 50 | 15 | 1 / **1** | 11 | **18** | electron profiles | needs a port designed first |
-| 558-919 | 319 | 14 | 7 / **13** | 27 | **27** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-visuals electron link-status-view node:path pages profiles tab-owner types user-groups | write the shape down first |
-| 931-999 | 52 | 4 | 0 / **1** | 2 | **1** | profiles tab-wake | needs a port designed first |
-| 1007-1154 | 107 | 9 | 4 / **3** | 8 | **9** | electron selection-bar-script selection-card selection-card-view translate | needs a port designed first |
-| 1157-1265 | 76 | 9 | 2 / **3** | 2 | **26** | agent-presence | needs a port designed first |
-| 1267-1421 | 129 | 6 | 2 / **17** | 12 | **9** | electron profiles quick-look quick-look-view split-layout | write the shape down first |
-| 1423-1897 | 372 | 32 | 15 / **28** | 18 | **103** | agent-presence clear-tabs node:path page-hang profiles site-search-probe tab-drag tab-ownership tab-reconcile types user-groups | write the shape down first |
-| 1937-2442 | 348 | 29 | 16 / **32** | 20 | **52** | agent-presence electron input-probe link-routes page-hang pages record-protocol record-script tab-lifecycle | write the shape down first |
-| 2444-2916 | 404 | 20 | 10 / **10** | 11 | **23** | agent-presence electron page-translate-model page-translate-script reader tab-ownership translate | write the shape down first |
-| 2918-3410 | 476 | 11 | 5 / **30** | 29 | **46** | activity-log agent-cursor agent-page-view agent-pointer agent-presence browser-identity confirm-tab context-menu electron node:crypto profiles quick-look tidy types window-open | write the shape down first |
-| 3420-3559 | 110 | 10 | 1 / **4** | 15 | **4** | agent-presence quick-look split-layout types zoom | needs a port designed first |
+| segment | lines | methods | sibling calls (inside / crossing) | state fields | call sites outside | call sites in this file | external | verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 421-428 | 6 | 2 | 0 / **0** | 1 | **4** | **0** | (none) | needs a port designed first |
+| 421-556 | 50 | 15 | 1 / **1** | 11 | **18** | **8** | electron profiles | write the shape down first |
+| 558-919 | 319 | 14 | 7 / **13** | 27 | **27** | **29** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-visuals electron link-status-view node:path pages profiles tab-owner types user-groups | write the shape down first |
+| 931-999 | 52 | 4 | 0 / **1** | 2 | **1** | **4** | profiles tab-wake | needs a port designed first |
+| 1007-1154 | 107 | 9 | 4 / **3** | 8 | **9** | **7** | electron selection-bar-script selection-card selection-card-view translate | write the shape down first |
+| 1157-1265 | 76 | 9 | 2 / **3** | 2 | **26** | **2** | agent-presence | needs a port designed first |
+| 1267-1421 | 129 | 6 | 2 / **17** | 12 | **9** | **9** | electron profiles quick-look quick-look-view split-layout | write the shape down first |
+| 1423-1897 | 372 | 32 | 15 / **28** | 18 | **103** | **19** | agent-presence clear-tabs node:path page-hang profiles site-search-probe tab-drag tab-ownership tab-reconcile types user-groups | write the shape down first |
+| 1937-2442 | 348 | 29 | 16 / **32** | 20 | **52** | **12** | agent-presence electron input-probe link-routes page-hang pages record-protocol record-script tab-lifecycle | write the shape down first |
+| 2444-2916 | 404 | 20 | 10 / **10** | 11 | **23** | **4** | agent-presence electron page-translate-model page-translate-script reader tab-ownership translate | write the shape down first |
+| 2918-3410 | 476 | 11 | 5 / **30** | 29 | **46** | **6** | activity-log agent-cursor agent-page-view agent-pointer agent-presence browser-identity confirm-tab context-menu electron node:crypto profiles quick-look tidy types window-open | write the shape down first |
+| 3420-3559 | 110 | 10 | 1 / **4** | 15 | **4** | **63** | agent-presence quick-look split-layout types zoom | write the shape down first |
 
 ## The seams
 

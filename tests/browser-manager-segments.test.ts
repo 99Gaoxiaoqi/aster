@@ -188,3 +188,38 @@ test('the document does not restate the freeze table', () => {
   const doc = readFileSync(join(ROOT, DOC), 'utf8')
   assert.doesNotMatch(doc, /frozen|ceiling|grandfather/i, 'the freeze table belongs to the gates, not to this table')
 })
+
+// The column `#122` could not have known it needed: a segment whose every caller is in this same file reads 0
+// on both of the older columns, and the verdict used to call that moveable. `#89` hit it on the wake path -
+// `reviveSuspended` and `applyWakeBudget` had three callers, all inside `BrowserManager`.
+//
+// Two sides, because "any caller blocks a move" would be as wrong as "no outside caller means free": three
+// same-file callers is a port question, one is an edit.
+test('same-file callers are counted, and they move the verdict', () => {
+  const many = `export class S {
+  a(): void { this.b(); this.b(); this.b() }
+  b(): void {}
+}
+`
+  const one = `export class S {
+  a(): void { this.b() }
+  b(): void {}
+}
+`
+  const read = (source: string) => {
+    let segment: Record<string, unknown> = {}
+    withTempTree(source, (dir) => {
+      segment = readSegments(dir, 'b..b')[0] ?? {}
+    })
+    return segment
+  }
+  const heavy = read(many)
+  assert.equal(heavy.siblingCallsCrossing, 0, 'the fixture must cross nothing, or this is not the case under test')
+  assert.equal(heavy.publicCallers, 0, 'and nothing outside the file may call it')
+  assert.equal(heavy.inboundCallers, 3, 'three calls to b() from a() in the same file')
+  assert.notEqual(heavy.verdict, 'moveable as it stands', 'a segment with three same-file callers needs a port')
+
+  const light = read(one)
+  assert.equal(light.inboundCallers, 1)
+  assert.equal(light.verdict, 'moveable as it stands', 'one same-file caller is an edit, not a port')
+})
