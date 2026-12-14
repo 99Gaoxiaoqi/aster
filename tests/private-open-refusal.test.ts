@@ -35,13 +35,14 @@ test('an ordinary window is not refused', () => {
  */
 test('openAgentTab refuses a private manager before it counts limits or creates a tab', () => {
   const root = process.env.ASTER_REPO_ROOT ?? ''
-  const manager = readFileSync(path.join(root, 'src/main/browser-manager.ts'), 'utf8')
-  const start = manager.indexOf('async openAgentTab(')
-  assert.notEqual(start, -1, 'openAgentTab moved; this check needs to follow it')
-  const body = manager.slice(start, manager.indexOf('async navigateAgentTab(', start))
-  const refusal = body.indexOf('openTabRefusal({ privateMode: this.defaultPrivate })')
+  // The three methods moved to agent-tabs.ts in #170; the ordering claim is the same one.
+  const manager = readFileSync(path.join(root, 'src/main/agent-tabs.ts'), 'utf8')
+  const start = manager.indexOf('async open(')
+  assert.notEqual(start, -1, 'open moved; this check needs to follow it')
+  const body = manager.slice(start, manager.indexOf('async navigate(', start))
+  const refusal = body.indexOf('openTabRefusal({ privateMode: this.port.isPrivate() })')
   const limits = body.indexOf('decideOpenAgentTab(')
-  const create = body.indexOf('this.createTab({')
+  const create = body.indexOf('this.port.open({')
   assert.notEqual(refusal, -1, 'openAgentTab no longer asks whether the window is private')
   assert.ok(limits !== -1 && refusal < limits, 'the private refusal runs after the tab limits, so a full window answers with the wrong reason')
   assert.ok(create !== -1 && refusal < create, 'a tab is created before the private refusal can answer')
@@ -49,8 +50,8 @@ test('openAgentTab refuses a private manager before it counts limits or creates 
 
 test('closing a private tab the agent already owns still works', () => {
   const root = process.env.ASTER_REPO_ROOT ?? ''
-  const manager = readFileSync(path.join(root, 'src/main/browser-manager.ts'), 'utf8')
-  const start = manager.indexOf('async closeAgentTab(')
-  const body = manager.slice(start, manager.indexOf('async confirmAction(', start))
+  const manager = readFileSync(path.join(root, 'src/main/agent-tabs.ts'), 'utf8')
+  const start = manager.indexOf('async close(')
+  const body = manager.slice(start)
   assert.equal(body.includes('private'), false, 'closeAgentTab grew a private check; a tab already open must stay closable')
 })

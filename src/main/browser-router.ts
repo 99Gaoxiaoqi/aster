@@ -301,19 +301,19 @@ export class BrowserRouter implements AgentBrowser {
   async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = ownerForAgent(process.pid)): Promise<TabInfo> {
     const browser = this.front() ?? this.ensureRegular()
     if (browser === null) throw new Error('No regular window is open to hold the tab.')
-    return browser.openAgentTab(url, group, profileId, owner)
+    return browser.agentTabs.open(url, group, profileId, owner)
   }
 
   async navigateAgentTab(id: number, url: string): Promise<TabInfo> {
     const browser = this.find(id)
     if (browser === null) throw new Error(`There is no tab ${id}.`)
-    return browser.navigateAgentTab(id, url)
+    return browser.agentTabs.navigate(id, url)
   }
 
   async closeAgentTab(id: number): Promise<{ closed: boolean }> {
     const browser = this.find(id)
     if (browser === null) return { closed: false }
-    return browser.closeAgentTab(id)
+    return browser.agentTabs.close(id)
   }
 
   async confirmAction(request: ConfirmActionRequest): Promise<ConfirmActionResult> {

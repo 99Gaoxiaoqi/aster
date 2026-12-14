@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createBindTabGuard } from './bind-once'
 import { SelectionSurface } from './selection-surface'
 import { PageTools } from './page-tools'
+import { AgentTabs, type AgentTabView } from './agent-tabs'
 import { BrowserWindow, Menu, WebContentsView, clipboard, session, shell } from 'electron'
 import type { WebContents } from 'electron'
 import type { NetworkLog } from './network-log'
@@ -77,7 +78,7 @@ import { hasRecentInput, planWindowOpen } from './window-open'
 import type { PermissionStore } from './permission-store'
 import { attachContextMenu, type MenuRuntime } from './context-menu'
 import { scrubUrl, type ActivityInput } from './activity-log'
-import { accessFor, decideOpenAgentTab, openTabRefusal, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
+import { accessFor, USER_TAB_OWNER, type ExternalGrant } from './tab-ownership'
 import { reconcileTabOwner, releaseTabOwner, type ReconciledOwner } from './tab-reconcile'
 import { ownerForAgent } from './tab-owner'
 import { processIdOf, tabIdOfProcess, tabIdOfWebContents, viewportOf, webContentsOf } from './tab-lookup'
@@ -218,7 +219,6 @@ const NEW_TAB_URL = 'aster://newtab'
  */
 const NEW_TAB_PATTERN = /^aster:\/\/newtab(?:\/|[?#]|$)/
 const isNewTabUrl = (url: string): boolean => NEW_TAB_PATTERN.test(url)
-const TOTAL_AGENT_TAB_LIMIT = 24
 
 /**
  * Does this page hold something the user typed and did not send?
@@ -298,6 +298,8 @@ export class BrowserManager {
   private readonly selection: SelectionSurface
   /** Capture, reading mode and in-page translation; it owns their five fields (#166). */
   readonly pages: PageTools
+  /** The agent's own tabs: the quota, the global ceiling and the private-window refusal (#170). */
+  readonly agentTabs: AgentTabs
   private zoomStore: { levelFor: (url: string) => number; setLevel: (url: string, factor: number) => number } | null = null
   /**
    * The behaviour settings, read through a function rather than held as a copy: a tidy rule or a
@@ -513,6 +515,49 @@ export class BrowserManager {
       accessibleToAgent: (id) => this.accessibleToAgent(id),
       createTab: (options) => this.createTab(options)
     })
+    // Three parameters, ten abilities: the actions, the tab list, the policy. The per-owner limit is a
+    // constructor argument because it never changes - it is a number, not state (#169).
+    const agentView = (record: TabRecord): AgentTabView => ({
+      id: record.id,
+      agent: record.agent,
+      owner: record.owner,
+      webContents: record.view.webContents,
+      // Fields only: the module tells the strip afterwards, so one failed load is one announce.
+      markLoadFailed: () => {
+        record.crashed = true
+        record.loading = false
+      }
+    })
+    this.agentTabs = new AgentTabs(
+      {
+        profile: () => this.currentProfileId(),
+        open: (options, profileId) => this.createTab(options, profileId),
+        describe: (id) => {
+          const record = this.tabs.get(id)
+          if (record === undefined) throw new Error('The requested agent tab has closed.')
+          return this.info(record)
+        },
+        announce: () => this.publish(),
+        navigate: (id, url) => this.navigate(id, url),
+        close: (id) => this.closeTab(id),
+        tabs: () => ({
+          all: () => [...this.tabs.values()].map(agentView),
+          byId: (id) => {
+            const record = this.tabs.get(id)
+            return record === undefined ? undefined : agentView(record)
+          }
+        }),
+        network: () => ({
+          enabled: () => this.networkLog !== null,
+          warm: (id, contents) => this.networkLog?.warm(id, contents) ?? Promise.resolve()
+        }),
+        markCallerLive: (owner) => {
+          this.liveOwners = new Set([...this.liveOwners, owner])
+        },
+        isPrivate: () => this.defaultPrivate
+      },
+      this.agentTabLimit
+    )
     win.on('minimize', () => this.refreshAgentOverlay())
     win.on('restore', () => this.refreshAgentOverlay())
     win.on('hide', () => this.refreshAgentOverlay())
@@ -2233,89 +2278,6 @@ export class BrowserManager {
       text,
       truncated: result.text.length > maxChars
     }
-  }
-
-  async openAgentTab(url: string, group = 'Agent work', profileId?: string, owner = ownerForAgent(process.pid)): Promise<TabInfo> {
-    // Unreachable through today's router, kept as an invariant: a private manager must never be asked to
-    // open an agent tab, because no router lookup walks private windows and the tab could not be closed.
-    const refusal = openTabRefusal({ privateMode: this.defaultPrivate })
-    if (refusal !== null) throw new Error(refusal)
-    const decision = decideOpenAgentTab(
-      owner,
-      [...this.tabs.values()],
-      this.agentTabLimit,
-      TOTAL_AGENT_TAB_LIMIT
-    )
-    if (decision === 'owner-limit') {
-      throw new Error(
-        `${this.agentTabLimit} tabs are already open for this task. Reuse one with navigate_tab, or close finished tabs before opening another.`
-      )
-    }
-    if (decision === 'total-limit') {
-      throw new Error(
-        `${TOTAL_AGENT_TAB_LIMIT} agent tabs are already open across Aster. Close tabs you no longer need before opening more.`
-      )
-    }
-    // A fresh webContents loses its first page's parse-time XHRs (measured 1 of 3), while an about:blank
-    // hop first captures them 3 of 3. Only agent tabs pay for that: the page the agent asked for is the
-    // one whose first requests the tool exists to see, and an agent tab has no history worth keeping.
-    const warm = this.networkLog !== null && /^https?:/i.test(url)
-    const first = warm ? 'about:blank' : url
-    const profile = profileId ?? this.currentProfileId()
-    const created = this.createTab({ url: first, active: false, agent: true, group, owner }, profile)
-    // A tab opened in this process makes its caller live immediately; hand-back must not wait for
-    // the next chat-list reconciliation to learn about a brand-new conversation.
-    this.liveOwners = new Set([...this.liveOwners, owner])
-    const record = this.tabs.get(created.id)
-    if (!warm || record === undefined) return created
-    const contents = record.view.webContents
-    // A capture that cannot be started must not cost the caller its tab: `warm` never throws and is
-    // bounded (3 s), the page opens either way, and `list_requests` reports `available: false` with the
-    // reason when it is asked.
-    await this.networkLog?.warm(created.id, contents)
-    // Wait for the navigation to commit, not for the page to finish: the tool's answer is "the tab is
-    // there", and a page with one hanging subresource must not hold open_tab. Five seconds is the
-    // ceiling for even that; after it the tab is open and still loading, which is the truth.
-    const committed = new Promise<void>((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const done = (): void => {
-        if (timer !== undefined) clearTimeout(timer)
-        contents.removeListener('did-navigate', done)
-        resolve()
-      }
-      contents.once('did-navigate', done)
-      timer = setTimeout(done, 5_000)
-    })
-    void contents.loadURL(url).catch((error: unknown) => {
-      if (!contents.isDestroyed() && !String(error).includes('ERR_ABORTED')) {
-        record.crashed = true
-        record.loading = false
-        this.publish()
-      }
-    })
-    await committed
-    // The hop is not part of this tab's story: without this, Back would lead to a blank page.
-    try {
-      const history = contents.navigationHistory
-      if (history.length() > 1 && history.canGoBack()) history.removeEntryAtIndex(0)
-    } catch {
-      // An older Electron without the navigationHistory API keeps the extra entry; the page still works.
-    }
-    return this.info(record)
-  }
-
-  async navigateAgentTab(id: number, url: string): Promise<TabInfo> {
-    const record = this.tabs.get(id)
-    if (!record?.agent) throw new Error('navigate_tab can only move an Aster agent tab.')
-    return this.navigate(id, url) ?? (() => { throw new Error('The requested agent tab has closed.') })()
-  }
-
-  async closeAgentTab(id: number): Promise<{ closed: boolean }> {
-    const record = this.tabs.get(id)
-    if (!record) return { closed: false }
-    if (!record.agent) throw new Error('The agent may close only tabs that it opened.')
-    this.closeTab(id)
-    return { closed: true }
   }
 
   async confirmAction(request: ConfirmActionRequest): Promise<ConfirmActionResult> {
