@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One lane self-check: the eight cells that every cut otherwise runs by hand.
+ * One lane self-check: the nine cells that every cut otherwise runs by hand.
  *
  * What it runs, in order: frozen values, four architecture gates, tsc (node/web/test), build, the
  * suite, and `git status --porcelain` before and after. The summary is shaped like a reading head;
@@ -43,7 +43,7 @@ Usage: node scripts/lane-check.mjs [--out <dir>] [--concurrency N] [--no-suite]
   -h, --help        this text
 
 Cells: frozen values, in-flight merge, four gates, tsc node/web/test, build, segments --check,
-main-map --check, suite, porcelain before/after. An in-flight merge makes the summary INCOMPLETE and exits non-zero: readings on a
+main-map --check, cuts --check, suite, porcelain before/after. An in-flight merge makes the summary INCOMPLETE and exits non-zero: readings on a
 half-merged tree are not readings. Tracked files are never written. The build goes to
 <out>/build, not the repository's out/.`)
 }
@@ -376,6 +376,23 @@ addCell(
     : [
         `command: node ${mainMapArgs.join(' ')}`,
         mainMapCheck.text.split(/\r?\n/).filter((line) => line.trim() !== '').slice(-3).join(' | ')
+      ]
+)
+
+const cutsArgs = ['scripts/cuts-check.mjs']
+const cutsCheck = run('cuts-check', process.execPath, cutsArgs, { timeout: 2 * 60 * 1000 })
+const cutsLine = lineOf(cutsCheck.text, (line) => line.startsWith('cuts-check:') || line.startsWith('docs/'))
+const cutsOk = cutsCheck.code === 0
+addCell(
+  'cuts-check',
+  cutsOk,
+  cutsOk ? 'pass' : `RED exit ${cutsCheck.code}`,
+  `cuts-check.log:${cutsLine}`,
+  cutsOk
+    ? []
+    : [
+        `command: node ${cutsArgs.join(' ')}`,
+        cutsCheck.text.split(/\r?\n/).filter((line) => line.trim() !== '').slice(-3).join(' | ')
       ]
 )
 
