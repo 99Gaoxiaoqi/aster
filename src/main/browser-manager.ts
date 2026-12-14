@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createBindTabGuard } from './bind-once'
 import { BrowserWindow, Menu, WebContentsView, clipboard, session, shell } from 'electron'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { NetworkLog } from './network-log'
@@ -358,6 +359,8 @@ export class BrowserManager {
   /** This window's three sources. Per instance, not per process: two windows must not share a binder. */
   private readonly sources: WindowSources = createSources()
   private readonly tabs = new Map<number, TabRecord>()
+  /** Refuses a second bind on one page, and logs the caller when it happens (see `bind-once.ts`). */
+  private readonly bindTabOnce = createBindTabGuard()
   /** True while a caller is replacing the window's tabs; closing the last one must not make a new tab. */
   private replacingTabs = false
   private readonly permissions = new Map<string, (result: ConfirmActionResult) => void>()
@@ -3018,10 +3021,7 @@ export class BrowserManager {
     // one binding of this method (refresh + auto-translate) plus one listener a dependency adds. Nothing in
     // a normal open/close cycle binds twice, so the number that grew is still unexplained - and this line is
     // what will name the path the next time it happens, instead of leaving another "11 listeners" in a log.
-    const already = wc.listenerCount('did-stop-loading')
-    if (already > 0) {
-      console.warn(`[tabs] tab ${record.id} is being bound onto a page with ${already} did-stop-loading listeners`)
-    }
+    if (!this.bindTabOnce(record.id, wc)) return
     // A popup may only be opened in answer to the person. Chromium's own gesture flag is not visible
     // here, so the page's input is timed instead; see `hasRecentInput` for the window and why.
     wc.on('input-event', (_event, input) => {
