@@ -5,6 +5,9 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    /** Same constant as the renderer's: the dev-only capture in `ipc/test-hooks.ts` is compiled out of a
+     *  normal build, so its code (and the marker string) is not in the main bundle either. */
+    define: { __ASTER_PANEL_FIXTURE__: JSON.stringify(process.env.ASTER_PANEL_FIXTURE === '1') },
     build: {
       rollupOptions: {
         input: {
