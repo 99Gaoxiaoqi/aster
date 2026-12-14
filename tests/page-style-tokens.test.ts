@@ -38,7 +38,7 @@ const read = (rel: string): string => {
 const pageCorpus = (): string => {
   // The scale reader moved to its own module in #151 cut 1; the assertion below still wants the file
   // that *declares* it, so both are read and the corpus stays name-based rather than line-based.
-  const parts = [read(MAIN), read('src/main/index.ts'), read('src/main/page-services.ts')];
+  const parts = [read(MAIN), read('src/main/index.ts'), read('src/main/internal-pages.ts'), read('src/main/page-services.ts')];
   const dir = path.join(REPO_ROOT, 'src', 'main', 'protocol', 'pages');
   for (const name of fs.readdirSync(dir)) {
     if (name.endsWith('.ts')) parts.push(fs.readFileSync(path.join(dir, name), 'utf8'));

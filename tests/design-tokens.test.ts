@@ -217,6 +217,7 @@ test('the real main process is scanned, and its inline pages are on the same rul
   // cover less than it did the day before the move.
   const sources = [
     'src/main/index.ts',
+    'src/main/internal-pages.ts',
     'src/main/protocol/pages/history.ts',
     'src/main/protocol/pages/translate.ts',
     'src/main/protocol/pages/recall.ts',
