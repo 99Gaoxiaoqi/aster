@@ -11,6 +11,7 @@
  * person pressed apply, which is the thing they asked to undo.
  */
 import type { TabGroupInfo, TabInfo } from '../shared/types'
+import { withTimeout } from '../agent/with-timeout'
 import {
   buildNamingPrompt,
   parseNamingReply,
@@ -141,17 +142,6 @@ export const undoApply = (snapshot: UndoSnapshot, port: OrganizePort): { ok: boo
  */
 export const NAMING_DEADLINE_MS = 12_000
 
-const withDeadline = async <T>(work: Promise<T>, ms: number): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`no answer in ${ms}ms`)), ms)
-  })
-  try {
-    return await Promise.race([work, deadline])
-  } finally {
-    clearTimeout(timer)
-  }
-}
 
 export const suggestGroups = async (
   tabs: readonly TabInfo[],
@@ -161,7 +151,7 @@ export const suggestGroups = async (
   if (!base.ok) return base
   let reply: string
   try {
-    reply = await withDeadline(callModel(buildNamingPrompt(base.proposal)), NAMING_DEADLINE_MS)
+    reply = await withTimeout(callModel(buildNamingPrompt(base.proposal)), NAMING_DEADLINE_MS, `no answer in ${NAMING_DEADLINE_MS}ms`)
   } catch (error) {
     return { ...base, note: `model-unavailable: ${error instanceof Error ? error.message : String(error)}` }
   }
