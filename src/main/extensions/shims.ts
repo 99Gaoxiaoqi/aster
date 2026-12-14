@@ -36,11 +36,8 @@ import { bookmarkEvents } from './bookmarks'
 import { topSites } from './history'
 import { extensionInfo, managementEvents, type ManagedRow } from './management'
 import type { LocalManifest } from './manifest'
-import { recentlyClosed, closedTabOf } from './sessions'
-import { OffscreenDocuments } from './offscreen'
 import { chromeDownloadView } from '../download-chrome-view'
-import { launchWebAuthFlow } from './web-auth'
-import { TabsGroupsProxyShim } from './shims-tabs'
+import { IdentityOffscreenRuntimeSessionsShim } from './shims-identity'
 import type { Caller, ShimsHost } from './shims-host'
 
 export type { ShimsHost } from './shims-host'
@@ -59,7 +56,7 @@ const matchesFilter = (pattern: string, value: string): boolean => {
   }
 }
 
-export class ExtensionShims extends TabsGroupsProxyShim {
+export class ExtensionShims extends IdentityOffscreenRuntimeSessionsShim {
   /** The management list as last broadcast, so the next change can say what changed. */
   private managed: ManagedRow[] = []
   /** Chrome download ids are numbers; the store keys rows by string ids. One registry per run. */
@@ -69,11 +66,9 @@ export class ExtensionShims extends TabsGroupsProxyShim {
   private downloadSnapshot = new Map<string, DownloadRecord>()
   /** Which extension attached Electron's debugger to a tab, by tab webContents id. */
   private readonly debuggerOwners = new Map<number, string>()
-  private readonly offscreen: OffscreenDocuments
 
   constructor(host: ShimsHost) {
     super(host)
-    this.offscreen = new OffscreenDocuments(host.session)
   }
 
   /**
@@ -339,52 +334,7 @@ export class ExtensionShims extends TabsGroupsProxyShim {
     this.downloadSnapshot = after
   }
 
-  // --- identity, offscreen, debugger --------------------------------------
-
-  private async identity(caller: Caller, method: string, args: unknown[]): Promise<unknown> {
-    switch (method) {
-      case 'identity.launchWebAuthFlow':
-        return launchWebAuthFlow(
-          this.host.session,
-          caller.extensionId,
-          (args[0] ?? {}) as { url?: string; interactive?: boolean }
-        )
-      case 'identity.getAuthToken':
-        // Chrome's token comes from its own Google OAuth client; this browser has none, and pretending
-        // to mint one would hand the extension a value no Google service accepts.
-        throw new Error('getAuthToken needs Chrome’s own sign-in; use launchWebAuthFlow instead')
-      case 'identity.getProfileUserInfo':
-        return { id: '', email: '' }
-      default:
-        throw new Error(`Unknown method ${method}`)
-    }
-  }
-
-  private offscreenApi(caller: Caller, method: string, args: unknown[]): unknown {
-    switch (method) {
-      case 'offscreen.createDocument': {
-        const options = (args[0] ?? {}) as { url?: string }
-        this.offscreen.create(caller.extensionId, String(options.url ?? ''))
-        return undefined
-      }
-      case 'offscreen.closeDocument':
-        this.offscreen.close(caller.extensionId)
-        return undefined
-      case 'offscreen.hasDocument':
-        return this.offscreen.has(caller.extensionId)
-      default:
-        throw new Error(`Unknown method ${method}`)
-    }
-  }
-
-  private runtime(caller: Caller, method: string, args: unknown[]): unknown {
-    switch (method) {
-      case 'runtime.getContexts':
-        return this.offscreen.contexts(caller.extensionId)
-      default:
-        throw new Error(`Unknown method ${method}`)
-    }
-  }
+  // --- debugger -----------------------------------------------------------
 
   private debuggerContents(tabId: unknown): WebContents {
     const id = Number(tabId)
@@ -455,39 +405,6 @@ export class ExtensionShims extends TabsGroupsProxyShim {
         }
         return contents.debugger.sendCommand(String(args[1]), (args[2] ?? {}) as Record<string, unknown>)
       }
-      default:
-        throw new Error(`Unknown method ${method}`)
-    }
-  }
-
-  /** Whether the caller may see closed tabs' addresses (Chrome: the tabs permission or host access). */
-  private seesUrls(caller: Caller): boolean {
-    const permissions = caller.manifest.permissions ?? []
-    if (permissions.includes('tabs')) return true
-    return (caller.manifest.host_permissions ?? []).length > 0 || permissions.some((p) => p.includes('://'))
-  }
-
-  private sessions(caller: Caller, method: string, args: unknown[]): unknown {
-    switch (method) {
-      case 'sessions.getRecentlyClosed':
-        return recentlyClosed(this.host.closedTabs(), {
-          maxResults: Number(args[0] ?? 25),
-          showsUrl: () => this.seesUrls(caller)
-        })
-      case 'sessions.restore': {
-        const sessionId = args[0] === undefined ? undefined : String(args[0])
-        const closed = [...this.host.closedTabs()].sort((a, b) => b.closedAt - a.closedAt)
-        const target = sessionId === undefined ? (closed[0] ?? null) : closedTabOf(sessionId)
-        if (target === null) return undefined
-        this.host.restoreClosed(target.url)
-        this.closedChanged()
-        return {
-          lastModified: Math.floor(target.closedAt / 1000),
-          tab: { sessionId: sessionId ?? '', url: target.url, title: target.title }
-        }
-      }
-      case 'sessions.getDevices':
-        return []
       default:
         throw new Error(`Unknown method ${method}`)
     }
