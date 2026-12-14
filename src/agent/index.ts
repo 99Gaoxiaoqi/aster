@@ -35,13 +35,12 @@ import type { SelectionTaskRequest } from '../shared/selection-card'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
 import { summarizeSkill } from './skill-catalog'
-import { fitToBudget, MAX_TRANSCRIPT_CHARS, type WireMessageLike } from './context-budget'
+import { fitToBudget, resolveContextBudgetChars, type WireMessageLike } from './context-budget'
 import {
   buildEngineSet,
   catalogWithModels,
   probePiEngine,
-  type CliHost,
-  type ToolFunctionSpec
+  type CliHost
 } from './engine'
 import { forgetCliEngines, probeCliEngines, unusableEngines, type CliLaunch } from './cli-detect'
 import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './engines/cli'
@@ -67,7 +66,7 @@ import {
   type SubagentDetails
 } from '../shared/agent-subagents'
 import { runSubagents, stopSubagent } from './subagents'
-import { TOOL_FUNCTIONS, type ToolFunction } from './tools/definitions'
+import { engineTools, offeredTools } from './tool-offering'
 import { listSkills, readSkill, skillCatalog } from './tools/impl/skills-catalog'
 import { HELPER_TOOLS, runDelegate, runSkillReplay, type DelegatePort, type ReplayPort, type ToolContext } from './tools/impl/delegate'
 
@@ -439,7 +438,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
     input.cliBridgePath !== undefined &&
     input.cliExecPath !== undefined
       ? {
-          tools: offeredTools(),
+          tools: offeredTools(searchConfig),
           allowedTools: () => cliAllowedTools,
           setAllowedTools: (names) => {
             cliAllowedTools = [...names]
@@ -1268,7 +1267,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
   const result = await engine.completeTurn({
     history: session.wireHistory,
     systemPrompt: prompt,
-    tools: engineTools(),
+    tools: engineTools(offeredTools(searchConfig), mcp),
     model: scope.model,
     conversationId: scope.conversationId,
     effort: decision.effort,
@@ -1279,33 +1278,6 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
   })
   if (streaming.id !== null) session.transcript = session.transcript.filter((message) => message.id !== streaming.id)
   return result
-}
-
-/** The built-in tools plus whatever the configured MCP servers listed, in the engine's shape. */
-function engineTools(): ToolFunctionSpec[] {
-  return [
-    ...offeredTools().map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters
-    })),
-    ...mcp.toolFunctions().map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters as ToolFunctionSpec['parameters']
-    }))
-  ]
-}
-
-/**
- * The built-in table minus tools this install cannot run.
- *
- * `web_search` stays in TOOL_FUNCTIONS so the registry, the prompt and the label tests see it; it is
- * removed from what a model is offered when no search key is configured. A tool that is offered and
- * fails on every call teaches the model to stop trying tools, which is worse than it never being there.
- */
-function offeredTools(): ToolFunction[] {
-  return TOOL_FUNCTIONS.filter((tool) => tool.name !== 'web_search' || searchConfig !== null)
 }
 
 /**
@@ -1322,10 +1294,9 @@ const contextBudgetTokens = 60_000
  * install pointed at a stricter relay can be tightened without a rebuild; the default matches Kaze's
  * MAX_TRANSCRIPT (40k).
  */
-const contextBudgetChars = (() => {
-  const configured = Number(process.env.ASTER_CONTEXT_BUDGET_CHARS)
-  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : MAX_TRANSCRIPT_CHARS
-})()
+const contextBudgetChars = resolveContextBudgetChars(
+  Number(process.env.ASTER_CONTEXT_BUDGET_CHARS)
+)
 
 
 
@@ -2218,7 +2189,7 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
  * anything - the failure `#104` paid for once already.
  */
 const delegatePort: DelegatePort = {
-  offeredTools: () => offeredTools(),
+  offeredTools: () => offeredTools(searchConfig),
   executeTool: (name, args, context) => executeTool(name, args, context),
   engineCatalog: () => session.engineCatalog,
   selection: () => session.selection,
