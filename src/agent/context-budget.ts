@@ -61,6 +61,16 @@ export const estimateTokens = (text: string): number => {
  */
 export const MAX_TRANSCRIPT_CHARS = 40_000
 
+/**
+ * 一轮最多发送多少字符：`ASTER_CONTEXT_BUDGET_CHARS` 可以让更严格的中继收紧上限而不用重新构建。
+ *
+ * 从 `agent/index.ts` 搬来（2026-12-14 `#148`）：原来是在那里就地读 `process.env` 的 IIFE，读环境变量
+ * 这件事留在调用点，判定留在这里，于是"环境变量不合法就退回默认"这一条可以被测试直接喂值。
+ */
+export function resolveContextBudgetChars(configured: number): number {
+  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : MAX_TRANSCRIPT_CHARS
+}
+
 /** 纯文本工具结果的字符上限，对齐 Kaze 的 `MAX_RESULT`（800）。结构化结果另有下面的上限。 */
 export const MAX_TOOL_RESULT_CHARS = 800
 
