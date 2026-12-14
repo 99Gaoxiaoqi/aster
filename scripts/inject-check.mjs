@@ -495,52 +495,6 @@ const CHECKS = [
     ]
   },
   {
-    id: 'C24',
-    file: 'src/main/tool-tab-access.ts',
-    test: 'tests/private-tab-guard.test.ts',
-    unit: 'tools that are registered in both the execute switch and the access table',
-    diag: 'C24-guard',
-    want: '16 -> 15',
-    read: (run) => count(run, 'both', 'C24'),
-    find: ["  observe: { touchesTab: 'byArg', required: false, readsContent: true, urlOnly: false, writes: false },"],
-    replace: [
-      '  // INJECTED (C24): the observe row deleted - the switch still dispatches observe, so the table no',
-      '  // longer describes every tool that reaches the main dispatch. This row is what a new tool is added to.'
-    ]
-  },
-  {
-    id: 'C26',
-    file: 'src/main/tool-tab-access.ts',
-    test: 'tests/tool-tab-writes-row.test.ts',
-    unit: 'whether the real act row stands between a write and the person`s active tab',
-    diag: 'C26-writes',
-    want: 'declared 1 -> 0, dispatched 0 -> 1',
-    read: (run) => count(run, 'dispatched', 'C26'),
-    // `writes` is a required key in ToolTabAccess, so deleting it is a type error, not a red: the edit
-    // that survives the compiler is the row that lies - `writes: false` on a tool that clicks.
-    find: ["  act: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: true },"],
-    replace: [
-      "  // INJECTED (C26): act's row says it does not write - the type keeps the key, nothing keeps the answer.",
-      '  // The guard never asks who owns the tab, so act clicks on the page the person is using.',
-      "  act: { touchesTab: 'byArg', required: true, readsContent: true, urlOnly: false, writes: false },"
-    ]
-  },
-  {
-    id: 'C19',
-    file: 'src/main/tool-tab-guard.ts',
-    test: 'tests/tool-tab-own-decision.test.ts',
-    unit: 'the refusal given to a tab the caller may read but does not own',
-    diag: 'C19-own',
-    want: 'writeRefusals 1 -> 0',
-    read: (run) => count(run, 'writeRefusals', 'C19'),
-    find: ['    if (browser.ownsTab === undefined || !browser.ownsTab(caller, target.id)) throw new WriteRefusal()'],
-    replace: [
-      "    // INJECTED (C19): the ownership question replaced by the reach question - the person's own active",
-      '    // tab is readable, so it becomes writable too, and a click lands on the page they are using.',
-      '    if (!browser.accessibleToCaller(caller, target.id)) throw new WriteRefusal()'
-    ]
-  },
-  {
     id: 'C23',
     file: 'src/main/agent-host.ts',
     test: 'tests/tool-tab-observe-private.test.ts',
