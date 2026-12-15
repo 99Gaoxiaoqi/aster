@@ -1,5 +1,5 @@
 import { readFile, rm } from 'node:fs/promises'
-import { skillDirectory, skillFileText, skillId } from '../main/skill-path'
+import { skillDirectory } from '../main/skill-path'
 import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
 import type { AgentConfiguration, AgentToMain, MainToAgent } from '../shared/agent-protocol'
 import type { EngineModelInfo, EngineSelection } from '../shared/engines'
@@ -33,7 +33,7 @@ import type { SearchConfig } from '../shared/search'
 import { createBackgroundTurns } from './background-turn'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
-import { summarizeSkill } from './skill-catalog'
+import { createSkillStore, occurrenceEvidence, suggestDescription } from './skill-store'
 import { fitToBudget, resolveContextBudgetChars, type WireMessageLike } from './context-budget'
 import {
   buildEngineSet,
@@ -59,7 +59,7 @@ import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { learnFromRun, pagesFromRun, changeSkills, unusedSkillId, writeSkillFile } from './site-learning'
 import { normaliseSite, parseSkillFile, renderSkillFile, type SkillSchedule } from '../shared/skill-file'
 import { sanitizeSkillSchedule } from '../shared/skill-schedule'
-import { normaliseRequest, suggestionSkillName } from '../shared/skill-suggestions'
+import { suggestionSkillName } from '../shared/skill-suggestions'
 import type { OfferedSkill } from '../shared/skill-offer'
 import {
   type SubagentDetails
@@ -197,6 +197,8 @@ let rpcId = 0
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
 let agentModels: AgentModelsSettings | null = null
 const backgroundTurns = createBackgroundTurns(session, () => ({ provider, models: agentModels }))
+/** The skills folder as both readers see it; the getter because `configure` assigns it later. */
+const skillStore = createSkillStore(() => skillsDirectory)
 /** The engine new chats start on; `''` means nobody chose, so new chats keep inheriting. */
 let defaultEngine = ''
 /** The model each engine was last used with; a new chat on the default engine starts from it. */
@@ -1359,18 +1361,6 @@ interface SkillQuestionCard {
   suggested: string
 }
 
-/** Existing skills, one line each, so the writer can choose to update rather than duplicate. */
-async function describeExistingSkills(): Promise<{ text: string; names: string[] }> {
-  const entries = await listSkills(skillsDirectory).catch(() => [])
-  const lines: string[] = []
-  for (const entry of entries) {
-    const content = await readSkill(skillsDirectory, entry.name).catch(() => '')
-    const description = parseSkillFile(content).meta.description ?? summarizeSkill(content, 100)
-    lines.push(`- ${entry.name}${description === '' ? '' : `: ${description}`}`)
-  }
-  return { text: lines.join('\n'), names: entries.map((entry) => entry.name) }
-}
-
 /**
  * A skill write is a model turn, so it joins the conversation's one run: it bumps the generation,
  * owns `abortController`, and is therefore stoppable by the same Stop. A second write (or a prompt)
@@ -1413,7 +1403,7 @@ async function runSkillWrite(
   const record = session.chats.load(chatId)
   if (record === null) throw new Error('找不到这段对话。')
   try {
-    const existing = await describeExistingSkills()
+    const existing = await skillStore.describeExistingSkills()
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
     const signal = abortController?.signal ?? new AbortController().signal
     const conversationId = skillConversationId(record.id)
@@ -1502,7 +1492,7 @@ async function runSkillWrite(
         },
         parseSkillFile(instructions).body
       )
-      await saveSkillFile(folder, content)
+      await skillStore.saveSkillFile(folder, content)
       return { folder, previous, content, renamed: plan.mode === 'create' && plan.renamed }
     })
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
@@ -1568,35 +1558,6 @@ async function writeSkillFromChat(
  * background model for one skill, and writes the file. `notOne` is a real outcome: when those moments
  * are not the same task, nothing is written and the interface says so.
  */
-/** What the offer writer reads of one occurrence: the ask, and the answer it got. */
-function occurrenceEvidence(chatIds: readonly string[], text: string): string {
-  if (session.chats === null) return ''
-  const wanted = normaliseRequest(text)
-  const parts: string[] = []
-  for (const chatId of chatIds.slice(0, 3)) {
-    const record = session.chats.load(chatId)
-    if (record === null) continue
-    const lines: string[] = []
-    for (let index = 0; index < record.messages.length; index += 1) {
-      const message = record.messages[index]
-      if (message === undefined || message.kind !== undefined || message.role !== 'user') continue
-      if (normaliseRequest(message.text) !== wanted) continue
-      lines.push(`USER: ${message.text.trim().slice(0, 600)}`)
-      for (let next = index + 1; next < record.messages.length; next += 1) {
-        const reply = record.messages[next]
-        if (reply === undefined) break
-        if (reply.role === 'user') break
-        if (reply.kind === undefined && reply.role === 'assistant' && reply.text.trim() !== '') {
-          lines.push(`ASSISTANT: ${reply.text.trim().slice(0, 600)}`)
-          break
-        }
-      }
-    }
-    if (lines.length > 0) parts.push(`### ${chatId}\n${lines.join('\n')}`)
-  }
-  return parts.join('\n\n')
-}
-
 /**
  * Offer a skill from repeated asks. `params.schedule` gives it a habit as it is written.
  *
@@ -1613,8 +1574,8 @@ async function offerSkillFromRequest(params: {
   if (!skillsDirectory) throw new Error('Local skills are not configured.')
   const text = params.text.trim()
   if (text === '') throw new Error('这个建议没有内容。')
-  const existing = await describeExistingSkills().catch(() => ({ text: '', names: [] as string[] }))
-  const evidence = occurrenceEvidence(params.chats, text)
+  const existing = await skillStore.describeExistingSkills().catch(() => ({ text: '', names: [] as string[] }))
+  const evidence = occurrenceEvidence(session.chats, params.chats, text)
   const prompt = [
     `Someone asked their browser agent for the same thing ${Math.max(1, params.count)} times${params.site === undefined || params.site === '' ? '' : ` on ${params.site}`}, in their own words: "${text}"`,
     '',
@@ -1682,32 +1643,6 @@ async function offerSkillFromRequest(params: {
   return { outcome: 'saved', name: id, description, sites }
 }
 
-/** The row's one line, from the request itself when the model's description is missing. */
-const suggestDescription = (text: string): string => text.replace(/\s+/g, ' ').slice(0, 120)
-
-/**
- * Writes one skill's `SKILL.md` for a folder name that is already resolved.
- *
- * Every caller hands in an id: `changeSkills` resolved the folder before the save, and a saved-skill card
- * carries the folder it was written to. `skillId` therefore runs over input it has already produced - a
- * second pass that changes nothing, kept so an empty or path-shaped value is still refused here rather
- * than reaching the file system. (Deliberate; see #198.)
- *
- * The write itself is `writeSkillFile`: a temp file renamed into place, so a crash mid-write cannot leave
- * half a SKILL.md behind. This used to write in place and add the final newline itself; the rule now lives
- * in `skillFileText`, which main's store also uses.
- */
-async function saveSkillFile(id: string, content: string): Promise<void> {
-  if (!skillsDirectory) throw new Error('Local skills are not configured.')
-  let folder: string
-  try {
-    folder = skillId(id)
-  } catch {
-    throw new Error('技能名不能作为文件夹名。')
-  }
-  await writeSkillFile(skillsDirectory, folder, skillFileText(content))
-}
-
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
   const conflict = exclusiveWorkConflict(session.status, 'skill-write', exclusivityState())
   if (conflict !== null) throw new Error(conflict)
@@ -1749,7 +1684,7 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
     const card = message.result as Partial<SkillSavedCard>
     if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可编辑的技能。')
     if (content.trim() === '') throw new Error('技能不能是空的。')
-    await saveSkillFile(card.name, content)
+    await skillStore.saveSkillFile(card.name, content)
     patchMessage(messageId, { result: { ...card, content, edited: true } })
     persistChat()
     emitState()
@@ -1874,7 +1809,7 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
       // The whole folder, like the store: a removed skill's supporting files go with it.
       await rm(skillDirectory(skillsDirectory, card.name), { recursive: true, force: true })
     } else if (plan.kind === 'restore') {
-      await saveSkillFile(card.name, plan.content)
+      await skillStore.saveSkillFile(card.name, plan.content)
     }
     patchMessage(messageId, { result: { ...card, undone: true } })
     persistChat()
