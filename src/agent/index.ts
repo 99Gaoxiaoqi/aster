@@ -30,8 +30,7 @@ import { TimeoutError, withTimeout } from './with-timeout'
 import { planSkillRemoval, removalStopReason } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
-import { selectionTaskPrompt } from './selection-task'
-import type { SelectionTaskRequest } from '../shared/selection-card'
+import { createBackgroundTurns } from './background-turn'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
 import { summarizeSkill } from './skill-catalog'
@@ -197,6 +196,7 @@ const runningSkill = (): string | null => (session.status === 'running' || sessi
 let rpcId = 0
 /** Settings › Agent › Models: what non-conversation jobs run on (empty follows the conversation). */
 let agentModels: AgentModelsSettings | null = null
+const backgroundTurns = createBackgroundTurns(session, () => ({ provider, models: agentModels }))
 /** The engine new chats start on; `''` means nobody chose, so new chats keep inheriting. */
 let defaultEngine = ''
 /** The model each engine was last used with; a new chat on the default engine starts from it. */
@@ -285,11 +285,11 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'offerSkill') {
       result = await offerSkillFromRequest(message.params)
     } else if (message.method === 'activityInterpret') {
-      result = await activityInterpret(message.params)
+      result = await backgroundTurns.activityInterpret(message.params)
     } else if (message.method === 'organizeTabs') {
-      result = await organizeTabs(message.params)
+      result = await backgroundTurns.organizeTabs(message.params)
     } else if (message.method === 'selectionTurn') {
-      result = await selectionTurn(message.params)
+      result = await backgroundTurns.selectionTurn(message.params)
     } else if (message.method === 'answerSkill') {
       result = await answerSkillQuestion(message.params.messageId, message.params.answer)
     } else if (message.method === 'editSkill') {
@@ -1208,7 +1208,7 @@ function learnAfterRun(runStart: number): void {
     skillsDir: skillsDirectory,
     messages,
     pages: pagesFromRun(messages),
-    interpret: async (request) => (await activityInterpret(request)).text
+    interpret: async (request) => (await backgroundTurns.activityInterpret(request)).text
   }).catch((error: unknown) => {
     console.warn('[site-learning]', error instanceof Error ? error.message : String(error))
   })
@@ -1482,135 +1482,6 @@ async function skillWriterTurn(
       onText: () => undefined
     })
     return firstJsonObject(result.content)
-  } finally {
-    forgetCliSession(job.engineId, conversationId)
-  }
-}
-
-/**
- * One background turn for Activity's notes.
- *
- * It uses Settings › Agent › Models' background choice (following the conversation
- * when empty or stale), runs on the lowest effort the model declares, and starts
- * a fresh conversation id so a CLI runner cannot answer from an unrelated session.
- * It is deliberately outside the conversation's run state: Activity's summary is
- * not a reply, must not appear in the transcript, and must not stop the chat.
- */
-async function activityInterpret(input: {
-  system: string
-  prompt: string
-  maxTokens: number
-}): Promise<{ text: string; model: string }> {
-  if (!provider || !session.selection) throw new Error('Configure a model provider first.')
-  const job = resolveJobSelection(
-    session.engineCatalog,
-    session.selection,
-    agentModels?.background ?? { engineId: '', model: '' }
-  )
-  if (!job) throw new Error('The selected engine is not available.')
-  const engine = session.engines.get(job.engineId)
-  if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(session.engineCatalog, job)
-  // "minimal" is a request for the lowest level this model offers, not a promise it has that
-  // level: negotiation picks the lowest supported one when the ladder starts higher.
-  const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
-  const conversationId = `activity-${crypto.randomUUID()}`
-  forgetCliSession(job.engineId, conversationId)
-  try {
-    const result = await engine.completeTurn({
-      history: [{ role: 'user', content: input.prompt }],
-      systemPrompt: input.system,
-      tools: [],
-      model: job.model,
-      conversationId,
-      effort: decision.effort,
-      budgetTokens: contextBudgetTokens,
-      budgetChars: contextBudgetChars,
-      signal: new AbortController().signal,
-      onText: () => undefined
-    })
-    if (result.content.trim() === '') throw new Error('The model returned no answer.')
-    return { text: result.content, model: job.model }
-  } finally {
-    forgetCliSession(job.engineId, conversationId)
-  }
-}
-
-/**
- * One background turn for "organise my tabs".
- *
- * The same machinery as Activity's notes and the selection card: the background model from Settings, the
- * lowest effort the model offers, and a fresh conversation id so a CLI runner cannot answer from an
- * unrelated session. The reply is text on purpose - the grouping is parsed and validated on the main side
- * (`main/tab-organizer.ts`), which is the only place that knows what a tab is.
- */
-async function organizeTabs(input: { system: string; prompt: string }): Promise<{ text: string; model: string }> {
-  if (!provider || !session.selection) throw new Error('Configure a model provider first.')
-  const job = resolveJobSelection(session.engineCatalog, session.selection, agentModels?.background ?? { engineId: '', model: '' })
-  if (!job) throw new Error('The selected engine is not available.')
-  const engine = session.engines.get(job.engineId)
-  if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(session.engineCatalog, job)
-  const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
-  const conversationId = `organize-${crypto.randomUUID()}`
-  forgetCliSession(job.engineId, conversationId)
-  try {
-    const result = await engine.completeTurn({
-      history: [{ role: 'user', content: input.prompt }],
-      systemPrompt: input.system,
-      tools: [],
-      model: job.model,
-      conversationId,
-      effort: decision.effort,
-      budgetTokens: contextBudgetTokens,
-      budgetChars: contextBudgetChars,
-      signal: new AbortController().signal,
-      onText: () => undefined
-    })
-    return { text: result.content, model: job.model }
-  } finally {
-    forgetCliSession(job.engineId, conversationId)
-  }
-}
-
-/**
- * One background turn for the selection card.
- *
- * Uses Settings › Agent › Models' background choice, runs on the lowest effort the model declares,
- * and starts a fresh conversation id so a CLI runner cannot answer from an unrelated session. It is
- * outside the conversation's run state: the card is not a reply, does not enter the transcript, and
- * does not stop the chat.
- */
-async function selectionTurn(request: SelectionTaskRequest): Promise<{ text: string; model: string }> {
-  if (!provider || !session.selection) throw new Error('Configure a model provider first.')
-  const job = resolveJobSelection(
-    session.engineCatalog,
-    session.selection,
-    agentModels?.background ?? { engineId: '', model: '' }
-  )
-  if (!job) throw new Error('The selected engine is not available.')
-  const engine = session.engines.get(job.engineId)
-  if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(session.engineCatalog, job)
-  const decision = negotiateEffort('low', modelInfo?.effortLevels ?? [])
-  const prompt = selectionTaskPrompt(request)
-  const conversationId = `selection-${crypto.randomUUID()}`
-  forgetCliSession(job.engineId, conversationId)
-  try {
-    const result = await engine.completeTurn({
-      history: [{ role: 'user', content: prompt.prompt }],
-      systemPrompt: prompt.system,
-      tools: [],
-      model: job.model,
-      conversationId,
-      effort: decision.effort,
-      budgetTokens: contextBudgetTokens,
-      budgetChars: contextBudgetChars,
-      signal: new AbortController().signal,
-      onText: () => undefined
-    })
-    if (result.content.trim() === '') throw new Error('The model returned no answer.')
-    return { text: result.content.trim(), model: job.model }
   } finally {
     forgetCliSession(job.engineId, conversationId)
   }
