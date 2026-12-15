@@ -99,12 +99,15 @@ test('skill save and Undo go through the card planner and the staleness token', 
 })
 
 test('the offer writer cannot wait forever', () => {
-  const source = read('src/agent/index.ts')
-  const writer = bodyCode(source, 'async function offerWriterTurn(prompt: string)', 700)
-  assert.match(writer, /withTimeout\(/, 'the background turn is bounded by a deadline')
-  assert.match(writer, /OFFER_WRITE_TIMEOUT_MS,/, 'and by the constant, not a literal in the call')
-  assert.match(writer, /controller\.abort\(\)/, 'the deadline also frees the provider request')
-  assert.doesNotMatch(writer, /new AbortController\(\)\.signal/, 'a signal nobody owns is the wait this fixes')
+  // The deadline moved with the turn in #196: the shared background turn owns the timer, and the offer
+  // writer is the caller that sets it. Asserting it in `index.ts` now would pass on a comment alone.
+  const source = read('src/agent/background-turn.ts')
+  const writer = bodyCode(source, 'const offerWriter = async (prompt: string)', 500)
+  assert.match(writer, /milliseconds: OFFER_WRITE_TIMEOUT_MS,/, 'the deadline is the constant, not a literal in the call')
+  const turn = bodyCode(source, 'const runBackgroundTurn = async (input: RunBackgroundTurnInput)', 2_000)
+  assert.match(turn, /withTimeout\(/, 'the background turn is bounded by a deadline when one is given')
+  assert.match(turn, /controller\.abort\(\)/, 'the deadline also frees the provider request')
+  assert.doesNotMatch(turn, /signal: new AbortController\(\)\.signal/, 'a signal nobody owns is the wait this fixes')
   const deadline = lineCode(source, 'const OFFER_WRITE_TIMEOUT_MS =', 20)
   assert.match(deadline, /60_000/, '60s: past every round that worked, well short of the 90s+ hang')
 })

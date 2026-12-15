@@ -12,7 +12,6 @@ import {
   modelInfoOf,
   newChatSelection,
   planEngineSwitch,
-  resolveJobSelection,
   resolveStoredSelection
 } from '../shared/engines'
 import { negotiateEffort } from '../shared/effort'
@@ -27,7 +26,7 @@ import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
-import { TimeoutError, withTimeout } from './with-timeout'
+import { TimeoutError } from './with-timeout'
 import { planSkillRemoval, removalStopReason } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
@@ -43,7 +42,7 @@ import {
   type CliHost
 } from './engine'
 import { forgetCliEngines, probeCliEngines, unusableEngines, type CliLaunch } from './cli-detect'
-import { forgetChatCliSessions, forgetCliSession, skillConversationId } from './engines/cli'
+import { forgetChatCliSessions, skillConversationId } from './engines/cli'
 import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
 import { planSkillUndo, savedSkillCard } from './skill-undo'
@@ -1360,116 +1359,6 @@ interface SkillQuestionCard {
   suggested: string
 }
 
-/** The first JSON object in a model answer. Models like to fence it, so fences are skipped rather than refused. */
-const firstJsonObject = (text: string): unknown => {
-  const start = text.indexOf('{')
-  if (start < 0) return null
-  let depth = 0
-  let inString = false
-  let escaped = false
-  for (let index = start; index < text.length; index += 1) {
-    const char = text[index]
-    if (inString) {
-      if (escaped) escaped = false
-      else if (char === '\\') escaped = true
-      else if (char === '"') inString = false
-      continue
-    }
-    if (char === '"') {
-      inString = true
-      continue
-    }
-    if (char === '{') depth += 1
-    else if (char === '}') {
-      depth -= 1
-      if (depth === 0) {
-        try {
-          return JSON.parse(text.slice(start, index + 1))
-        } catch {
-          return null
-        }
-      }
-    }
-  }
-  return null
-}
-
-/**
- * Asks the model for one skill, or one question.
- *
- * One question is a deliberate limit, not a display choice: a form of three blanks gets filled with
- * guesses, while one question with the assistant's own suggested answer can be accepted with one click.
- */
-async function skillWriterTurn(
-  conversation: string,
-  existing: string,
-  conversationId: string,
-  signal: AbortSignal,
-  answer?: string
-): Promise<unknown> {
-  if (!provider || !session.selection) throw new Error('Configure a model provider first.')
-  // Settings › Agent › Models points this job at its own runner; an empty choice - and any choice
-  // whose engine or model has since gone - follows the conversation, which is the upgrade default.
-  const job = resolveJobSelection(
-    session.engineCatalog,
-    session.selection,
-    agentModels?.background ?? { engineId: '', model: '' }
-  )
-  if (!job) throw new Error('The selected engine is not available.')
-  const engine = session.engines.get(job.engineId)
-  if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(session.engineCatalog, job)
-  const decision = negotiateEffort(job.effort, modelInfo?.effortLevels ?? [])
-  const request = [
-    'You turn a finished conversation into one reusable skill. The skill is a Markdown instruction',
-    'that a future run can follow without this conversation.',
-    '',
-    'Write it for the whole conversation, not the last message: the goal, what a good result looks',
-    'like, the traps that were hit, what actually worked, and every requirement and correction the',
-    'user gave along the way.',
-    '',
-    'If one ambiguity only the user can settle remains (what changes each run, or how broad the skill',
-    'should be), ask ONE question instead of writing the skill. Attach the answer you would suggest.',
-    '',
-    'If an existing skill below already covers this task, update that one: put its exact name in',
-    '"replaces". Otherwise "replaces" is empty.',
-    '',
-    `Existing skills:\n${existing === '' ? '(none)' : existing}`,
-    '',
-    answer === undefined ? '' : `The user answered the earlier question: ${answer}`,
-    '',
-    'Answer as JSON only, in one of these two shapes:',
-    '{"question":{"text":"…","suggested":"…"}}',
-    '{"skill":{"name":"…","description":"…","sites":["host"],"instructions":"# …","replaces":"","explanation":"…"}}',
-    '',
-    'The instructions must be the complete SKILL.md body: steps, checks and the result to aim for.',
-    '',
-    `Conversation:\n${conversation}`
-  ].filter((line) => line !== '').join('\n')
-  // The background job always starts fresh: its first user message is the whole conversation, and a
-  // resumed session would answer from a context this request never described. Forgetting it here and
-  // in `finally` also gives the session a deletion path in the first place - it used to live until
-  // the process exited.
-  forgetCliSession(job.engineId, conversationId)
-  try {
-    const result = await engine.completeTurn({
-      history: [{ role: 'user', content: request }],
-      systemPrompt: 'You write concise, concrete operating instructions from conversations. Answer with JSON and nothing else.',
-      tools: [],
-      model: job.model,
-      conversationId,
-      effort: decision.effort,
-      budgetTokens: contextBudgetTokens,
-      budgetChars: contextBudgetChars,
-      signal,
-      onText: () => undefined
-    })
-    return firstJsonObject(result.content)
-  } finally {
-    forgetCliSession(job.engineId, conversationId)
-  }
-}
-
 /** Existing skills, one line each, so the writer can choose to update rather than duplicate. */
 async function describeExistingSkills(): Promise<{ text: string; names: string[] }> {
   const entries = await listSkills(skillsDirectory).catch(() => [])
@@ -1528,7 +1417,13 @@ async function runSkillWrite(
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
     const signal = abortController?.signal ?? new AbortController().signal
     const conversationId = skillConversationId(record.id)
-    const response = await skillWriterTurn(conversationForSkill(record.messages), existing.text, conversationId, signal, answer)
+    const response = await backgroundTurns.skillWriter({
+      conversation: conversationForSkill(record.messages),
+      existing: existing.text,
+      conversationId,
+      signal,
+      answer
+    })
     // Stop may have landed while the model was answering. A stopped write publishes nothing: no card,
     // no error, no status flip - `stop()` already said what happened.
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
@@ -1673,9 +1568,6 @@ async function writeSkillFromChat(
  * background model for one skill, and writes the file. `notOne` is a real outcome: when those moments
  * are not the same task, nothing is written and the interface says so.
  */
-const OFFER_SYSTEM =
-  'You write one short, concrete skill for a browser agent, from a request someone has made more than once. Answer with JSON only.'
-
 /** What the offer writer reads of one occurrence: the ask, and the answer it got. */
 function occurrenceEvidence(chatIds: readonly string[], text: string): string {
   if (session.chats === null) return ''
@@ -1703,54 +1595,6 @@ function occurrenceEvidence(chatIds: readonly string[], text: string): string {
     if (lines.length > 0) parts.push(`### ${chatId}\n${lines.join('\n')}`)
   }
   return parts.join('\n\n')
-}
-
-/**
- * How long one offer writer may stay "writing".
- *
- * The round that worked took about 8s; the one that hung was a gateway 503 ("No available accounts")
- * that came back after 90s+, so the failure was real but the wait was not readable - the card, its
- * disabled button and its silence were indistinguishable from a writer at work.
- *
- * 60s is past every round we have seen succeed and well short of that. On expiry the request is aborted
- * (it stops spending tokens) and the card is told to try again in a moment: a slow gateway usually
- * answers the second time, it just answers slowly.
- */
-const OFFER_WRITE_TIMEOUT_MS = 60_000
-
-/** One background turn on the background model, the runner Settings › Agent › Models points at. */
-async function offerWriterTurn(prompt: string): Promise<unknown> {
-  if (!provider || !session.selection) throw new Error('Configure a model provider first.')
-  const job = resolveJobSelection(session.engineCatalog, session.selection, agentModels?.background ?? { engineId: '', model: '' })
-  if (!job) throw new Error('The selected engine is not available.')
-  const engine = session.engines.get(job.engineId)
-  if (!engine) throw new Error('The selected engine is not available.')
-  const modelInfo = modelInfoOf(session.engineCatalog, job)
-  const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
-  const conversationId = `offer-${crypto.randomUUID()}`
-  forgetCliSession(job.engineId, conversationId)
-  const controller = new AbortController()
-  try {
-    const result = await withTimeout(
-      engine.completeTurn({
-        history: [{ role: 'user', content: prompt }],
-        systemPrompt: OFFER_SYSTEM,
-        tools: [],
-        model: job.model,
-        conversationId,
-        effort: decision.effort,
-        budgetTokens: contextBudgetTokens,
-        signal: controller.signal,
-        onText: () => undefined
-      }),
-      OFFER_WRITE_TIMEOUT_MS,
-      `The skill writer did not answer within ${OFFER_WRITE_TIMEOUT_MS / 1000}s.`,
-      () => controller.abort()
-    )
-    return firstJsonObject(result.content)
-  } finally {
-    forgetCliSession(job.engineId, conversationId)
-  }
 }
 
 /**
@@ -1787,7 +1631,7 @@ async function offerSkillFromRequest(params: {
   ].filter((line) => line !== '').join('\n')
   let answer: unknown
   try {
-    answer = await offerWriterTurn(prompt)
+    answer = await backgroundTurns.offerWriter(prompt)
   } catch (error) {
     // Only the deadline is answered here. Everything else - a provider that refuses, a model that
     // returns nothing usable - keeps throwing down the path it always took, because "it broke" and

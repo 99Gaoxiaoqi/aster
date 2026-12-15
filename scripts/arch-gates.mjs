@@ -291,7 +291,10 @@ const GRANDFATHERED = new Map([
   // 1672 -> 1673 in #193 cut 1 (the status door's import). 1673 -> 1642 in #194: the conversation's 49
   // direct writes left the file for `session-owner.ts`, and this is the measured net (-31 logic). The one
   // line the first cut borrowed is paid back by that cut, not by deleting a line to hit a number.
-  ['agent/index.ts', 1642],
+  // 1642 -> 1516 in #196 cut A: the skill writer and the offer writer are the shared background turn now
+  // (`background-turn.ts`), taking `firstJsonObject` and the two constants with them: 130 logic out, 4 in at
+  // the widened call site. Measured, not counted from the design note.
+  ['agent/index.ts', 1516],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])

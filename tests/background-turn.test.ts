@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { createBackgroundTurns, type BackgroundTurnSession } from '../src/agent/background-turn'
+import { TimeoutError } from '../src/agent/with-timeout'
 import type { AgentEngine, EngineTurnRequest } from '../src/agent/engines/contract'
 import type { EngineInfo } from '../src/shared/engines'
 import type { AgentModelsSettings, ProviderConfig } from '../src/shared/types'
@@ -37,7 +38,10 @@ const catalog: EngineInfo[] = [
   }
 ]
 
-const setup = (reply: string, options: { provider?: ProviderConfig | null; engine?: boolean } = {}) => {
+const setup = (
+  reply: string,
+  options: { provider?: ProviderConfig | null; engine?: boolean; effort?: string } = {}
+) => {
   const requests: EngineTurnRequest[] = []
   const engine: AgentEngine = {
     id: 'pi',
@@ -48,7 +52,11 @@ const setup = (reply: string, options: { provider?: ProviderConfig | null; engin
     listModels: async () => []
   }
   const session: BackgroundTurnSession = {
-    selection: { engineId: 'pi', model: 'background-model' },
+    selection: {
+      engineId: 'pi',
+      model: 'background-model',
+      ...(options.effort === undefined ? {} : { effort: options.effort })
+    },
     engineCatalog: catalog,
     engines: new Map(options.engine === false ? [] : [['pi', engine]])
   }
@@ -117,4 +125,72 @@ test('configuration and missing-engine failures keep their exact messages', asyn
   await valid.turns.activityInterpret({ system: 'system', prompt: 'prompt', maxTokens: 10 })
   assert.equal(valid.requests[0].effort, 'minimal', 'Activity keeps the lowest-effort route')
   assert.match(valid.requests[0].conversationId, /^activity-/, 'Activity keeps its own fresh conversation')
+})
+
+test('the skill writer keeps the conversation\'s own id, effort and JSON answer', async () => {
+  const { turns, requests } = setup('```json\n{"question":{"text":"which one?","suggested":"this one"}}\n```', {
+    effort: 'high'
+  })
+
+  const answer = await turns.skillWriter({
+    conversation: 'USER: make me a skill',
+    existing: '- older-skill: does something close',
+    conversationId: 'skill-chat-1',
+    signal: new AbortController().signal,
+    answer: undefined
+  })
+
+  assert.deepEqual(answer, { question: { text: 'which one?', suggested: 'this one' } }, 'the fenced JSON is parsed, not returned as text')
+  assert.equal(requests[0].conversationId, 'skill-chat-1', 'the id belongs to the caller so a stop can put it down')
+  assert.equal(requests[0].effort, 'high', 'the stored preference on the conversation decides the level')
+  assert.match(requests[0].history[0].content, /Existing skills:\n- older-skill: does something close/)
+  assert.doesNotMatch(requests[0].history[0].content, /The user answered the earlier question/, 'no answer yet means no line about one')
+})
+
+test('the skill writer reports an unparseable answer as no answer, and forwards the caller\'s stop', async () => {
+  const { turns, requests } = setup('I could not decide.')
+  const stopped = new AbortController()
+  stopped.abort()
+
+  const answer = await turns.skillWriter({
+    conversation: 'USER: make me a skill',
+    existing: '',
+    conversationId: 'skill-chat-2',
+    signal: stopped.signal,
+    answer: undefined
+  })
+
+  assert.equal(answer, null, 'a reply with no JSON object is an outcome the caller reports, not a throw')
+  assert.equal(requests[0].signal.aborted, true, 'a stop that landed before the turn still reaches the request')
+})
+
+test('the offer writer gives up at the deadline and frees the request', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const requests: EngineTurnRequest[] = []
+  const never: AgentEngine = {
+    id: 'pi',
+    completeTurn: (request) => {
+      requests.push(request)
+      return new Promise(() => undefined)
+    },
+    listModels: async () => []
+  }
+  const turns = createBackgroundTurns(
+    {
+      selection: { engineId: 'pi', model: 'background-model' },
+      engineCatalog: catalog,
+      engines: new Map([['pi', never]])
+    },
+    () => ({ provider, models })
+  )
+
+  const pending = turns.offerWriter('turn this into one skill')
+  t.mock.timers.tick(60_000)
+  await assert.rejects(
+    pending,
+    (error: unknown) => error instanceof TimeoutError && error.milliseconds === 60_000
+  )
+  assert.match(requests[0].conversationId, /^offer-/, 'the offer writer keeps its own fresh conversation')
+  assert.equal(requests[0].signal.aborted, true, 'the deadline aborts the provider request instead of leaving it paying')
+  assert.equal(requests[0].budgetChars, undefined, 'the offer writer never sent a character budget, and this move keeps that')
 })
