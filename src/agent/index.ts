@@ -22,6 +22,7 @@ import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
 import { session } from './session-state'
+import { setStatus } from './session-owner'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
@@ -480,7 +481,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
   mcpConfigPath = input.mcpConfigPath
   void syncMcp(input.mcpConfigPath)
   setRuntimeError(undefined)
-  session.status = 'idle'
+  setStatus('idle', 'configure: a new provider and chat state are in place')
   emitState()
   void refreshEngines(generation, piSupport)
 }
@@ -700,7 +701,7 @@ function sendNowHost(): SendNowHost<AgentState> {
       // going through the skill flow. It ends the run the same way, or the reply it replaced keeps running.
       endCurrentRun()
       abortController?.abort()
-      session.status = 'idle'
+      setStatus('idle', 'sendNow: the message being taken over ends the run it replaces')
       stopping = true
       markStopped()
       return session.generation
@@ -854,7 +855,7 @@ async function stop(
   // so the aborted turn's rejection came back through the run's catch and was published as a failure.
   endCurrentRun()
   abortController?.abort()
-  session.status = 'idle'
+  setStatus('idle', 'stop: the run the person stopped is over')
   markStopped()
   // A stop the person pressed has a reason like any other. Only on this path: `deferEmit` belongs to the
   // skill removal, whose caller records the real reason after the await and publishes one state - writing
@@ -961,7 +962,7 @@ function newChat(): AgentState {
   // A new chat has nothing to attend to: `status` and `error` are cleared together, the way `openChat`
   // already did. Clearing only the error left the head reading "needs attention" over a chat that had not
   // run anything, and a stop reason from the previous conversation is not this one's to inherit.
-  session.status = 'idle'
+  setStatus('idle', 'newChat: nothing is running in a chat that has not spoken')
   currentRunStopReason = undefined
   emitState()
   return currentState()
@@ -983,7 +984,7 @@ function openChat(id: string): AgentState {
   setRuntimeError(undefined)
   currentRunStopReason = undefined
   effortAdjusted = false
-  session.status = 'idle'
+  setStatus('idle', 'openChat: the loaded chat has its own status')
   emitState()
   return currentState()
 }
@@ -1017,7 +1018,7 @@ function deleteChat(id: string): AgentState {
     setRuntimeError(undefined)
     currentRunStopReason = undefined
     effortAdjusted = false
-    session.status = 'idle'
+    setStatus('idle', 'deleteChat: the replacement chat has not run anything')
   }
   emitState()
   return currentState()
@@ -1059,7 +1060,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   setRuntimeError(undefined)
   currentRunStopReason = undefined
   effortAdjusted = false
-  session.status = 'idle'
+  setStatus('idle', 'branchChat: the branch starts where the source left off')
   emitState()
   return currentState()
 }
