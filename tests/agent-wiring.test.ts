@@ -124,7 +124,10 @@ test('a stop ends the run, records why, and is not published as an error', () =>
   )
 
   const fresh = bodyCode(source, 'function newChat(): AgentState {', 600)
-  assert.match(fresh, /status = 'idle'/, 'a new chat is not left needing attention')
+  // The spelling followed the write into the door in #193; the behaviour it guards did not change, and
+  // 'setStatus' with no argument check would pass on a call that kept the old status, so the argument is pinned.
+  assert.match(fresh, /setStatus\('idle', /, 'a new chat is not left needing attention')
+  assert.doesNotMatch(fresh, /session\.status\s*=(?!=)/, 'and it reaches idle through the door, not by assigning the field')
   assert.match(fresh, /currentRunStopReason = undefined/, 'a new chat does not inherit the last stop reason')
 })
 
