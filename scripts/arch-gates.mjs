@@ -296,7 +296,9 @@ const GRANDFATHERED = new Map([
   // the widened call site. Measured, not counted from the design note.
   // 1516 -> 1515 in #198: `saveSkillFile` delegates the write (and the final-newline rule) instead of writing
   // in place. One line, because this cut moves a rule to one home rather than shrinking the file.
-  ['agent/index.ts', 1515],
+  // 1515 -> 1468 in #199 cut B: the skills folder left for `skill-store.ts` - the catalogue reader, the one
+  // write, and the two offer helpers (46 logic out, and the six call sites now name the store).
+  ['agent/index.ts', 1468],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])

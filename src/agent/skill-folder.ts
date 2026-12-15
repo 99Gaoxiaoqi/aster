@@ -5,7 +5,8 @@
  * writer treated the name collision as an instruction to replace. Two tasks ended up in one skill, its name
  * still described the first, and nothing said the earlier content had been overwritten.
  *
- * The model is already told the rule (see `skillWriterTurn`): update an existing skill by putting its exact
+ * The model is already told the rule (see `skillWriter` in `background-turn.ts`, and the prompt it sends):
+ * update an existing skill by putting its exact
  * name in `replaces`, otherwise leave `replaces` empty. So the only thing this function has to get right is
  * refusing to invent a `replaces` the model did not write. A collision with a folder the model never
  * mentioned is a *new* skill, and `unusedSkillId` is already the code that names those (`foo`, `foo-2`, …).
