@@ -79,8 +79,8 @@ export function useBookmark(pageUrl: string, bookmarkable: boolean) {
     const title = record?.title || pageTitle
     const addedAt = record?.addedAt || Date.now()
     const index = record?.index ?? 0
-    void window.aster.bookmarks
-      .remove(pageUrl)
+    const removeSaved = window.aster.bookmarks.remove
+    void removeSaved(pageUrl)
       .then((removed) => {
         if (!removed) {
           showStarNotice('remove-failed', pageUrl, title)
@@ -92,7 +92,8 @@ export function useBookmark(pageUrl: string, bookmarkable: boolean) {
         const undo = (): Promise<void> =>
           undoOrReport(
             async () => {
-              const restored = await window.aster.bookmarks.restore({ url: pageUrl, title, addedAt }, index)
+              const restoreSaved = window.aster.bookmarks.restore
+              const restored = await restoreSaved({ url: pageUrl, title, addedAt }, index)
               return restored !== null
             },
             () => showToast(t('toast.undoFailed'), { label: t('toast.retry'), run: undo })
