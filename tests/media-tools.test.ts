@@ -23,6 +23,20 @@ test('digests compare case-insensitively and reject a different byte', () => {
   assert.equal(digestMatches('abcdef', 'abcdee'), false)
 })
 
+test('callers cannot omit the media need at compile time', () => {
+  const tools = new MediaTools({
+    dir: scratch(),
+    fetch: async () => ({ ok: false, status: 503, body: null }),
+    runVersion: async () => 'x',
+    platform: 'win32',
+    arch: 'x64'
+  })
+  // @ts-expect-error `need` is required; restoring a default makes this directive unused.
+  const callWithoutNeed = (): Promise<void> => tools.ensure()
+  assert.equal(typeof callWithoutNeed, 'function')
+  assert.equal(MediaTools.prototype.ensure.length, 1, 'the method must not have a defaulted parameter')
+})
+
 test('an asset whose digest does not match its pinned release is not installed', async () => {
   const dir = scratch()
   const fetchImpl: ToolFetch = async () => ({
