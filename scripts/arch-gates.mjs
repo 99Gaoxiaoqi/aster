@@ -294,7 +294,9 @@ const GRANDFATHERED = new Map([
   // 1642 -> 1516 in #196 cut A: the skill writer and the offer writer are the shared background turn now
   // (`background-turn.ts`), taking `firstJsonObject` and the two constants with them: 130 logic out, 4 in at
   // the widened call site. Measured, not counted from the design note.
-  ['agent/index.ts', 1516],
+  // 1516 -> 1515 in #198: `saveSkillFile` delegates the write (and the final-newline rule) instead of writing
+  // in place. One line, because this cut moves a rule to one home rather than shrinking the file.
+  ['agent/index.ts', 1515],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])

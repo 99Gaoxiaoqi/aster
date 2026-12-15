@@ -1,5 +1,5 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { skillDirectory, skillFilePath, skillId } from '../main/skill-path'
+import { readFile, rm } from 'node:fs/promises'
+import { skillDirectory, skillFileText, skillId } from '../main/skill-path'
 import type { AgentMessage, AgentModelsSettings, AgentState, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
 import type { AgentConfiguration, AgentToMain, MainToAgent } from '../shared/agent-protocol'
 import type { EngineModelInfo, EngineSelection } from '../shared/engines'
@@ -1685,17 +1685,27 @@ async function offerSkillFromRequest(params: {
 /** The row's one line, from the request itself when the model's description is missing. */
 const suggestDescription = (text: string): string => text.replace(/\s+/g, ' ').slice(0, 120)
 
-/** Writes one skill's `SKILL.md`, creating its folder if this is the first one. */
-async function saveSkillFile(name: string, content: string): Promise<void> {
+/**
+ * Writes one skill's `SKILL.md` for a folder name that is already resolved.
+ *
+ * Every caller hands in an id: `changeSkills` resolved the folder before the save, and a saved-skill card
+ * carries the folder it was written to. `skillId` therefore runs over input it has already produced - a
+ * second pass that changes nothing, kept so an empty or path-shaped value is still refused here rather
+ * than reaching the file system. (Deliberate; see #198.)
+ *
+ * The write itself is `writeSkillFile`: a temp file renamed into place, so a crash mid-write cannot leave
+ * half a SKILL.md behind. This used to write in place and add the final newline itself; the rule now lives
+ * in `skillFileText`, which main's store also uses.
+ */
+async function saveSkillFile(id: string, content: string): Promise<void> {
   if (!skillsDirectory) throw new Error('Local skills are not configured.')
-  let id: string
+  let folder: string
   try {
-    id = skillId(name)
+    folder = skillId(id)
   } catch {
     throw new Error('技能名不能作为文件夹名。')
   }
-  await mkdir(skillDirectory(skillsDirectory, id), { recursive: true })
-  await writeFile(skillFilePath(skillsDirectory, id), content.endsWith('\n') ? content : `${content}\n`, 'utf8')
+  await writeSkillFile(skillsDirectory, folder, skillFileText(content))
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
