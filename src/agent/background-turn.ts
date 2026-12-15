@@ -37,24 +37,22 @@ export interface BackgroundTurnResult {
 const contextBudgetTokens = 60_000
 const contextBudgetChars = resolveContextBudgetChars(Number(process.env.ASTER_CONTEXT_BUDGET_CHARS))
 
+type EmptyAnswer = 'throw' | 'return'
+
+interface RunBackgroundTurnInput {
+  system: string
+  prompt: string
+  effort: 'minimal' | 'low'
+  conversationPrefix: string
+  trim: boolean
+  emptyAnswer: EmptyAnswer
+}
+
 export function createBackgroundTurns(
   session: BackgroundTurnSession,
   settings: () => BackgroundTurnSettings
 ) {
-  /**
-   * One background turn for Activity's notes.
-   *
-   * It uses Settings › Agent › Models' background choice (following the conversation
-   * when empty or stale), runs on the lowest effort the model declares, and starts
-   * a fresh conversation id so a CLI runner cannot answer from an unrelated session.
-   * It is deliberately outside the conversation's run state: Activity's summary is
-   * not a reply, must not appear in the transcript, and must not stop the chat.
-   */
-  async function activityInterpret(input: {
-    system: string
-    prompt: string
-    maxTokens: number
-  }): Promise<{ text: string; model: string }> {
+  const runBackgroundTurn = async (input: RunBackgroundTurnInput): Promise<BackgroundTurnResult> => {
     const current = settings()
     if (!current.provider || !session.selection) throw new Error('Configure a model provider first.')
     const job = resolveJobSelection(
@@ -66,10 +64,8 @@ export function createBackgroundTurns(
     const engine = session.engines.get(job.engineId)
     if (!engine) throw new Error('The selected engine is not available.')
     const modelInfo = modelInfoOf(session.engineCatalog, job)
-    // "minimal" is a request for the lowest level this model offers, not a promise it has that
-    // level: negotiation picks the lowest supported one when the ladder starts higher.
-    const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
-    const conversationId = `activity-${crypto.randomUUID()}`
+    const decision = negotiateEffort(input.effort, modelInfo?.effortLevels ?? [])
+    const conversationId = `${input.conversationPrefix}-${crypto.randomUUID()}`
     forgetCliSession(job.engineId, conversationId)
     try {
       const result = await engine.completeTurn({
@@ -84,97 +80,47 @@ export function createBackgroundTurns(
         signal: new AbortController().signal,
         onText: () => undefined
       })
-      if (result.content.trim() === '') throw new Error('The model returned no answer.')
-      return { text: result.content, model: job.model }
+      if (input.emptyAnswer === 'throw' && result.content.trim() === '') {
+        throw new Error('The model returned no answer.')
+      }
+      return { text: input.trim ? result.content.trim() : result.content, model: job.model }
     } finally {
       forgetCliSession(job.engineId, conversationId)
     }
   }
 
-  /**
-   * One background turn for "organise my tabs".
-   *
-   * The same machinery as Activity's notes and the selection card: the background model from Settings, the
-   * lowest effort the model offers, and a fresh conversation id so a CLI runner cannot answer from an
-   * unrelated session. The reply is text on purpose - the grouping is parsed and validated on the main side
-   * (`main/tab-organizer.ts`), which is the only place that knows what a tab is.
-   */
-  async function organizeTabs(input: { system: string; prompt: string }): Promise<{ text: string; model: string }> {
-    const current = settings()
-    if (!current.provider || !session.selection) throw new Error('Configure a model provider first.')
-    const job = resolveJobSelection(
-      session.engineCatalog,
-      session.selection,
-      current.models?.background ?? { engineId: '', model: '' }
-    )
-    if (!job) throw new Error('The selected engine is not available.')
-    const engine = session.engines.get(job.engineId)
-    if (!engine) throw new Error('The selected engine is not available.')
-    const modelInfo = modelInfoOf(session.engineCatalog, job)
-    const decision = negotiateEffort('minimal', modelInfo?.effortLevels ?? [])
-    const conversationId = `organize-${crypto.randomUUID()}`
-    forgetCliSession(job.engineId, conversationId)
-    try {
-      const result = await engine.completeTurn({
-        history: [{ role: 'user', content: input.prompt }],
-        systemPrompt: input.system,
-        tools: [],
-        model: job.model,
-        conversationId,
-        effort: decision.effort,
-        budgetTokens: contextBudgetTokens,
-        budgetChars: contextBudgetChars,
-        signal: new AbortController().signal,
-        onText: () => undefined
-      })
-      return { text: result.content, model: job.model }
-    } finally {
-      forgetCliSession(job.engineId, conversationId)
-    }
-  }
+  // These wrappers keep the three callers' differences visible at their call site rather than hiding
+  // them behind a kind switch inside the shared turn.
+  const activityInterpret = (input: { system: string; prompt: string; maxTokens: number }): Promise<BackgroundTurnResult> =>
+    runBackgroundTurn({
+      system: input.system,
+      prompt: input.prompt,
+      effort: 'minimal',
+      conversationPrefix: 'activity',
+      trim: false,
+      emptyAnswer: 'throw'
+    })
 
-  /**
-   * One background turn for the selection card.
-   *
-   * Uses Settings › Agent › Models' background choice, runs on the lowest effort the model declares,
-   * and starts a fresh conversation id so a CLI runner cannot answer from an unrelated session. It is
-   * outside the conversation's run state: the card is not a reply, does not enter the transcript, and
-   * does not stop the chat.
-   */
-  async function selectionTurn(request: SelectionTaskRequest): Promise<{ text: string; model: string }> {
-    const current = settings()
-    if (!current.provider || !session.selection) throw new Error('Configure a model provider first.')
-    const job = resolveJobSelection(
-      session.engineCatalog,
-      session.selection,
-      current.models?.background ?? { engineId: '', model: '' }
-    )
-    if (!job) throw new Error('The selected engine is not available.')
-    const engine = session.engines.get(job.engineId)
-    if (!engine) throw new Error('The selected engine is not available.')
-    const modelInfo = modelInfoOf(session.engineCatalog, job)
-    const decision = negotiateEffort('low', modelInfo?.effortLevels ?? [])
+  const organizeTabs = (input: { system: string; prompt: string }): Promise<BackgroundTurnResult> =>
+    runBackgroundTurn({
+      system: input.system,
+      prompt: input.prompt,
+      effort: 'minimal',
+      conversationPrefix: 'organize',
+      trim: false,
+      emptyAnswer: 'return'
+    })
+
+  const selectionTurn = (request: SelectionTaskRequest): Promise<BackgroundTurnResult> => {
     const prompt = selectionTaskPrompt(request)
-    const conversationId = `selection-${crypto.randomUUID()}`
-    forgetCliSession(job.engineId, conversationId)
-    try {
-      const result = await engine.completeTurn({
-        history: [{ role: 'user', content: prompt.prompt }],
-        systemPrompt: prompt.system,
-        tools: [],
-        model: job.model,
-        conversationId,
-        effort: decision.effort,
-        budgetTokens: contextBudgetTokens,
-        budgetChars: contextBudgetChars,
-        signal: new AbortController().signal,
-        onText: () => undefined
-      })
-      if (result.content.trim() === '') throw new Error('The model returned no answer.')
-      return { text: result.content.trim(), model: job.model }
-    } finally {
-      forgetCliSession(job.engineId, conversationId)
-    }
+    return runBackgroundTurn({
+      system: prompt.system,
+      prompt: prompt.prompt,
+      effort: 'low',
+      conversationPrefix: 'selection',
+      trim: true,
+      emptyAnswer: 'throw'
+    })
   }
 
   return { activityInterpret, organizeTabs, selectionTurn }
