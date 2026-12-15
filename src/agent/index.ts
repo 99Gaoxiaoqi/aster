@@ -26,14 +26,14 @@ import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
-import { TimeoutError } from './with-timeout'
 import { planSkillRemoval, removalStopReason } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
 import { createBackgroundTurns } from './background-turn'
 import { sanitizeMcpConfig } from './mcp'
 import { McpHost } from './mcp-client'
-import { createSkillStore, occurrenceEvidence, suggestDescription } from './skill-store'
+import { createSkillStore } from './skill-store'
+import { createSkillProposals } from './skill-proposal'
 import { fitToBudget, resolveContextBudgetChars, type WireMessageLike } from './context-budget'
 import {
   buildEngineSet,
@@ -56,11 +56,9 @@ import {
 import { turnScope, type TurnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
-import { learnFromRun, pagesFromRun, changeSkills, unusedSkillId, writeSkillFile } from './site-learning'
+import { learnFromRun, pagesFromRun, changeSkills } from './site-learning'
 import { normaliseSite, parseSkillFile, renderSkillFile, type SkillSchedule } from '../shared/skill-file'
-import { sanitizeSkillSchedule } from '../shared/skill-schedule'
 import { suggestionSkillName } from '../shared/skill-suggestions'
-import type { OfferedSkill } from '../shared/skill-offer'
 import {
   type SubagentDetails
 } from '../shared/agent-subagents'
@@ -199,6 +197,8 @@ let agentModels: AgentModelsSettings | null = null
 const backgroundTurns = createBackgroundTurns(session, () => ({ provider, models: agentModels }))
 /** The skills folder as both readers see it; the getter because `configure` assigns it later. */
 const skillStore = createSkillStore(() => skillsDirectory)
+/** The offer pipeline: the four-outcome contract, with its turn and its folder passed in. */
+const proposals = createSkillProposals({ turns: backgroundTurns, store: skillStore })
 /** The engine new chats start on; `''` means nobody chose, so new chats keep inheriting. */
 let defaultEngine = ''
 /** The model each engine was last used with; a new chat on the default engine starts from it. */
@@ -285,7 +285,7 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'writeSkill') {
       result = await writeSkillFromChat(message.params.chatId, undefined, message.params.schedule)
     } else if (message.method === 'offerSkill') {
-      result = await offerSkillFromRequest(message.params)
+      result = await proposals.offerFromRequest(message.params, session.chats)
     } else if (message.method === 'activityInterpret') {
       result = await backgroundTurns.activityInterpret(message.params)
     } else if (message.method === 'organizeTabs') {
@@ -1546,101 +1546,6 @@ async function writeSkillFromChat(
   } finally {
     if (session.exclusiveAction === 'skill-write') session.exclusiveAction = null
   }
-}
-
-/**
- * A skill written for an offer, without a conversation to hang a card on.
- *
- * The reply-level offer saves through `writeSkillFromChat`: the conversation is open, so the card, its
- * Edit and its Undo belong in the transcript. An offer in the Skills page or the address bar has no
- * such card, and switching the person's chat just to write a skill would be a bigger interruption than
- * the offer. This path reads the chats where the request was seen (the offer's own evidence), asks the
- * background model for one skill, and writes the file. `notOne` is a real outcome: when those moments
- * are not the same task, nothing is written and the interface says so.
- */
-/**
- * Offer a skill from repeated asks. `params.schedule` gives it a habit as it is written.
- *
- * The prompt is written in the imperative and names the two allowed answers, because a background
- * runner that cannot ask a question must still be able to say "these are not one thing".
- */
-async function offerSkillFromRequest(params: {
-  text: string
-  site?: string
-  count: number
-  chats: string[]
-  schedule?: SkillSchedule
-}): Promise<OfferedSkill> {
-  if (!skillsDirectory) throw new Error('Local skills are not configured.')
-  const text = params.text.trim()
-  if (text === '') throw new Error('这个建议没有内容。')
-  const existing = await skillStore.describeExistingSkills().catch(() => ({ text: '', names: [] as string[] }))
-  const evidence = occurrenceEvidence(session.chats, params.chats, text)
-  const prompt = [
-    `Someone asked their browser agent for the same thing ${Math.max(1, params.count)} times${params.site === undefined || params.site === '' ? '' : ` on ${params.site}`}, in their own words: "${text}"`,
-    '',
-    'The conversations below are the evidence. Turn them into ONE skill for next time: what the goal is, the steps that actually worked, and what a good result looks like. Keep only what the conversations prove; leave out personal data and anything that was true only once.',
-    '',
-    'If the occurrences are not really one task - the goal, the steps or the wanted result differ - answer {"notOne":true} and write nothing.',
-    '',
-    'Otherwise answer JSON only:',
-    '{"skill":{"name":"…","description":"…","sites":["host"],"instructions":"# …"}}',
-    '',
-    `Existing skills:\n${existing.text === '' ? '(none)' : existing.text}`,
-    '',
-    evidence === '' ? '' : `Evidence:\n${evidence}`
-  ].filter((line) => line !== '').join('\n')
-  let answer: unknown
-  try {
-    answer = await backgroundTurns.offerWriter(prompt)
-  } catch (error) {
-    // Only the deadline is answered here. Everything else - a provider that refuses, a model that
-    // returns nothing usable - keeps throwing down the path it always took, because "it broke" and
-    // "it was too slow" are different sentences and only the second one means "try again shortly".
-    if (error instanceof TimeoutError) {
-      return { outcome: 'timedOut', seconds: Math.round(error.milliseconds / 1000) }
-    }
-    throw error
-  }
-  const card = answer !== null && typeof answer === 'object' && !Array.isArray(answer)
-    ? (answer as Record<string, unknown>)
-    : null
-  if (card !== null && card.notOne === true) return { outcome: 'notOne' }
-  const skill = card?.skill
-  if (skill === null || typeof skill !== 'object' || Array.isArray(skill)) {
-    // Answered, but not with a skill: an outcome, not a thrown error. The renderer cannot tell two
-    // failures apart by message alone (and a code put on an Error does not survive IPC), so the shape
-    // of the answer is what carries the difference.
-    return { outcome: 'badOutput' }
-  }
-  const fields = skill as Record<string, unknown>
-  const instructions = typeof fields.instructions === 'string' ? fields.instructions.trim() : ''
-  const name = typeof fields.name === 'string' && fields.name.trim() !== '' ? fields.name.trim() : suggestionSkillName(text)
-  if (instructions === '') return { outcome: 'badOutput' }
-  const sites = Array.isArray(fields.sites)
-    ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
-    : params.site === undefined || params.site === ''
-      ? []
-      : [normaliseSite(params.site)]
-  const description = typeof fields.description === 'string' ? fields.description.trim() : suggestDescription(text)
-  const schedule = sanitizeSkillSchedule(params.schedule)
-  const parsed = parseSkillFile(instructions)
-  const content = renderSkillFile(
-    {
-      name,
-      description,
-      sites,
-      inputs: parsed.meta.inputs,
-      ...(schedule === undefined ? {} : { schedule })
-    },
-    parsed.body
-  )
-  const id = await changeSkills(skillsDirectory, async () => {
-    const folder = unusedSkillId(skillsDirectory, suggestionSkillName(name))
-    await writeSkillFile(skillsDirectory, folder, content)
-    return folder
-  })
-  return { outcome: 'saved', name: id, description, sites }
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
