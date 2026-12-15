@@ -23,6 +23,20 @@ test('digests compare case-insensitively and reject a different byte', () => {
   assert.equal(digestMatches('abcdef', 'abcdee'), false)
 })
 
+test('callers cannot omit the media need at compile time', () => {
+  const tools = new MediaTools({
+    dir: scratch(),
+    fetch: async () => ({ ok: false, status: 503, body: null }),
+    runVersion: async () => 'x',
+    platform: 'win32',
+    arch: 'x64'
+  })
+  // @ts-expect-error `need` is required; restoring a default makes this directive unused.
+  const callWithoutNeed = (): Promise<void> => tools.ensure()
+  assert.equal(typeof callWithoutNeed, 'function')
+  assert.equal(MediaTools.prototype.ensure.length, 1, 'the method must not have a defaulted parameter')
+})
+
 test('an asset whose digest does not match its pinned release is not installed', async () => {
   const dir = scratch()
   const fetchImpl: ToolFetch = async () => ({
@@ -37,7 +51,7 @@ test('an asset whose digest does not match its pinned release is not installed',
     platform: 'win32',
     arch: 'x64'
   })
-  await assert.rejects(tools.ensure(), /failed its release check/)
+  await assert.rejects(tools.ensure('transcode'), /failed its release check/)
   assert.equal(existsSync(path.join(dir, 'yt-dlp.exe')), false, 'a mismatched binary must never be runnable')
   assert.equal(readdirSync(dir).filter((name) => name.endsWith('.download')).length, 0, 'the temp file is removed')
   assert.equal(tools.state().ready, false)
@@ -53,7 +67,7 @@ test('a server error installs nothing and reports why', async () => {
     platform: 'win32',
     arch: 'x64'
   })
-  await assert.rejects(tools.ensure(), /503/)
+  await assert.rejects(tools.ensure('transcode'), /503/)
   assert.equal(existsSync(path.join(dir, 'yt-dlp.exe')), false)
 })
 
