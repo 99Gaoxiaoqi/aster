@@ -33,7 +33,7 @@ const catalog: EngineInfo[] = [
     name: 'pi',
     state: 'ready',
     supportsImages: false,
-    models: [{ id: 'background-model', name: 'background-model', effortLevels: ['low', 'high'] }]
+    models: [{ id: 'background-model', name: 'background-model', effortLevels: ['minimal', 'low', 'high'] }]
   }
 ]
 
@@ -60,7 +60,7 @@ const setup = (reply: string, options: { provider?: ProviderConfig | null; engin
 }
 
 test('background answers keep their whitespace except the selection card, which trims', async () => {
-  const { turns } = setup('  keep the spaces  ')
+  const { turns, requests } = setup('  keep the spaces  ')
 
   const activity = await turns.activityInterpret({ system: 'system', prompt: 'prompt', maxTokens: 10 })
   const organize = await turns.organizeTabs({ system: 'system', prompt: 'prompt' })
@@ -69,11 +69,13 @@ test('background answers keep their whitespace except the selection card, which 
   assert.equal(activity.text, '  keep the spaces  ')
   assert.equal(organize.text, '  keep the spaces  ')
   assert.equal(selection.text, 'keep the spaces')
+  assert.equal(requests[2].effort, 'low', 'the selection card runs at low effort')
+  assert.match(requests[2].conversationId, /^selection-/, 'the selection card keeps its own fresh conversation')
 })
 
 test('an empty answer is refused by Activity and selection, but returned by tab organisation', async () => {
   const empty = '  \n  '
-  const { turns } = setup(empty)
+  const { turns, requests } = setup(empty)
 
   await assert.rejects(
     turns.activityInterpret({ system: 'system', prompt: 'prompt', maxTokens: 10 }),
@@ -87,6 +89,8 @@ test('an empty answer is refused by Activity and selection, but returned by tab 
     text: empty,
     model: 'background-model'
   })
+  assert.equal(requests[2].effort, 'minimal', 'tab organisation keeps Activity\'s effort')
+  assert.match(requests[2].conversationId, /^organize-/, 'tab organisation keeps its own fresh conversation')
 })
 
 test('configuration and missing-engine failures keep their exact messages', async () => {
@@ -108,4 +112,9 @@ test('configuration and missing-engine failures keep their exact messages', asyn
   ]) {
     await assert.rejects(call, /^Error: The selected engine is not available\.$/)
   }
+
+  const valid = setup('answer')
+  await valid.turns.activityInterpret({ system: 'system', prompt: 'prompt', maxTokens: 10 })
+  assert.equal(valid.requests[0].effort, 'minimal', 'Activity keeps the lowest-effort route')
+  assert.match(valid.requests[0].conversationId, /^activity-/, 'Activity keeps its own fresh conversation')
 })
