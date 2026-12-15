@@ -104,5 +104,8 @@ test('the final-newline rule is written in one file, and that file is its home',
 test('the entry point has no SKILL.md write of its own any more', () => {
   const source = readFileSync(path.join(ROOT, 'src/agent/index.ts'), 'utf8')
   assert.equal((source.match(/writeFile\(/g) ?? []).length, 0, 'every write goes through writeSkillFile')
-  assert.match(source, /await writeSkillFile\(skillsDirectory, folder, skillFileText\(content\)\)/, 'and it carries the shared rule')
+  // #199 moved the write itself into `skill-store.ts`; the assertion follows the code rather than pinning the
+  // file it used to live in - otherwise it reads green while the rule it guards moved somewhere else.
+  const store = readFileSync(path.join(ROOT, 'src/agent/skill-store.ts'), 'utf8')
+  assert.match(store, /await writeSkillFile\(directory, folder, skillFileText\(content\)\)/, 'and it carries the shared rule')
 })
