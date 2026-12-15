@@ -125,7 +125,11 @@ test('newChat asks the shared rule, and the default moves only after a successfu
     /const start = newChatSelection\(session\.engineCatalog, defaultEngine, lastUsedModels, inherited\)/,
     'newChat no longer asks the rule this file tests'
   )
-  assert.match(newChat, /session\.chat = \{ \.\.\.session\.chat, \.\.\.start \}/)
+  // The answer lands on the open chat and nowhere else. #194 moved the write behind `patchChat`, so the
+  // literal assignment is gone; the two things this test is about - the rule is asked, the answer is
+  // applied, the global pair does not move here - are still asserted, and the last one is the teeth.
+  assert.match(newChat, /patchChat\(start\)/, 'the rule\'s answer must be applied to the chat')
+  assert.doesNotMatch(newChat, /defaultEngine =/, 'newChat must not move the global default itself')
 
   const switchEngine = source.slice(source.indexOf('function switchEngine('), source.indexOf('function listChats('))
   const saved = switchEngine.indexOf('session.chats?.save(session.chat)')

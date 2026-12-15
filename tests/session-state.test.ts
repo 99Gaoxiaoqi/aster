@@ -455,8 +455,11 @@ test('⑧ `session.transcript|chat|wireHistory` are written only in the door, co
 // nobody has audited. Cut 2 owes the same discipline in reverse - the doors are only a door while the call
 // sites actually go through them.
 const DOOR_CALLERS: Array<{ door: string; sites: number }> = [
-  { door: 'attachChat', sites: 7 },
-  { door: 'patchChat', sites: 7 },
+  // `configure` attaches twice: once for the record it just reloaded (the running->stopped rewrite) and
+  // once after the selection is chosen. The first count I wrote in the commit body said seven; the door's
+  // own caller count said eight, which is what this assertion is for.
+  { door: 'attachChat', sites: 8 },
+  { door: 'patchChat', sites: 8 },
   { door: 'replaceConversation', sites: 1 },
   { door: 'appendMessage', sites: 7 },
   { door: 'appendWire', sites: 6 },

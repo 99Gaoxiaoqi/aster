@@ -22,7 +22,7 @@ import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
 import { session } from './session-state'
-import { attachChat, patchChat, setStatus } from './session-owner'
+import { appendMessage, appendUnchecked, appendWire, attachChat, patchChat, patchMessage, patchUnchecked, replaceConversation, setStatus } from './session-owner'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
@@ -620,20 +620,17 @@ function startPrompt(request: PromptRequest): void {
     patchChat({ name: request.text.trim().slice(0, 80) })
   }
   const runStart = session.transcript.length
-  session.transcript = [
-    ...session.transcript,
-    {
-      id: crypto.randomUUID(),
-      role: 'user',
-      text: request.text,
-      startedAt: Date.now(),
-      ...(request.images && request.images.length > 0 ? { images: request.images } : {}),
-      ...(request.references && request.references.length > 0 ? { references: request.references } : {}),
-      ...(request.skill ? { skill: request.skill } : {}),
-      ...(request.site ? { site: normaliseSite(request.site) } : {})
-    }
-  ]
-  session.wireHistory.push({
+  appendMessage({
+    id: crypto.randomUUID(),
+    role: 'user',
+    text: request.text,
+    startedAt: Date.now(),
+    ...(request.images && request.images.length > 0 ? { images: request.images } : {}),
+    ...(request.references && request.references.length > 0 ? { references: request.references } : {}),
+    ...(request.skill ? { skill: request.skill } : {}),
+    ...(request.site ? { site: normaliseSite(request.site) } : {})
+  })
+  appendWire({
     role: 'user',
     content: wireTextFor(request),
     ...(request.images && request.images.length > 0 ? { images: request.images } : {})
@@ -785,22 +782,19 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
         contextBudgetTokens,
         contextBudgetChars
       )
-      session.transcript = [
-        ...session.transcript,
-        {
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          text: '',
-          kind: 'engine-switch',
-          engineId: next.engineId,
-          engineName: target.name,
-          model: next.model,
-          ...(fitted.dropped > 0 ? { omitted: fitted.dropped } : {}),
-          status: 'done',
-          startedAt: Date.now(),
-          endedAt: Date.now()
-        }
-      ]
+      appendMessage({
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        text: '',
+        kind: 'engine-switch',
+        engineId: next.engineId,
+        engineName: target.name,
+        model: next.model,
+        ...(fitted.dropped > 0 ? { omitted: fitted.dropped } : {}),
+        status: 'done',
+        startedAt: Date.now(),
+        endedAt: Date.now()
+      })
     }
     session.chats?.save(session.chat)
   }
@@ -1080,22 +1074,19 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
     if (token !== session.generationToken) return
 
     if (request.content.trim()) {
-      session.transcript = [
-        ...session.transcript,
-        {
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          text: request.content,
-          status: 'done',
-          startedAt: request.startedAt,
-          endedAt: Date.now()
-        }
-      ]
+      appendMessage({
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        text: request.content,
+        status: 'done',
+        startedAt: request.startedAt,
+        endedAt: Date.now()
+      })
       emitState()
     }
 
     if (request.toolCalls.length === 0) {
-      session.wireHistory.push({ role: 'assistant', content: request.content })
+      appendWire({ role: 'assistant', content: request.content })
       setStatus('idle', 'run: the reply finished')
       setRuntimeError(undefined)
       persistChat()
@@ -1113,7 +1104,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
       name: call.name,
       arguments: call.arguments || '{}'
     }))
-    session.wireHistory.push({
+    appendWire({
       role: 'assistant',
       content: request.content,
       ...(wireToolCalls.length > 0 ? { toolCalls: wireToolCalls } : {})
@@ -1131,7 +1122,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
         status: 'running',
         startedAt: Date.now()
       }
-      session.transcript = [...session.transcript, message]
+      appendMessage(message)
       emitState()
 
       try {
@@ -1163,7 +1154,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
           result,
           ...(helperDetails === undefined ? {} : { details: helperDetails })
         })
-        session.wireHistory.push({
+        appendWire({
           role: 'tool',
           toolCallId: call.id,
           content: JSON.stringify(capture === null ? result : { ...(result as Record<string, unknown>), dataUrl: capture.notice })
@@ -1171,7 +1162,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
         if (capture !== null && capture.image !== undefined) {
           // A user turn with an image, not an image inside the tool result: every provider accepts images in
           // a user turn, while image parts in a tool result are a newer and less uniformly supported shape.
-          session.wireHistory.push({ role: 'user', content: capture.notice, images: [capture.image] })
+          appendWire({ role: 'user', content: capture.notice, images: [capture.image] })
         }
       } catch (error) {
         const messageText = error instanceof Error ? error.message : String(error)
@@ -1180,7 +1171,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
           endedAt: Date.now(),
           text: messageText
         })
-        session.wireHistory.push({
+        appendWire({
           role: 'tool',
           toolCallId: call.id,
           content: JSON.stringify({ error: messageText })
@@ -1240,21 +1231,16 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
     if (token !== session.generationToken) return
     if (streaming.id === null) {
       streaming.id = crypto.randomUUID()
-      session.transcript = [
-        ...session.transcript,
-        {
-          id: streaming.id,
-          role: 'assistant',
-          text: delta,
-          status: 'running',
-          startedAt: Date.now()
-        }
-      ]
+      appendUnchecked({
+        id: streaming.id,
+        role: 'assistant',
+        text: delta,
+        status: 'running',
+        startedAt: Date.now()
+      })
     } else {
       const id = streaming.id
-      session.transcript = session.transcript.map((message) =>
-        message.id === id ? { ...message, text: message.text + delta } : message
-      )
+      patchUnchecked((message) => message.id === id, (message) => ({ text: message.text + delta }))
     }
     emitState()
   }
@@ -1273,7 +1259,7 @@ async function streamCompletion(token: string, scope: TurnScope | null): Promise
     signal: abortController?.signal ?? new AbortController().signal,
     onText
   })
-  if (streaming.id !== null) session.transcript = session.transcript.filter((message) => message.id !== streaming.id)
+  if (streaming.id !== null) replaceConversation(session.transcript.filter((message) => message.id !== streaming.id), session.wireHistory)
   return result
 }
 
@@ -1556,7 +1542,7 @@ async function runSkillWrite(
       if (text === '') throw new Error('模型没有写出问题，请重试。')
       const suggested = typeof fields.suggested === 'string' ? fields.suggested.trim() : ''
       showChatForSkill(record.id)
-      session.transcript = [...session.transcript, {
+      appendMessage({
         id: crypto.randomUUID(),
         role: 'assistant',
         text: '',
@@ -1565,7 +1551,7 @@ async function runSkillWrite(
         status: 'done',
         startedAt: Date.now(),
         endedAt: Date.now()
-      }]
+      })
       setStatus('idle', 'skill write: the question is on the card, nothing is running while it waits')
       persistChat()
       emitState()
@@ -1626,7 +1612,7 @@ async function runSkillWrite(
     })
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
     const { folder, previous, content, renamed } = written
-    session.transcript = [...session.transcript, {
+    appendMessage({
       id: crypto.randomUUID(),
       role: 'assistant',
       text: '',
@@ -1641,7 +1627,7 @@ async function runSkillWrite(
       status: 'done',
       startedAt: Date.now(),
       endedAt: Date.now()
-    }]
+    })
     setStatus('idle', 'skill write: the card is written')
     setRuntimeError(undefined)
     persistChat()
@@ -1876,12 +1862,12 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
   const text = answer.trim()
   if (text === '') throw new Error('先填一个答案。')
   if (!session.chat) throw new Error('Chat storage is not configured.')
-  session.transcript = [...session.transcript, {
+  appendMessage({
     id: crypto.randomUUID(),
     role: 'user',
     text,
     startedAt: Date.now()
-  }]
+  })
   persistChat()
   emitState()
   const chatId = session.chat.id
@@ -1910,9 +1896,7 @@ async function editSavedSkill(messageId: string, content: string): Promise<Agent
     if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可编辑的技能。')
     if (content.trim() === '') throw new Error('技能不能是空的。')
     await saveSkillFile(card.name, content)
-    session.transcript = session.transcript.map((entry) =>
-      entry.id === messageId ? { ...entry, result: { ...card, content, edited: true } } : entry
-    )
+    patchMessage(messageId, { result: { ...card, content, edited: true } })
     persistChat()
     emitState()
     return currentState()
@@ -2038,9 +2022,7 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
     } else if (plan.kind === 'restore') {
       await saveSkillFile(card.name, plan.content)
     }
-    session.transcript = session.transcript.map((entry) =>
-      entry.id === messageId ? { ...entry, result: { ...card, undone: true } } : entry
-    )
+    patchMessage(messageId, { result: { ...card, undone: true } })
     persistChat()
     emitState()
     return currentState()
@@ -2107,7 +2089,7 @@ function updateToolMessage(
   id: string,
   patch: Partial<Pick<AgentMessage, 'status' | 'endedAt' | 'result' | 'text' | 'details'>>
 ): void {
-  session.transcript = session.transcript.map((message) => (message.id === id ? { ...message, ...patch } : message))
+  patchUnchecked((message) => message.id === id, () => patch)
 }
 
 /** Give the turns that already stopped a reason, once the outcome of the stop is known. */
@@ -2116,15 +2098,11 @@ function markStopReason(reason: SkillStopReason): void {
   // archive. Writing only to the messages was the bug: at the ceiling the assistant is still running, so
   // the copy landed on a tool call and the card saw an error instead.
   currentRunStopReason = reason
-  session.transcript = session.transcript.map((message) =>
-    message.status === 'stopped' ? { ...message, stopReason: reason } : message
-  )
+  patchUnchecked((message) => message.status === 'stopped', () => ({ stopReason: reason }))
 }
 
 function markStopped(): void {
-  session.transcript = session.transcript.map((message) =>
-    message.status === 'running' ? { ...message, status: 'stopped', endedAt: Date.now() } : message
-  )
+  patchUnchecked((message) => message.status === 'running', () => ({ status: 'stopped', endedAt: Date.now() }))
 }
 
 function emitState(): void {
