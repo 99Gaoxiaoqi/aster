@@ -7,11 +7,9 @@ import { actionById, actionLabel } from '../../shared/actions'
 import { ContextMenu, runGroupItem, runTabItem, tabMenuContext, useGroupContextMenu, useTabContextMenu } from './context-menu'
 import { readableError } from './surface-error'
 import { Pin as PinIcon, Settings2, Sparkles, Wand2 } from 'lucide-react'
-import { undoOrReport } from './undo'
 import { Peek, type PeekTarget } from './peek'
 import { OrganizeTabs } from './organize-tabs'
-import { buildRows, shouldShowList, type HistoryLike, type SuggestionRow } from './address-suggest'
-import { worthSuggesting } from '../../shared/search-suggest'
+import { shouldShowList } from './address-suggest'
 import { offerForSite } from '../../shared/skill-suggestions'
 import { NO_SCHEDULE, pickToSchedule, type SchedulePick } from '../../shared/skill-schedule'
 import { runSavedSkill } from './skill-offer-flow'
@@ -19,7 +17,6 @@ import { Pins } from './pins'
 import { SidebarToolbar } from './sidebar-toolbar'
 import { SpacesBar } from './spaces-bar'
 import { SitePanel } from './site-panel'
-import type { PanelTrust } from './site-panel-model'
 import type { DropTarget } from '../../shared/tab-drag'
 import type { TabInfo } from '../../shared/types'
 import { pickTab } from './tab-selection'
@@ -36,6 +33,7 @@ import { modelInfoOf } from '../../shared/engines'
 import { AddressSuggestions } from './address-suggestions'
 import { BookmarkStar } from './bookmark-star'
 import { AddressInput } from './address-input'
+import { useAddressSuggestions, useBookmark, useSiteTrust } from './use-chrome-data'
 
 const PlusIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
@@ -491,26 +489,16 @@ export function Topbar() {
   const shellDrawnPage = activeTab?.shellPage !== undefined
   const run = useAction()
   const [address, setAddress] = useState('')
-  const [suggestRows, setSuggestRows] = useState<SuggestionRow[]>([])
-  const [suggestIndex, setSuggestIndex] = useState(-1)
-  /** Every request gets a number; an answer for an older number is dropped instead of applied late. */
-  const suggestSeq = useRef(0)
   const addressFocusSignal = useShell((state) => state.addressFocusSignal)
   const inputRef = useRef<HTMLInputElement>(null)
   const t = useTranslate()
   const language = useLanguage()
   // One lookup for the pin row and its two attributes: it is `tabs:unpin` while the tab is pinned.
   const pinAction = actionById(activeTab?.pinned === true ? 'tabs:unpin' : 'tabs:pin')
-  const [siteTrust, setSiteTrust] = useState<PanelTrust | null>(null)
   const [siteOpen, setSiteOpen] = useState(false)
   const suggestions = useShell((state) => state.suggestions)
   const setSuggestions = useShell((state) => state.setSuggestions)
   const [offerOpen, setOfferOpen] = useState(false)
-  // Both of these are drawn under the address bar, which is inside the page's rectangle: while they are
-  // open the page view steps aside (`page-layers.ts` says why the two that matter are these).
-  const suggestOpen = shouldShowList(address, suggestRows)
-  useCoversPage(suggestOpen)
-  useCoversPage(offerOpen)
   const [offerBusy, setOfferBusy] = useState(false)
   const [offerPick, setOfferPick] = useState<SchedulePick>(NO_SCHEDULE)
   const siteHost = (() => {
@@ -521,159 +509,25 @@ export function Topbar() {
     }
   })()
   const siteOffer = offerForSite(suggestions, siteHost)
-  /** Same rule as the suggestion list: an answer for an older tab is dropped, not drawn late. */
-  const siteSeq = useRef(0)
-  /**
-   * Whether the page in the bar is already saved, and for which url.
-   *
-   * The url is part of the state on purpose: a check that started on page A and lands after the user
-   * moved to page B must not light the star on B. Storing the url makes the stale answer fail its own
-   * comparison instead of needing a third "busy" flag.
-   */
-  const [bookmarked, setBookmarked] = useState<string | null>(null)
-  /** The saved title, so the bar can name what is in the library rather than what the tab renamed itself to. */
-  const [bookmarkedTitle, setBookmarkedTitle] = useState('')
-  const [bookmarkedAddedAt, setBookmarkedAddedAt] = useState(0)
-  const [bookmarkedIndex, setBookmarkedIndex] = useState(0)
-  const [editTitle, setEditTitle] = useState<string | null>(null)
+  const pageUrl = activeTab?.displayUrl ?? ''
+  const bookmarkable = /^https?:\/\//i.test(pageUrl)
+  const addressSuggest = useAddressSuggestions(address)
+  const { rows: suggestRows, index: suggestIndex, setIndex: setSuggestIndex, close: closeSuggestions } = addressSuggest
+  // Both of these are drawn under the address bar, which is inside the page's rectangle: while they are
+  // open the page view steps aside (`page-layers.ts` says why the two that matter are these).
+  const suggestOpen = shouldShowList(address, suggestRows)
+  useCoversPage(suggestOpen)
+  useCoversPage(offerOpen)
+  const bookmark = useBookmark(pageUrl, bookmarkable)
+  const site = useSiteTrust(activeId, siteOpen)
+  const { record, editTitle, setEditTitle, toggle: toggleBookmark, saveTitle: saveBookmarkTitle, remove: removeBookmark } = bookmark
+  const bookmarked = record?.url ?? null
+  const siteTrust = site.trust
   const starNotice = useShell((state) => state.starNotice)
-  const showStarNotice = useShell((state) => state.showStarNotice)
   const dismissStarNotice = useShell((state) => state.dismissStarNotice)
   const holdStarNotice = useShell((state) => state.holdStarNotice)
   const releaseStarNotice = useShell((state) => state.releaseStarNotice)
   const showToast = useShell((state) => state.showToast)
-  const pageUrl = activeTab?.displayUrl ?? ''
-  const bookmarkable = /^https?:\/\//i.test(pageUrl)
-
-  useEffect(() => {
-    let live = true
-    if (!bookmarkable) {
-      setBookmarked(null)
-      return () => {
-        live = false
-      }
-    }
-    void window.aster.bookmarks
-      .list()
-      .then((rows) => {
-        if (!live) return
-        const index = rows.findIndex((row) => row.url === pageUrl)
-        const saved = index >= 0 ? rows[index] : undefined
-        setBookmarked(saved === undefined ? null : pageUrl)
-        setBookmarkedTitle(saved?.title ?? '')
-        setBookmarkedAddedAt(saved?.addedAt ?? 0)
-        setBookmarkedIndex(Math.max(index, 0))
-      })
-      .catch(() => {
-        // No answer is not "not saved": leaving the star empty is the honest default, because a filled
-        // star that deletes nothing is worse than an empty one that adds.
-        if (live) setBookmarked(null)
-      })
-    return () => {
-      live = false
-    }
-  }, [pageUrl, bookmarkable])
-
-  // Ctrl+D and the toast's undo change the library without going through this component. Main broadcasts
-  // the result; without reading it here, an undone bookmark would be on disk while the star stayed hollow.
-  useEffect(() => {
-    return window.aster.onEvent((event) => {
-      if (event.type !== 'ux') return
-      if (event.notice.kind === 'bookmark-added' && event.notice.url === pageUrl) {
-        setBookmarked(pageUrl)
-        setBookmarkedTitle(event.notice.title)
-        setBookmarkedAddedAt(event.notice.addedAt)
-        setBookmarkedIndex(0)
-      } else if (event.notice.kind === 'bookmark-removed' && event.notice.url === pageUrl) {
-        setBookmarked(null)
-        setBookmarkedTitle('')
-        setBookmarkedAddedAt(0)
-      }
-    })
-  }, [pageUrl])
-
-  const toggleBookmark = (): void => {
-    if (!bookmarkable) return
-    // The star's label is Save when hollow and Remove when filled; the action has to be the same verb.
-    // It used to re-open the "saved" bar instead, so pressing a control labelled Remove did not remove.
-    if (bookmarked === pageUrl) {
-      removeBookmark()
-      return
-    }
-    void window.aster.bookmarks
-      .add(pageUrl, activeTab?.title || pageUrl)
-      .then((saved) => {
-        if (saved === null) {
-          setBookmarked(null)
-          showStarNotice('failed', pageUrl, activeTab?.title || pageUrl)
-          return
-        }
-        setBookmarked(saved.url)
-        setBookmarkedTitle(saved.title)
-        setBookmarkedAddedAt(saved.addedAt)
-        setBookmarkedIndex(0)
-        // Main also broadcasts this for Ctrl+D. Showing it here as well covers a preload that predates
-        // the broadcast and makes the response immediate; a second notice only restarts the same bar.
-        showStarNotice('saved', saved.url, saved.title)
-      })
-      .catch(() => {
-        setBookmarked(null)
-        showStarNotice('failed', pageUrl, activeTab?.title || pageUrl)
-      })
-  }
-
-  const removeBookmark = (): void => {
-    const title = bookmarkedTitle || activeTab?.title || pageUrl
-    const addedAt = bookmarkedAddedAt || Date.now()
-    const index = bookmarkedIndex
-    void window.aster.bookmarks
-      .remove(pageUrl)
-      .then((removed) => {
-        if (!removed) {
-          // Not found or not written: either way the star must not claim it removed anything.
-          showStarNotice('remove-failed', pageUrl, title)
-          return
-        }
-        setBookmarked(null)
-        setBookmarkedTitle('')
-        setBookmarkedAddedAt(0)
-        setEditTitle(null)
-        if (starNotice !== null) dismissStarNotice(starNotice.id)
-        const undo = (): Promise<void> =>
-          undoOrReport(
-            async () => {
-              const restored = await window.aster.bookmarks.restore({ url: pageUrl, title, addedAt }, index)
-              return restored !== null
-            },
-            () => showToast(t('toast.undoFailed'), { label: t('toast.retry'), run: undo })
-          )
-        showToast(t('toast.bookmarkRemoved', { title }), {
-          label: t('toast.undo'),
-          run: undo
-        })
-      })
-      .catch(() => showStarNotice('remove-failed', pageUrl, title))
-  }
-
-  const saveBookmarkTitle = (): void => {
-    const clean = editTitle?.trim() ?? ''
-    setEditTitle(null)
-    if (clean === '' || clean === bookmarkedTitle) return
-    void window.aster.bookmarks
-      .add(pageUrl, clean)
-      .then((saved) => {
-        if (saved === null) {
-          showStarNotice('failed', pageUrl, clean)
-          return
-        }
-        setBookmarked(saved.url)
-        setBookmarkedTitle(saved.title)
-        setBookmarkedAddedAt(saved.addedAt)
-        setBookmarkedIndex(0)
-        showStarNotice('saved', saved.url, saved.title)
-      })
-      .catch(() => showStarNotice('failed', pageUrl, clean))
-  }
 
   // The 2.5s expiry belongs to the store, so it survives any re-render here. Editing pauses it; leaving
   // the mode gives it back. Without the pause a title being typed would vanish mid-word.
@@ -728,81 +582,9 @@ export function Topbar() {
     setAddress(addressValue)
   }, [activeId, addressValue])
 
-  // The verdict is asked for when the panel opens and again when the tab changes under it. A failed
-  // ask becomes `null`, which the panel draws as "no answer yet" - never as safe.
-  useEffect(() => {
-    if (!siteOpen || activeId === null || activeId === undefined) return
-    const seq = ++siteSeq.current
-    void window.aster.site
-      .trust(activeId)
-      .then((answer) => {
-        if (seq === siteSeq.current) setSiteTrust(answer)
-      })
-      .catch(() => {
-        if (seq === siteSeq.current) setSiteTrust(null)
-      })
-  }, [siteOpen, activeId])
-
   const navigate = () => {
     if (address.trim()) void window.aster.tabs.navigate(activeId ?? undefined, address)
     inputRef.current?.blur()
-  }
-
-  /**
-   * Suggestions: history now, engine later, and neither may overwrite the other's newer answer.
-   *
-   * The sequence number is what makes a slow answer harmless: two requests are in flight while someone types,
-   * and the older one usually comes back second. Applying it would reorder the list under the cursor.
-   */
-  useEffect(() => {
-    const query = address.trim()
-    const seq = (suggestSeq.current += 1)
-    if (!worthSuggesting(query)) {
-      setSuggestRows([])
-      setSuggestIndex(-1)
-      return
-    }
-    let historyRows: HistoryLike[] = []
-    let engineRows: string[] = []
-    let closed = false
-    const apply = () => {
-      if (closed || seq !== suggestSeq.current) return
-      setSuggestRows(buildRows(historyRows, engineRows))
-      setSuggestIndex(-1)
-    }
-    // A short delay: typing three characters must not fire three requests, and the local answer is fast
-    // enough that the dropdown appears while the user is still in the word.
-    const timer = setTimeout(() => {
-      void window.aster.history
-        .suggest({ query, limit: 8 })
-        .then((visits) => {
-          historyRows = visits.map((visit) => ({ url: visit.url, title: visit.title }))
-          apply()
-        })
-        .catch(() => {
-          // No history is a normal state on a fresh profile, not an error worth showing.
-          apply()
-        })
-      const engine = window.aster.suggest
-      if (engine !== undefined) {
-        void engine
-          .query(query)
-          .then((phrases) => {
-            engineRows = phrases
-            apply()
-          })
-          .catch(() => undefined)
-      }
-    }, 80)
-    return () => {
-      closed = true
-      clearTimeout(timer)
-    }
-  }, [address])
-
-  const closeSuggestions = () => {
-    setSuggestRows([])
-    setSuggestIndex(-1)
   }
 
   const dismissSiteOffer = (): void => {
@@ -956,7 +738,7 @@ export function Topbar() {
               className="nav-button"
               disabled={activeId === null || activeId === undefined}
               onClick={() => {
-                setSiteTrust(null)
+                site.reset()
                 setSiteOpen((open) => !open)
               }}
               type="button"
