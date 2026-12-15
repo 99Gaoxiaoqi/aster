@@ -34,6 +34,23 @@ export const decideBookmarkToggle = (
 ): 'add' | 'remove' => (bookmark !== null && bookmark.url === pageUrl ? 'remove' : 'add')
 
 /**
+ * Whether submitting the title editor asks for a write.
+ *
+ * This is separate from the toggle: the star has no title to compare, so making it return `rename` would
+ * mean adding a branch it could never take. An empty edit and the saved title both cost no request.
+ */
+export const decideBookmarkTitleWrite = (
+  bookmark: BookmarkRecord | null,
+  pageUrl: string,
+  title: string
+): 'rename' | 'skip' => {
+  const clean = title.trim()
+  if (clean === '') return 'skip'
+  if (bookmark !== null && bookmark.url === pageUrl && clean === bookmark.title) return 'skip'
+  return 'rename'
+}
+
+/**
  * Whether a changed address starts a new worthwhile suggestion request.
  *
  * Repeating the same text is not a new request, and text the search engine should not see is handled by

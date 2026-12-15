@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import { buildRows, type HistoryLike, type SuggestionRow } from './address-suggest'
 import {
   bookmarkRecordFrom,
+  decideBookmarkTitleWrite,
   decideBookmarkToggle,
   isStaleSeq,
   shouldRefetchSuggestions,
@@ -132,9 +133,10 @@ export function useBookmark(pageUrl: string, bookmarkable: boolean) {
   }
 
   const saveTitle = (): void => {
-    const clean = editTitle?.trim() ?? ''
+    const title = editTitle ?? ''
+    const clean = title.trim()
     setEditTitle(null)
-    if (clean === '' || clean === (record?.title ?? '')) return
+    if (decideBookmarkTitleWrite(record, pageUrl, title) === 'skip') return
     void window.aster.bookmarks
       .add(pageUrl, clean)
       .then((saved) => {

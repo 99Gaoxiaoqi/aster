@@ -10,6 +10,7 @@ import test from 'node:test'
 
 import {
   bookmarkRecordFrom,
+  decideBookmarkTitleWrite,
   decideBookmarkToggle,
   isStaleSeq,
   shouldRefetchSuggestions
@@ -22,6 +23,14 @@ test('the star removes only the bookmark that belongs to the current page', () =
   assert.equal(decideBookmarkToggle(null, here.url), 'add')
   assert.equal(decideBookmarkToggle(other, here.url), 'add')
   assert.equal(decideBookmarkToggle(here, here.url), 'remove')
+})
+
+test('a title edit writes only new, non-empty text', () => {
+  const here = { url: 'https://example.com/a', title: 'A', addedAt: 10, index: 2 }
+  assert.equal(decideBookmarkTitleWrite(here, here.url, ' A '), 'skip')
+  assert.equal(decideBookmarkTitleWrite(here, here.url, '   '), 'skip')
+  assert.equal(decideBookmarkTitleWrite(here, here.url, 'A better title'), 'rename')
+  assert.equal(decideBookmarkTitleWrite(null, here.url, 'First title'), 'rename')
 })
 
 test('bookmark rows become one record, including the position undo needs', () => {
