@@ -28,6 +28,22 @@ declare global {
   }
 }
 
+/**
+ * The opening beat: two stroked rings that expand once and fade, then leave the page still.
+ *
+ * Decorative and `aria-hidden`, so it is never something to read out or tab through. It is drawn by CSS alone -
+ * no timing state, no timers - because this document has no preload and no bridge, and a flourish is not worth
+ * the first thing that would have to be injected to drive it.
+ */
+function NewtabIntro(): ReactElement {
+  return (
+    <div className="newtab-intro" aria-hidden="true">
+      <span className="newtab-intro-ring" />
+      <span className="newtab-intro-ring" />
+    </div>
+  )
+}
+
 export function NewtabPage(): ReactElement {
   const t = useTranslate()
   const [data, setData] = useState<NewtabInput | null>(null)
@@ -39,8 +55,9 @@ export function NewtabPage(): ReactElement {
     setData(readInjectedData(injected))
   }, [])
 
-  // Nothing rather than an empty frame: before the blob is read there is no decision to draw, and a flash of
-  // "no recent tabs yet" that is replaced a frame later reads as a glitch.
+  // Decoration rather than a data conclusion: before the blob is read there is nothing to say about tabs, and
+  // a flash of "no recent tabs yet" replaced a frame later reads as a glitch. The opening rings are the one
+  // thing that may be drawn in this frame - they claim nothing, and they are gone before the rows appear.
   const model = data === null ? null : buildNewtab(data)
   const rows = model === null ? [] : model.blocks.flatMap((block) => block.items)
 
@@ -76,10 +93,16 @@ export function NewtabPage(): ReactElement {
     return () => window.removeEventListener('keydown', onKey)
   }, [rows, active])
 
-  if (model === null) return <div className="newtab" />
+  if (model === null)
+    return (
+      <div className="newtab">
+        <NewtabIntro />
+      </div>
+    )
 
   return (
     <div className="newtab">
+      <NewtabIntro />
       <div className="newtab-inner">
         {model.blocks.map((block) => (
           <section className="newtab-block" key={block.kind}>
