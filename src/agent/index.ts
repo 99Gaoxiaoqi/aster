@@ -22,7 +22,7 @@ import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
 import { session } from './session-state'
-import { setStatus } from './session-owner'
+import { attachChat, patchChat, setStatus } from './session-owner'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
@@ -351,12 +351,11 @@ function storedPair(record: ChatRecord): Partial<EngineSelection> {
 /** Persist an engine+model onto the open chat. Only ever called with a pair that is real. */
 function rememberSelection(next: EngineSelection | null): void {
   if (!session.chat || next === null) return
-  session.chat = {
-    ...session.chat,
+  patchChat({
     engineId: next.engineId,
     model: next.model,
     ...(next.effort ? { effort: next.effort } : {})
-  }
+  })
   session.chats?.save(session.chat)
 }
 
@@ -419,13 +418,16 @@ async function configure(input: AgentConfiguration): Promise<void> {
   }
   skillsDirectory = input.skillsDirectory
   if (!session.chat) {
-    session.chat = session.chats.latest() ?? session.chats.create()
-    session.chat.messages = session.chat.messages.map((message) =>
-      message.status === 'running'
-        ? { ...message, status: 'stopped', ...(message.endedAt ? {} : { endedAt: Date.now() }) }
-        : message
-    )
-    session.chats.save(session.chat)
+    const record = session.chats.latest() ?? session.chats.create()
+    attachChat(record)
+    patchChat({
+      messages: record.messages.map((message) =>
+        message.status === 'running'
+          ? { ...message, status: 'stopped', ...(message.endedAt ? {} : { endedAt: Date.now() }) }
+          : message
+      )
+    })
+    if (session.chat) session.chats.save(session.chat)
   }
 
   agentModels = input.agentModels ?? null
@@ -472,8 +474,7 @@ async function configure(input: AgentConfiguration): Promise<void> {
     }).selection
     rememberSelection(session.selection)
   }
-  session.transcript = session.chat?.messages ?? []
-  session.wireHistory = session.chat?.wireHistory ?? []
+  attachChat(session.chat)
 
   // Started after the provider is known, and never awaited by the caller: a server that hangs on
   // its handshake must not stop the app from having an agent, so the first turn can run without
@@ -616,7 +617,7 @@ function startPrompt(request: PromptRequest): void {
   // A later discovery answer may change the selection for the next run, never this one.
   const scope = session.selection === null ? null : turnScope(session.selection, session.chat?.id ?? 'new')
   if (session.chat && session.chat.name === 'New chat' && session.transcript.length === 0) {
-    session.chat = { ...session.chat, name: request.text.trim().slice(0, 80) }
+    patchChat({ name: request.text.trim().slice(0, 80) })
   }
   const runStart = session.transcript.length
   session.transcript = [
@@ -773,12 +774,11 @@ function switchEngine(input: { engineId: string; model: string; effort?: string 
     if (plan.changed && previousEngineId !== undefined && previousEngineId !== next.engineId) {
       forgetChatCliSessions([previousEngineId], session.chat.id)
     }
-    session.chat = {
-      ...session.chat,
+    patchChat({
       engineId: next.engineId,
       model: next.model,
       ...(next.effort ? { effort: next.effort } : {})
-    }
+    })
     if (plan.changed) {
       const fitted = fitToBudget(
         session.wireHistory as unknown as readonly WireMessageLike[],
@@ -887,9 +887,9 @@ async function stop(
 function ensureChat(): ChatRecord {
   if (!session.chats) throw new Error('Chat storage is not configured.')
   if (!session.chat) {
-    session.chat = session.chats.create()
-    session.transcript = session.chat.messages
-    session.wireHistory = session.chat.wireHistory
+    const created = session.chats.create()
+    attachChat(created)
+    return created
   }
   return session.chat
 }
@@ -907,8 +907,7 @@ function persistChat(): void {
       result: { ...result, dataUrl: '[screenshot omitted after reload]' }
     }
   })
-  const next: ChatRecord = {
-    ...session.chat,
+  const next: Partial<ChatRecord> = {
     messages,
     // Images are dropped on the way to disk: a screenshot is worth megabytes once base64-encoded, and a
     // chat file that grows that way stops being something you can copy, sync or read. The text notice
@@ -925,8 +924,8 @@ function persistChat(): void {
     if (session.selection.effort) next.effort = session.selection.effort
     else delete next.effort
   }
-  session.chat = next
-  session.chats.save(session.chat)
+  patchChat(next)
+  if (session.chat) session.chats.save(session.chat)
 }
 
 function listChats(): ChatSummary[] {
@@ -944,18 +943,16 @@ function newChat(): AgentState {
   // that inheritance for the `''` case, which is every settings file written before the default existed.
   const inherited = session.chat === null ? null : storedPair(session.chat)
   persistChat()
-  session.chat = session.chats?.create() ?? null
+  attachChat(session.chats?.create() ?? null)
   session.selectionRevision++
   if (session.chat) {
     const start = newChatSelection(session.engineCatalog, defaultEngine, lastUsedModels, inherited)
     if (start !== null) {
-      session.chat = { ...session.chat, ...start }
+      patchChat(start)
       session.chats?.save(session.chat)
     }
-    selectForChat(session.chat)
+    if (session.chat) selectForChat(session.chat)
   }
-  session.transcript = session.chat?.messages ?? []
-  session.wireHistory = session.chat?.wireHistory ?? []
   session.queue = []
   setRuntimeError(undefined)
   effortAdjusted = false
@@ -975,11 +972,9 @@ function openChat(id: string): AgentState {
   persistChat()
   const loaded = session.chats.load(id)
   if (!loaded) throw new Error('That chat does not exist.')
-  session.chat = loaded
+  attachChat(loaded)
   session.selectionRevision++
   selectForChat(loaded)
-  session.transcript = session.chat.messages
-  session.wireHistory = session.chat.wireHistory
   session.queue = []
   setRuntimeError(undefined)
   currentRunStopReason = undefined
@@ -993,10 +988,14 @@ function renameChat(id: string, name: string): AgentState {
   if (!session.chats) throw new Error('Chat storage is not configured.')
   const trimmed = name.trim()
   if (!trimmed) throw new Error('A chat name cannot be empty.')
-  if (session.chat?.id === id) session.chat = { ...session.chat, name: trimmed }
+  const open = session.chat?.id === id
+  if (open) patchChat({ name: trimmed })
   const renamed = session.chats.rename(id, trimmed)
   if (!renamed) throw new Error('That chat does not exist.')
-  if (session.chat?.id === id) session.chat = renamed
+  // The store normalises an empty name to "New chat"; take its spelling rather than ours. The record's
+  // freshly loaded arrays are not adopted - `transcript`/`wireHistory` stay the ones this process is using
+  // until the next `persistChat` rebuilds them.
+  if (open) patchChat({ name: renamed.name })
   emitState()
   return currentState()
 }
@@ -1009,11 +1008,10 @@ function deleteChat(id: string): AgentState {
   if (session.chat?.id === id) {
     const remaining = session.chats.list()
     const next = remaining[0] ? session.chats.load(remaining[0].id) : null
-    session.chat = next ?? session.chats.create()
+    const replacement = next ?? session.chats.create()
+    attachChat(replacement)
     session.selectionRevision++
-    selectForChat(session.chat)
-    session.transcript = session.chat.messages
-    session.wireHistory = session.chat.wireHistory
+    selectForChat(replacement)
     session.queue = []
     setRuntimeError(undefined)
     currentRunStopReason = undefined
@@ -1042,20 +1040,18 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   const cut = branchCut(source.messages, source.wireHistory, input.messageId)
   if (cut === null) throw new Error('That reply is not a point in this conversation.')
 
-  const created = session.chats.create(source.name === 'New chat' ? 'New chat' : `${source.name} · 分支`)
-  session.chat = {
-    ...created,
+  const created: ChatRecord = {
+    ...session.chats.create(source.name === 'New chat' ? 'New chat' : `${source.name} · 分支`),
     messages: cut.messages,
     wireHistory: cut.wireHistory,
     ...(source.engineId === undefined ? {} : { engineId: source.engineId }),
     ...(source.model === undefined ? {} : { model: source.model }),
     ...(source.effort === undefined ? {} : { effort: source.effort })
   }
-  session.chats.save(session.chat)
-  session.transcript = session.chat.messages
-  session.wireHistory = session.chat.wireHistory
+  attachChat(created)
+  session.chats.save(created)
   session.selectionRevision++
-  selectForChat(session.chat)
+  selectForChat(created)
   session.queue = []
   setRuntimeError(undefined)
   currentRunStopReason = undefined
@@ -1525,11 +1521,9 @@ function showChatForSkill(id: string): void {
   persistChat()
   const loaded = session.chats.load(id)
   if (loaded === null) throw new Error('找不到这段对话。')
-  session.chat = loaded
+  attachChat(loaded)
   session.selectionRevision++
   selectForChat(loaded)
-  session.transcript = session.chat.messages
-  session.wireHistory = session.chat.wireHistory
   // The queue belongs to the agent, not to the chat being loaded: a message typed while the skill
   // was being written must still be answered after this run.
 }
