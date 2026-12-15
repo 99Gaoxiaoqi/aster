@@ -363,11 +363,15 @@ test('⑦ `session.status =` exists only in the door, never in a caller', () => 
       .filter((row) => /session\.status\s*=(?!=)/.test(row.text))
       .map((row) => `${row.file}:${row.line}`)
   })
+  // The file and the count, not the line: an exact line number turns every comment edit in the door into a
+  // red test that says nothing about callers. The list goes in the message either way, so whoever reads the
+  // failure still gets `file:line` for each one.
   assert.deepEqual(
-    writes,
-    ['src/agent/session-owner.ts:68'],
+    writes.map((entry) => entry.split(':')[0]),
+    ['src/agent/session-owner.ts'],
     `status is written only through setStatus(); a direct assignment here is a second writer: ${JSON.stringify(writes)}`
   )
+  assert.equal(writes.length, 1, `the door writes status once, in setStatus: ${JSON.stringify(writes)}`)
 })
 
 // ⑦-b The table has teeth in both directions: the edges the code takes are allowed, and the one edge with

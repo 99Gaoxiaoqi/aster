@@ -11,9 +11,12 @@ import { session } from './session-state'
  *
  * ## Why a table, and why *this* table
  *
- * The table below is not the one in the design note. Three of its edges are here because the code actually
+ * The table below is not the one in the design note. Four of its edges are here because the code actually
  * does them, and a door built from the note's table would throw on ordinary use:
  *
+ *   idle -> idle      `configure` writes idle while the shell is already idle - the first configuration
+ *                     after boot (:483). It is not a transition, and refusing it stops the process from
+ *                     configuring itself; the live loop test found it by never answering at all.
  *   idle -> error     `continueQueue` records the image-switch problem as an error while idle (:674). The
  *                     comment calls that branch unreachable today; it is still the code's chosen ending for
  *                     it, so refusing the edge would turn "keep the message and say why" into a crash.
@@ -22,7 +25,12 @@ import { session } from './session-state'
  *                     out of error (:610). The note's "error must go through idle first" describes
  *                     `run()`'s own retry rule (:1073 returns after recording), not the person's retry.
  *   running -> running  `run()` writes running at the top of every model/tool round (:1080), so any turn
- *                     that uses a tool passes through this edge a second time.
+ *                     that uses a tool passes through this edge a second time. `tests/agent-loop-live`
+ *                     reddens if this edge is removed, which is how it was confirmed rather than argued.
+ *
+ * `error -> running` is the one edge no test used to exercise: with it refused, the only red file was this
+ * door's own table test. `tests/agent-status-retry` now drives a real failing run and a real retry, so the
+ * edge is witnessed by behaviour instead of by reading `beginPrompt`.
  *
  * The edges that are refused are the ones with no call site and no reason to acquire one: `error -> error`,
  * and anything written by something other than this file. Refused means thrown, not ignored - a status that
@@ -43,7 +51,7 @@ export type SessionStatus = 'idle' | 'running' | 'error'
 
 /** Edges the code takes today, each one witnessed by a call site. `starting` is never written by this process. */
 const ALLOWED: Record<SessionStatus, readonly SessionStatus[]> = {
-  idle: ['running', 'error'],
+  idle: ['idle', 'running', 'error'],
   running: ['idle', 'running', 'error'],
   error: ['idle', 'running']
 }
