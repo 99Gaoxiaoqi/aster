@@ -4,6 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { parse } from '@babel/parser'
 import { session } from '../src/agent/session-state'
+import { setStatus } from '../src/agent/session-owner'
 
 /**
  * `session` is the first object in this repository that holds shared mutable state and can be imported
@@ -158,14 +159,16 @@ const index = read('src/agent/index.ts')
 const shell = read('src/agent/session-state.ts')
 const runtimeErrorModule = read('src/agent/runtime-error.ts')
 
-test('① the shell has exactly two importers, and the second one writes only the run-error pair', () => {
+test('① the shell has exactly three importers: the reader, the run-error writer, and the status door', () => {
   const importers = sources.filter((entry) => /from\s+['"][^'"]*session-state['"]/.test(entry.text))
   // Two, not one, since #56: `runtime-error.ts` sets `runtimeError` and `runtimeFailure` together, and
-  // being the setter means being an importer. The reason the count is pinned has not changed - a third
-  // importer is still a third writer, and this list is where that decision has to be recorded.
+  // being the setter means being an importer. Three since #193: `session-owner.ts` is the one place
+  // allowed to write `status`, and a door that does not import the shell is not a door. The reason the
+  // count is pinned has not changed - a fourth importer is a fourth writer, and this list is where that
+  // decision has to be recorded.
   assert.deepEqual(
     importers.map((entry) => entry.file),
-    ['src/agent/index.ts', 'src/agent/runtime-error.ts'],
+    ['src/agent/index.ts', 'src/agent/runtime-error.ts', 'src/agent/session-owner.ts'],
     'a second importer is a second writer: pin it here rather than discovering it later'
   )
   // And the second writer holds no state of its own: every value it touches is a `session.*` assignment.
@@ -342,4 +345,56 @@ test('③-null the storage field starts as a literal null, not a convenience ins
 test('⑥ the state snapshot still sends the key called status, reading from the shell', () => {
   const occurrences = index.split('\n').filter((line) => /^\s*status: session\.status,\s*$/.test(line))
   assert.equal(occurrences.length, 1, `expected one "status: session.status," in the snapshot, found ${occurrences.length}`)
+})
+
+// ⑦ The status field has one writer. `#190` measured 18 write points in 12 functions before this file
+// existed, and nothing that said which transitions existed - so "who sets status" was answerable only by
+// reading all 2,183 lines. The door is `src/agent/session-owner.ts`; this assertion is what makes the door
+// hold after the slice is over, and it is deliberately a *count of sites*, not a shape: a caller that
+// copies the assignment back in is the exact regression.
+//
+// It was red with 18 call sites plus the door's own line when it was written, which is the only reading
+// that proves it is looking at anything. A source assertion that has never been red is a comment.
+test('⑦ `session.status =` exists only in the door, never in a caller', () => {
+  const writes = sources.flatMap((entry) => {
+    const lines = entry.text.split('\n')
+    return lines
+      .map((line, position) => ({ file: entry.file, line: position + 1, text: line }))
+      .filter((row) => /session\.status\s*=(?!=)/.test(row.text))
+      .map((row) => `${row.file}:${row.line}`)
+  })
+  assert.deepEqual(
+    writes,
+    ['src/agent/session-owner.ts:68'],
+    `status is written only through setStatus(); a direct assignment here is a second writer: ${JSON.stringify(writes)}`
+  )
+})
+
+// ⑦-b The table has teeth in both directions: the edges the code takes are allowed, and the one edge with
+// no call site is refused. Asserted separately from ⑦ because they fail for different reasons - ⑦ says
+// "nobody else writes it", this says "the door is not a plain setter with a nicer name".
+test('⑦-b the door allows the edges the code takes and refuses the one it does not', () => {
+  const original = session.status
+  const asStatus = (value: string): never => value as never
+  try {
+    session.status = asStatus('idle')
+    setStatus('error', 'test: idle -> error is continueQueue\'s ending (:674)')
+    assert.equal(session.status, 'error')
+    setStatus('running', 'test: error -> running is a new prompt after a failure (:610)')
+    assert.equal(session.status, 'running')
+    setStatus('running', 'test: running -> running is the next tool round (:1080)')
+    assert.equal(session.status, 'running')
+    setStatus('error', 'test: a failing round (:660)')
+    assert.equal(session.status, 'error')
+    assert.throws(
+      () => setStatus('error', 'test: no call site produces error -> error'),
+      /refusing error -> error/,
+      'error -> error has no call site and must be refused rather than silently kept'
+    )
+    assert.equal(session.status, 'error', 'a refused edge must leave the field alone')
+    setStatus('idle', 'test: stop ends a run (:857)')
+    assert.equal(session.status, 'idle')
+  } finally {
+    session.status = original
+  }
 })
