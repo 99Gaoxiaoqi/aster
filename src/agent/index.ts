@@ -1511,7 +1511,7 @@ function beginSkillWrite(): string {
   session.exclusiveAction = 'skill-write'
   endCurrentRun()
   abortController = new AbortController()
-  session.status = 'running'
+  setStatus('running', 'beginSkillWrite: the write owns the session until it settles')
   setRuntimeError(undefined)
   effortAdjusted = false
   emitState()
@@ -1572,7 +1572,7 @@ async function runSkillWrite(
         startedAt: Date.now(),
         endedAt: Date.now()
       }]
-      session.status = 'idle'
+      setStatus('idle', 'skill write: the question is on the card, nothing is running while it waits')
       persistChat()
       emitState()
       continueQueue()
@@ -1648,7 +1648,7 @@ async function runSkillWrite(
       startedAt: Date.now(),
       endedAt: Date.now()
     }]
-    session.status = 'idle'
+    setStatus('idle', 'skill write: the card is written')
     setRuntimeError(undefined)
     persistChat()
     emitState()
@@ -1656,7 +1656,7 @@ async function runSkillWrite(
     return currentState()
   } catch (error) {
     if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
-    session.status = 'error'
+    setStatus('error', 'skill write: the write failed')
     setRuntimeFailure(error)
     persistChat()
     emitState()
