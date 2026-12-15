@@ -248,6 +248,9 @@ export const renderSkillFile = (meta: SkillMeta, body: string): string => {
   if (meta.schedule !== undefined) lines.push(`schedule: ${JSON.stringify(meta.schedule)}`)
   lines.push('---', '')
   const trimmedBody = body.replace(/^\s*\r?\n/, '')
+  // The file-level twin of this rule is `skillFileText` in `src/main/skill-path.ts`. That is the only other
+  // place it is written, and the place to fold into if it ever needs one home; this one stays because it
+  // completes a body rather than a whole file and must not import from `main/` into `shared/`.
   return `${lines.join('\n')}${trimmedBody.endsWith('\n') ? trimmedBody : `${trimmedBody}\n`}`
 }
 

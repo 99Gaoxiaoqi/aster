@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 
-import { SKILL_FILE_NAME, skillDirectory, skillFilePath, skillId, skillRelativePath } from './skill-path'
+import { SKILL_FILE_NAME, skillDirectory, skillFileText, skillFilePath, skillId, skillRelativePath } from './skill-path'
 
 export interface SkillInfo {
   name: string
@@ -54,7 +54,7 @@ export class SkillsStore {
     const folder = skillDirectory(this.directory, id)
     mkdirSync(folder, { recursive: true })
     const file = skillFilePath(this.directory, id)
-    writeFileSync(file, content.endsWith('\n') ? content : `${content}\n`, { encoding: 'utf8' })
+    writeFileSync(file, skillFileText(content), { encoding: 'utf8' })
     return { name: id, file: skillRelativePath(id), updatedAt: statSync(file).mtimeMs }
   }
 

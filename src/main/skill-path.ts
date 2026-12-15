@@ -45,3 +45,14 @@ export const skillDirectory = (root: string, name: string): string => join(root,
 
 /** The path a person reads in the editor, relative to the skills root. */
 export const skillRelativePath = (name: string): string => `${skillId(name)}/${SKILL_FILE_NAME}`
+
+/**
+ * The bytes a `SKILL.md` holds: the text as written, with a final newline if it lacks one.
+ *
+ * A skill file that ends mid-line trips every editor, diff and `cat` that follows it. Both processes write
+ * one - the agent when it saves or learns a skill, main when the store saves from the editor - and each had
+ * its own copy of this rule. It lives here because both already import this module and a pure function is
+ * the only thing two bundles can share; `renderSkillFile` applies the same rule to a body, and that is the
+ * one other place it is written.
+ */
+export const skillFileText = (content: string): string => (content.endsWith('\n') ? content : `${content}\n`)
