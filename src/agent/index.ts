@@ -608,7 +608,7 @@ function startPrompt(request: PromptRequest): void {
   const token = session.generation.toString()
   session.generationToken = token
   abortController = new AbortController()
-  session.status = 'running'
+  setStatus('running', 'startPrompt: this turn takes the session')
   setRuntimeError(undefined)
   effortAdjusted = false
   ensureChat()
@@ -652,13 +652,13 @@ function startPrompt(request: PromptRequest): void {
     // kept from when the token did not move on a stop; the invariant it names - a recorded reason means the
     // ending is idle, whatever ended the run - is the one worth keeping written down.
     if (currentRunStopReason !== undefined) {
-      session.status = 'idle'
+      setStatus('idle', 'run: ended with a recorded reason, so it is idle whatever ended it')
       setRuntimeError(undefined)
       persistChat()
       emitState()
       return
     }
-    session.status = 'error'
+    setStatus('error', 'run: the turn failed on its own')
     setRuntimeFailure(error)
     persistChat()
     emitState()
@@ -672,7 +672,7 @@ function continueQueue(): void {
   if (imageProblem !== null) {
     // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
     // instead of starting a turn that would silently lose the attachment.
-    session.status = 'error'
+    setStatus('error', 'continueQueue: the queued message cannot carry its image')
     setRuntimeError(imageProblem)
     persistChat()
     emitState()
@@ -1071,14 +1071,14 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
 
   while (token === session.generationToken) {
     if (modelTurns++ >= 16) {
-      session.status = 'error'
+      setStatus('error', 'run: the sixteen round ceiling')
       setRuntimeError('The task exceeded 16 model/tool rounds. Narrow the request and try again.')
       persistChat()
       emitState()
       return
     }
 
-    session.status = 'running'
+    setStatus('running', 'run: the next model/tool round')
     emitState()
     const request = await streamCompletion(token, scope)
     if (token !== session.generationToken) return
@@ -1100,7 +1100,7 @@ async function run(token: string, scope: TurnScope | null, runStart: number): Pr
 
     if (request.toolCalls.length === 0) {
       session.wireHistory.push({ role: 'assistant', content: request.content })
-      session.status = 'idle'
+      setStatus('idle', 'run: the reply finished')
       setRuntimeError(undefined)
       persistChat()
       emitState()
