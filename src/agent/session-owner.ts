@@ -1,4 +1,5 @@
-import type { AgentState } from '../shared/types'
+import type { AgentMessage, AgentState } from '../shared/types'
+import type { ChatRecord, StoredWireMessage } from './chat-store'
 import { session } from './session-state'
 
 /**
@@ -42,10 +43,7 @@ import { session } from './session-state'
  * `deferEmit`, the skill flows that publish once at the end). Folding it in here would change when the page
  * hears about a status, which is a behaviour change this slice does not make.
  *
- * Not in this door yet: `transcript` / `chat` / `wireHistory`. Those write points are mostly *growth*
- * (streaming patches, appends) rather than transitions, and `#190`'s second cut takes them with their own
- * `appendUnchecked` / `patchUnchecked` exits. Building an exit with no caller today would be a back door
- * nobody has audited.
+ * The conversation fields (`chat`, `transcript`, `wireHistory`) have their own doors further down.
  */
 export type SessionStatus = 'idle' | 'running' | 'error'
 
@@ -74,4 +72,139 @@ export function setStatus(next: SessionStatus, why: string): void {
     throw new Error(`${why}: refusing ${previous} -> ${next}; the legal edges from '${previous}' are ${ALLOWED[previous].join(', ')}`)
   }
   session.status = next
+}
+
+/**
+ * The conversation: `chat`, `transcript`, `wireHistory`.
+ *
+ * Measured on `361e83f`, in `src/agent/index.ts` and nowhere else - `git grep -n` for
+ * `session.transcript =`, `session.chat =`, `session.wireHistory =`, `session.wireHistory.push`:
+ *
+ *   transcript    22 whole-array writes
+ *   chat          14 writes - 7 of them the trio's first line, 7 a chat field on its own
+ *   wireHistory    7 whole-array writes (always the trio's third line) + 6 appends
+ *
+ * A `git grep` for `session.chat\s*=` reports 17, because three of the matches are `session.chat ===`
+ * comparisons. That is how `#190`'s "17 chat writes" and this door's "14" are both honest and different:
+ * one number counts matches, the other counts assignments. Quote whichever one says its command.
+ *
+ * The record and its two arrays are one fact - `transcript` and `wireHistory` *are* `chat.messages` and
+ * `chat.wireHistory` at every moment the trio is written - so there are two shapes of write, and each has
+ * one door:
+ *
+ *   attachChat(chat)   the trio as one act; `null` means "no chat", which is two empty arrays
+ *   patchChat(patch)   fields of the open chat only; the two arrays are left where they are
+ *
+ * The arrays on their own get five exits, each named after what its caller is doing. Two are *checked*
+ * (`appendMessage`, `patchMessage`): the caller asserts something the door can verify cheaply, and a
+ * violation is a bug worth throwing on. The other three cannot refuse, and the two that could be mistaken
+ * for their checked siblings say so in their names:
+ *
+ *   appendWire(entry)        one wire entry while a turn is being built; the wire addresses nothing by id
+ *   appendUnchecked(message) the streaming placeholder's first delta: once per turn, no duplicate scan
+ *   patchUnchecked(m, p)     streaming text, tool progress, and the stop sweeps - match 0 or many
+ *
+ * An unchecked exit is not a weaker door for laziness: it is the honest name for a write that legitimately
+ * matches nothing (`markStopped` with no running message) or runs hundreds of times per turn (one patch per
+ * text delta). A checked exit that threw there would turn a normal turn into a crash.
+ *
+ * ## What the conversation doors do not do
+ *
+ * No `emitState()`, no `persistChat()`, no `chats.save()`: publishing and writing to disk stay at the call
+ * site, because several flows deliberately publish once at the end or persist only when a turn settles.
+ * Folding either in would change when the page or the file hears about a message.
+ *
+ * `persistChat` is also why the two arrays are not a permanent reference to the chat record: it rebuilds
+ * `messages` from `transcript` (screenshots dropped) and writes that back to the open chat, so after a
+ * persist the record's arrays are fresh copies. `attachChat` is then the only place that re-establishes
+ * identity, and it does so with a check rather than a comment.
+ */
+
+/** The trio as one act. `null` is a real value: no chat open means both arrays are empty. */
+export function attachChat(chat: ChatRecord | null): void {
+  session.chat = chat
+  session.transcript = chat === null ? [] : chat.messages
+  session.wireHistory = chat === null ? [] : chat.wireHistory
+  // The guard is on this file's own work, not on the caller: a copy made "to be safe" would split the
+  // conversation in two, and the two halves would only start to disagree once somebody wrote to one of
+  // them. Reading them straight off the record is what keeps a save and a transcript the same fact.
+  if (chat !== null && (session.transcript !== chat.messages || session.wireHistory !== chat.wireHistory)) {
+    throw new Error(`attachChat: the chat's own arrays must be adopted, not copies (${chat.id})`)
+  }
+}
+
+/** One or more fields of the open chat. `undefined` removes the field rather than storing it empty. */
+export function patchChat(patch: Partial<ChatRecord>): void {
+  const chat = session.chat
+  if (chat === null) {
+    // Refused, not ignored: a chat patch with no chat open is a call-ordering bug, and swallowing it would
+    // look exactly like a field that simply did not change.
+    throw new Error(`patchChat: no chat is open, so ${Object.keys(patch).join(', ')} had nowhere to land`)
+  }
+  const next = { ...chat, ...patch }
+  for (const key of Object.keys(patch) as Array<keyof ChatRecord>) {
+    if (patch[key] === undefined) delete next[key]
+  }
+  session.chat = next
+}
+
+/**
+ * A whole conversation that is not the chat record's: today the streaming placeholder being removed after
+ * a completed turn. Both arrays are handed over together so no caller can replace one and forget the
+ * other; nothing is copied, and the chat record is left where it is until the next `persistChat` rebuilds
+ * it from these two.
+ */
+export function replaceConversation(messages: AgentMessage[], wire: StoredWireMessage[]): void {
+  session.transcript = messages
+  session.wireHistory = wire
+}
+
+/**
+ * One new turn or card. Refuses an id the transcript already has.
+ *
+ * The id is not decoration: `patchMessage` and `patchUnchecked` find their target by it, so a duplicate
+ * would silently patch two messages at once - the card would show an edit on an answer, or a streaming
+ * delta on a finished turn.
+ */
+export function appendMessage(message: AgentMessage): void {
+  if (session.transcript.some((entry) => entry.id === message.id)) {
+    throw new Error(`appendMessage: the transcript already has a message with id ${message.id}`)
+  }
+  session.transcript = [...session.transcript, message]
+}
+
+/** One wire entry while a turn is being built. The wire history addresses nothing by id, so there is no check. */
+export function appendWire(entry: StoredWireMessage): void {
+  session.wireHistory.push(entry)
+}
+
+/**
+ * The streaming placeholder: the empty assistant turn that the first text delta creates.
+ *
+ * Unchecked on purpose: it runs at most once per turn and the id is generated two lines above by
+ * `crypto.randomUUID`, so the duplicate scan `appendMessage` does would only be paid to re-verify this
+ * function's own caller.
+ */
+export function appendUnchecked(message: AgentMessage): void {
+  session.transcript = [...session.transcript, message]
+}
+
+/** One message the caller believes is in the transcript. Refuses an id that is not. */
+export function patchMessage(id: string, patch: Partial<AgentMessage>): void {
+  if (!session.transcript.some((message) => message.id === id)) {
+    throw new Error(`patchMessage: no message ${id} in the transcript`)
+  }
+  session.transcript = session.transcript.map((message) => (message.id === id ? { ...message, ...patch } : message))
+}
+
+/**
+ * A patch by predicate: streaming text growth (one per delta), tool progress, and the stop sweeps that
+ * give every already-stopped turn its reason. Matching zero messages is normal - a sweep over a transcript
+ * with nothing to sweep - so this exit cannot refuse anything.
+ */
+export function patchUnchecked(
+  match: (message: AgentMessage) => boolean,
+  patch: (message: AgentMessage) => Partial<AgentMessage>
+): void {
+  session.transcript = session.transcript.map((message) => (match(message) ? { ...message, ...patch(message) } : message))
 }

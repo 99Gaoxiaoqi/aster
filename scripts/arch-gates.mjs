@@ -288,9 +288,10 @@ function frozenMismatch(path, frozen, logic, total, label) {
 const GRANDFATHERED = new Map([
   ['main/index.ts', 1395],
   ['main/browser-manager.ts', 1877],
-  // 1672 -> 1673 in #193 cut 1: the door is one import and 18 sites left the file. The import is the debt
-  // this slice could not pay back; every later cut in this file should take the number down, not up again.
-  ['agent/index.ts', 1673],
+  // 1672 -> 1673 in #193 cut 1 (the status door's import). 1673 -> 1642 in #194: the conversation's 49
+  // direct writes left the file for `session-owner.ts`, and this is the measured net (-31 logic). The one
+  // line the first cut borrowed is paid back by that cut, not by deleting a line to hit a number.
+  ['agent/index.ts', 1642],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])
