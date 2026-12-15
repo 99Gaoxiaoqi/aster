@@ -1083,6 +1083,21 @@ PrintWindow（scripts/capture-window.ps1，PW_RENDERFULLCONTENT）
 **结论**：不是"布局没变"，是这台机器/这套起窗方式下**窗口的合成结果拿不到**。
 凡是以截图为判据的验收，在这一点解决之前都只能退化为"逐字相同 + tsc + 套件"，并在这里记一条开口。
 
+**2026-12-15 现量（正常构建，`#183`）。** 构建 `edb75de`、`npm run build`（不带 `ASTER_PANEL_FIXTURE`；产物里 `__asterPanelFixture` 出现 0 次），窗口两种姿态（最大化可见 / 1200×800 离屏）各量一遍。三条读数：
+
+```text
+① 节点  .agent-panel 计算背景 rgb(244,244,244) → rgb(255,0,0)，rect {x:1532,y:54,w:380,h:978}，
+        display:flex / visibility:visible / opacity:1 / hasFocus:true，elementFromPoint 命中面板内部节点
+② 图像  1920×1040 · 20,226 B · sha a2d6bc59… 前后逐字相同；面板 380×978 区域只有 #f5f5f5 一种颜色
+③ 通道  同一 target 追加 200×200 fixed、z-index 最大的红块 ⇒ 40,000 像素（=200×200×dpr²，bbox 0,0..199,199），sha 变了
+```
+
+同一天把 `.workspace`、`.shell`、`body` 的背景也各自刷红，整张图仍不变；三个 target 里 `index.html` 唯一可拍（`aster://newtab/` 抓图超时、第三个 target 的 url 为空），`.agent-panel` 的父链 `ASIDE > MAIN.workspace > DIV.shell > DIV > BODY > HTML` 上没有 `webview` / `iframe`；`fromSurface:false` 得到整张单色，`captureBeyondViewport:true` 与默认逐字相同。最大化与离屏小窗两种姿态结论相同。
+
+**结论（性质）。** 这不是"这台机器的 CDP 坏了"，是**这条抓法读到的 surface 只含被提升成合成层的东西**：新追加的 fixed + 最大 z-index 元素会被提升、能进帧；shell 正常流里的重绘（面板、workspace、body）不进。所以它对"UI 有没有变"没有判别力——renderer 那一轮的结论只走 DOM 与计算样式。
+
+**与 `#149` 的关系。** fixture 构建下"像素层可用"仍然成立，但那时拍到的是**页面内的面板**（页面 target 自己的内容），不是产品里 shell 那一层合成。两条结论性质不同，不冲突，也不能互相引用当证据。
+
 复活的判据（任何一条成立即说明通道活了）：拍一张图，**先断言图里有界面**。
 
 三个参数的**形状**（工具待补，见 `#128`——今天 `scripts/` 里没有任何脚本读它们，写成"开关已存在"会让人照抄一条跑不起来的命令）：
