@@ -4,6 +4,7 @@
  *
  *   node scripts/render-snapshot.mjs --target chrome --out D:/tmp/snap          # reading A only
  *   node scripts/render-snapshot.mjs --target chrome --out D:/tmp/snap --all    # A + B + C + D, one window
+ *   SNAPSHOT_PREPARE='(async () => ({ ok: true }))()' node …                    # prepare a real page first
  *
  * Why this exists beside `panel-shot.mjs` / `panel-dom.mjs`: `#183` measured that the pixel channel on this
  * machine only captures composited layers, so a screenshot cannot answer "did the UI change". What is left is
@@ -66,6 +67,10 @@ const READY_TIMEOUT_MS = Number(arg('ready-timeout', '25000'))
 const VIEWPORT = { width: Number(arg('width', '1200')), height: Number(arg('height', '800')) }
 const ALL = flag('all')
 const KEEP_USER_DATA = flag('keep-user-data')
+// Optional async JS run after the root exists and before the settle/capture. A UI cut that only differs on a
+// real page can prepare that page here; the expression must resolve to { ok: true }. It changes no capture
+// rule, and an empty value is the previous behaviour.
+const PREPARE = process.env.SNAPSHOT_PREPARE ?? ''
 
 const REPO = process.cwd()
 const ELECTRON =
@@ -416,6 +421,10 @@ const main = async () => {
       if (ready === true) break
       if (Date.now() > deadline) throw new Error(`root ${ROOT_SELECTOR} never appeared`)
       await sleep(150)
+    }
+    if (PREPARE !== '') {
+      const prepared = await cdp.eval(PREPARE)
+      if (prepared?.ok !== true) throw new Error(`prepare failed: ${JSON.stringify(prepared)}`)
     }
     const quiet = await waitForQuiet(cdp, ROOT_SELECTOR)
     // A cap that ends in "here is a snapshot anyway" is a guess presented as a reading: the state was never
