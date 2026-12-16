@@ -1,3 +1,9 @@
+import { existsSync, readFileSync } from 'node:fs'
+
+import type { CookiesSetDetails } from 'electron'
+
+import { writeJsonFileAtomic } from './store-file'
+
 /**
  * Which Electron session each surface belongs to, and the invariants that must hold about it.
  *
@@ -163,8 +169,11 @@ export const isShellSender = (senderId: number, shellContentsId: number | null):
  *
  * Fields are optional because the value crosses from Chromium and this file should not assume otherwise.
  */
+export type CookieSameSite = 'unspecified' | 'no_restriction' | 'lax' | 'strict'
+
 export interface CookieLike {
   name: string
+  value?: string
   domain?: string
   path?: string
   secure?: boolean
@@ -173,7 +182,12 @@ export interface CookieLike {
   expirationDate?: number
   /** True only when the cookie was set without a Domain attribute. */
   hostOnly?: boolean
+  sameSite?: CookieSameSite
 }
+
+const SAME_SITE_VALUES: readonly CookieSameSite[] = ['unspecified', 'no_restriction', 'lax', 'strict']
+const isSameSite = (value: unknown): value is CookieSameSite =>
+  typeof value === 'string' && SAME_SITE_VALUES.includes(value as CookieSameSite)
 
 export interface CopyPlan {
   copy: CookieLike[]
@@ -227,13 +241,188 @@ export const planCookieCopy = (cookies: readonly unknown[], nowSeconds: number):
     // wiring - reported to its author.)
     copy.push({
       name,
+      value: typeof cookie.value === 'string' ? cookie.value : '',
       ...(domain === undefined ? {} : { domain }),
       ...(typeof cookie.path === 'string' ? { path: cookie.path } : {}),
       secure: cookie.secure === true,
       httpOnly: cookie.httpOnly === true,
       ...(expiry === null ? {} : { expirationDate: expiry }),
-      hostOnly
+      hostOnly,
+      ...(isSameSite(cookie.sameSite) ? { sameSite: cookie.sameSite } : {})
     })
   }
   return { copy, skipped }
+}
+
+/** The cookie surface migration needs; the Electron Session satisfies it and tests can pass a fake. */
+export interface MigrationSession {
+  cookies: {
+    get(filter?: Record<string, unknown>): Promise<unknown[]>
+    set(details: CookiesSetDetails): Promise<void>
+    flushStore?(): Promise<void>
+  }
+}
+
+export interface SessionFactory<T> {
+  readonly defaultSession: T
+  fromPartition(partition: string): T
+}
+
+export interface SessionMigrationMarker {
+  doneAt: string
+  cookiesCopied: number
+  failed: number
+}
+
+export interface SessionMigrationResult {
+  status: 'already-migrated' | 'migrated' | 'read-failed'
+  cookiesCopied: number
+  failed: number
+  notice: string
+  marker: SessionMigrationMarker | null
+}
+
+export interface SessionMigrationOptions {
+  from: MigrationSession
+  to: MigrationSession
+  markerPath: string
+  nowMs?: number
+  onError?: (error: unknown) => void
+}
+
+/** Turn one planned cookie into Electron's set details without widening a host-only cookie. */
+export const cookieSetDetails = (cookie: CookieLike): CookiesSetDetails | null => {
+  const host = (cookie.domain ?? '').replace(/^\./, '')
+  if (host === '') return null
+  const path = cookie.path !== undefined && cookie.path.startsWith('/') ? cookie.path : '/'
+  const url = `${cookie.secure === true ? 'https' : 'http'}://${host}${path}`
+  return {
+    url,
+    name: cookie.name,
+    value: cookie.value ?? '',
+    ...(cookie.hostOnly === true || cookie.domain === undefined ? {} : { domain: cookie.domain }),
+    path,
+    secure: cookie.secure === true,
+    httpOnly: cookie.httpOnly === true,
+    ...(cookie.expirationDate === undefined ? {} : { expirationDate: cookie.expirationDate }),
+    ...(cookie.sameSite === undefined ? {} : { sameSite: cookie.sameSite })
+  }
+}
+
+export const readSessionMigrationMarker = (markerPath: string): SessionMigrationMarker | null => {
+  try {
+    const parsed = JSON.parse(readFileSync(markerPath, 'utf8')) as Partial<SessionMigrationMarker>
+    if (
+      typeof parsed.doneAt !== 'string' ||
+      typeof parsed.cookiesCopied !== 'number' ||
+      !Number.isInteger(parsed.cookiesCopied) ||
+      typeof parsed.failed !== 'number' ||
+      !Number.isInteger(parsed.failed)
+    ) {
+      return null
+    }
+    return { doneAt: parsed.doneAt, cookiesCopied: parsed.cookiesCopied, failed: parsed.failed }
+  } catch {
+    return null
+  }
+}
+
+export const readSessionMigrationNotice = (markerPath: string): string => {
+  const marker = readSessionMigrationMarker(markerPath)
+  return marker === null ? '' : migrationNotice(marker.cookiesCopied, marker.failed)
+}
+
+/**
+ * Stage 2 of the session-partition plan: copy cookies from the shared default session into the split web
+ * partition, then write one marker. This never deletes anything from the source: rollback is changing the
+ * setting back to `shared`.
+ *
+ * A set failure is counted and does not stop the remaining cookies or startup. A marker makes the step
+ * idempotent; an unreadable source leaves no marker so the next launch can try again.
+ */
+export const migrateSessionCookies = async (options: SessionMigrationOptions): Promise<SessionMigrationResult> => {
+  const { from, to, markerPath } = options
+  if (existsSync(markerPath)) {
+    const marker = readSessionMigrationMarker(markerPath)
+    return {
+      status: 'already-migrated',
+      cookiesCopied: marker?.cookiesCopied ?? 0,
+      failed: marker?.failed ?? 0,
+      notice: marker === null ? '' : migrationNotice(marker.cookiesCopied, marker.failed),
+      marker
+    }
+  }
+
+  let cookies: unknown[]
+  try {
+    cookies = await from.cookies.get({})
+  } catch (error) {
+    options.onError?.(error)
+    return {
+      status: 'read-failed',
+      cookiesCopied: 0,
+      failed: -1,
+      notice: migrationNotice(0, -1),
+      marker: null
+    }
+  }
+
+  const nowMs = options.nowMs ?? Date.now()
+  const plan = planCookieCopy(cookies, Math.floor(nowMs / 1000))
+  let cookiesCopied = 0
+  let failed = 0
+  for (const cookie of plan.copy) {
+    const details = cookieSetDetails(cookie)
+    if (details === null) {
+      failed += 1
+      continue
+    }
+    try {
+      await to.cookies.set(details)
+      cookiesCopied += 1
+    } catch (error) {
+      failed += 1
+      options.onError?.(error)
+    }
+  }
+  try {
+    await to.cookies.flushStore?.()
+  } catch (error) {
+    options.onError?.(error)
+  }
+
+  const marker: SessionMigrationMarker = {
+    doneAt: new Date(nowMs).toISOString(),
+    cookiesCopied,
+    failed
+  }
+  try {
+    writeJsonFileAtomic(markerPath, marker)
+  } catch (error) {
+    options.onError?.(error)
+  }
+  return { status: 'migrated', cookiesCopied, failed, notice: migrationNotice(cookiesCopied, failed), marker }
+}
+
+/**
+ * Resolve the web session and run the one-time copy before any page view exists. `shared` keeps the default
+ * session and writes no migration marker; only moving to `split` needs the copy.
+ */
+export const openWebSession = async <T>(
+  layout: PartitionPlan,
+  factory: SessionFactory<T>,
+  markerPath: string
+): Promise<T> => {
+  if (layout.layout !== 'split') return factory.defaultSession
+  const target = factory.fromPartition(layout.web)
+  const result = await migrateSessionCookies({
+    from: factory.defaultSession as unknown as MigrationSession,
+    to: target as unknown as MigrationSession,
+    markerPath
+  })
+  if (result.status !== 'already-migrated') {
+    console.log(`[session] migration status=${result.status} copied=${result.cookiesCopied} failed=${result.failed}`)
+    if (result.notice !== '') console.log(`[session] migration notice=${result.notice}`)
+  }
+  return target
 }

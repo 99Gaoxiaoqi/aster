@@ -177,3 +177,13 @@ test('an unnamed or non-object entry is skipped by name rather than throwing', (
 test('an empty cookie list plans an empty copy rather than an error', () => {
   assert.deepEqual(planCookieCopy([], 1_700_000_000), { copy: [], skipped: [] })
 })
+
+test('a planned copy keeps the value and same-site policy, not just the address', () => {
+  const plan = planCookieCopy(
+    [{ name: 'sid', value: 'secret', domain: '.example.com', path: '/app', sameSite: 'strict' }],
+    1_700_000_000
+  )
+  assert.equal(plan.copy[0]?.value, 'secret')
+  assert.equal(plan.copy[0]?.sameSite, 'strict')
+  assert.equal(plan.copy[0]?.path, '/app')
+})

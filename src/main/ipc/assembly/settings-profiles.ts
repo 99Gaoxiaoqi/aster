@@ -84,7 +84,8 @@ export function assembleSettingsProfiles(root: RootServices, deps: SettingsProfi
     broadcast: root.broadcast,
     appMenu: deps.appMenu,
     applyProxyToSessions: deps.applyProxyToSessions,
-    windows: root.windows
+    windows: root.windows,
+    app: deps.app
   })
   registerImportIpc({ importSourceRoot: deps.importSourceRoot, importHost: deps.importHost })
   registerRoutesIpc({ settings: deps.settings, browser: () => root.browser })

@@ -34,9 +34,11 @@
  * synchronous stretch as the first page load.
  */
 
+import { join } from 'node:path'
 import { ipcMain } from 'electron'
 
 import type { AppearanceSettings, BehaviourSettings, ProxySettings } from '../../shared/types'
+import { readSessionMigrationNotice } from '../session-partition'
 import type { SkillMarket } from '../skill-market'
 import type { SettingsStore } from '../settings-store'
 
@@ -53,6 +55,8 @@ export interface SettingsIpcDeps {
   applyProxyToSessions: (proxy: ReturnType<SettingsStore['getProxy']>) => void
   /** The live windows, whose page views keep the quick-look link mode. */
   windows: { all(): Array<{ value: { browser: { refreshLinkMode(): void } } }> }
+  /** Electron's `app`, narrowed to `getPath` for the session-migration marker. */
+  app: Pick<Electron.App, 'getPath'>
 }
 
 export function registerSettingsIpc(deps: SettingsIpcDeps): void {
@@ -100,7 +104,14 @@ ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
   return saved
 })
 
-ipcMain.handle('aster:behaviour:read', () => deps.settings()?.getBehaviour() ?? null)
+ipcMain.handle('aster:behaviour:read', () => {
+  const behaviour = deps.settings()?.getBehaviour() ?? null
+  if (behaviour === null) return null
+  return {
+    ...behaviour,
+    sessionMigrationNotice: readSessionMigrationNotice(join(deps.app.getPath('userData'), 'session-migration.json'))
+  }
+})
 
 ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => {
   const saved = deps.settings()?.setBehaviour(patch) ?? null

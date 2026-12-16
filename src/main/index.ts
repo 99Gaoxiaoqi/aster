@@ -171,7 +171,7 @@ import { toElectronProxy } from './proxy'
 import { AdblockStore } from './adblock-store'
 import { AdblockSubscriptions } from './adblock-subscriptions'
 import { hostOf } from './adblock-net'
-import { partitionViolations, planPartitions } from './session-partition'
+import { openWebSession, partitionViolations, planPartitions } from './session-partition'
 import { SiteSearchStore } from './site-search-store'
 
 // Where the app keeps its own files, decided by the rule in user-data-override.ts and applied here, before
@@ -1386,14 +1386,14 @@ async function bootstrap(): Promise<void> {
   // Where pages live, decided once at startup and never per tab: a tab that switched sessions mid-life
   // would take its cookies with it into a place the shell can reach.
   const layout = planPartitions(settings?.getBehaviour().sessionLayout ?? 'shared')
-  webSession = layout.layout === 'split' ? electronSession.fromPartition(layout.web) : electronSession.defaultSession
-  webSessionPartition = layout.layout === 'split' ? layout.web : null
   const violations = partitionViolations(layout)
   if (violations.length > 0) {
     // Refused rather than repaired: a plan that violates its own invariants would put page cookies where the
     // shell can read them, which is the whole thing the split is for.
     throw new Error(`会话分层方案不成立：${violations.join('；')}`)
   }
+  webSession = await openWebSession(layout, electronSession, join(app.getPath('userData'), 'session-migration.json'))
+  webSessionPartition = layout.layout === 'split' ? layout.web : null
   console.log(`[session] layout=${layout.layout} web=${layout.web}`)
   // One downloads list for every session: the browsing one now, each profile's as it is made.
   downloadRuntime.installListener(pageSession())

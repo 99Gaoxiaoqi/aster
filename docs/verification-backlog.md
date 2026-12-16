@@ -120,7 +120,7 @@ Chromium 的 client hints——所以 JS 越努力对齐，越像"一个在模�
 
 ## G. 会话分层（迁移做错会把已登录站点全部踢下线）
 
-> 最后验证 **无** —— 从没有人在真窗口按过 · 结论：**未知**（代码与断言在第 2 层）
+> 最后验证 **2026-12-16（#212，main 43b12c9）** —— 真窗口五条已按 · 结论：**有缺陷（仅第 1 条）**；第 2–5 条 PASS，阶段 2 迁移修复（#215）后的复验**待验**。
 
 ```
 先决条件：设置项 sessionLayout = 'split'，并且已经发生过一次迁移
@@ -149,7 +149,14 @@ Chromium 的 client hints——所以 JS 越努力对齐，越像"一个在模�
 没  崩溃              ⇒ 回退路径坏了，比迁移失败更严重
 ```
 
-**构造不出来的**：迁移中途失败的提示（需要一次真实的 cookie 复制失败）。所以"有 N 个站点无法迁移"这句话目前只有单元测试证明它会长成这样，**没有人在真窗口里见过它**。
+**#212 真窗口结果（2026-12-16，main 43b12c9）**：
+
+- **第 1 条：有缺陷（R1）**。独立 `ASTER_USER_DATA` 先以 `shared` 登录三个本地 host（`127.0.0.1/.2/.3`，均写入持久 HttpOnly cookie + localStorage），写入 `sessionLayout: 'split'` 后重启；此时只开 newtab，逐个打开三站 `/whoami`，**A/B/C 3/3 全部 `cookie=no`、`localStorage=null`、服务端 `cookie=false`**，profile 根无 `session-migration.json`，shell 无“需要重新登录”提示。源码旁证：`planCookieCopy` / `migrationNotice` 在 43b12c9 全仓零调用点。
+- **复现步骤**：① `ASTER_USER_DATA=<新目录> electron .`，默认 `shared`；普通标签登录 3 个不同 host，确认服务端 cookie 与 localStorage，关闭标签后正常退出。② 同一 profile 再启动，`window.aster.behaviour.write({sessionLayout:'split'})` 后退出。③ 再启动，打开三站 `/whoami`；记录 cookie/localStorage、`session-migration.json` 是否存在、是否有提示。
+- **第 2–5 条：PASS**（隐私标签重启后未登录且 `Partitions/aster-private` 不存在；普通标签与隐私标签隔离；split 下摄像头权限仍弹系统询问；设回 `shared` 后应用正常且 split 数据仍在）。
+- **修复后复验：待验**。`#215` 实施阶段 2（2a 读 defaultSession cookie → 2b 逐条写 `persist:aster-web`，失败计数 → 2c 写 `session-migration.json`）后，需按同一步骤重验三站登录态与失败提示。
+
+**构造不出来的**：迁移中途失败的提示（需要一次真实的 cookie 复制失败）。在 #212 的 main 43b12c9 上三站 3/3 全部退出且无标记/提示；#215 之后仍需真窗口复验失败提示是否出现。
 
 
 ## 已知不稳定（停工时刻记录，未修）

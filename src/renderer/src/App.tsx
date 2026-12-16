@@ -9,6 +9,7 @@ import { SkillsPage } from './skills-page'
 import { FirstRunWizard } from './first-run'
 import { CpuBanner } from './cpu-banner'
 import { MediaToolsBanner } from './media-tools-banner'
+import { SessionMigrationBanner } from './session-migration-banner'
 import { PageHangPrompt } from './page-hang-prompt'
 import { ExtensionInstallPrompt } from './extension-install-prompt'
 import { applyAppearance, watchSystemTheme } from './apply-appearance'
@@ -284,6 +285,7 @@ export default function App() {
         {/* Same shelf as the CPU line, and for the same reason: the page is a native view, so a bar drawn
             inside it would be under the thing it is talking about. */}
         <MediaToolsBanner />
+        <SessionMigrationBanner />
         <PageHangPrompt />
         <FindBar />
         <div className="page" ref={pageRef}>
