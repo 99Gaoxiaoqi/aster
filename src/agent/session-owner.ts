@@ -1,4 +1,4 @@
-import type { AgentMessage, AgentState } from '../shared/types'
+import type { AgentMessage, AgentState, SkillStopReason } from '../shared/types'
 import type { ChatRecord, StoredWireMessage } from './chat-store'
 import { session } from './session-state'
 import { exclusiveWorkConflict, type ExclusiveAction, type ExclusivityState } from './skill-write-gate'
@@ -142,6 +142,51 @@ export function beginStopWait(): void {
 /** The wait is over, with or without work to stop: both call sites clear it in a `finally`. */
 export function endStopWait(): void {
   stopping = false
+}
+
+/**
+ * Why the current (or just-finished) run ended early, when it did not finish on its own.
+ *
+ * A field on the run rather than a scan of the transcript for `status === 'stopped'`: at the moment a 2s
+ * ceiling passes, the assistant message is still running, so a scan finds nothing and the reason lands on
+ * whichever message happens to be stopped later - a tool call. The card reads this value, not the messages.
+ *
+ * This belongs with `stopping`, not with the conversation: it describes one run, it is never written to disk,
+ * and its lifetime ends at the same three events that end the run's stop state. The three clear exits are
+ * named after those events instead of sharing `clearAll()`, because a future caller has to say which event it
+ * is handling; all of them still funnel through one assignment below. Reads go through `runStopReason()` so
+ * there is only one field to inspect.
+ */
+let currentRunStopReason: SkillStopReason | undefined
+
+/** The only assignment: every named exit and the real write pass through here. */
+function setRunStopReason(next: SkillStopReason | undefined): void {
+  currentRunStopReason = next
+}
+
+/** The current run's stop reason, or undefined when the last run did not stop early. */
+export function runStopReason(): SkillStopReason | undefined {
+  return currentRunStopReason
+}
+
+/** A new run starts: an old reason would describe somebody else's run. */
+export function clearRunStopReasonAtRunStart(): void {
+  setRunStopReason(undefined)
+}
+
+/** Another conversation takes the screen: its run-ending facts do not follow it here. */
+export function clearRunStopReasonForConversationSwitch(): void {
+  setRunStopReason(undefined)
+}
+
+/** A skill removal stopped nothing, so the reason still describes the previous run. */
+export function clearRunStopReasonWhenRemovalStopsNothing(): void {
+  setRunStopReason(undefined)
+}
+
+/** Record the reason a run actually ended early. */
+export function recordRunStopReason(reason: SkillStopReason): void {
+  setRunStopReason(reason)
 }
 
 /**

@@ -21,7 +21,7 @@ import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
 import { session } from './session-state'
-import { appendMessage, appendUnchecked, appendWire, attachChat, beginStopWait, claimExclusive, endStopWait, exclusiveConflict, patchChat, patchMessage, patchUnchecked, releaseExclusive, replaceConversation, setStatus, withExclusive } from './session-owner'
+import { appendMessage, appendUnchecked, appendWire, attachChat, beginStopWait, claimExclusive, clearRunStopReasonAtRunStart, clearRunStopReasonForConversationSwitch, clearRunStopReasonWhenRemovalStopsNothing, endStopWait, exclusiveConflict, patchChat, patchMessage, patchUnchecked, recordRunStopReason, releaseExclusive, replaceConversation, runStopReason, setStatus, withExclusive } from './session-owner'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
@@ -161,19 +161,6 @@ let abortController: AbortController | null = null
  * of an error message). Cleared by the getter when nothing is running, so a stale value cannot leak.
  */
 let currentRunSkill: string | null = null
-/**
- * Why the current (or just-finished) run was stopped, when something other than Stop stopped it.
- *
- * A field on the run rather than a scan of the transcript for `status === 'stopped'`: at the moment a 2s
- * ceiling passes, the assistant message is still running, so a scan finds nothing and the reason lands on
- * whichever message happens to be stopped later - a tool call. The card reads this value, not the messages.
- *
- * Its life is one run. It is cleared where a run starts (`startPrompt`), where the conversation changes
- * (`newChat`, `openChat`, `branchChat`, `deleteChat`) and where a removal turns out to stop nothing
- * (`stopSkillRuns`). A value left over from another run is a sentence about somebody else's run, and the card
- * cannot tell: `runEnd` also refuses a reason for a card that never saw its own run going.
- */
-let currentRunStopReason: SkillStopReason | undefined
 
 /**
  * The skill the run in progress is using, or null.
@@ -585,7 +572,7 @@ function wireTextFor(request: PromptRequest): string {
 function startPrompt(request: PromptRequest): void {
   session.generation++
   currentRunSkill = request.skill ?? null
-  currentRunStopReason = undefined
+  clearRunStopReasonAtRunStart()
   const token = session.generation.toString()
   session.generationToken = token
   abortController = new AbortController()
@@ -629,7 +616,7 @@ function startPrompt(request: PromptRequest): void {
     // card says so from `runStopReason`. Error text is left for runs that failed on their own. The check is
     // kept from when the token did not move on a stop; the invariant it names - a recorded reason means the
     // ending is idle, whatever ended the run - is the one worth keeping written down.
-    if (currentRunStopReason !== undefined) {
+    if (runStopReason() !== undefined) {
       setStatus('idle', 'run: ended with a recorded reason, so it is idle whatever ended it')
       setRuntimeError(undefined)
       persistChat()
@@ -925,7 +912,7 @@ function resetConversationScopedState(): void {
   session.queue = []
   setRuntimeError(undefined)
   effortAdjusted = false
-  currentRunStopReason = undefined
+  clearRunStopReasonForConversationSwitch()
 }
 
 function newChat(): AgentState {
@@ -1601,7 +1588,7 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
   // previous run. Leaving it there let the next card read somebody else's ending (#13); clearing it here is the
   // other half of the card's `sawRunning` guard.
   if (!plan.stopRunning) {
-    currentRunStopReason = undefined
+    clearRunStopReasonWhenRemovalStopsNothing()
     return 'nothing'
   }
 
@@ -1771,7 +1758,7 @@ function markStopReason(reason: SkillStopReason): void {
   // The card reads `currentRunStopReason` (published in the state); the messages keep a copy for the
   // archive. Writing only to the messages was the bug: at the ceiling the assistant is still running, so
   // the copy landed on a tool call and the card saw an error instead.
-  currentRunStopReason = reason
+  recordRunStopReason(reason)
   patchUnchecked((message) => message.status === 'stopped', () => ({ stopReason: reason }))
 }
 
@@ -1785,6 +1772,7 @@ function emitState(): void {
 
 function currentState(): AgentState {
   const currentEngine = session.selection ? engineById(session.engineCatalog, session.selection.engineId) : undefined
+  const stopReason = runStopReason()
   return {
     status: session.status,
     revision: ++session.stateRevision,
@@ -1797,7 +1785,7 @@ function currentState(): AgentState {
     ...(session.selectionProvisional ? { selectionProvisional: true, ...provisionalFrom(session.engineCatalog, session.chat, provider?.model ?? '') } : {}),
     ...(session.selection?.effort ? { effort: session.selection.effort } : {}),
     ...(runningSkill() === null ? {} : { runningSkill: runningSkill() as string }),
-    ...(currentRunStopReason === undefined ? {} : { runStopReason: currentRunStopReason }),
+    ...(stopReason === undefined ? {} : { runStopReason: stopReason }),
     ...(effortAdjusted ? { effortAdjusted: true } : {}),
     engines: structuredClone(session.engineCatalog),
     ...(session.unavailableEngines.length === 0 ? {} : { unavailableEngines: structuredClone(session.unavailableEngines) }),
