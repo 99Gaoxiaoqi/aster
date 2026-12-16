@@ -15,7 +15,7 @@ import type {
   TabInfo,
   AppearanceSettings
 } from '../../shared/types'
-import type { ActionId, AppAction } from '../../shared/actions'
+import type { ActionId, AppAction, Bilingual } from '../../shared/actions'
 import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../../shared/media'
 import type { MarketView } from '../../shared/skill-market'
@@ -172,7 +172,7 @@ export interface AsterApi {
   }
   keybindings: {
     get: () => Promise<{
-      table: Array<{ id: string; label: string; accelerator: string | null; override: string | null }>
+      table: Array<{ id: string; label: Bilingual; accelerator: string | null; override: string | null }>
       collisions: Array<{ accelerator: string; ids: string[] }>
     }>
     save: (overrides: Record<string, string | null>) => Promise<{ saved: boolean; reason?: string; problems: Array<{ id: string; reason: string }> }>

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import { useTranslate } from './use-i18n'
+import type { Bilingual } from '../../shared/actions'
+import { useLanguage, useTranslate } from './use-i18n'
+import { keybindingRowLabel } from './keybinding-labels'
 import { SavedNotice } from './setting-controls'
 
 /**
@@ -18,7 +20,7 @@ import { SavedNotice } from './setting-controls'
  */
 interface Row {
   id: string
-  label: string
+  label: Bilingual
   accelerator: string | null
   override: string | null
 }
@@ -65,6 +67,7 @@ export const acceleratorFromEvent = (event: {
 }
 
 export function KeybindingSettings(): ReactElement {
+  const language = useLanguage()
   const t = useTranslate()
   const [state, setState] = useState<KeybindingState | null>(null)
   const [armed, setArmed] = useState<string | null>(null)
@@ -123,7 +126,7 @@ export function KeybindingSettings(): ReactElement {
       <ul className="key-list">
         {state.table.map((row) => (
           <li key={row.id}>
-            <span className="key-label">{row.label}</span>
+            <span className="key-label">{keybindingRowLabel(row, language)}</span>
             <button
               className="key-value"
               onBlur={() => setArmed(null)}
