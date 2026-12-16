@@ -16,6 +16,7 @@ import { skillFileText, skillId } from '../main/skill-path'
 import { parseSkillFile } from '../shared/skill-file'
 import { normaliseRequest, suggestionSkillName } from '../shared/skill-suggestions'
 import { summarizeSkill } from './skill-catalog'
+import { LOCAL_SKILLS_NOT_CONFIGURED } from './skill-errors'
 import { listSkills, readSkill } from './tools/impl/skills-catalog'
 import { changeSkills, unusedSkillId, writeSkillFile } from './site-learning'
 
@@ -72,7 +73,7 @@ export function createSkillStore(skillsDirectory: () => string): SkillStore {
    */
   const saveSkillFile = async (id: string, content: string, targetDirectory?: string): Promise<void> => {
     const directory = targetDirectory ?? skillsDirectory()
-    if (!directory) throw new Error('Local skills are not configured.')
+    if (!directory) throw new Error(LOCAL_SKILLS_NOT_CONFIGURED)
     let folder: string
     try {
       folder = skillId(id)
@@ -86,7 +87,7 @@ export function createSkillStore(skillsDirectory: () => string): SkillStore {
 
   const create = async (content: string, suggestedName: string): Promise<string> => {
     const dir = skillsDirectory()
-    if (!dir) throw new Error('Local skills are not configured.')
+    if (!dir) throw new Error(LOCAL_SKILLS_NOT_CONFIGURED)
     return changeSkills(dir, async () => {
       // Chosen inside the lock: the folder list must be the one on disk now, not the one read when the
       // prompt was built.

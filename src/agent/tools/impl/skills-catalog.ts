@@ -12,6 +12,7 @@ import { readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SKILL_FILE_NAME, skillFilePath } from '../../../main/skill-path'
 import { buildSkillCatalog, summarizeSkill } from '../../skill-catalog'
+import { LOCAL_SKILLS_NOT_CONFIGURED } from '../../skill-errors'
 
 /**
  * The skills as a prompt fragment, with one line of summary each.
@@ -65,7 +66,7 @@ export async function listSkills(skillsDirectory: string): Promise<Array<{ name:
 }
 
 export async function readSkill(skillsDirectory: string, name: string): Promise<string> {
-  if (!skillsDirectory) throw new Error('Local skills are not configured.')
+  if (!skillsDirectory) throw new Error(LOCAL_SKILLS_NOT_CONFIGURED)
   // `skillId` refuses the separators itself, so the path cannot leave the folder by construction.
   return readFile(skillFilePath(skillsDirectory, name), 'utf8')
 }
