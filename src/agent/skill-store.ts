@@ -14,10 +14,10 @@
  */
 import { skillFileText, skillId } from '../main/skill-path'
 import { parseSkillFile } from '../shared/skill-file'
-import { normaliseRequest } from '../shared/skill-suggestions'
+import { normaliseRequest, suggestionSkillName } from '../shared/skill-suggestions'
 import { summarizeSkill } from './skill-catalog'
 import { listSkills, readSkill } from './tools/impl/skills-catalog'
-import { writeSkillFile } from './site-learning'
+import { changeSkills, unusedSkillId, writeSkillFile } from './site-learning'
 
 /** The one thing evidence extraction reads from chat storage: a chat by id, or null when it is gone. */
 export interface EvidenceChats {
@@ -31,10 +31,20 @@ interface EvidenceMessage {
 }
 
 export interface SkillStore {
+  /** The folder as configured right now, `''` before the agent has one. Callers guard on this. */
+  directory(): string
   /** Existing skills, one line each, so the writer can choose to update rather than duplicate. */
   describeExistingSkills(): Promise<{ text: string; names: string[] }>
   /** Writes one skill's `SKILL.md` for a folder name that is already resolved. */
   saveSkillFile(id: string, content: string): Promise<void>
+  /**
+   * Writes a NEW skill's first draft and answers the folder it landed in.
+   *
+   * The free-id choice and the write share `changeSkills`, the same lock site learning and the chat
+   * path take: two writers must never make the same new skill. All three parts belong together, which
+   * is why this is one call here rather than three calls at the pipeline.
+   */
+  create(content: string, suggestedName: string): Promise<string>
 }
 
 export function createSkillStore(skillsDirectory: () => string): SkillStore {
@@ -72,7 +82,21 @@ export function createSkillStore(skillsDirectory: () => string): SkillStore {
     await writeSkillFile(directory, folder, skillFileText(content))
   }
 
-  return { describeExistingSkills, saveSkillFile }
+  const directory = (): string => skillsDirectory()
+
+  const create = async (content: string, suggestedName: string): Promise<string> => {
+    const dir = skillsDirectory()
+    if (!dir) throw new Error('Local skills are not configured.')
+    return changeSkills(dir, async () => {
+      // Chosen inside the lock: the folder list must be the one on disk now, not the one read when the
+      // prompt was built.
+      const folder = unusedSkillId(dir, suggestionSkillName(suggestedName))
+      await writeSkillFile(dir, folder, skillFileText(content))
+      return folder
+    })
+  }
+
+  return { directory, describeExistingSkills, saveSkillFile, create }
 }
 
 /** The row's one line, from the request itself when the model's description is missing. */

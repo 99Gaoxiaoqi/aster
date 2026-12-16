@@ -298,7 +298,9 @@ const GRANDFATHERED = new Map([
   // in place. One line, because this cut moves a rule to one home rather than shrinking the file.
   // 1515 -> 1468 in #199 cut B: the skills folder left for `skill-store.ts` - the catalogue reader, the one
   // write, and the two offer helpers (46 logic out, and the six call sites now name the store).
-  ['agent/index.ts', 1468],
+  // 1468 -> 1395 in #202 cut C: `offerSkillFromRequest` left for `skill-proposal.ts` (the four-outcome contract),
+  // and the save block became `store.create` - the free-id choice, the lock and the atomic write are one call.
+  ['agent/index.ts', 1395],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])
