@@ -2833,6 +2833,12 @@ a:focus-visible,
   ::view-transition-new(*) {
     animation-duration: var(--motion-off) !important;
   }
+  /* The new-tab rings are decoration; collapsed to 1ms they would be one frame of flicker, so they are not
+     drawn at all. Named here rather than in a second reduce block: one media query per file is what the motion
+     gate reads, and a second one earlier in the file silently became "the" reduced-motion block. */
+  .newtab-intro-ring {
+    display: none;
+  }
   .quit-warning-fill {
     animation: none !important;
     transform: scaleX(1);
@@ -3144,3 +3150,49 @@ a:focus-visible,
 .signins-actions { display: flex; gap: 4px; flex: none; }
 .signins-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .signins-remove { color: var(--danger-text); }
+
+/* The opening beat.   A tab paints in one frame, so without this the page is already finished the instant it
+   appears - the one moment somebody is looking is the one moment nothing happens. Two stroked rings expand
+   from the centre and fade: 520ms, once, then the page is still. No loop, nothing to dismiss, and no layout
+   shift - the rings are fixed, pointer-transparent, and drawn behind the content.
+
+   Strokes rather than fills, and colours from the accent tokens, so the pattern follows the palette and never
+   sits behind text. The reduced-motion rule hides them outright: a decorative flourish that has been
+   collapsed to 1ms is a single frame of flicker, which is worse than not drawing it. */
+.newtab-intro {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.newtab-intro-ring {
+  position: absolute;
+  width: 180px;
+  aspect-ratio: 1 / 1;
+  border: 1px solid var(--accent-line);
+  border-radius: 50%;
+  opacity: 0;
+  animation: newtab-intro-ring var(--motion-slow) var(--motion-ease) both;
+}
+
+.newtab-intro-ring:nth-child(2) {
+  width: 120px;
+  border-color: var(--accent-wash);
+  animation-delay: var(--motion-instant);
+}
+
+@keyframes newtab-intro-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
