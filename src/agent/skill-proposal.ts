@@ -16,6 +16,7 @@ import { sanitizeSkillSchedule } from '../shared/skill-schedule'
 import { suggestionSkillName } from '../shared/skill-suggestions'
 import type { OfferedSkill } from '../shared/skill-offer'
 import { TimeoutError } from './with-timeout'
+import { LOCAL_SKILLS_NOT_CONFIGURED } from './skill-errors'
 import { occurrenceEvidence, suggestDescription, type EvidenceChats, type SkillStore } from './skill-store'
 
 /** The one turn shape this pipeline spends: a prompt in, the model's answer (unvalidated) out. */
@@ -44,7 +45,7 @@ export function createSkillProposals(deps: { turns: ProposalTurns; store: SkillS
 
   const offerFromRequest = async (params: ProposalRequest, chats: EvidenceChats | null): Promise<OfferedSkill> => {
     // Before the turn, not after: an unconfigured agent must refuse without spending a model call.
-    if (store.directory() === '') throw new Error('Local skills are not configured.')
+    if (store.directory() === '') throw new Error(LOCAL_SKILLS_NOT_CONFIGURED)
     const text = params.text.trim()
     if (text === '') throw new Error('这个建议没有内容。')
     const existing = await store.describeExistingSkills().catch(() => ({ text: '', names: [] as string[] }))
