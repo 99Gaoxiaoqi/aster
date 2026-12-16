@@ -114,7 +114,7 @@ comment and regenerate.
 - `selection-card-view.ts` - The selection result card's native layer.
 - `selection-cards.ts` - The selection result cards: their state, and the links their generated document carries.
 - `selection-surface.ts` - The selection bar and its result card, moved out of BrowserManager (#161).
-- `session-partition.ts` - Which Electron session each surface belongs to, and the invariants that must hold about it.
+- `session-partition.ts` - Which Electron session each surface belongs to, the invariants that must hold, and the one-time cookie copy from the old shared session into the split web...
 - `settings-rules.ts` - Defaults and validation for the two settings blocks that are rules rather than scalars.
 - `settings-schema.ts` - The settings file's structure: which keys exist, and what happens to the rest.
 - `settings-store.ts` - _(no header comment)_
