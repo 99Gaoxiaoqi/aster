@@ -1406,6 +1406,9 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .field select:focus { border-color: var(--accent-line); }
 .field select option { color: var(--ink); background: var(--surface); }
 .field small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+/* The provider's model field is two controls on one value - the list of what the endpoint reported, and
+   the editable id. They stack, so the list is never mistaken for the value when the two disagree. */
+.field-stack select + input { margin-top: 8px; }
 .grant-section {
   margin-top: 24px;
 }
@@ -2400,19 +2403,32 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .effort-chip { display: inline-flex; align-items: center; width: fit-content; height: 24px; padding: 0 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1; vertical-align: middle; }
 .effort-note { display: block; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 
-/* Settings › Agent › Engines. One row per runner: name, the one word that says whether it can run,
-   and - only when it cannot - the agent's own reason, on its own line so a long refusal wraps instead
-   of squeezing the name. The reason is quoted, never reworded here: "not installed" and "installed
+/* Settings › Agent › Engines. Two groups - ours, and the commands on this computer - because that is
+   the difference a person acts on: one waits on the card above, the other on an install. Inside a row:
+   the name and the one word that says whether it can run, a plain sentence about what this engine is,
+   and - only for a usable one - its own model list beside 「使用」. A row that cannot run keeps the
+   agent's own reason on its own line, quoted and never reworded here: "not installed" and "installed
    and failing" send a person to two different fixes. */
-.engine-settings-list { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
-.engine-settings-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.engine-settings-group { margin-top: 12px; }
+.engine-settings-group:first-of-type { margin-top: 8px; }
+.engine-settings-group-head { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); font-weight: 600; letter-spacing: 0; text-transform: none; }
+.engine-settings-list { display: grid; gap: 12px; margin: 4px 0 0; padding: 0; list-style: none; }
+.engine-settings-row { display: grid; gap: 4px; }
+.engine-settings-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .engine-settings-name { color: var(--ink); font-size: calc(13px * var(--font-scale)); }
 .engine-settings-state { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 .engine-settings-row[data-state='ready'] .engine-settings-state { color: var(--accent); }
 .engine-settings-meta { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); font-variant-numeric: tabular-nums; }
-.engine-settings-use { margin-left: auto; }
-.engine-settings-default { margin-left: auto; color: var(--accent); font-size: calc(12px * var(--font-scale)); }
-.engine-settings-reason { flex-basis: 100%; margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; }
+.engine-settings-default { color: var(--accent); font-size: calc(12px * var(--font-scale)); }
+.engine-settings-about { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.5; }
+.engine-settings-choose { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.engine-settings-model { flex: 1 1 auto; min-width: 0; max-width: 100%; padding: 4px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--wash); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
+.engine-settings-model:focus { border-color: var(--accent-line); outline: 0; }
+.engine-settings-model option { color: var(--ink); background: var(--surface); }
+.engine-settings-use { flex: 0 0 auto; margin-left: auto; }
+.engine-settings-reason { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; }
+/* The step the row was missing: a state word says what is wrong, this says where to go about it. */
+.engine-settings-next { margin: 0; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); line-height: 1.5; }
 /* Two sources share this column: our sentence, and the engine's own words. The engine's are monospace
    plus a label, so "it is the program talking" survives translation; our copy is plain, as before. */
 .engine-settings-reason[data-source='engine'] { color: var(--ink-faint); font-family: ui-monospace, monospace; }

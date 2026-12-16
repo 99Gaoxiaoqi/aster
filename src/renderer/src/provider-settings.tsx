@@ -4,12 +4,18 @@ import type { ReactElement } from 'react'
 import type { PublicSettings } from './bridge'
 import { readableError } from './surface-error'
 import { useShell } from './store'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
 import {
   normalizeProviderBaseUrl,
   providerBaseWasAdjusted,
   providerEndpoint
 } from '../../shared/provider-endpoint'
+import { providerModelChoices } from '../../shared/provider-models'
+import {
+  providerModelCustomFieldLabel,
+  providerModelCustomLabel,
+  providerModelHint
+} from './copy/engine-settings'
 import { SavedNotice, Toggle } from './setting-controls'
 
 /**
@@ -21,11 +27,28 @@ import { SavedNotice, Toggle } from './setting-controls'
  *
  * Every write answers with what the store kept, so the fields show the saved value rather than the
  * typed one. The key is never read back: a filled placeholder means "there is one", not "here it is".
+ *
+ * The model field is a list of what this endpoint has actually answered, beside a text field that is
+ * always editable, because typing an id from memory is how a person ends up with a plausible model
+ * that does not exist. The text field is not a fallback: probing can answer nothing, and even when it
+ * answers, the id a person wants may not be in the list.
+ *
+ * There is deliberately no "custom mode". The catalog always echoes the configured id back into the
+ * engine's model list (`withConfiguredModel` puts it first and flags it as the default), so a saved id
+ * is by construction IN the list - which means "is this id in the list" cannot tell the card whether it
+ * was typed, and a mode derived from it would silently flip back to the list on reopen. Two controls on
+ * one value say the same thing without pretending to know where the id came from.
+ *
+ * The CLIs' failures are not repeated here. This card is about the key and the address; an engine that
+ * was found and would not run is stated once, in the engines card below, together with the step that
+ * fixes it. The same sentence printed twice on one screen is how a person learns to skim both.
  */
 export function ProviderSettings(): ReactElement {
   const t = useTranslate()
+  const language = useLanguage()
   const settings = useShell((state) => state.settings)
   const setSettings = useShell((state) => state.setSettings)
+  const engines = useShell((state) => state.agent.engines)
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
   const [protocol, setProtocol] = useState<'openai-chat' | 'anthropic-messages'>('openai-chat')
@@ -34,11 +57,14 @@ export function ProviderSettings(): ReactElement {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
-  // What the last probe could not use - found, and unwilling to answer. A CLI Aster never found is not
-  // in this list: it was never probed, so "not installed" here would have been a guess in English, and the
-  // engines section is the one place that says "not found". The reason is shown verbatim: translating it
-  // here would make a second vocabulary for the same fact, and the agent already worded it for a person.
-  const unavailable = useShell((state) => state.agent.unavailableEngines)
+
+  // What the catalog offers, configured id first: `/models` answers arrive after this card is on
+  // screen, so the list is read on every render rather than captured once.
+  const modelChoices = providerModelChoices(engines)
+  const offerList = modelChoices.length > 0
+  // The list's own value: the saved id when it is one of the options, else the 「自定义…」 row. It is
+  // not a mode - the text field below always holds the same value either way.
+  const listedModel = modelChoices.includes(model)
 
   // Seeded from the store, and re-seeded only when the provider actually changes: re-seeding on every
   // store write would overwrite a half-typed address when another section saves a preference.
@@ -113,10 +139,35 @@ export function ProviderSettings(): ReactElement {
           <option value="anthropic-messages">Anthropic Messages</option>
         </select>
       </label>
-      <label className="field">
+      <div className="field field-stack">
         <span>{t('provider.model')}</span>
-        <input onChange={(event) => setModel(event.target.value)} placeholder="gpt-4.1-mini" value={model} />
-      </label>
+        {offerList ? (
+          <select
+            aria-label={t('provider.model')}
+            onChange={(event) => {
+              const next = event.target.value
+              // The empty row is 「自定义…」: it changes nothing, because the field below is already
+              // showing the id and is already editable.
+              if (next !== '') setModel(next)
+            }}
+            value={listedModel ? model : ''}
+          >
+            <option value="">{providerModelCustomLabel(language)}</option>
+            {modelChoices.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        <input
+          aria-label={providerModelCustomFieldLabel(language)}
+          onChange={(event) => setModel(event.target.value)}
+          placeholder="gpt-4.1-mini"
+          value={model}
+        />
+        {offerList ? <small>{providerModelHint(language)}</small> : null}
+      </div>
       <div className="field">
         <span title={t('provider.supportsImagesHint')}>{t('provider.supportsImages')}</span>
         <Toggle
@@ -136,11 +187,6 @@ export function ProviderSettings(): ReactElement {
       </label>
 
       {error !== null ? <p className="settings-error" role="alert">{error}</p> : null}
-      {unavailable !== undefined && unavailable.length > 0 ? (
-        <p className="settings-hint">
-          {unavailable.map((entry) => `${entry.name}: ${entry.reason}`).join(' · ')}
-        </p>
-      ) : null}
       <div className="provider-actions">
         <SavedNotice at={savedAt} inline text={t('settings.saved')} />
         <button className="primary" disabled={saving} onClick={() => void save()} type="button">

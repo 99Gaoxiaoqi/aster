@@ -18,7 +18,8 @@
  * the search can supply - the catalog simply has no row for it.
  */
 import type { EngineInfo, EngineReasonCode } from './engines'
-import { CLAUDE_ENGINE, CODEX_ENGINE } from './engines'
+import { CLAUDE_ENGINE, CODEX_ENGINE, DIRECT_ENGINE, PI_ENGINE } from './engines'
+import { modelRowTag, type EngineModelTag } from './engine-menu'
 
 export type EngineSettingsState = 'ready' | 'needs-config' | 'missing' | 'unusable'
 
@@ -113,3 +114,73 @@ export const engineSettingsRows = (input: EngineSettingsInput): EngineSettingsRo
 /** Whether any row can start a turn - the section's one sentence about the whole picture. */
 export const anyEngineUsable = (rows: readonly EngineSettingsRow[]): boolean =>
   rows.some((row) => row.state === 'ready')
+
+/**
+ * Which half of the card a row belongs to.
+ *
+ * `builtin` is the two runners that ship inside Aster and share the provider block above; everything
+ * else is a program on this computer, started as a subprocess with its own account. Those are the only
+ * two ways an engine can exist here, so a future engine lands in one of them rather than in a third
+ * group with no copy behind it.
+ */
+export type EngineSettingsGroupKind = 'builtin' | 'cli'
+
+export interface EngineSettingsGroup {
+  kind: EngineSettingsGroupKind
+  rows: EngineSettingsRow[]
+}
+
+/**
+ * The rows split into the card's two sections, in the order the person reads them: ours first (they need
+ * no install), then the commands on this computer. An empty group is dropped rather than headed, so a
+ * machine with no CLI never shows an empty "on this computer" title.
+ */
+export const engineSettingsGroups = (rows: readonly EngineSettingsRow[]): EngineSettingsGroup[] => {
+  const groups: EngineSettingsGroup[] = [
+    { kind: 'builtin', rows: [] },
+    { kind: 'cli', rows: [] }
+  ]
+  for (const row of rows) {
+    const kind: EngineSettingsGroupKind = row.id === PI_ENGINE || row.id === DIRECT_ENGINE ? 'builtin' : 'cli'
+    groups[kind === 'builtin' ? 0 : 1]!.rows.push(row)
+  }
+  return groups.filter((group) => group.rows.length > 0)
+}
+
+/** One row of an engine's model picker: the id to save, the name to draw, and the one tag it may carry. */
+export interface EngineModelChoice {
+  id: string
+  name: string
+  /** From `modelRowTag`, so the settings picker and the composer menu cannot disagree about a row. */
+  tag: EngineModelTag | null
+}
+
+/**
+ * The models one engine offers, ready to draw as a list.
+ *
+ * The tags come from `modelRowTag` rather than from a second rule: the composer's menu already marks the
+ * engine's default row and the model it was last used with, and a settings picker that tagged the same
+ * pair differently would be two answers to one question. Blank and repeated ids are dropped - the
+ * catalog de-duplicates what it builds, but a CLI's own answer is not ours to trust twice.
+ *
+ * An engine that is gone from the catalog gives no rows, not another engine's: the click that named it
+ * and the catalog it was named against are one render apart.
+ */
+export const engineModelChoices = (
+  engine: EngineInfo | undefined,
+  lastUsedModelId: string | undefined
+): EngineModelChoice[] => {
+  const choices: EngineModelChoice[] = []
+  const seen = new Set<string>()
+  for (const model of engine?.models ?? []) {
+    const id = model.id.trim()
+    if (id === '' || seen.has(id)) continue
+    seen.add(id)
+    choices.push({
+      id,
+      name: model.name.trim() === '' ? id : model.name,
+      tag: modelRowTag(model, lastUsedModelId)
+    })
+  }
+  return choices
+}

@@ -459,7 +459,10 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // text-over-parent pairs, counted rather than judged.
 // 98 since the skills tab hover: `.skills-tab:not(.active):hover` paints `--wash` behind `--ink` on the
 // control itself. Counted like the rest - the pair is defined in one rule, so it is checkable there.
-const TRANSLUCENT_PAIRS = 98;
+// 99 since Settings › Agent's engine model picker: `.engine-settings-model` is a second select on the
+// same `--wash` / `--ink` pair the provider fields already use, but it stands in the engines card rather
+// than in a `.field`, so it paints its own background. Same pair, same counted-not-judged shape.
+const TRANSLUCENT_PAIRS = 99;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI
