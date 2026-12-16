@@ -10,7 +10,7 @@
  * the card the things actually inspected, not only the return value.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -40,6 +40,7 @@ type Harness = {
   writes: { endRun: number; controllers: number; effort: boolean[]; emit: number; persist: number; continueQueue: number; select: string[] }
   inputs: WriterInput[]
   setResponse(response: (input: WriterInput) => Promise<unknown> | unknown): void
+  setSkillsDirectory(next: string): void
 }
 
 const user = { id: 'user-1', role: 'user' as const, text: 'Build the weekly report from these tabs.', startedAt: 1 }
@@ -51,6 +52,7 @@ function harness(): Harness {
   const chats = path.join(root, 'chats')
   mkdirSync(skills, { recursive: true })
   mkdirSync(chats, { recursive: true })
+  let liveSkills = skills
 
   const store = new ChatStore(chats)
   const target = store.create('Target chat')
@@ -68,7 +70,7 @@ function harness(): Harness {
   let controller = new AbortController()
   const writes = { endRun: 0, controllers: 0, effort: [] as boolean[], emit: 0, persist: 0, continueQueue: 0, select: [] as string[] }
   const inputs: WriterInput[] = []
-  const skillStore = createSkillStore(() => skills)
+  const skillStore = createSkillStore(() => liveSkills)
   const host: SkillWriteHost = {
     endCurrentRun: () => {
       writes.endRun += 1
@@ -118,6 +120,9 @@ function harness(): Harness {
     inputs,
     setResponse: (next) => {
       response = next
+    },
+    setSkillsDirectory: (next) => {
+      liveSkills = next
     }
   }
 }
@@ -140,6 +145,27 @@ function saveSession(): Record<string, unknown> {
     selectionRevision: session.selectionRevision
   }
 }
+
+test('a write that changes its live skills directory still saves under the locked directory', async () => {
+  const saved = saveSession()
+  const h = harness()
+  try {
+    const moved = path.join(h.root, 'moved-skills')
+    mkdirSync(moved, { recursive: true })
+    h.setResponse(() => {
+      h.setSkillsDirectory(moved)
+      return { skill: { name: 'Pinned directory', instructions: '# Stay put' } }
+    })
+
+    const result = await h.pipeline.writeFromChat(h.target.id)
+    const card = result.messages?.at(-1)?.result as { name?: string }
+    const folder = card.name as string
+    assert.equal(existsSync(path.join(h.skills, folder, 'SKILL.md')), true, 'the file must land where the lock was taken')
+    assert.equal(existsSync(path.join(moved, folder, 'SKILL.md')), false, 'a later getter value must not move the save')
+  } finally {
+    restore(saved, h.root)
+  }
+})
 
 test('a saved write lands one card, switches to its chat and reopens the gate', async () => {
   const saved = saveSession()

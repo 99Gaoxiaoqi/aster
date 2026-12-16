@@ -36,7 +36,7 @@ export interface SkillStore {
   /** Existing skills, one line each, so the writer can choose to update rather than duplicate. */
   describeExistingSkills(): Promise<{ text: string; names: string[] }>
   /** Writes one skill's `SKILL.md` for a folder name that is already resolved. */
-  saveSkillFile(id: string, content: string): Promise<void>
+  saveSkillFile(id: string, content: string, directory?: string): Promise<void>
   /**
    * Writes a NEW skill's first draft and answers the folder it landed in.
    *
@@ -70,8 +70,8 @@ export function createSkillStore(skillsDirectory: () => string): SkillStore {
    * second pass that changes nothing, kept so an empty or path-shaped value is still refused here rather
    * than reaching the file system.
    */
-  const saveSkillFile = async (id: string, content: string): Promise<void> => {
-    const directory = skillsDirectory()
+  const saveSkillFile = async (id: string, content: string, targetDirectory?: string): Promise<void> => {
+    const directory = targetDirectory ?? skillsDirectory()
     if (!directory) throw new Error('Local skills are not configured.')
     let folder: string
     try {
