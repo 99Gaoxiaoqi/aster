@@ -1,20 +1,20 @@
-import { existsSync, readFileSync } from 'node:fs'
-
-import type { CookiesSetDetails } from 'electron'
-
-import { writeJsonFileAtomic } from './store-file'
-
 /**
- * Which Electron session each surface belongs to, and the invariants that must hold about it.
+ * Which Electron session each surface belongs to, the invariants that must hold, and the one-time cookie copy
+ * from the old shared session into the split web partition.
  *
- * Nothing here creates a session - it decides names and checks rules, so the dangerous part (moving a user's
- * logged-in pages to another partition) can be reasoned about and tested without a window.
+ * Nothing here imports Electron's session singleton - it decides names and checks rules, so the dangerous part
+ * (moving a user's logged-in pages to another partition) can be reasoned about and tested without a window.
  *
  * The invariants are the point. A wrong partition name does not throw: `persist:` dropped by accident gives an
  * in-memory partition that looks fine until the next restart, when every login is gone. And a private tab
  * that gains `persist:` stops being private while continuing to work perfectly. Neither failure says anything;
  * both are caught here instead.
  */
+import { existsSync, readFileSync } from 'node:fs'
+
+import type { CookiesSetDetails } from 'electron'
+
+import { writeJsonFileAtomic } from './store-file'
 
 export type SessionLayout = 'shared' | 'split'
 
