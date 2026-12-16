@@ -30,8 +30,19 @@
  * explicitly, and the tests fail loudly when it is missing or points somewhere without
  * `src/agent/index.ts`.
  *
- * Exit codes: 0 all tests passed, 1 some test failed, 2 the compile failed (nothing ran),
- * 3 the run exceeded its own ceiling and was killed (no verdict: see "The ceiling" below).
+ * Exit codes: 0 all tests passed, 1 some test failed, 2 the compile/plan failed (nothing ran),
+ * 3 a child could not start or the run exceeded its ceiling (no verdict: see below).
+ *
+ * ## Batching: a command that cannot start is not a suite result
+ *
+ * Measured 2026-12-16: at 386 files, passing every absolute compiled path to one `node --test` crossed
+ * Windows' command-line limit. `spawnSync` returned `ENAMETOOLONG`; only the separately-run motion file
+ * executed, and the old runner still printed a `combined` line from those 12 tests. A command that never
+ * starts must fail the run and suppress the total, not look like a small green suite.
+ *
+ * So concurrent files are split by a file cap and a conservative command-length cap. Every batch must
+ * start, exit 0 and produce a complete TAP summary before the one final `combined` line is printed.
+ * `--batch-size 1` is the self-check: it must produce one batch per test file with the same total.
  *
  * ## The ceiling: a suite that hangs must not look like a suite that is still working
  *
@@ -68,6 +79,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { acquireBenchLock } from './bench-lock.mjs';
+import { DEFAULT_MAX_COMMAND_CHARS, DEFAULT_MAX_FILES_PER_BATCH, splitTestBatches } from './lib/test-batches.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,15 +94,17 @@ import fs from 'node:fs';
  */
 const USAGE = `run-tests: compile the test tree and run it with node:test
 
-Usage: node scripts/run-tests.mjs [--concurrency N]
+Usage: node scripts/run-tests.mjs [--concurrency N] [--batch-size N]
 
   --concurrency N   number of test files to run at once (default 3)
+  --batch-size N    maximum test files per node --test child (default 40, command-length capped)
   -h, --help        print this text; no tests run
   --version         print the runner version; no tests run
 
 Unknown flags exit 2 without compiling or running anything.`;
 
 let requestedConcurrency = null;
+let requestedBatchSize = null;
 for (let i = 2; i < process.argv.length; i += 1) {
   const arg = process.argv[i];
   if (arg === '-h' || arg === '--help') {
@@ -112,6 +126,16 @@ for (let i = 2; i < process.argv.length; i += 1) {
     i += 1;
     continue;
   }
+  if (arg === '--batch-size') {
+    const value = Number(process.argv[i + 1]);
+    if (!Number.isInteger(value) || value < 1) {
+      console.error('--batch-size needs a whole number of 1 or more');
+      process.exit(2);
+    }
+    requestedBatchSize = value;
+    i += 1;
+    continue;
+  }
   console.error(`unknown option: ${arg}`);
   console.error(USAGE);
   process.exit(2);
@@ -120,7 +144,31 @@ for (let i = 2; i < process.argv.length; i += 1) {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(os.tmpdir(), `aster-tests-${process.pid}`);
 const RUN_TEMP = path.join(os.tmpdir(), `aster-run-${process.pid}`);
+const MODULE_LINK = path.join(OUT, 'node_modules');
 const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+
+// The compiled tree lives outside the repository, but an ESM `import()` does not honour NODE_PATH.
+// Pointing a link at the repository's node_modules lets Node find runtime packages from the temp tree
+// without copying them. The link is removed before OUT is deleted, so recursive cleanup cannot walk
+// into the real dependency tree through it.
+const removeModuleLinkAt = (directory) => {
+  const link = path.join(directory, 'node_modules')
+  try {
+    fs.unlinkSync(link)
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      try {
+        fs.rmdirSync(link)
+      } catch (directoryError) {
+        if (directoryError.code !== 'ENOENT') return false
+      }
+    }
+  }
+  return true
+}
+const removeOutput = () => {
+  if (removeModuleLinkAt(OUT)) fs.rmSync(OUT, { recursive: true, force: true })
+}
 
 /**
  * How many test files run at once. Three by default: see the header for the run that lost 102 files
@@ -128,6 +176,8 @@ const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
  * about this machine's free memory rather than about the code.
  */
 const CONCURRENCY = requestedConcurrency ?? 3;
+/** A hard file cap plus the command-length cap below; either one can end a batch. */
+const BATCH_SIZE = requestedBatchSize ?? DEFAULT_MAX_FILES_PER_BATCH;
 const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /**
@@ -190,6 +240,7 @@ const sweepStale = () => {
     if (full === OUT) continue;
     try {
       if (now - fs.statSync(full).mtimeMs < STALE_AFTER_MS) continue;
+      if (!removeModuleLinkAt(full)) continue;
       fs.rmSync(full, { recursive: true, force: true });
       removed += 1;
     } catch {
@@ -203,12 +254,15 @@ if (swept > 0) console.error(`removed ${swept} leftover director(ies) from earli
 
 // Whatever path this process leaves by - success, failure, or an exception - its own directories go.
 process.on('exit', () => {
-  for (const dir of [RUN_TEMP, OUT]) {
-    try {
-      fs.rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // Nothing useful to do while exiting.
-    }
+  try {
+    removeOutput()
+  } catch {
+    // Nothing useful to do while exiting.
+  }
+  try {
+    fs.rmSync(RUN_TEMP, { recursive: true, force: true });
+  } catch {
+    // Nothing useful to do while exiting.
   }
 });
 
@@ -219,7 +273,7 @@ if (!fs.existsSync(TSC)) {
 
 // A directory of our own, so a stale compiled test from a previous run of *this pid*
 // cannot make a deleted test keep passing.
-fs.rmSync(OUT, { recursive: true, force: true });
+removeOutput()
 
 const build = spawnSync(
   process.execPath,
@@ -230,15 +284,23 @@ if (build.status !== 0) {
   console.error('test compile FAILED - nothing was run:');
   process.stderr.write(build.stdout || '');
   process.stderr.write(build.stderr || '');
-  fs.rmSync(OUT, { recursive: true, force: true });
+  removeOutput()
   process.exit(2);
 }
 
 const compiled = path.join(OUT, 'tests');
 if (!fs.existsSync(compiled)) {
   console.error(`test compile produced no tests/ output under ${OUT} - the include list and the test files disagree`);
-  fs.rmSync(OUT, { recursive: true, force: true });
+  removeOutput()
   process.exit(2);
+}
+
+try {
+  fs.symlinkSync(path.join(ROOT, 'node_modules'), MODULE_LINK, process.platform === 'win32' ? 'junction' : 'dir')
+} catch (error) {
+  console.error(`cannot expose node_modules to the compiled tests: ${error instanceof Error ? error.message : String(error)}`)
+  removeOutput()
+  process.exit(2)
 }
 
 // Pass the files explicitly. `node --test <dir>` was observed here to try loading the
@@ -252,7 +314,7 @@ const files = fs
 
 if (files.length === 0) {
   console.error(`no *.test.js files under ${compiled} - the suite is empty`);
-  fs.rmSync(OUT, { recursive: true, force: true });
+  removeOutput()
   process.exit(2);
 }
 
@@ -271,8 +333,8 @@ if (files.length === 0) {
 fs.mkdirSync(RUN_TEMP, { recursive: true });
 
 // The compiled tests live outside the repository, so a module that imports a runtime package (RE2,
-// tldts) would resolve it relative to the temp directory, where there is no node_modules. Node's CJS
-// loader honours NODE_PATH: the test tree sees the same packages the app does.
+// tldts) would resolve it relative to the temp directory, where there is no node_modules. A link at
+// OUT/node_modules serves ESM resolution (which ignores NODE_PATH), and NODE_PATH remains set for CJS.
 console.log(`# run concurrency=${CONCURRENCY} free-memory=${gigabytes(os.freemem())} files=${files.length}`)
 console.log(`# ceiling per-test=${TEST_TIMEOUT_MS}ms run=${RUN_TIMEOUT_MS}ms`)
 
@@ -306,12 +368,43 @@ const baseEnv = {
   TEMP: RUN_TEMP,
   TMP: RUN_TEMP
 }
+const commandReservedChars = [
+  process.execPath,
+  `--test-concurrency=${CONCURRENCY}`,
+  `--test-timeout=${TEST_TIMEOUT_MS}`,
+  '--test'
+].reduce((sum, argument) => sum + argument.length + 3, 0)
+
+let concurrentBatches
+try {
+  concurrentBatches = splitTestBatches(concurrent, {
+    maxFilesPerBatch: BATCH_SIZE,
+    maxCommandChars: DEFAULT_MAX_COMMAND_CHARS,
+    reservedChars: commandReservedChars
+  })
+} catch (error) {
+  console.error(`# plan FAILED: ${error instanceof Error ? error.message : String(error)}`)
+  console.error('nothing was run, and no combined line is printed without a plan')
+  removeOutput()
+  process.exit(2)
+}
+
+const plannedBatches = [
+  ...concurrentBatches.map((batch, index) => ({ label: `concurrent ${index + 1}/${concurrentBatches.length}`, files: batch, concurrency: CONCURRENCY })),
+  ...(serial.length > 0 ? [{ label: 'serial', files: serial, concurrency: 1 }] : [])
+]
+const SEGMENT_TOTAL = plannedBatches.length
+let SEGMENT_INDEX = 1
+
 // The plan is printed before anything runs: "the code splits the batch" is not the same claim as "this run
 // split it", and only the second one can be checked by whoever reads the output.
-console.log(`# plan: ${concurrent.length} file(s) concurrent (concurrency=${CONCURRENCY}), then ${serial.length} serial: ${serial.map((f) => path.basename(f)).join(', ')}`)
-
-const SEGMENT_TOTAL = [concurrent.length, serial.length].filter((n) => n > 0).length
-let SEGMENT_INDEX = 1
+console.log(
+  `# plan: ${files.length} file(s) in ${SEGMENT_TOTAL} batch(es) (max-files=${BATCH_SIZE}, max-command-chars=${DEFAULT_MAX_COMMAND_CHARS}, concurrency=${CONCURRENCY}); ` +
+    `${concurrentBatches.length} concurrent, ${serial.length} serial: ${serial.map((f) => path.basename(f)).join(', ')}`
+)
+const sizeCounts = new Map()
+for (const batch of concurrentBatches) sizeCounts.set(batch.length, (sizeCounts.get(batch.length) ?? 0) + 1)
+console.log(`# batch sizes: ${[...sizeCounts].map(([size, count]) => `${size}x${count}`).join(', ')}${serial.length > 0 ? `, 1x${serial.length} serial` : ''}`)
 const summarise = (text) => {
   const out = { tests: 0, pass: 0, fail: 0, skipped: 0 }
   for (const line of text.split('\n')) {
@@ -321,8 +414,7 @@ const summarise = (text) => {
   return out
 }
 
-const runSegment = (label, segmentFiles, concurrency) => {
-  if (segmentFiles.length === 0) return { status: 0, signal: null, error: undefined, stdout: '', stderr: '', counts: { tests: 0, pass: 0, fail: 0, skipped: 0 } }
+const runSegment = ({ label, files: segmentFiles, concurrency }) => {
   // A reader who takes the first N lines of this log must land on a header, not on a number that looks
   // like a total. Two people read a segment summary as the whole suite on 2026-12-14, and both times the
   // number was green, so nothing complained.
@@ -335,6 +427,7 @@ const runSegment = (label, segmentFiles, concurrency) => {
   if (child.stdout) process.stdout.write(child.stdout)
   if (child.stderr) process.stderr.write(child.stderr)
   return {
+    label,
     status: child.status,
     signal: child.signal,
     error: child.error,
@@ -344,33 +437,66 @@ const runSegment = (label, segmentFiles, concurrency) => {
   }
 }
 
-const parallelRun = runSegment('concurrent', concurrent, CONCURRENCY)
-// One file, one worker: `--test-concurrency=1` is what makes this segment exclusive rather than merely last.
-const serialRun = runSegment('serial', serial, 1)
-const run = {
-  status: parallelRun.status === 0 ? serialRun.status : parallelRun.status,
-  signal: parallelRun.signal ?? serialRun.signal,
-  error: parallelRun.error ?? serialRun.error
+const runs = []
+for (const batch of plannedBatches) {
+  const result = runSegment(batch)
+  runs.push(result)
+  // A test failure still has a verdict; a child that never started does not. Keep going after the former
+  // so one run reports every failing batch, but stop after the latter because the remaining commands are
+  // not known to be runnable either.
+  if (result.status === null) break
 }
-// Two TAP streams would leave a reader counting the wrong summary, so the total is printed once, last, in the
-// same shape the rest of the toolchain reads.
+
 const total = ['tests', 'pass', 'fail', 'skipped'].reduce((acc, key) => {
-  acc[key] = parallelRun.counts[key] + serialRun.counts[key]
+  acc[key] = runs.reduce((sum, run) => sum + run.counts[key], 0)
   return acc
 }, {})
-console.log(`# combined: total from ${concurrent.length + serial.length} file(s): ${['tests', 'pass', 'fail', 'skipped'].map((k) => `${k} ${total[k]}`).join(' / ')}`)
+const incompleteSummaries = runs.filter(
+  (run) => run.counts.tests === 0 || run.counts.tests !== run.counts.pass + run.counts.fail + run.counts.skipped
+)
+// The exit status is the primary verdict, but the combined line is only allowed when the TAP
+// summary also says zero failures. A future reporter or wrapper that exits 0 with `# fail > 0`
+// must not turn into a green total.
+const failedBatches = runs.filter(
+  (run) => run.status !== 0 || run.counts.fail > 0 || incompleteSummaries.includes(run)
+)
+const killedRun = runs.find((run) => run.status === null && run.error?.code === 'ETIMEDOUT')
+const spawnFailure = runs.find((run) => run.status === null && run !== killedRun)
+const ranEveryBatch = runs.length === plannedBatches.length
+const complete = ranEveryBatch && failedBatches.length === 0 && total.fail === 0
 
-const killedByCeiling = run.status === null && run.error !== undefined;
-if (killedByCeiling) {
-  console.error(`\nthe run was killed after ${RUN_TIMEOUT_MS} ms: it produced no verdict, and "no verdict" is not "passed".`);
-  console.error(`  signal=${String(run.signal)} error=${String(run.error && run.error.code)}`);
+if (complete) {
+  // Two or more TAP streams would leave a reader counting the wrong summary, so the total is printed once,
+  // last, and only when every planned batch started and exited 0 with a complete TAP summary.
+  console.log(
+    `# combined: total from ${files.length} file(s) in ${plannedBatches.length} batch(es): ` +
+      `${['tests', 'pass', 'fail', 'skipped'].map((k) => `${k} ${total[k]}`).join(' / ')}`
+  )
+} else {
+  console.error('\n# combined line suppressed: the suite has no complete verdict')
+  if (failedBatches.length > 0) console.error(`# failed batch(es): ${failedBatches.map((run) => run.label).join(', ')}`)
+  if (!ranEveryBatch) console.error(`# batches not run: ${runs.length + 1}..${plannedBatches.length} of ${plannedBatches.length}`)
+}
+
+if (killedRun) {
+  console.error(`\nthe ${killedRun.label} batch was killed after ${RUN_TIMEOUT_MS} ms: it produced no verdict, and "no verdict" is not "passed".`);
+  console.error(`  signal=${String(killedRun.signal)} error=${String(killedRun.error && killedRun.error.code)}`);
   console.error('  the per-test ceiling should have ended this run and named the file first:');
   console.error(`  a file that reaches ${TEST_TIMEOUT_MS} ms is cancelled and reported by name;`);
   console.error('  reaching this line means node itself stopped reporting, not that one test was slow.');
   console.error(`  the compiled tests from this run are kept for inspection: ${OUT}`);
 }
+if (spawnFailure) {
+  console.error(`\nthe ${spawnFailure.label} batch could not start: ${String(spawnFailure.error && spawnFailure.error.code)}`)
+  if (spawnFailure.error && spawnFailure.error.message) console.error(`  ${spawnFailure.error.message}`)
+  console.error('  a command that cannot start has no test verdict; later batches were not run')
+}
+if (incompleteSummaries.length > 0) {
+  console.error(`\n# batch(es) with no complete TAP summary: ${incompleteSummaries.map((run) => run.label).join(', ')}`)
+}
 
-const status = killedByCeiling ? 3 : (run.status ?? 1);
+const killedByCeiling = killedRun !== undefined
+const status = spawnFailure || killedByCeiling ? 3 : (complete ? 0 : 1);
 
 // Leftovers inside this run's own temp root, named: "the suite leaks temp directories" is a mystery,
 // "aster-settings-6H3Khj is still here" is a chore.
@@ -403,7 +529,7 @@ try {
 // once, and how much memory the machine had while they did.
 console.log(`# result exit=${status} concurrency=${CONCURRENCY} free-memory=${gigabytes(os.freemem())}`)
 if (status === 0) {
-  fs.rmSync(OUT, { recursive: true, force: true });
+  removeOutput()
 } else {
   // Keep the output when something failed, and say where it is: a failing run is exactly
   // when someone wants to look at the compiled JavaScript.

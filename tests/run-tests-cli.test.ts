@@ -40,3 +40,11 @@ test('an unknown run-tests flag exits non-zero without starting the suite', () =
   assert.match(runResult.output, /unknown option: --not-a-flag/)
   assert.doesNotMatch(runResult.output, /combined:/)
 })
+
+test('an invalid batching option is refused before compile or run', () => {
+  const runResult = run(['--batch-size', '0'])
+  assert.notEqual(runResult.status, 0, runResult.output)
+  assert.match(runResult.output, /--batch-size needs a whole number of 1 or more/)
+  assert.doesNotMatch(runResult.output, /# plan:/)
+  assert.doesNotMatch(runResult.output, /combined:/)
+})
