@@ -21,7 +21,7 @@ import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
 import { session } from './session-state'
-import { appendMessage, appendUnchecked, appendWire, attachChat, patchChat, patchMessage, patchUnchecked, replaceConversation, setStatus } from './session-owner'
+import { appendMessage, appendUnchecked, appendWire, attachChat, beginStopWait, claimExclusive, endStopWait, exclusiveConflict, patchChat, patchMessage, patchUnchecked, releaseExclusive, replaceConversation, setStatus, withExclusive } from './session-owner'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
@@ -47,12 +47,7 @@ import { forgetDiscoveredModels } from './model-discovery'
 import { conversationForSkill } from './skill-context'
 import { planSkillUndo, savedSkillCard } from './skill-undo'
 import { planSkillFolder } from './skill-folder'
-import {
-  exclusiveWorkConflict,
-  skillWriteIsCurrent,
-  type ExclusiveAction,
-  type ExclusivityState
-} from './skill-write-gate'
+import { skillWriteIsCurrent } from './skill-write-gate'
 import { turnScope, type TurnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
@@ -212,23 +207,7 @@ let cliHost: CliHost | null = null
 let cliAllowedTools: readonly string[] = []
 /** A discovery answer that arrived during a run; applied when the agent is idle again. */
 let engineRefreshPending = false
-/** Set while a Stop is waiting for tool work. Status is already idle then, so the gate needs this. */
-let stopping = false
 
-const exclusivityState = (): ExclusivityState => ({ stopping, busy: session.exclusiveAction !== null })
-
-/**
- * Hold the exclusivity gate for an action that awaits the filesystem. The lock is set before the
- * first await and released in `finally`, so an edit and a skill generation cannot interleave.
- */
-async function withExclusive<T>(action: ExclusiveAction, run: () => Promise<T>): Promise<T> {
-  session.exclusiveAction = action
-  try {
-    return await run()
-  } finally {
-    if (session.exclusiveAction === action) session.exclusiveAction = null
-  }
-}
 /** What the last send was negotiated to; shown only as "adjusted", never written back to the chat. */
 let effortAdjusted = false
 /** Messages waiting behind the running reply, oldest first. */
@@ -701,7 +680,7 @@ function sendNowHost(): SendNowHost<AgentState> {
       endCurrentRun()
       abortController?.abort()
       setStatus('idle', 'sendNow: the message being taken over ends the run it replaces')
-      stopping = true
+      beginStopWait()
       markStopped()
       return session.generation
     },
@@ -709,7 +688,7 @@ function sendNowHost(): SendNowHost<AgentState> {
       try {
         await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
       } finally {
-        stopping = false
+        endStopWait()
       }
       setRuntimeError(undefined)
       persistChat()
@@ -858,7 +837,7 @@ async function stop(
   // were read.
   if (options.deferEmit !== true) markStopReason('user')
   let outcome: StopOutcome
-  stopping = true
+  beginStopWait()
   try {
     outcome =
       inflight.size === 0
@@ -868,7 +847,7 @@ async function stop(
           { status: 'stopped', waitedMs: 0 }
         : await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
   } finally {
-    stopping = false
+    endStopWait()
   }
   // Only a stop that could not finish its work is an error. The sentence for a clean stop is the card's, and
   // putting it here is what made the panel say "needs attention" about a run the person ended on purpose.
@@ -961,7 +940,7 @@ function newChat(): AgentState {
 }
 
 function openChat(id: string): AgentState {
-  const conflict = exclusiveWorkConflict(session.status, 'switch-chat', exclusivityState())
+  const conflict = exclusiveConflict('switch-chat')
   if (conflict !== null) throw new Error(conflict)
   if (!session.chats) throw new Error('Chat storage is not configured.')
   persistChat()
@@ -1367,9 +1346,7 @@ interface SkillQuestionCard {
  * while one is running is refused at `beginSkillWrite` rather than answering over the top of it.
  */
 function beginSkillWrite(): string {
-  const conflict = exclusiveWorkConflict(session.status, 'skill-write', exclusivityState())
-  if (conflict !== null) throw new Error(conflict)
-  session.exclusiveAction = 'skill-write'
+  claimExclusive('skill-write')
   endCurrentRun()
   abortController = new AbortController()
   setStatus('running', 'beginSkillWrite: the write owns the session until it settles')
@@ -1544,12 +1521,12 @@ async function writeSkillFromChat(
   try {
     return await runSkillWrite(chatId, answer, token, schedule)
   } finally {
-    if (session.exclusiveAction === 'skill-write') session.exclusiveAction = null
+    releaseExclusive('skill-write')
   }
 }
 
 async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(session.status, 'skill-write', exclusivityState())
+  const conflict = exclusiveConflict('skill-write')
   if (conflict !== null) throw new Error(conflict)
   const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
   if (message === undefined) throw new Error('这个问题已经不在对话里了。')
@@ -1569,7 +1546,7 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
   try {
     return await runSkillWrite(chatId, text, token)
   } finally {
-    if (session.exclusiveAction === 'skill-write') session.exclusiveAction = null
+    releaseExclusive('skill-write')
   }
 }
 
@@ -1579,8 +1556,6 @@ async function answerSkillQuestion(messageId: string, answer: string): Promise<A
  * `card.previous`, and Undo writes that, never `content` back again.
  */
 async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(session.status, 'skill-edit', exclusivityState())
-  if (conflict !== null) throw new Error(conflict)
   return withExclusive('skill-edit', async () => {
     const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
     if (message === undefined || typeof message.result !== 'object' || message.result === null) {
@@ -1674,8 +1649,6 @@ const SKILL_REMOVAL_STOP_MS = 2_000
  * the card is marked undone - "undone" is a claim about the file, not about the attempt.
  */
 async function undoSavedSkill(messageId: string): Promise<AgentState> {
-  const conflict = exclusiveWorkConflict(session.status, 'skill-undo', exclusivityState())
-  if (conflict !== null) throw new Error(conflict)
   return withExclusive('skill-undo', async () => {
     const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
     if (message === undefined || typeof message.result !== 'object' || message.result === null) {

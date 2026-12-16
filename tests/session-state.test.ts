@@ -39,7 +39,6 @@ const SCALAR_FIELDS = [
   'engineGeneration',
   'generationToken',
   'generation',
-  'exclusiveAction',
   'status',
   'selection',
   'selectionProvisional',
@@ -557,4 +556,59 @@ test('⑫ the checked exits refuse what the unchecked ones are allowed to do', (
     session.transcript = saved.transcript
     session.wireHistory = saved.wireHistory
   }
+})
+
+// ⑬ The exclusivity gate's two fields left their old homes in #203: `exclusiveAction` was a scalar on the
+// shell, `stopping` a module-level `let` in index.ts. Both are private to `session-owner.ts` now, and it is
+// the only file allowed to write either. Same discipline as ⑦ and ⑧: a count of sites, not a shape - a
+// caller that puts one assignment back is the exact regression this exists to catch.
+//
+// The counts differ by field for a reason worth keeping: `stopping` is counted with its declaration
+// (`let stopping = false`) because that line is also a write, while `exclusiveAction` is declared with a
+// type annotation and so is not matched by the assignment pattern. Both are asserted, not inferred.
+test('⑬ the exclusivity gate is written only inside session-owner.ts', () => {
+  // Comment lines are skipped here for the same reason ⑧ skips them: the door's own header names the old
+  // `session.exclusiveAction` shape when it explains the move, and that sentence is not a write.
+  const shellReaders = sources
+    .filter((entry) =>
+      entry.text
+        .split('\n')
+        .filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
+        .some((line) => /session\.exclusiveAction/.test(line))
+    )
+    .map((entry) => entry.file)
+  assert.deepEqual(shellReaders, [], 'exclusiveAction left the shell in #203; a session.exclusiveAction anywhere is a second ledger')
+
+  // Scoped to `src/agent`: `main/cloudflared.ts` has its own `private stopping` field on the Tunnel class,
+  // which is a different fact with the same word. A gate that forbade that name anywhere would be a gate
+  // somebody deletes.
+  const agentSources = sources.filter((entry) => entry.file.startsWith('src/agent/'))
+  const sites = (pattern: RegExp): string[] =>
+    agentSources.flatMap((entry) =>
+      entry.text
+        .split('\n')
+        .map((line, position) => ({ file: entry.file, line, position }))
+        .filter((row) => !/^\s*(\*|\/\/)/.test(row.line))
+        .filter((row) => pattern.test(row.line))
+        .map((row) => `${row.file}:${row.position + 1}`)
+    )
+
+  const stopping = sites(/\bstopping\s*=(?!=)/)
+  assert.deepEqual(
+    [...new Set(stopping.map((hit) => hit.split(':')[0]))],
+    ['src/agent/session-owner.ts'],
+    `stopping is the gate's own state: ${JSON.stringify(stopping)}`
+  )
+  assert.equal(stopping.length, 3, `one declaration plus beginStopWait and endStopWait: ${JSON.stringify(stopping)}`)
+
+  const claims = sites(/\bexclusiveAction\s*=(?!=)/)
+  assert.deepEqual(
+    [...new Set(claims.map((hit) => hit.split(':')[0]))],
+    ['src/agent/session-owner.ts'],
+    `exclusiveAction is the gate's own state: ${JSON.stringify(claims)}`
+  )
+  assert.equal(claims.length, 2, `claimExclusive sets it and releaseExclusive clears it: ${JSON.stringify(claims)}`)
+
+  const owner = topLevelVariables(read('src/agent/session-owner.ts')).sort()
+  assert.deepEqual(owner, ['exclusiveAction', 'stopping'], 'the door is where both fields live as module state')
 })

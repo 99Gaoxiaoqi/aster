@@ -300,7 +300,10 @@ const GRANDFATHERED = new Map([
   // write, and the two offer helpers (46 logic out, and the six call sites now name the store).
   // 1468 -> 1395 in #202 cut C: `offerSkillFromRequest` left for `skill-proposal.ts` (the four-outcome contract),
   // and the save block became `store.create` - the free-id choice, the lock and the atomic write are one call.
-  ['agent/index.ts', 1395],
+  // 1395 -> 1374 in #203: `exclusiveAction` and `stopping` are the gate's own state now, and the five call sites
+  // name a door (`claimExclusive` / `releaseExclusive` / `withExclusive` / `exclusiveConflict`) instead of
+  // composing the rule with two module-level inputs themselves. Measured, not counted from the card.
+  ['agent/index.ts', 1374],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])

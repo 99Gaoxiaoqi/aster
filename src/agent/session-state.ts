@@ -1,7 +1,6 @@
 import type { StoredWireMessage } from './chat-store'
 import type { AgentMessage, AgentState } from '../shared/types'
 import type { QueueItem } from './message-queue'
-import type { ExclusiveAction } from './skill-write-gate'
 import type { ChatRecord, ChatStore } from './chat-store'
 import type { EngineInfo, EngineSelection } from '../shared/engines'
 import type { AgentEngine } from './engines/contract'
@@ -48,8 +47,6 @@ export const session = {
   engineGeneration: 0,
   generationToken: '0' as string,
   generation: 0,
-  /** The non-run operation currently holding the files/selection (card edit, Undo, skill write). */
-  exclusiveAction: null as ExclusiveAction | null,
   /**
    * Null until the composition root wires storage. Seventeen readers branch on that null, and seventeen
    * more assume it is set - so the initial value is the contract, and the order that fills it is the

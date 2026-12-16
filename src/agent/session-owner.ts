@@ -1,6 +1,7 @@
 import type { AgentMessage, AgentState } from '../shared/types'
 import type { ChatRecord, StoredWireMessage } from './chat-store'
 import { session } from './session-state'
+import { exclusiveWorkConflict, type ExclusiveAction, type ExclusivityState } from './skill-write-gate'
 
 /**
  * The door in front of `session.status`.
@@ -72,6 +73,75 @@ export function setStatus(next: SessionStatus, why: string): void {
     throw new Error(`${why}: refusing ${previous} -> ${next}; the legal edges from '${previous}' are ${ALLOWED[previous].join(', ')}`)
   }
   session.status = next
+}
+
+/**
+ * The exclusivity gate: one non-run action at a time, and the stop-wait flag that keeps it shut.
+ *
+ * `#203` measured the two inputs before they moved: `session.exclusiveAction` had 5 write points in 4
+ * functions, and the module-level `let stopping` had 4 writes in 2 (`sendNowHost` and `stop`). The pure
+ * rule was already in `skill-write-gate.ts` with five call sites - but the *claim* was not one act:
+ * `beginSkillWrite` decided the conflict, then wrote the field two lines later, with `endCurrentRun()`
+ * and `abortController` between them. Nothing could interleave today because none of those lines awaits;
+ * that is a property of the current body, not of the interface. Here the check and the write share one
+ * function, so the window is not something a future edit can widen by accident.
+ *
+ * Four exits, each named after its caller's need:
+ *
+ *   exclusiveConflict(action)  the sentence, for callers that only ask (`openChat` refuses, never holds)
+ *   claimExclusive(action)     refuses or takes the gate, in one step (`beginSkillWrite`)
+ *   releaseExclusive(action)   clears only the claim this caller owns (`=== action`, kept from the hand version)
+ *   withExclusive(action, fn)  claim before the first await, release in `finally` (card edit, Undo)
+ *
+ * `exclusiveWorkConflict` stays where it is: it is the rule, and this file is only its one caller now.
+ * The tests drive the rule through this door, which is also the only way a test can see it - `index.ts`
+ * cannot be imported without an Electron parent port.
+ */
+let exclusiveAction: ExclusiveAction | null = null
+/** A Stop is waiting for tool work: the status word is already `idle`, so the gate needs this input. */
+let stopping = false
+
+/** The two inputs the rule needs, read at call time rather than captured. */
+export const exclusivityState = (): ExclusivityState => ({ stopping, busy: exclusiveAction !== null })
+
+/** The refusal sentence for an action, or null when the gate is open. */
+export function exclusiveConflict(action: ExclusiveAction): string | null {
+  return exclusiveWorkConflict(session.status, action, exclusivityState())
+}
+
+/**
+ * Take the gate. The check and the write are one function with no `await` between them: a caller cannot
+ * pass the check and then lose the race before the claim lands.
+ */
+export function claimExclusive(action: ExclusiveAction): void {
+  const conflict = exclusiveConflict(action)
+  if (conflict !== null) throw new Error(conflict)
+  exclusiveAction = action
+}
+
+/** Clear only the claim this caller owns: a release naming another action leaves the gate closed. */
+export function releaseExclusive(action: ExclusiveAction): void {
+  if (exclusiveAction === action) exclusiveAction = null
+}
+
+/** Hold the gate across one awaited action: claimed before the first await, released in `finally`. */
+export async function withExclusive<T>(action: ExclusiveAction, run: () => Promise<T>): Promise<T> {
+  claimExclusive(action)
+  try {
+    return await run()
+  } finally {
+    releaseExclusive(action)
+  }
+}
+
+/** A Stop starts waiting for tool work: `sendNowHost.beginStop` and `stop()` both end a run this way. */
+export function beginStopWait(): void {
+  stopping = true
+}
+
+/** The wait is over, with or without work to stop: both call sites clear it in a `finally`. */
+export function endStopWait(): void {
+  stopping = false
 }
 
 /**
