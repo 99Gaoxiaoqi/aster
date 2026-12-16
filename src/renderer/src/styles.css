@@ -1406,6 +1406,9 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .field select:focus { border-color: var(--accent-line); }
 .field select option { color: var(--ink); background: var(--surface); }
 .field small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
+/* The provider's model field is two controls on one value - the list of what the endpoint reported, and
+   the editable id. They stack, so the list is never mistaken for the value when the two disagree. */
+.field-stack select + input { margin-top: 8px; }
 .grant-section {
   margin-top: 24px;
 }

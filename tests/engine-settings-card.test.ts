@@ -28,7 +28,7 @@ import {
   engineSettingsRows,
   type EngineSettingsRow
 } from '../src/shared/engine-settings.js'
-import { CLAUDE_ENGINE, CODEX_ENGINE, DIRECT_ENGINE, PI_ENGINE } from '../src/shared/engines.js'
+import { CLAUDE_ENGINE, CODEX_ENGINE, DIRECT_ENGINE, PI_ENGINE, engineCatalog } from '../src/shared/engines.js'
 import type { EngineInfo } from '../src/shared/engines.js'
 import { providerModelChoices } from '../src/shared/provider-models.js'
 import {
@@ -219,14 +219,42 @@ test('the card draws its groups and an engine-level model picker, not one flat l
 test('the provider card offers the catalog and keeps the free-text door open', () => {
   const card = read('src/renderer/src/provider-settings.tsx')
   assert.match(card, /providerModelChoices\(engines\)/, 'the provider card never reads the discovered models')
-  assert.match(card, /value=\{customModel \? '' : model\}/, 'the list does not fall back to 自定义 for an unsaved id')
+  assert.match(card, /value=\{listedModel \? model : ''\}/, 'the list does not fall back to 自定义 when the id is not one of its options')
   assert.match(card, /providerModelCustomLabel\(language\)/, 'the dropdown has no 自定义 row')
-  // The free-text field is the reason the dropdown is safe: probing can answer nothing at all.
-  assert.match(card, /showCustomField \?/, 'the text field is gone, so a model the probe missed cannot be entered')
-  assert.match(card, /aria-label=\{providerModelCustomFieldLabel\(language\)\}/, 'the text field and the list share one name')
+  // Both controls are always on screen and bound to the same `model`: a saved custom id must be visible
+  // and editable on reopen, and no state may decide which of the two is showing.
+  assert.match(
+    card,
+    /<input\s+aria-label=\{providerModelCustomFieldLabel\(language\)\}/,
+    'the text field is conditional again, so a model the probe missed can be hidden behind a mode'
+  )
+  assert.doesNotMatch(card, /customModel|showCustomField/, 'a mode derived from "is it in the list" is back')
   // The duplicate CLI failure line moved out: the engines card states it once, with the next step.
   assert.ok(
     !/unavailableEngines/.test(card),
     'the provider card still repeats the CLIs\' failure sentences a second time'
+  )
+})
+
+test('the catalog always echoes the configured id, which is why the picker has no mode to infer', () => {
+  // The real-window failure this test pins: a saved custom id was counted as "in the list", so the text
+  // field closed itself on reopen. `withConfiguredModel` front-loads the configured id with `isDefault`,
+  // so "is it in the list" is true for every saved id - there is nothing to infer from.
+  const engines = engineCatalog({
+    model: 'mock-custom-218',
+    hasKey: true,
+    supportsImages: false,
+    piAvailable: true,
+    discovered: {
+      pi: [{ id: 'mock-1', name: 'mock-1', effortLevels: [] }],
+      direct: [{ id: 'mock-1', name: 'mock-1', effortLevels: [] }]
+    }
+  })
+  const pi = engines.find((entry) => entry.id === PI_ENGINE)
+  assert.equal(pi?.models[0]?.id, 'mock-custom-218', 'the configured id is no longer first')
+  assert.equal(pi?.models[0]?.isDefault, true, 'the configurated echo is no longer marked')
+  assert.ok(
+    providerModelChoices(engines).includes('mock-custom-218'),
+    'if this ever stops echoing, the card could legitimately tell typed ids from listed ones'
   )
 })

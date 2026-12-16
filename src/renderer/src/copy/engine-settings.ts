@@ -93,8 +93,8 @@ export const providerModelCustomFieldLabel = (language: CopyLanguage = 'zh-CN'):
   modelCustomField[language]
 
 const modelHint: Record<CopyLanguage, string> = {
-  'zh-CN': '列表来自上面地址探测到的模型；没有你要的，就选「自定义…」直接填模型 id。',
-  en: 'The list holds the models the address above reported. If yours is missing, choose Custom… and type its id.'
+  'zh-CN': '列表来自上面地址探测到的模型；没有你要的，就在下面直接填模型 id。',
+  en: 'The list holds the models the address above reported. If yours is missing, type its id below.'
 }
 
 export const providerModelHint = (language: CopyLanguage = 'zh-CN'): string => modelHint[language]
