@@ -612,3 +612,33 @@ test('⑬ the exclusivity gate is written only inside session-owner.ts', () => {
   const owner = topLevelVariables(read('src/agent/session-owner.ts')).sort()
   assert.deepEqual(owner, ['exclusiveAction', 'stopping'], 'the door is where both fields live as module state')
 })
+
+
+// ⑭ #205 collapsed the four-line "new conversation" ritual into `resetConversationScopedState()`, and the
+// `#203` verification is the reason this assertion exists: deleting the `endStopWait()` from `sendNowHost`'s
+// `finally` left all 29 relevant tests green. The door was correct; nothing measured that its call sites were
+// still there. This is that measurement, in counts on source text - the behaviour lives in `index.ts`, which
+// throws on import without an Electron parent port, so no behavioural test in this suite can see the removal.
+test('⑭ the chat switches share one reset, and the stop-wait flag keeps both of its call sites', () => {
+  const index = read('src/agent/index.ts')
+  const code = (text: string): string =>
+    text
+      .split('\n')
+      .filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
+      .join('\n')
+  const count = (text: string, pattern: RegExp): number => (text.match(pattern) ?? []).length
+
+  // The four switches call one function, and that function is defined once: one definition plus four calls.
+  assert.equal(count(code(index), /function resetConversationScopedState\(\): void/g), 1, 'the reset is defined once')
+  assert.equal(count(code(index), /resetConversationScopedState\(\)(?!:)/g), 4, 'newChat / openChat / deleteChat / branchChat all call it')
+
+  // What only the reset may clear: the queue and the stop reason (4 -> 1 and 7 -> 4 on the #205 base).
+  const queueWrites = code(sources.map((entry) => entry.text).join('\n')).match(/session\.queue = \[\]/g) ?? []
+  assert.equal(queueWrites.length, 1, 'one place empties the queue: the reset')
+  const stopReasonWrites = code(sources.map((entry) => entry.text).join('\n')).match(/currentRunStopReason = /g) ?? []
+  assert.equal(stopReasonWrites.length, 4, 'the reset, the run start, the skill-removal stop and the one real write')
+
+  // The stop-wait flag: opened once and closed once per site (send-now take-over, and a person's Stop).
+  assert.equal(count(code(index), /beginStopWait\(\)/g), 2, 'sendNowHost.beginStop and stop() both open the wait')
+  assert.equal(count(code(index), /endStopWait\(\)/g), 2, 'both finally blocks close it; deleting one is the regression #203 found')
+})
