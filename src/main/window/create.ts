@@ -38,6 +38,67 @@ import type { registerShortcuts, ShortcutBinding } from '../shortcuts'
 import type { hostOf } from '../adblock-net'
 
 /**
+ * Where a shell window is allowed to navigate.
+ *
+ * Every shell kind (regular, private, little) runs with the privileged preload, so a navigation that
+ * replaced its document with any other page would hand `window.aster` to that page. The only document
+ * allowed is the one this window was created to show: its production renderer file, or in dev the
+ * dev server's own origin. Plain web links leave the shell through `handleWindowOpen` (the same route
+ * a popup takes); everything else is refused.
+ *
+ * Pure on purpose: `create.ts` has no runtime imports back into the app, so the URL comparison lives
+ * here (only the global `URL` is used) and the window factory calls it from the event listeners.
+ */
+export type ShellNavigationDecision = 'allow' | 'external' | 'deny'
+
+export interface ShellNavigationLock {
+  readonly kind: WindowKind
+  readonly renderer: string
+  readonly littleRenderer: string
+  readonly devUrl?: string | undefined
+}
+
+const decodeUrlPath = (pathname: string): string => {
+  try {
+    return decodeURIComponent(pathname)
+  } catch {
+    return pathname
+  }
+}
+
+const isOwnRendererFile = (target: URL, ownFile: string): boolean => {
+  if (target.protocol !== 'file:' || target.host !== '') return false
+  const actual = `/${target.pathname.replace(/^\/+/, '')}`
+  const expected = `/${ownFile.replace(/\\/g, '/').replace(/^\/+/, '')}`
+  const fold = (value: string): string => (process.platform === 'win32' ? value.toLowerCase() : value)
+  return fold(decodeUrlPath(actual)) === fold(expected)
+}
+
+export function decideShellNavigation(lock: ShellNavigationLock, url: string): ShellNavigationDecision {
+  let target: URL
+  try {
+    target = new URL(url)
+  } catch {
+    return 'deny'
+  }
+  if (lock.devUrl !== undefined) {
+    try {
+      const dev = new URL(lock.devUrl)
+      if ((target.protocol === 'http:' || target.protocol === 'https:') && target.origin === dev.origin) {
+        return 'allow'
+      }
+    } catch {
+      // An unusable dev URL allows no document; the request is judged below like any other.
+    }
+  } else {
+    const ownFile = lock.kind === 'little' ? lock.littleRenderer : lock.renderer
+    if (isOwnRendererFile(target, ownFile)) return 'allow'
+  }
+  if (target.protocol === 'http:' || target.protocol === 'https:') return 'external'
+  return 'deny'
+}
+
+/**
  * One window and the things that must die with it.
  *
  * `browser` is the window's tab model. It is stored beside the window rather than in a second map so
@@ -371,7 +432,32 @@ export function createWindow(deps: WindowCreateDeps, options: CreateWindowOption
     return { action: 'deny' }
   })
 
+  // The shell pages all carry the privileged preload, so the only document this webContents may
+  // navigate to is the renderer it was created for. A web link goes through the same routing as the
+  // popup handler above (`foreground-tab` is what a plain link click reports there; the router still
+  // decides by window kind and the new-window setting). `loadURL`/`loadFile` below are programmatic
+  // and do not emit these events, so the initial load is unaffected.
   const devUrl = deps.rendererUrl()
+  const navigationLock: ShellNavigationLock = {
+    kind,
+    renderer: deps.paths.renderer,
+    littleRenderer: deps.paths.littleRenderer,
+    ...(devUrl === undefined ? {} : { devUrl })
+  }
+  const guardShellNavigation = (details: { preventDefault(): void; url: string }): void => {
+    const decision = decideShellNavigation(navigationLock, details.url)
+    if (decision === 'allow') return
+    details.preventDefault()
+    if (decision === 'external') deps.handleWindowOpen(context, details.url, 'foreground-tab')
+  }
+  win.webContents.on('will-navigate', (details) => guardShellNavigation(details))
+  win.webContents.on('will-redirect', (details) => guardShellNavigation(details))
+  win.webContents.on('will-frame-navigate', (details) => {
+    // This event also fires for the main frame, which the two listeners above already judge; calling
+    // handleWindowOpen twice would open two tabs for one link.
+    if (details.isMainFrame) return
+    guardShellNavigation(details)
+  })
   if (devUrl) {
     const base = devUrl.endsWith('/') ? devUrl : `${devUrl}/`
     void win.loadURL(kind === 'little' ? new URL('little.html', base).toString() : base)

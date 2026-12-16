@@ -24,6 +24,7 @@ interface Made {
   events: string[]
   options: Electron.BrowserWindowConstructorOptions
   registry: WindowRegistry<WindowContext>
+  webContentsEvents: Array<{ name: string; handler: (...args: unknown[]) => void }>
   session: {
     partition: string
     clearStorageData: () => Promise<void>
@@ -55,6 +56,7 @@ class FakeQuitHold {
 
 const makeDeps = (): Made => {
   const events: string[] = []
+  const webContentsEvents: Array<{ name: string; handler: (...args: unknown[]) => void }> = []
   let id = 7
   const registry = new WindowRegistry<WindowContext>()
   const session = {
@@ -66,7 +68,10 @@ const makeDeps = (): Made => {
   class FakeWindow {
     readonly id: number
     readonly webContents = {
-      setWindowOpenHandler: (_handler: unknown) => undefined
+      setWindowOpenHandler: (_handler: unknown) => undefined,
+      on: (name: string, handler: (...args: unknown[]) => void) => {
+        webContentsEvents.push({ name, handler })
+      }
     }
     readonly options: Electron.BrowserWindowConstructorOptions
 
@@ -203,7 +208,9 @@ const makeDeps = (): Made => {
         events.push('installInternalProtocols')
       },
       sendTo: () => undefined,
-      handleWindowOpen: () => undefined,
+      handleWindowOpen: (_context, url, disposition) => {
+        events.push(`handleWindowOpen:${url}:${disposition}`)
+      },
       startActivityMigrationOnce: () => undefined,
       onMainWindowClosed: () => undefined,
       quitApp: () => undefined
@@ -211,6 +218,7 @@ const makeDeps = (): Made => {
     events,
     options: {},
     registry,
+    webContentsEvents,
     session
   }
 
@@ -283,4 +291,110 @@ test('a Little Window uses the pointer display and the Little renderer', () => {
   assert.equal(made.events.includes('registerShortcuts'), false)
   assert.equal(made.events.some((event) => event === 'loadFile:little.html'), true)
   assert.equal(context.kind, 'little')
+})
+
+const fireWebContents = (
+  made: Made,
+  name: string,
+  details: { url: string; isMainFrame?: boolean }
+): { prevented: boolean } => {
+  const listeners = made.webContentsEvents.filter((event) => event.name === name)
+  assert.ok(listeners.length > 0, `no ${name} listener was installed`)
+  let prevented = false
+  const event = {
+    url: details.url,
+    isMainFrame: details.isMainFrame ?? true,
+    preventDefault: () => {
+      prevented = true
+    }
+  }
+  for (const listener of listeners) listener.handler(event)
+  return { prevented }
+}
+
+test('a shell navigation lock is installed for all three navigation events', () => {
+  const made = makeDeps()
+  createWindow(made.deps, { kind: 'regular' })
+  const names = made.webContentsEvents.map((event) => event.name)
+  for (const name of ['will-navigate', 'will-redirect', 'will-frame-navigate']) {
+    assert.equal(names.filter((item) => item === name).length, 1, `${name} must have one listener`)
+  }
+})
+
+test('the shell allows its own renderer document and does not route it', () => {
+  const made = makeDeps()
+  createWindow(made.deps, { kind: 'regular' })
+  const result = fireWebContents(made, 'will-navigate', { url: 'file:///index.html?view=settings' })
+  assert.equal(result.prevented, false)
+  assert.equal(made.events.some((event) => event.startsWith('handleWindowOpen:')), false)
+})
+
+test('an external link from the shell is blocked and routed to the same window-open path', () => {
+  const made = makeDeps()
+  createWindow(made.deps, { kind: 'regular' })
+  const result = fireWebContents(made, 'will-navigate', { url: 'https://example.com/a' })
+  assert.equal(result.prevented, true)
+  assert.deepEqual(
+    made.events.filter((event) => event.startsWith('handleWindowOpen:')),
+    ['handleWindowOpen:https://example.com/a:foreground-tab']
+  )
+})
+
+test('a non-http document such as about:blank is blocked and not routed', () => {
+  const made = makeDeps()
+  createWindow(made.deps, { kind: 'regular' })
+  const result = fireWebContents(made, 'will-navigate', { url: 'about:blank' })
+  assert.equal(result.prevented, true)
+  assert.equal(made.events.some((event) => event.startsWith('handleWindowOpen:')), false)
+})
+
+test('a redirect and a subframe navigation to the web are both locked', () => {
+  const made = makeDeps()
+  createWindow(made.deps, { kind: 'regular' })
+  const redirect = fireWebContents(made, 'will-redirect', {
+    url: 'https://redirect.example.com/',
+    isMainFrame: true
+  })
+  const subframe = fireWebContents(made, 'will-frame-navigate', {
+    url: 'https://frame.example.com/',
+    isMainFrame: false
+  })
+  assert.equal(redirect.prevented, true)
+  assert.equal(subframe.prevented, true)
+  assert.deepEqual(
+    made.events.filter((event) => event.startsWith('handleWindowOpen:')),
+    ['handleWindowOpen:https://redirect.example.com/:foreground-tab', 'handleWindowOpen:https://frame.example.com/:foreground-tab']
+  )
+})
+
+test('the main-frame will-frame-navigate event is not a second route for one link', () => {
+  const made = makeDeps()
+  createWindow(made.deps, { kind: 'regular' })
+  const main = fireWebContents(made, 'will-navigate', { url: 'https://example.com/once' })
+  const frame = fireWebContents(made, 'will-frame-navigate', {
+    url: 'https://example.com/once',
+    isMainFrame: true
+  })
+  assert.equal(main.prevented, true)
+  assert.equal(frame.prevented, false)
+  assert.equal(
+    made.events.filter((event) => event.startsWith('handleWindowOpen:')).length,
+    1,
+    'one link must not open two tabs'
+  )
+})
+
+test('a Little Window allows only its own little renderer and still routes web links', () => {
+  const made = makeDeps()
+  createWindow(made.deps, { kind: 'little' })
+  const own = fireWebContents(made, 'will-navigate', { url: 'file:///little.html' })
+  const other = fireWebContents(made, 'will-navigate', { url: 'file:///index.html' })
+  const external = fireWebContents(made, 'will-navigate', { url: 'https://example.org/' })
+  assert.equal(own.prevented, false)
+  assert.equal(other.prevented, true)
+  assert.equal(external.prevented, true)
+  assert.deepEqual(
+    made.events.filter((event) => event.startsWith('handleWindowOpen:')),
+    ['handleWindowOpen:https://example.org/:foreground-tab']
+  )
 })
