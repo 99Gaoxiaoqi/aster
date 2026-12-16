@@ -1406,9 +1406,6 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .field select:focus { border-color: var(--accent-line); }
 .field select option { color: var(--ink); background: var(--surface); }
 .field small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
-/* The provider's model field is two controls on one value - the list of what the endpoint reported, and
-   the editable id. They stack, so the list is never mistaken for the value when the two disagree. */
-.field-stack select + input { margin-top: 8px; }
 .grant-section {
   margin-top: 24px;
 }
@@ -3029,6 +3026,14 @@ a:focus-visible,
   grid-column: 2; grid-row: 1 / span 2;
   width: 100%; height: 36px;
 }
+/* A field that holds two controls on one value - the provider's model list and its editable id - needs a
+   row each: the rule above puts every `> input` / `> select` in one cell, which is right for a single
+   control and an overlap for two. `row-gap: 8px` is the only space between them; neither control carries
+   a margin of its own, and the label stays on the first row because it is placed in column 1. */
+.settings-pane .field.field-stack { row-gap: 8px; }
+.settings-pane .field.field-stack > select { grid-row: 1; }
+.settings-pane .field.field-stack > input { grid-row: 2; }
+.settings-pane .field.field-stack > small { grid-column: 1; grid-row: 2; }
 .settings-pane .field > textarea {
   grid-column: 2; grid-row: 1 / span 2;
   width: 100%; min-height: 88px;

@@ -258,3 +258,37 @@ test('the catalog always echoes the configured id, which is why the picker has n
     'if this ever stops echoing, the card could legitimately tell typed ids from listed ones'
   )
 })
+
+test('the two-control model field gets one grid row per control inside Settings', () => {
+  // The real-window bug this pins (#219): `.settings-pane .field > input, > select` puts BOTH controls in
+  // `grid-row: 1 / span 2`, which is right for a field with one control and an overlap for a field with
+  // two. A margin could not fix it - only a row can - so the override has to name each child.
+  const css = read('src/renderer/src/styles.css')
+  assert.match(
+    css,
+    /\.settings-pane \.field > input,\n\.settings-pane \.field > select \{\n  grid-column: 2; grid-row: 1 \/ span 2;/,
+    'the shared single-control rule changed shape - recheck the two-control override against it'
+  )
+  assert.match(
+    css,
+    /\.settings-pane \.field\.field-stack > select \{ grid-row: 1; \}/,
+    'the list and the id field can share a row again, which is the overlap'
+  )
+  assert.match(
+    css,
+    /\.settings-pane \.field\.field-stack > input \{ grid-row: 2; \}/,
+    "the id field is back in the same row as the list"
+  )
+  assert.match(
+    css,
+    /\.settings-pane \.field\.field-stack \{ row-gap: 8px; \}/,
+    'the two rows are touching: the gap is what a person reads as two controls'
+  )
+  assert.match(
+    css,
+    /\.settings-pane \.field\.field-stack > small \{ grid-column: 1; grid-row: 2; \}/,
+    'the hint can drift into a cell the controls need, or leave the left column'
+  )
+  // The class has to be on the markup, or the override names nothing.
+  assert.match(read('src/renderer/src/provider-settings.tsx'), /className="field field-stack"/)
+})
