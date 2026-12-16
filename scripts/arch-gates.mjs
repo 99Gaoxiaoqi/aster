@@ -303,7 +303,9 @@ const GRANDFATHERED = new Map([
   // 1395 -> 1374 in #203: `exclusiveAction` and `stopping` are the gate's own state now, and the five call sites
   // name a door (`claimExclusive` / `releaseExclusive` / `withExclusive` / `exclusiveConflict`) instead of
   // composing the rule with two module-level inputs themselves. Measured, not counted from the card.
-  ['agent/index.ts', 1374],
+  // 1374 -> 1368 in #205: the four-line "a different conversation is on screen now" ritual (16 logic lines at
+  // four call sites) became one call to `resetConversationScopedState()` - measured net -6.
+  ['agent/index.ts', 1368],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])

@@ -908,6 +908,26 @@ function listChats(): ChatSummary[] {
   return session.chats?.list() ?? []
 }
 
+/**
+ * The four things that belong to the conversation on screen, cleared as one act when another conversation
+ * takes its place (`newChat`, `openChat`, a `deleteChat` that replaces the open chat, `branchChat`).
+ *
+ * They were sixteen lines copied four times, differing only in the order of the assignments. Four copies of
+ * one rule is four places to forget a fifth item, and the order was never meaningful: no reader between
+ * them looks at any of the four (`setStatus` does not read `currentRunStopReason`, and every caller's
+ * `emitState()` comes after this call) - which is what makes collapsing them a behaviour-free change, and
+ * the sentence to re-check if `setStatus` ever starts reading the stop reason.
+ *
+ * No `why` parameter: each caller already names itself in its own `setStatus(..., why)` line, and a name
+ * nothing reads is the next reader's false lead.
+ */
+function resetConversationScopedState(): void {
+  session.queue = []
+  setRuntimeError(undefined)
+  effortAdjusted = false
+  currentRunStopReason = undefined
+}
+
 function newChat(): AgentState {
   if (session.status === 'running') throw new Error('Stop the current run before starting a new chat.')
   ensureChat()
@@ -927,14 +947,10 @@ function newChat(): AgentState {
     }
     if (session.chat) selectForChat(session.chat)
   }
-  session.queue = []
-  setRuntimeError(undefined)
-  effortAdjusted = false
-  // A new chat has nothing to attend to: `status` and `error` are cleared together, the way `openChat`
-  // already did. Clearing only the error left the head reading "needs attention" over a chat that had not
-  // run anything, and a stop reason from the previous conversation is not this one's to inherit.
+  resetConversationScopedState()
+  // A new chat has nothing to attend to: `status` is cleared with the rest, the way `openChat` already did.
+  // Clearing only the error left the head reading "needs attention" over a chat that had not run anything.
   setStatus('idle', 'newChat: nothing is running in a chat that has not spoken')
-  currentRunStopReason = undefined
   emitState()
   return currentState()
 }
@@ -949,10 +965,7 @@ function openChat(id: string): AgentState {
   attachChat(loaded)
   session.selectionRevision++
   selectForChat(loaded)
-  session.queue = []
-  setRuntimeError(undefined)
-  currentRunStopReason = undefined
-  effortAdjusted = false
+  resetConversationScopedState()
   setStatus('idle', 'openChat: the loaded chat has its own status')
   emitState()
   return currentState()
@@ -986,10 +999,7 @@ function deleteChat(id: string): AgentState {
     attachChat(replacement)
     session.selectionRevision++
     selectForChat(replacement)
-    session.queue = []
-    setRuntimeError(undefined)
-    currentRunStopReason = undefined
-    effortAdjusted = false
+    resetConversationScopedState()
     setStatus('idle', 'deleteChat: the replacement chat has not run anything')
   }
   emitState()
@@ -1026,10 +1036,7 @@ function branchChat(input: { messageId: string; chatId?: string }): AgentState {
   session.chats.save(created)
   session.selectionRevision++
   selectForChat(created)
-  session.queue = []
-  setRuntimeError(undefined)
-  currentRunStopReason = undefined
-  effortAdjusted = false
+  resetConversationScopedState()
   setStatus('idle', 'branchChat: the branch starts where the source left off')
   emitState()
   return currentState()

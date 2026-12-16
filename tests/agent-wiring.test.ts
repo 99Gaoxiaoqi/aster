@@ -134,7 +134,10 @@ test('a stop ends the run, records why, and is not published as an error', () =>
   // 'setStatus' with no argument check would pass on a call that kept the old status, so the argument is pinned.
   assert.match(fresh, /setStatus\('idle', /, 'a new chat is not left needing attention')
   assert.doesNotMatch(fresh, /session\.status\s*=(?!=)/, 'and it reaches idle through the door, not by assigning the field')
-  assert.match(fresh, /currentRunStopReason = undefined/, 'a new chat does not inherit the last stop reason')
+  // Same behaviour, new spelling since #205: the stop reason is cleared by the shared reset, so the
+  // assertion follows the call. What it guards - a new chat must not inherit the previous stop reason - has
+  // not changed, and `session-state.test.ts` ⑭ pins that the reset's body actually clears the field.
+  assert.match(fresh, /resetConversationScopedState\(\)/, 'a new chat does not inherit the last stop reason')
 })
 
 test('a stop reason is cleared where a run is not the current one any more', () => {
@@ -142,6 +145,8 @@ test('a stop reason is cleared where a run is not the current one any more', () 
   // `runEnd` refuses a reason for a card that never saw its own run, but the field itself must not go on
   // describing a finished run across conversations either (#13): the two halves are checked here because a
   // missing clear produces a state that looks valid.
+  // #205: the clear lives in `resetConversationScopedState` and the four switches call it. Two assertions
+  // keep both halves honest - each switch goes through the door, and the door clears the field.
   for (const signature of [
     'function newChat(): AgentState {',
     'function openChat(id: string): AgentState {',
@@ -149,8 +154,13 @@ test('a stop reason is cleared where a run is not the current one any more', () 
     'function deleteChat(id: string): AgentState {'
   ]) {
     const body = bodyCode(source, signature, 300)
-    assert.match(body, /currentRunStopReason = undefined/, `${signature} leaves the previous run's stop reason behind`)
+    assert.match(body, /resetConversationScopedState\(\)/, `${signature} leaves the previous run's stop reason behind`)
   }
+  assert.match(
+    bodyCode(source, 'function resetConversationScopedState(): void {', 160),
+    /currentRunStopReason = undefined/,
+    'the shared reset is the one place that clears the stop reason on a switch'
+  )
   const removal = bodyCode(source, 'async function stopSkillRuns(name: string)', 900)
   assert.match(
     removal,
