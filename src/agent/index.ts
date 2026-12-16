@@ -916,7 +916,7 @@ function listChats(): ChatSummary[] {
  *
  * They were sixteen lines copied four times, differing only in the order of the assignments. Four copies of
  * one rule is four places to forget a fifth item, and the order was never meaningful: no reader between
- * them looks at any of the four (`setStatus` does not read `currentRunStopReason`, and every caller's
+ * them looks at any of the four (`setStatus` does not call `runStopReason()`, and every caller's
  * `emitState()` comes after this call) - which is what makes collapsing them a behaviour-free change, and
  * the sentence to re-check if `setStatus` ever starts reading the stop reason.
  *
@@ -1346,7 +1346,7 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
     session.queue = session.queue.filter((item) => !dropped.has(item.id))
     emitState()
   }
-  // Nothing is using the skill, so this removal stops nothing - and `currentRunStopReason` still describes the
+  // Nothing is using the skill, so this removal stops nothing - and `runStopReason()` still describes the
   // previous run. Leaving it there let the next card read somebody else's ending (#13); clearing it here is the
   // other half of the card's `sawRunning` guard.
   if (!plan.stopRunning) {
@@ -1517,7 +1517,7 @@ function updateToolMessage(
 
 /** Give the turns that already stopped a reason, once the outcome of the stop is known. */
 function markStopReason(reason: SkillStopReason): void {
-  // The card reads `currentRunStopReason` (published in the state); the messages keep a copy for the
+  // The state publishes `runStopReason()`; the messages keep a copy for the
   // archive. Writing only to the messages was the bug: at the ceiling the assistant is still running, so
   // the copy landed on a tool call and the card saw an error instead.
   recordRunStopReason(reason)

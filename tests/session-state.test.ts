@@ -688,7 +688,12 @@ test('⑮ the run-ending reason has one write point and three named clear exits'
     assert.equal((owner.match(new RegExp(`export function ${exit}\\(\\)`, 'g')) ?? []).length, 1, `${exit} is a named exit`)
     assert.equal((index.match(new RegExp(`${exit}\\(\\)`, 'g')) ?? []).length, 1, `${exit} has one call site`)
   }
-  assert.equal((index.match(/runStopReason\(\)/g) ?? []).length, 2, 'two reads: the run error branch and the published state')
+  const code = (text: string): string =>
+    text
+      .split('\n')
+      .filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
+      .join('\n')
+  assert.equal((code(index).match(/runStopReason\(\)/g) ?? []).length, 2, 'two reads: the run error branch and the published state')
   assert.equal((index.match(/recordRunStopReason\(reason\)/g) ?? []).length, 1, 'the real write names the recording exit')
 
   recordRunStopReason('user')
