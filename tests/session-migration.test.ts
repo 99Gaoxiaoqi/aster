@@ -75,8 +75,7 @@ const sourceCookies = [
     hostOnly: true,
     secure: true,
     httpOnly: true,
-    sameSite: 'lax',
-    expirationDate: nowSeconds + 3600
+    sameSite: 'lax'
   },
   {
     name: 'theme',
@@ -92,7 +91,7 @@ const sourceCookies = [
     value: 'old',
     domain: 'example.com',
     path: '/',
-    expirationDate: nowSeconds - 1
+    expirationDate: 1
   }
 ]
 
