@@ -69,35 +69,37 @@ test('a run freezes its scope once and every model round reads that scope', () =
 })
 
 test('cache edits, Undo, skill writes and chat switches all pass the gate', () => {
-  const source = read('src/agent/index.ts')
+  const index = read('src/agent/index.ts')
+  const writePipeline = read('src/agent/skill-write.ts')
   // Since #203 the rule (`exclusiveWorkConflict`) is consulted inside `session-owner.ts`, so what a caller
   // has to show is that it goes through a door rather than that it names the rule: `openChat` only asks,
-  // `beginSkillWrite` claims, and the two card actions claim-and-release around their await.
-  for (const [signature, door] of [
-    ['function beginSkillWrite(): string {', /claimExclusive\('skill-write'\)/],
-    ['async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {', /exclusiveConflict\('skill-write'\)/],
-    ['async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {', /withExclusive\('skill-edit'/],
-    ['async function undoSavedSkill(messageId: string): Promise<AgentState> {', /withExclusive\('skill-undo'/],
-    ['function openChat(id: string): AgentState {', /exclusiveConflict\('switch-chat'\)/]
+  // `beginSkillWrite` claims, and the two card actions claim-and-release around their await. The write
+  // pipeline moved in #209, so its three windows follow the code; Undo and openChat stay in index.ts.
+  for (const [source, signature, door] of [
+    [writePipeline, 'function beginSkillWrite(host: SkillWriteHost): { token: string; signal: AbortSignal } {', /claimExclusive\('skill-write'\)/],
+    [writePipeline, 'async function answerQuestion(host: SkillWriteHost, messageId: string, answer: string): Promise<AgentState> {', /exclusiveConflict\('skill-write'\)/],
+    [writePipeline, 'async function editCard(host: SkillWriteHost, messageId: string, content: string): Promise<AgentState> {', /withExclusive\('skill-edit'/],
+    [index, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', /withExclusive\('skill-undo'/],
+    [index, 'function openChat(id: string): AgentState {', /exclusiveConflict\('switch-chat'\)/]
   ] as const) {
     assert.match(bodyCode(source, signature, 200), door, `${signature} must consult the gate`)
   }
   assert.match(
-    bodyCode(source, 'async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {', 500),
+    bodyCode(writePipeline, 'async function editCard(host: SkillWriteHost, messageId: string, content: string): Promise<AgentState> {', 500),
     /withExclusive\('skill-edit'/
   )
   assert.match(
-    bodyCode(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000),
+    bodyCode(index, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000),
     /withExclusive\('skill-undo'/
   )
 })
 
 test('skill save and Undo go through the card planner and the staleness token', () => {
-  const source = read('src/agent/index.ts')
-  const write = bodyCode(source, 'async function runSkillWrite(', 2_500)
+  const writePipeline = read('src/agent/skill-write.ts')
+  const write = bodyCode(writePipeline, 'async function runSkillWrite(', 2_500)
   assert.match(write, /savedSkillCard\(folder, previous, content\)/, 'the card action comes from the folder')
   assert.match(write, /skillWriteIsCurrent\(token, session\.generationToken\)/, 'a stale write publishes nothing')
-  const undo = bodyCode(source, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000)
+  const undo = bodyCode(read('src/agent/index.ts'), 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', 1_000)
   assert.match(undo, /planSkillUndo\(/, 'Undo uses the tested plan')
 })
 

@@ -305,7 +305,9 @@ const GRANDFATHERED = new Map([
   // composing the rule with two module-level inputs themselves. Measured, not counted from the card.
   // 1374 -> 1368 in #205: the four-line "a different conversation is on screen now" ritual (16 logic lines at
   // four call sites) became one call to `resetConversationScopedState()` - measured net -6.
-  ['agent/index.ts', 1368],
+  // 1368 -> 1169 in #209: the six-function skill-write pipeline (199 logic) left for `skill-write.ts`; the
+  // entry point now constructs it with the run/publication host. Measured, not the card's arithmetic.
+  ['agent/index.ts', 1169],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])

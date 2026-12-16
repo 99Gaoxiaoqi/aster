@@ -21,7 +21,7 @@ import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatStore, type ChatRecord, type StoredToolCall } from './chat-store'
 import { session } from './session-state'
-import { appendMessage, appendUnchecked, appendWire, attachChat, beginStopWait, claimExclusive, clearRunStopReasonAtRunStart, clearRunStopReasonForConversationSwitch, clearRunStopReasonWhenRemovalStopsNothing, endStopWait, exclusiveConflict, patchChat, patchMessage, patchUnchecked, recordRunStopReason, releaseExclusive, replaceConversation, runStopReason, setStatus, withExclusive } from './session-owner'
+import { appendMessage, appendUnchecked, appendWire, attachChat, beginStopWait, clearRunStopReasonAtRunStart, clearRunStopReasonForConversationSwitch, clearRunStopReasonWhenRemovalStopsNothing, endStopWait, exclusiveConflict, patchChat, patchMessage, patchUnchecked, recordRunStopReason, replaceConversation, runStopReason, setStatus, withExclusive } from './session-owner'
 import { branchCut } from './chat-branch'
 import { captureForModel } from './screenshot-policy'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
@@ -42,18 +42,15 @@ import {
   type CliHost
 } from './engine'
 import { forgetCliEngines, probeCliEngines, unusableEngines, type CliLaunch } from './cli-detect'
-import { forgetChatCliSessions, skillConversationId } from './engines/cli'
+import { forgetChatCliSessions } from './engines/cli'
 import { forgetDiscoveredModels } from './model-discovery'
-import { conversationForSkill } from './skill-context'
-import { planSkillUndo, savedSkillCard } from './skill-undo'
-import { planSkillFolder } from './skill-folder'
-import { skillWriteIsCurrent } from './skill-write-gate'
+import { planSkillUndo } from './skill-undo'
+import { createSkillWrite, type SkillSavedCard } from './skill-write'
 import { turnScope, type TurnScope } from './turn-scope'
 import { enqueueMessage, summarizeQueue, takeNextMessage } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
-import { learnFromRun, pagesFromRun, changeSkills } from './site-learning'
-import { normaliseSite, parseSkillFile, renderSkillFile, type SkillSchedule } from '../shared/skill-file'
-import { suggestionSkillName } from '../shared/skill-suggestions'
+import { learnFromRun, pagesFromRun } from './site-learning'
+import { normaliseSite } from '../shared/skill-file'
 import {
   type SubagentDetails
 } from '../shared/agent-subagents'
@@ -181,6 +178,24 @@ const backgroundTurns = createBackgroundTurns(session, () => ({ provider, models
 const skillStore = createSkillStore(() => skillsDirectory)
 /** The offer pipeline: the four-outcome contract, with its turn and its folder passed in. */
 const proposals = createSkillProposals({ turns: backgroundTurns, store: skillStore })
+/** The write pipeline: one exclusive run, borrowing the entry point's run and publication paths. */
+const skillWrite = createSkillWrite({
+  endCurrentRun,
+  startAbortController: () => {
+    abortController = new AbortController()
+    return abortController.signal
+  },
+  setEffortAdjusted: (adjusted) => {
+    effortAdjusted = adjusted
+  },
+  emitState,
+  persistChat,
+  currentState,
+  continueQueue,
+  selectForChat,
+  store: skillStore,
+  turns: backgroundTurns
+})
 /** The engine new chats start on; `''` means nobody chose, so new chats keep inheriting. */
 let defaultEngine = ''
 /** The model each engine was last used with; a new chat on the default engine starts from it. */
@@ -249,7 +264,7 @@ async function receive(message: MainToAgent): Promise<void> {
       await syncMcp(mcpConfigPath)
       result = { states: mcp.states(), problem: session.mcpProblem }
     } else if (message.method === 'writeSkill') {
-      result = await writeSkillFromChat(message.params.chatId, undefined, message.params.schedule)
+      result = await skillWrite.writeFromChat(message.params.chatId, undefined, message.params.schedule)
     } else if (message.method === 'offerSkill') {
       result = await proposals.offerFromRequest(message.params, session.chats)
     } else if (message.method === 'activityInterpret') {
@@ -259,9 +274,9 @@ async function receive(message: MainToAgent): Promise<void> {
     } else if (message.method === 'selectionTurn') {
       result = await backgroundTurns.selectionTurn(message.params)
     } else if (message.method === 'answerSkill') {
-      result = await answerSkillQuestion(message.params.messageId, message.params.answer)
+      result = await skillWrite.answerQuestion(message.params.messageId, message.params.answer)
     } else if (message.method === 'editSkill') {
-      result = await editSavedSkill(message.params.messageId, message.params.content)
+      result = await skillWrite.editCard(message.params.messageId, message.params.content)
     } else if (message.method === 'undoSkill') {
       result = await undoSavedSkill(message.params.messageId)
     } else if (message.method === 'stopSkillRuns') {
@@ -905,8 +920,7 @@ function listChats(): ChatSummary[] {
  * `emitState()` comes after this call) - which is what makes collapsing them a behaviour-free change, and
  * the sentence to re-check if `setStatus` ever starts reading the stop reason.
  *
- * No `why` parameter: each caller already names itself in its own `setStatus(..., why)` line, and a name
- * nothing reads is the next reader's false lead.
+ * This is what was replaced; the four `setStatus(..., why)` calls stay at their entry points because they say why.
  */
 function resetConversationScopedState(): void {
   session.queue = []
@@ -1312,258 +1326,6 @@ async function syncMcp(configPath: string | undefined): Promise<void> {
     session.mcpProblem = code === 'ENOENT' ? null : `读取 mcp.json 失败：${(error as Error).message}`
     mcp.stopAll()
   }
-}
-
-// ── Writing a skill from a whole conversation ────────────────────────────────────────────────
-
-/** One card's payload: what was written, and enough to undo or edit it without another store. */
-interface SkillSavedCard {
-  action: 'created' | 'updated'
-  name: string
-  content: string
-  previous: string | null
-  explanation?: string
-  /** True when the wanted folder was taken and the skill was saved under a free one instead. */
-  renamedFrom?: boolean
-  undone?: boolean
-  edited?: boolean
-}
-
-interface SkillQuestionCard {
-  question: string
-  suggested: string
-}
-
-/**
- * A skill write is a model turn, so it joins the conversation's one run: it bumps the generation,
- * owns `abortController`, and is therefore stoppable by the same Stop. A second write (or a prompt)
- * while one is running is refused at `beginSkillWrite` rather than answering over the top of it.
- */
-function beginSkillWrite(): string {
-  claimExclusive('skill-write')
-  endCurrentRun()
-  abortController = new AbortController()
-  setStatus('running', 'beginSkillWrite: the write owns the session until it settles')
-  setRuntimeError(undefined)
-  effortAdjusted = false
-  emitState()
-  return session.generationToken
-}
-
-/** Bring the chat a skill belongs to on screen without the running guard `openChat` rightly has. */
-function showChatForSkill(id: string): void {
-  if (session.chat?.id === id) return
-  if (!session.chats) throw new Error('Chat storage is not configured.')
-  persistChat()
-  const loaded = session.chats.load(id)
-  if (loaded === null) throw new Error('找不到这段对话。')
-  attachChat(loaded)
-  session.selectionRevision++
-  selectForChat(loaded)
-  // The queue belongs to the agent, not to the chat being loaded: a message typed while the skill
-  // was being written must still be answered after this run.
-}
-
-async function runSkillWrite(
-  chatId: string,
-  answer: string | undefined,
-  token: string,
-  schedule?: SkillSchedule
-): Promise<AgentState> {
-  if (!session.chats) throw new Error('Chat storage is not configured.')
-  const record = session.chats.load(chatId)
-  if (record === null) throw new Error('找不到这段对话。')
-  try {
-    const existing = await skillStore.describeExistingSkills()
-    if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
-    const signal = abortController?.signal ?? new AbortController().signal
-    const conversationId = skillConversationId(record.id)
-    const response = await backgroundTurns.skillWriter({
-      conversation: conversationForSkill(record.messages),
-      existing: existing.text,
-      conversationId,
-      signal,
-      answer
-    })
-    // Stop may have landed while the model was answering. A stopped write publishes nothing: no card,
-    // no error, no status flip - `stop()` already said what happened.
-    if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
-    const card = response !== null && typeof response === 'object' && !Array.isArray(response)
-      ? (response as Record<string, unknown>)
-      : null
-    const question = card?.question
-    if (question !== null && typeof question === 'object' && !Array.isArray(question)) {
-      const fields = question as Record<string, unknown>
-      const text = typeof fields.text === 'string' ? fields.text.trim() : ''
-      if (text === '') throw new Error('模型没有写出问题，请重试。')
-      const suggested = typeof fields.suggested === 'string' ? fields.suggested.trim() : ''
-      showChatForSkill(record.id)
-      appendMessage({
-        id: crypto.randomUUID(),
-        role: 'assistant',
-        text: '',
-        kind: 'skill-question',
-        result: { question: text, suggested } satisfies SkillQuestionCard,
-        status: 'done',
-        startedAt: Date.now(),
-        endedAt: Date.now()
-      })
-      setStatus('idle', 'skill write: the question is on the card, nothing is running while it waits')
-      persistChat()
-      emitState()
-      continueQueue()
-      return currentState()
-    }
-
-    const skill = card?.skill
-    if (skill === null || typeof skill !== 'object' || Array.isArray(skill)) {
-      throw new Error('模型没有返回可保存的技能，请重试。')
-    }
-    const fields = skill as Record<string, unknown>
-    const instructions = typeof fields.instructions === 'string' ? fields.instructions.trim() : ''
-    const name = typeof fields.name === 'string' && fields.name.trim() !== '' ? fields.name.trim() : ''
-    if (name === '' || instructions === '') throw new Error('模型返回的技能不完整，请重试。')
-    const declared = typeof fields.replaces === 'string' ? fields.replaces.trim() : ''
-    showChatForSkill(record.id)
-    // The folder choice and the write share `changeSkills`, the same lock site learning and the offer save
-    // take: two writers must never make the same new skill, and the chat path is the third writer.
-    const written = await changeSkills(skillsDirectory!, async () => {
-      // Listed inside the lock, so the choice is made against the folder as it is now, not as it was when
-      // the prompt was built.
-      const onDisk = (await listSkills(skillsDirectory).catch(() => [])).map((entry) => entry.name)
-      const plan = planSkillFolder({ declared, name, existing: onDisk }, suggestionSkillName)
-      const folder = plan.id
-      // Only a declared replacement has anything to keep: a new folder's Undo deletes it, and a snapshot of
-      // somebody else's skill would make Undo overwrite it.
-      const previous = plan.mode === 'replace'
-        ? await readSkill(skillsDirectory, folder).catch((error: unknown) => {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-            throw error
-          })
-        : null
-      const previousMeta = previous === null ? null : parseSkillFile(previous).meta
-      const sites = Array.isArray(fields.sites)
-        ? fields.sites.filter((site): site is string => typeof site === 'string').map(normaliseSite).filter((site) => site !== '')
-        : previousMeta?.sites ?? []
-      const content = renderSkillFile(
-        {
-          name,
-          description: typeof fields.description === 'string' ? fields.description : previousMeta?.description ?? '',
-          version: previousMeta?.version ?? '1',
-          ...(previousMeta?.source === undefined ? {} : { source: previousMeta.source }),
-          sites,
-          ...(previousMeta?.icon === undefined ? {} : { icon: previousMeta.icon }),
-          inputs: previousMeta?.inputs ?? parseSkillFile(instructions).meta.inputs,
-          // A run that asked for a habit replaces it; a plain save keeps whatever the file had.
-          ...(schedule !== undefined
-            ? { schedule }
-            : previousMeta?.schedule === undefined
-              ? {}
-              : { schedule: previousMeta.schedule })
-        },
-        parseSkillFile(instructions).body
-      )
-      await skillStore.saveSkillFile(folder, content)
-      return { folder, previous, content, renamed: plan.mode === 'create' && plan.renamed }
-    })
-    if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
-    const { folder, previous, content, renamed } = written
-    appendMessage({
-      id: crypto.randomUUID(),
-      role: 'assistant',
-      text: '',
-      kind: 'skill-saved',
-      result: {
-        ...savedSkillCard(folder, previous, content),
-        ...(renamed ? { renamedFrom: true } : {}),
-        ...(typeof fields.explanation === 'string' && fields.explanation.trim() !== ''
-          ? { explanation: fields.explanation.trim() }
-          : {})
-      } satisfies SkillSavedCard,
-      status: 'done',
-      startedAt: Date.now(),
-      endedAt: Date.now()
-    })
-    setStatus('idle', 'skill write: the card is written')
-    setRuntimeError(undefined)
-    persistChat()
-    emitState()
-    continueQueue()
-    return currentState()
-  } catch (error) {
-    if (!skillWriteIsCurrent(token, session.generationToken)) return currentState()
-    setStatus('error', 'skill write: the write failed')
-    setRuntimeFailure(error)
-    persistChat()
-    emitState()
-    throw error
-  }
-}
-
-/**
- * Writes the skill for a conversation. Reads the record from disk, so a conversation that was
- * answered by the other engine is written from the same transcript the person sees.
- */
-async function writeSkillFromChat(
-  chatId: string,
-  answer?: string,
-  schedule?: SkillSchedule
-): Promise<AgentState> {
-  if (!session.chats) throw new Error('Chat storage is not configured.')
-  if (session.chats.load(chatId) === null) throw new Error('找不到这段对话。')
-  const token = beginSkillWrite()
-  try {
-    return await runSkillWrite(chatId, answer, token, schedule)
-  } finally {
-    releaseExclusive('skill-write')
-  }
-}
-
-async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {
-  const conflict = exclusiveConflict('skill-write')
-  if (conflict !== null) throw new Error(conflict)
-  const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-question')
-  if (message === undefined) throw new Error('这个问题已经不在对话里了。')
-  const text = answer.trim()
-  if (text === '') throw new Error('先填一个答案。')
-  if (!session.chat) throw new Error('Chat storage is not configured.')
-  appendMessage({
-    id: crypto.randomUUID(),
-    role: 'user',
-    text,
-    startedAt: Date.now()
-  })
-  persistChat()
-  emitState()
-  const chatId = session.chat.id
-  const token = beginSkillWrite()
-  try {
-    return await runSkillWrite(chatId, text, token)
-  } finally {
-    releaseExclusive('skill-write')
-  }
-}
-
-/**
- * Edit a saved skill from its card. `card.content` becomes what this card last wrote - the value
- * Undo compares against to detect a change the card did not make; the snapshot to restore is
- * `card.previous`, and Undo writes that, never `content` back again.
- */
-async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {
-  return withExclusive('skill-edit', async () => {
-    const message = session.transcript.find((entry) => entry.id === messageId && entry.kind === 'skill-saved')
-    if (message === undefined || typeof message.result !== 'object' || message.result === null) {
-      throw new Error('这张卡片已经不在对话里了。')
-    }
-    const card = message.result as Partial<SkillSavedCard>
-    if (typeof card.name !== 'string' || typeof card.content !== 'string') throw new Error('这张卡片没有可编辑的技能。')
-    if (content.trim() === '') throw new Error('技能不能是空的。')
-    await skillStore.saveSkillFile(card.name, content)
-    patchMessage(messageId, { result: { ...card, content, edited: true } })
-    persistChat()
-    emitState()
-    return currentState()
-  })
 }
 
 /**
