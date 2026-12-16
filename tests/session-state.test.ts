@@ -4,7 +4,20 @@ import path from 'node:path'
 import test from 'node:test'
 import { parse } from '@babel/parser'
 import { session } from '../src/agent/session-state'
-import { appendMessage, appendUnchecked, attachChat, patchChat, patchMessage, patchUnchecked, setStatus } from '../src/agent/session-owner'
+import {
+  appendMessage,
+  appendUnchecked,
+  attachChat,
+  clearRunStopReasonAtRunStart,
+  clearRunStopReasonForConversationSwitch,
+  clearRunStopReasonWhenRemovalStopsNothing,
+  patchChat,
+  patchMessage,
+  patchUnchecked,
+  recordRunStopReason,
+  runStopReason,
+  setStatus
+} from '../src/agent/session-owner'
 
 /**
  * `session` is the first object in this repository that holds shared mutable state and can be imported
@@ -610,7 +623,11 @@ test('⑬ the exclusivity gate is written only inside session-owner.ts', () => {
   assert.equal(claims.length, 2, `claimExclusive sets it and releaseExclusive clears it: ${JSON.stringify(claims)}`)
 
   const owner = topLevelVariables(read('src/agent/session-owner.ts')).sort()
-  assert.deepEqual(owner, ['exclusiveAction', 'stopping'], 'the door is where both fields live as module state')
+  assert.deepEqual(
+    owner,
+    ['currentRunStopReason', 'exclusiveAction', 'stopping'],
+    'the door is where the gate and the run-ending reason live as module state'
+  )
 })
 
 
@@ -636,9 +653,50 @@ test('⑭ the chat switches share one reset, and the stop-wait flag keeps both o
   const queueWrites = code(sources.map((entry) => entry.text).join('\n')).match(/session\.queue = \[\]/g) ?? []
   assert.equal(queueWrites.length, 1, 'one place empties the queue: the reset')
   const stopReasonWrites = code(sources.map((entry) => entry.text).join('\n')).match(/currentRunStopReason = /g) ?? []
-  assert.equal(stopReasonWrites.length, 4, 'the reset, the run start, the skill-removal stop and the one real write')
+  assert.equal(stopReasonWrites.length, 1, 'every exit and the real write funnel through one owner assignment')
+  assert.equal(count(code(index), /currentRunStopReason = /g), 0, 'index.ts has no direct write left')
 
   // The stop-wait flag: opened once and closed once per site (send-now take-over, and a person's Stop).
   assert.equal(count(code(index), /beginStopWait\(\)/g), 2, 'sendNowHost.beginStop and stop() both open the wait')
   assert.equal(count(code(index), /endStopWait\(\)/g), 2, 'both finally blocks close it; deleting one is the regression #203 found')
+})
+
+// ⑮ #208 moved the run-ending reason beside `stopping`. The three clear events have separate names because a
+// caller has to say which event it is handling; the single assignment underneath is what makes this a door
+// rather than three private copies. The behavioural half drives all three exits and the real write, because a
+// count alone cannot tell a function that clears from one that returns early.
+test('⑮ the run-ending reason has one write point and three named clear exits', () => {
+  const owner = read('src/agent/session-owner.ts')
+  const index = read('src/agent/index.ts')
+  const agentSources = sources.filter((entry) => entry.file.startsWith('src/agent/'))
+  const writes = agentSources.flatMap((entry) =>
+    entry.text
+      .split('\n')
+      .filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
+      .filter((line) => /\bcurrentRunStopReason\s*=(?!=)/.test(line))
+      .map((line) => `${entry.file}:${line.trim()}`)
+  )
+  assert.deepEqual(writes, ['src/agent/session-owner.ts:currentRunStopReason = next'], 'only the owner setter assigns the field')
+
+  for (const exit of [
+    'clearRunStopReasonAtRunStart',
+    'clearRunStopReasonForConversationSwitch',
+    'clearRunStopReasonWhenRemovalStopsNothing'
+  ]) {
+    assert.equal((owner.match(new RegExp(`export function ${exit}\\(\\)`, 'g')) ?? []).length, 1, `${exit} is a named exit`)
+    assert.equal((index.match(new RegExp(`${exit}\\(\\)`, 'g')) ?? []).length, 1, `${exit} has one call site`)
+  }
+  assert.equal((index.match(/runStopReason\(\)/g) ?? []).length, 2, 'two reads: the run error branch and the published state')
+  assert.equal((index.match(/recordRunStopReason\(reason\)/g) ?? []).length, 1, 'the real write names the recording exit')
+
+  recordRunStopReason('user')
+  assert.equal(runStopReason(), 'user')
+  clearRunStopReasonAtRunStart()
+  assert.equal(runStopReason(), undefined, 'a new run must not inherit the previous reason')
+  recordRunStopReason('skill-removed')
+  clearRunStopReasonForConversationSwitch()
+  assert.equal(runStopReason(), undefined, 'a conversation switch must not carry the reason over')
+  recordRunStopReason('skill-removed-requested')
+  clearRunStopReasonWhenRemovalStopsNothing()
+  assert.equal(runStopReason(), undefined, 'a removal that stops nothing must clear the stale reason')
 })

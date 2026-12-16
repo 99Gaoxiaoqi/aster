@@ -158,14 +158,19 @@ test('a stop reason is cleared where a run is not the current one any more', () 
   }
   assert.match(
     bodyCode(source, 'function resetConversationScopedState(): void {', 160),
-    /currentRunStopReason = undefined/,
-    'the shared reset is the one place that clears the stop reason on a switch'
+    /clearRunStopReasonForConversationSwitch\(\)/,
+    'the shared reset names the conversation-switch exit'
+  )
+  assert.match(
+    bodyCode(source, 'function startPrompt(request: PromptRequest): void {', 500),
+    /clearRunStopReasonAtRunStart\(\)/,
+    'the run-start exit is a named call, not a field write'
   )
   const removal = bodyCode(source, 'async function stopSkillRuns(name: string)', 900)
   assert.match(
     removal,
-    /if \(!plan\.stopRunning\) \{[^}]*currentRunStopReason = undefined/,
-    'a removal that stops nothing still has to clear the reason it did not use'
+    /if \(!plan\.stopRunning\) \{[^}]*clearRunStopReasonWhenRemovalStopsNothing\(\)/,
+    'a removal that stops nothing names the exit that clears the reason it did not use'
   )
 })
 

@@ -15,6 +15,10 @@
  *   queue + stop reason driven for real (a second prompt queued behind a run, then Stop)
  *   effortAdjusted      driven for real when the pi runtime registers in this environment; otherwise the
  *                       assertion below fails with the reason instead of passing over the gap
+ *
+ * #208 moved the same stop reason behind three named exits. The four switches still exercise the conversation
+ * exit; this file also drives a new run (the run-start exit) and `stopSkillRuns` when it stops nothing (the
+ * removal exit), so all three exits are seen through the RPC surface rather than only counted in source text.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync } from 'node:fs'
@@ -160,6 +164,14 @@ test('every chat switch clears the queue, the error, the negotiated effort and t
       await send('stop')
       return until((s) => s.status === 'idle', 'the stop to settle')
     }
+    /** One stopped run with nothing queued behind it, for the run-start and removal exits. */
+    const prepareStop = async (): Promise<State> => {
+      mode = 'ok'
+      await send('prompt', { text: 'stop before the next lifecycle step' })
+      await until((s) => s.status === 'running', 'the run to start')
+      await send('stop')
+      return until((s) => s.status === 'idle', 'the stop to settle')
+    }
     const expectFresh = (entry: string, after: State): void => {
       assert.equal(after.queue?.length ?? 0, 0, entry + ' must clear the queue')
       assert.equal(after.error, undefined, entry + ' must clear the error')
@@ -191,6 +203,21 @@ test('every chat switch clears the queue, the error, the negotiated effort and t
       'chatBranch',
       await send('chatBranch', { messageId: branchFrom.id }).then((answer) => (answer.outcome as { result?: State }).result as State)
     )
+
+    // ---- the two run-lifecycle exits that are not chat switches ----
+    const beforeRunStart = await prepareStop()
+    assert.equal(beforeRunStart.runStopReason, 'user', 'the fixture produces a reason for the next run to clear')
+    await send('prompt', { text: 'the next run owns a fresh reason' })
+    const startedWithFreshReason = await until((s) => s.status === 'running', 'the next run to start')
+    assert.equal(startedWithFreshReason.runStopReason, undefined, 'a new run must not inherit the previous run reason')
+    await send('stop')
+    const stoppedAgain = await until((s) => s.status === 'idle', 'the second run to settle')
+    assert.equal(stoppedAgain.runStopReason, 'user', 'the second stop records its own reason before the removal exit')
+    const removal = await send('stopSkillRuns', { name: 'not-running' })
+    const removalOutcome = removal.outcome as { ok?: boolean; result?: string; error?: string }
+    assert.equal(removalOutcome.ok, true, 'stopSkillRuns must answer: ' + String(removalOutcome.error))
+    assert.equal(removalOutcome.result, 'nothing', 'the fixture removal really took the stops-nothing branch')
+    assert.equal((await state()).runStopReason, undefined, 'a removal that stops nothing must clear the stale reason')
 
     // ---- the error field: a failing provider, then a switch ----
     mode = 'fail'
