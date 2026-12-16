@@ -132,6 +132,7 @@ async function runSkillWrite(
   if (!session.chats) throw new Error('Chat storage is not configured.')
   const record = session.chats.load(chatId)
   if (record === null) throw new Error('找不到这段对话。')
+  const directory = host.store.directory()
   try {
     const existing = await host.store.describeExistingSkills()
     if (!skillWriteIsCurrent(token, session.generationToken)) return host.currentState()
@@ -185,7 +186,6 @@ async function runSkillWrite(
     showChatForSkill(host, record.id)
     // The folder choice and the write share `changeSkills`, the same lock site learning and the offer save
     // take: two writers must never make the same new skill, and the chat path is the third writer.
-    const directory = host.store.directory()
     const written = await changeSkills(directory, async () => {
       // Listed inside the lock, so the choice is made against the folder as it is now, not as it was when
       // the prompt was built.
@@ -222,7 +222,8 @@ async function runSkillWrite(
         },
         parseSkillFile(instructions).body
       )
-      await host.store.saveSkillFile(folder, content)
+      // Use the directory that also took the lock: a live getter may have moved by now.
+      await host.store.saveSkillFile(folder, content, directory)
       return { folder, previous, content, renamed: plan.mode === 'create' && plan.renamed }
     })
     if (!skillWriteIsCurrent(token, session.generationToken)) return host.currentState()
