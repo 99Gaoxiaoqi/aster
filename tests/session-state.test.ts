@@ -171,16 +171,17 @@ const index = read('src/agent/index.ts')
 const shell = read('src/agent/session-state.ts')
 const runtimeErrorModule = read('src/agent/runtime-error.ts')
 
-test('① the shell has exactly three importers: the reader, the run-error writer, and the status door', () => {
+test('① the shell has exactly four importers: the reader, the run-error writer, the status door, and the skill-write door', () => {
   const importers = sources.filter((entry) => /from\s+['"][^'"]*session-state['"]/.test(entry.text))
   // Two, not one, since #56: `runtime-error.ts` sets `runtimeError` and `runtimeFailure` together, and
   // being the setter means being an importer. Three since #193: `session-owner.ts` is the one place
-  // allowed to write `status`, and a door that does not import the shell is not a door. The reason the
-  // count is pinned has not changed - a fourth importer is a fourth writer, and this list is where that
-  // decision has to be recorded.
+  // allowed to write `status`, and a door that does not import the shell is not a door. Four since #209:
+  // the moved skill-write pipeline reads the generation token and the open chat. The reason the count is
+  // pinned has not changed - another importer is another writer, and this list is where that decision has
+  // to be recorded.
   assert.deepEqual(
     importers.map((entry) => entry.file),
-    ['src/agent/index.ts', 'src/agent/runtime-error.ts', 'src/agent/session-owner.ts'],
+    ['src/agent/index.ts', 'src/agent/runtime-error.ts', 'src/agent/session-owner.ts', 'src/agent/skill-write.ts'],
     'a second importer is a second writer: pin it here rather than discovering it later'
   )
   // And the second writer holds no state of its own: every value it touches is a `session.*` assignment.
@@ -480,9 +481,10 @@ const DOOR_CALLERS: Array<{ door: string; sites: number }> = [
   { door: 'patchUnchecked', sites: 4 }
 ]
 
-test('⑨ every exit in the door has call sites in index.ts, at the counted number', () => {
+test('⑨ every exit in the door has call sites in index.ts and skill-write.ts, at the counted number', () => {
+  const callers = [index, read('src/agent/skill-write.ts')].join('\n')
   const actual = Object.fromEntries(
-    DOOR_CALLERS.map(({ door }) => [door, index.split('\n').filter((line) => line.includes(`${door}(`)).length])
+    DOOR_CALLERS.map(({ door }) => [door, callers.split('\n').filter((line) => line.includes(`${door}(`)).length])
   )
   assert.deepEqual(
     actual,
