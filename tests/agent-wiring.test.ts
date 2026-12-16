@@ -70,14 +70,17 @@ test('a run freezes its scope once and every model round reads that scope', () =
 
 test('cache edits, Undo, skill writes and chat switches all pass the gate', () => {
   const source = read('src/agent/index.ts')
-  for (const signature of [
-    'function beginSkillWrite(): string {',
-    'async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {',
-    'async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {',
-    'async function undoSavedSkill(messageId: string): Promise<AgentState> {',
-    'function openChat(id: string): AgentState {'
-  ]) {
-    assert.match(bodyCode(source, signature, 200), /exclusiveWorkConflict\(/, `${signature} must consult the gate`)
+  // Since #203 the rule (`exclusiveWorkConflict`) is consulted inside `session-owner.ts`, so what a caller
+  // has to show is that it goes through a door rather than that it names the rule: `openChat` only asks,
+  // `beginSkillWrite` claims, and the two card actions claim-and-release around their await.
+  for (const [signature, door] of [
+    ['function beginSkillWrite(): string {', /claimExclusive\('skill-write'\)/],
+    ['async function answerSkillQuestion(messageId: string, answer: string): Promise<AgentState> {', /exclusiveConflict\('skill-write'\)/],
+    ['async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {', /withExclusive\('skill-edit'/],
+    ['async function undoSavedSkill(messageId: string): Promise<AgentState> {', /withExclusive\('skill-undo'/],
+    ['function openChat(id: string): AgentState {', /exclusiveConflict\('switch-chat'\)/]
+  ] as const) {
+    assert.match(bodyCode(source, signature, 200), door, `${signature} must consult the gate`)
   }
   assert.match(
     bodyCode(source, 'async function editSavedSkill(messageId: string, content: string): Promise<AgentState> {', 500),

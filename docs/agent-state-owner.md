@@ -102,17 +102,64 @@ checked 与 unchecked 的差别不是勤快与偷懒，是两种真实情况：
 - ⑨ 每道门在 `index.ts` 里的调用点数写死。初装时八个门全是 0——"没有调用者的出口就是后门"这句话
   从注释变成了会红的数。它当场抓到一处：`attachChat` 是 8 个调用点，不是提交正文里当时写的 7 个。
 
-## 3. 怎么复核
+## 3. exclusivity 门：一个槽位，四个出口（#203）
+
+### 3.1 量出来的东西（base `020ff0a`）
+
+```text
+src/agent/index.ts   session.exclusiveAction =        5 处 / 4 个函数
+                     let stopping                     1 处声明 + 4 处写 / 2 个函数（sendNowHost、stop）
+exclusiveWorkConflict 的调用点                        5 处 / 4 个动作（skill-write 两处）
+```
+
+规则本身（`skill-write-gate.ts` 的 `exclusiveWorkConflict`）早就是纯函数且有表用例；**没被任何测试
+看到过的是"持有"**——`index.ts` 需要 Electron parent port，import 就抛，所以占位/释放/只清自己那份
+这三件事只能靠读源码。
+
+最实际的一处缝：`beginSkillWrite` 先判冲突、隔两行才写 `exclusiveAction`，中间是 `endCurrentRun()` 与
+新建 `abortController`。今天它们都不 await，所以插不进东西——**那是当前函数体的性质，不是接口的性质**。
+
+### 3.2 门和它的出口
+
+全部在 `session-owner.ts`，`exclusiveAction` 与 `stopping` 都成了这个文件的模块级状态（壳里已经删掉）。
+
+| 出口 | 管什么 | 调用点 |
+| --- | --- | --- |
+| `exclusiveConflict(action)` | 只问不占：给 `openChat` 这种要拒绝但不持有的地方 | 2（openChat、answerSkillQuestion 的前置判断） |
+| `claimExclusive(action)` | 判冲突 + 置位，**同一函数、无 await 在中间** | 1（beginSkillWrite） |
+| `releaseExclusive(action)` | 只清自己那份（保留 `=== action`） | 2（两个技能流程的 `finally`） |
+| `withExclusive(action, fn)` | 首个 await 前占、`finally` 里放 | 2（编辑、撤销） |
+| `beginStopWait()` / `endStopWait()` | `stopping`：状态字已是 idle，但 Stop 还在等工具 | 2 + 2（sendNowHost、stop） |
+
+`withExclusive` 现在自己判冲突（以前是调用点先判、它只置位）。两处卡编辑/撤销的拒绝文案与时机不变，
+因为它本来就是"判完立刻置位"的同步序列；把判断折进门里只是让这条不再依赖调用点自觉。
+
+一处**收窄**要说清：同一个动作重入 `withExclusive` 现在会被拒（busy 时 claim 抛）。今天没有这样的调用，
+两个持有者占同一个槽位本来就是这个门要挡的那类 bug。
+
+### 3.3 断言
+
+`tests/session-state.test.ts` ⑬：`session.exclusiveAction` 在 `src` 里 0 处；`stopping` 的赋值只在
+`session-owner.ts`（3 处 = 声明 + 开 + 关），`exclusiveAction` 的赋值只在 `session-owner.ts`（2 处）。
+在 base `020ff0a` 上它是红的（`index.ts` 那 5 处 shell 写点），在 `#203` 的 tip 上绿。
+
+`tests/exclusive-gate.test.ts`：占位对四个动作都关门、拒绝不扰动持有者、release 只清自己那份、
+`withExclusive` 跨 await 持有且失败也释放、状态表经门复算、Stop 等待期间状态字 idle 也关门。
+
+## 4. 怎么复核
 
 ```bash
-node scripts/arch-gates.mjs --json                     # 冻结值 / 四闸（index.ts 现 1642 logic）
+node scripts/arch-gates.mjs --json                     # 冻结值 / 四闸（index.ts 现 1374 logic）
 grep -c "setStatus(" src/agent/index.ts                # 18
 git grep -nP "session\.(transcript|chat|wireHistory)\s*=(?!=)" -- src   # 只应剩 session-owner.ts
+git grep -n "session\.exclusiveAction" -- src          # 0 处（#203 起这两个字段不在壳里）
+git grep -n "stopping = " -- src/agent                 # 3 处，全在 session-owner.ts
 node scripts/run-tests.mjs --concurrency 3             # ⑦ ⑧ ⑨ 全在里面
 ```
 
-冻结值是 `GRANDFATHERED['agent/index.ts']`（`scripts/arch-gates.mjs`）：1672 → 1673（#193 的 import）
-→ **1642**（#194 把 50 个写点送出文件后的实测净减）。等式闸在冻结值和实测不符时直接红，这就是它该做的事。
+冻结值是 `GRANDFATHERED['agent/index.ts']`（`scripts/arch-gates.mjs`）。本页 §1–§2 里的 1642 是
+`#194` 当时的读数；之后每一刀都在同一笔里下调（#196 A、#199 B、#202 C），**#203 之后是 1374**。
+等式闸在冻结值和实测不符时直接红，这就是它该做的事。
 
 一处过程失误，记在这里而不是藏起来：冻结值是在第五笔（`30d9573`）才改的，所以 **`4142928`（实测 1664）
 与 `53c417e`（实测 1642）这两个提交边界上等式闸是红的**，tip 才绿。卡面要求“冻结表同笔下调”——这一刀
