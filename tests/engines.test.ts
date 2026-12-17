@@ -218,7 +218,7 @@ test('the panel sees text and counts, never image bytes', () => {
     'q'
   ).items
   const [summary] = summarizeQueue(withAttachments)
-  assert.deepEqual(summary, { id: 'q', text: 'look', createdAt: 5, images: 1, references: 1, skill: 'summarise' })
+  assert.deepEqual(summary, { id: 'q', text: 'look', createdAt: 5, images: 1, references: 1, skill: 'summarise', mode: 'followUp' })
   assert.equal('request' in (summary as object), false, 'the queue view must not carry the request body')
 })
 

@@ -18,6 +18,11 @@ export interface FakeToolCall {
 export interface FakeProviderRound {
   text?: string
   toolCalls?: FakeToolCall[]
+  /** Return an HTTP error instead of a completion (used by retry tests). */
+  status?: number
+  errorMessage?: string
+  /** Delay before answering, so a test can steer or abort while the request is live. */
+  delayMs?: number
 }
 
 export interface FakePiProvider {
@@ -53,8 +58,14 @@ export const startFakePiProvider = async (
       bodies.push(body)
       const round = typeof script === 'function' ? script(body, index) : (script[index] ?? { text: 'ok' })
       index += 1
-      response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' })
-      const toolCalls = round.toolCalls ?? []
+      const answer = (): void => {
+        if (round.status !== undefined && round.status >= 400) {
+          response.writeHead(round.status, { 'content-type': 'application/json', connection: 'close', 'retry-after': '0' })
+          response.end(JSON.stringify({ error: { message: round.errorMessage ?? 'fake provider error' } }))
+          return
+        }
+        response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' })
+        const toolCalls = round.toolCalls ?? []
       if (round.text !== undefined && round.text !== '') {
         response.write(chunk({ role: 'assistant', content: round.text }, toolCalls.length > 0 ? null : 'stop'))
       }
@@ -67,8 +78,11 @@ export const startFakePiProvider = async (
         }))
         response.write(chunk({ role: 'assistant', tool_calls: deltas }, 'tool_calls'))
       }
-      response.write('data: [DONE]' + NL + NL)
-      response.end()
+        response.write('data: [DONE]' + NL + NL)
+        response.end()
+      }
+      if (round.delayMs !== undefined && round.delayMs > 0) setTimeout(answer, round.delayMs)
+      else answer()
     })
   })
   const listening = Promise.withResolvers<void>()

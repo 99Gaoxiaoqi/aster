@@ -2451,6 +2451,11 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .queue-tag { flex-shrink: 0; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--wash); color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 .queue-send { flex-shrink: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .queue-send:hover { color: var(--ink); }
+.queue-remove { flex-shrink: 0; width: 24px; aspect-ratio: 1; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-faint); cursor: pointer; }
+.queue-remove:hover { color: var(--ink); }
+.agent-retry { padding: 8px 16px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+.agent-retry-turn { align-self: flex-start; margin: 0 16px 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.agent-retry-turn:hover { color: var(--ink); }
 
 /* Draft attachments in the composer: one 24px chip row inside the card. */
 .composer-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

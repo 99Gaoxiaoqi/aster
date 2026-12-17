@@ -9,6 +9,7 @@
  * (it arrives in whatever language it arrives in, and pretending otherwise would mean translating logs).
  */
 import type { Catalog } from './i18n'
+import { enTurnControls, zhTurnControls } from './copy/agent-turn-controls'
 
 export const zhCN: Catalog = {
   'toolbar.label': '侧栏工具栏',
@@ -728,10 +729,7 @@ export const zhCN: Catalog = {
   'agent.effortDefault': '默认',
   'agent.effortAdjusted': '推理强度已按模型支持调整',
   'agent.effortUnsupported': '此模型不支持这个推理强度，发送时会忽略',
-  'agent.queueLabel': '排队中的消息',
-  'agent.queuedTag': '调整方向',
-  'agent.sendNow': '立即发送',
-  'agent.queueSend': '排队发送',
+  ...zhTurnControls,
   'agent.attachImage': '图片',
   'agent.referenceTab': '引用当前标签',
   'agent.skill': '技能',
@@ -1722,10 +1720,7 @@ export const en: Catalog = {
   'agent.effortDefault': 'Default',
   'agent.effortAdjusted': 'Effort adjusted to what the model supports',
   'agent.effortUnsupported': 'This model does not support this effort; it is ignored on send',
-  'agent.queueLabel': 'Queued messages',
-  'agent.queuedTag': 'Steering',
-  'agent.sendNow': 'Send now',
-  'agent.queueSend': 'Queue',
+  ...enTurnControls,
   'agent.attachImage': 'Image',
   'agent.referenceTab': 'Reference tab',
   'agent.skill': 'Skill',

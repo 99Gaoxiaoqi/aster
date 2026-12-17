@@ -288,6 +288,8 @@ export interface IpcContract {
   'aster:agent:stopSubagent': (input: { callId: string; index: number }) => Promise<boolean>
   'aster:agent:switchEngine': (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>
   'aster:agent:sendNow': (id: string) => Promise<AgentState>
+  'aster:agent:queueRemove': (id: string) => Promise<AgentState>
+  'aster:agent:retry': () => Promise<AgentState>
   'aster:agent:chats': () => Promise<ChatSummary[]>
   'aster:agent:chatNew': () => Promise<AgentState>
   'aster:agent:chatOpen': (id: string) => Promise<AgentState>

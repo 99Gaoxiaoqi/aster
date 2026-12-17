@@ -61,6 +61,8 @@ export type MainToAgent =
   | { type: 'call'; id: number; method: 'stopSubagent'; params: { callId: string; index: number } }
   | { type: 'call'; id: number; method: 'switchEngine'; params: { engineId: string; model: string; effort?: string | null } }
   | { type: 'call'; id: number; method: 'sendNow'; params: { id: string } }
+  | { type: 'call'; id: number; method: 'queueRemove'; params: { id: string } }
+  | { type: 'call'; id: number; method: 'retry'; params: undefined }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
   | { type: 'call'; id: number; method: 'chats'; params: undefined }
   | { type: 'call'; id: number; method: 'tabOwners'; params: undefined }

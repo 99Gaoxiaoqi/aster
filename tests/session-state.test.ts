@@ -469,7 +469,7 @@ test('⑧ `session.transcript|chat|wireHistory` are written only in the door, co
 // nobody has audited. Cut 2 owes the same discipline in reverse - the doors are only a door while the call
 // sites actually go through them.
 const DOOR_CALLERS: Array<{ door: string; sites: number }> = [
-  { door: 'attachChat', sites: 8 },
+  { door: 'attachChat', sites: 9 },
   { door: 'patchChat', sites: 2 },
   { door: 'adoptTranscript', sites: 1 },
   { door: 'appendMessage', sites: 3 },

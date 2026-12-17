@@ -311,9 +311,10 @@ const GRANDFATHERED = new Map([
   // entry point now constructs it with the run/publication host. Measured, not the card's arithmetic.
   // 1169 -> 1165 in the Lane B pi SDK cutover: chat-file helpers, the system prompt and the pi failure
   // classifier left the entry point for `pi/chat-files.ts`, `system-prompt.ts` and `pi/runtime-failure.ts`.
-  ['agent/index.ts', 1165],
-  ['renderer/src/messages.ts', 1970],
-  ['renderer/src/agent-panel.tsx', 1020]
+  // 1165 -> 1201 in #235: the per-chat queue port, in-place retry, and queue-removal wiring.
+  ['agent/index.ts', 1201],
+  ['renderer/src/messages.ts', 1965],
+  ['renderer/src/agent-panel.tsx', 1001]
 ])
 const overCeiling = []
 const frozenDrift = []

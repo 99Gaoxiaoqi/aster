@@ -1,8 +1,8 @@
 /**
  * The agent IPC family: the conversation face of the shell onto `AgentHost`.
  *
- * Owns: the 13 `aster:agent:*` channels that start, stop, switch and walk conversations - nine of them
- * are one forwarding line, and four carry a promise that belongs to main rather than to the host:
+ * Owns: the 15 `aster:agent:*` channels that start, stop, switch and walk conversations - eleven of
+ * them are one forwarding line, and four carry a promise that belongs to main rather than to the host:
  *   prompt        the site and the references come from the sending window's own manager, and a
  *                 private page contributes neither (the note on the handler explains why)
  *   stop          two presence settles, one before the stop lands and one after
@@ -157,6 +157,8 @@ handleIpc('aster:agent:switchEngine', ['shell'], async (_event, input: { engineI
   })
 })
 handleIpc('aster:agent:sendNow', ['shell'], (_event, id: string) => deps.agent()?.sendNow(id))
+handleIpc('aster:agent:queueRemove', ['shell'], (_event, id: string) => deps.agent()?.queueRemove(id))
+handleIpc('aster:agent:retry', ['shell'], () => deps.agent()?.retry())
 handleIpc('aster:agent:state', ['shell'], () => deps.agent()?.state())
 // The explicit re-ask for CLI detection: a person who just installed a command must not wait out a cache.
 handleIpc('aster:agent:refreshEngines', ['shell'], () => deps.agent()?.refreshEngines() ?? null)

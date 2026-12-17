@@ -61,7 +61,7 @@ test('runOnce refuses image history before it resolves the endpoint or spawns', 
 
 test('a run goes through the live pi session with the selected model and guarded tools', () => {
   const source = read('src/agent/index.ts')
-  const start = bodyCode(source, 'async function startPrompt(rt: ChatRuntime, request: PromptRequest): Promise<void> {', 500)
+  const start = bodyCode(source, 'async function startPrompt(rt: ChatRuntime, request: PromptRequest, wireText?: string): Promise<void> {', 500)
   assert.match(start, /ensureLiveSession\(/, 'the run builds or reuses the live pi session at start')
   assert.match(start, /runPrompt\(/, 'the run hands the request to the pi prompt runner')
 
@@ -174,7 +174,7 @@ test('a stop reason is cleared where a run is not the current one any more', () 
     'the shared reset names the conversation-switch exit'
   )
   assert.match(
-    bodyCode(source, 'async function startPrompt(rt: ChatRuntime, request: PromptRequest): Promise<void> {', 500),
+    bodyCode(source, 'async function startPrompt(rt: ChatRuntime, request: PromptRequest, wireText?: string): Promise<void> {', 500),
     /clearRunStopReasonAtRunStart\(\)/,
     'the run-start exit is a named call, not a field write'
   )

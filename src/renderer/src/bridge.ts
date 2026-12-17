@@ -128,13 +128,15 @@ export interface AsterApi {
     runTabs: () => Promise<{ replyId: string; tabIds: number[] } | null>
     closeRunTabs: (replyId: string) => Promise<{ closed: number; restorable: Array<{ url: string; title: string }> }>
     keepRunTabs: (replyId: string) => Promise<boolean>
-    prompt: (request: PromptRequest) => Promise<{ accepted?: boolean; queued?: boolean }>
+    prompt: (request: PromptRequest) => Promise<{ accepted?: boolean; queued?: boolean; id?: string }>
     stop: () => Promise<unknown>
     stopSubagent: (input: { callId: string; index: number }) => Promise<boolean>
     /** Switch this conversation's runner; the agent refuses while a reply is running. */
     switchEngine: (input: { engineId: string; model: string; effort?: string | null }) => Promise<AgentState>
     /** Stop the running reply and answer one queued message next. */
     sendNow: (id: string) => Promise<AgentState>
+    queueRemove: (id: string) => Promise<AgentState>
+    retry: () => Promise<AgentState>
     state: () => Promise<AgentState>
     /** Look again for CLI engines now; the cached answer is discarded first. */
     refreshEngines: () => Promise<AgentState | null>

@@ -91,7 +91,7 @@ const messagesState = {
     model: 'fixture-1',
     engineSay: `${PANEL_FIXTURE_MARKER}: the relay said the model is not in its list`
   },
-  queue: [{ id: 'fixture-queued', text: 'A queued follow-up', createdAt: at(9), images: 0, references: 0 }],
+  queue: [{ id: 'fixture-queued', text: 'A queued follow-up', createdAt: at(9), images: 0, references: 0, mode: 'followUp' }],
   messages: [
     user('f-user-1', 'Summarise this table, please.', 1),
     reply(
