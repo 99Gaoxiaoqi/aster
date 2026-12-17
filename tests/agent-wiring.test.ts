@@ -48,24 +48,15 @@ test('runOnce refuses image history before it resolves the endpoint or spawns', 
   assert.ok(endpointAt > refusal && spawnAt > refusal, 'the check must run before the endpoint is awaited and before anything is spawned')
 })
 
-test('a run freezes its scope once and every model round reads that scope', () => {
+test('a run goes through the live pi session with the selected model and guarded tools', () => {
   const source = read('src/agent/index.ts')
-  const start = bodyCode(source, 'function startPrompt(request: PromptRequest): void {', 1_000)
-  assert.match(start, /turnScope\(session\.selection,\s*session\.chat\?\.id \?\? 'new'\)/, 'the run scope is created at start')
-  assert.match(start, /run\(token, scope, runStart\)/, 'the same scope is handed to the run')
+  const start = bodyCode(source, 'async function startPrompt(request: PromptRequest): Promise<void> {', 500)
+  assert.match(start, /ensureLiveSession\(/, 'the run builds or reuses the live pi session at start')
+  assert.match(start, /runPrompt\(/, 'the run hands the request to the pi prompt runner')
 
-  const run = bodyCode(source, 'async function run(token: string, scope: TurnScope | null, runStart: number)', 2_000)
-  assert.match(run, /streamCompletion\(token, scope\)/, 'each round gets the frozen scope')
-
-  const round = bodyCode(source, 'async function streamCompletion(token: string, scope: TurnScope | null)', 900)
-  assert.match(round, /session\.engines\.get\(scope\.engineId\)/, 'the engine comes from the scope')
-  assert.match(round, /model: scope\.model/, 'the model comes from the scope')
-  assert.doesNotMatch(round, /model: selection\.model/, 'the global selection is not read per round')
-  // Both matches above sit in the first third of the body, so a window cut after them satisfies the lot and
-  // this `doesNotMatch` passes over what is left - the floor only catches a cut below 44%. The window therefore
-  // has to reach the function's last statement: found by putting a column-0 `}` inside the body, which was green
-  // before this line existed and red after.
-  assert.match(round, /message\.id !== streaming\.id/, 'the window reaches the end of the function')
+  const run = bodyCode(source, 'async function runPrompt(', 1_000)
+  assert.match(run, /live\.handle\.session\.setActiveToolsByName\(/, 'the run declares the active tools on the session')
+  assert.match(run, /live\.handle\.session\.prompt\(/, 'the SDK session owns the model round')
 })
 
 test('cache edits, Undo, skill writes and chat switches all pass the gate', () => {
@@ -80,7 +71,7 @@ test('cache edits, Undo, skill writes and chat switches all pass the gate', () =
     [writePipeline, 'async function answerQuestion(host: SkillWriteHost, messageId: string, answer: string): Promise<AgentState> {', /exclusiveConflict\('skill-write'\)/],
     [writePipeline, 'async function editCard(host: SkillWriteHost, messageId: string, content: string): Promise<AgentState> {', /withExclusive\('skill-edit'/],
     [index, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', /withExclusive\('skill-undo'/],
-    [index, 'function openChat(id: string): AgentState {', /exclusiveConflict\('switch-chat'\)/]
+    [index, 'async function openChat(id: string): Promise<AgentState> {', /exclusiveConflict\('switch-chat'\)/]
   ] as const) {
     assert.match(bodyCode(source, signature, 200), door, `${signature} must consult the gate`)
   }
@@ -131,7 +122,7 @@ test('a stop ends the run, records why, and is not published as an error', () =>
     'a clean stop writes "Stopped." into the error field, which the panel renders as needs-attention'
   )
 
-  const fresh = bodyCode(source, 'function newChat(): AgentState {', 600)
+  const fresh = bodyCode(source, 'async function newChat(): Promise<AgentState> {', 600)
   // The spelling followed the write into the door in #193; the behaviour it guards did not change, and
   // 'setStatus' with no argument check would pass on a call that kept the old status, so the argument is pinned.
   assert.match(fresh, /setStatus\('idle', /, 'a new chat is not left needing attention')
@@ -150,10 +141,10 @@ test('a stop reason is cleared where a run is not the current one any more', () 
   // #205: the clear lives in `resetConversationScopedState` and the four switches call it. Two assertions
   // keep both halves honest - each switch goes through the door, and the door clears the field.
   for (const signature of [
-    'function newChat(): AgentState {',
-    'function openChat(id: string): AgentState {',
-    'function branchChat(input: { messageId: string; chatId?: string }): AgentState {',
-    'function deleteChat(id: string): AgentState {'
+    'async function newChat(): Promise<AgentState> {',
+    'async function openChat(id: string): Promise<AgentState> {',
+    'async function branchChat(input: { messageId: string; chatId?: string }): Promise<AgentState> {',
+    'async function deleteChat(id: string): Promise<AgentState> {'
   ]) {
     const body = bodyCode(source, signature, 300)
     assert.match(body, /resetConversationScopedState\(\)/, `${signature} leaves the previous run's stop reason behind`)
@@ -164,7 +155,7 @@ test('a stop reason is cleared where a run is not the current one any more', () 
     'the shared reset names the conversation-switch exit'
   )
   assert.match(
-    bodyCode(source, 'function startPrompt(request: PromptRequest): void {', 500),
+    bodyCode(source, 'async function startPrompt(request: PromptRequest): Promise<void> {', 500),
     /clearRunStopReasonAtRunStart\(\)/,
     'the run-start exit is a named call, not a field write'
   )

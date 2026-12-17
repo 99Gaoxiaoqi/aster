@@ -24,7 +24,7 @@ import { TOOL_FUNCTIONS } from '../src/agent/tools/definitions';
 // guess that is one level off still resolves to a real directory, and the test would
 // then read a different file and pass for the wrong reason.
 const REPO_ROOT = process.env.ASTER_REPO_ROOT ?? '';
-const SOURCE_PATH = path.join(REPO_ROOT, 'src', 'agent', 'index.ts');
+const SOURCE_PATH = path.join(REPO_ROOT, 'src', 'agent', 'system-prompt.ts');
 
 test('the repository anchor is explicit and actually points at the agent source', () => {
   if (!REPO_ROOT) {
@@ -63,11 +63,11 @@ const extractPrompt = (source: string): string => {
   assert.notEqual(close, -1, 'unterminated SYSTEM_PROMPT template literal');
   // Some tools are named only when they exist: `web_search` has no key on many installs, and a
   // prompt that names it anyway teaches the model to call a tool the function table does not hold.
-  // The conditional sentence lives in `systemPrompt`, so that function is part of what the model sees.
-  const fnAt = source.indexOf('function systemPrompt(');
-  assert.notEqual(fnAt, -1, 'systemPrompt not found - did it get renamed?');
+  // The conditional sentence lives in `buildSystemPrompt`, so that function is part of what the model sees.
+  const fnAt = source.indexOf('function buildSystemPrompt(');
+  assert.notEqual(fnAt, -1, 'buildSystemPrompt not found - did it get renamed?');
   const fnEnd = source.indexOf('\n}', fnAt);
-  assert.notEqual(fnEnd, -1, 'could not find the end of systemPrompt');
+  assert.notEqual(fnEnd, -1, 'could not find the end of buildSystemPrompt');
   return source.slice(open + 1, close) + '\n' + source.slice(fnAt, fnEnd);
 };
 

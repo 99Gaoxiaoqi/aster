@@ -16,8 +16,8 @@ if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 const read = (rel: string): string => readFileSync(path.join(ROOT, rel), 'utf8')
 const dispatches = (source: string): number => (source.match(/engine\.completeTurn\(/g) ?? []).length
 
-test('the entry point keeps one completeTurn call: the conversation run', () => {
-  // The one that stays is `run`'s own round, which is a reply, not a turn beside the conversation.
-  assert.equal(dispatches(read('src/agent/index.ts')), 1, 'only the conversation run may dispatch from the entry point')
+test('the entry point has no direct completeTurn call: the conversation run uses the pi session', () => {
+  // The conversation run is the SDK AgentSession now; background turns remain the only direct caller.
+  assert.equal(dispatches(read('src/agent/index.ts')), 0, 'the entry point must not dispatch a model round itself')
   assert.equal(dispatches(read('src/agent/background-turn.ts')), 1, 'the background turns share one dispatch')
 })

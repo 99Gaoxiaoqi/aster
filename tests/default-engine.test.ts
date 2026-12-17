@@ -132,7 +132,7 @@ test('newChat asks the shared rule, and the default moves only after a successfu
   assert.doesNotMatch(newChat, /defaultEngine =/, 'newChat must not move the global default itself')
 
   const switchEngine = source.slice(source.indexOf('function switchEngine('), source.indexOf('function listChats('))
-  const saved = switchEngine.indexOf('session.chats?.save(session.chat)')
+  const saved = switchEngine.indexOf('await applySelectionToLive(live, next)')
   const moved = switchEngine.indexOf('defaultEngine = next.engineId')
   assert.ok(saved > 0 && moved > saved, 'the default must move after the switch has landed')
   assert.match(switchEngine, /lastUsedModels = \{ \.\.\.lastUsedModels, \[next\.engineId\]: next\.model \}/)

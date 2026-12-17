@@ -10,7 +10,7 @@
  *   - tool rows are keyed by `toolCallId` and finalized once on `tool_execution_end`;
  *   - only a normally completed run lets the queue continue (`canContinueQueue`).
  */
-import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent'
+import type { AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent'
 import type { AgentImage, AgentMessage, AgentReference, AgentRunStatus } from '../../shared/types'
 
 export type PiRunOutcome = 'completed' | 'aborted' | 'error'
@@ -24,11 +24,15 @@ export interface PromptRowInput {
 }
 
 export interface AsterPiEventMapperOptions {
+  /** Existing rows to adopt (opening a persisted chat); the array identity is kept. */
+  rows?: AgentMessage[]
   newId?: () => string
   now?: () => number
   engineId?: string
   engineName?: string
   model?: string
+  /** When supplied, every finalized row is persisted as an `aster.row` custom entry. */
+  sessionManager?: SessionManager
 }
 
 type UnknownRecord = Record<string, unknown>
@@ -62,8 +66,26 @@ const statusForStopReason = (stopReason: unknown): 'done' | 'stopped' | 'error' 
   return 'done'
 }
 
+export const SCREENSHOT_PLACEHOLDER = '[screenshot omitted after reload]'
+
+/** Replace embedded screenshot bytes before they reach the append-only session file. */
+const sanitizeScreenshotFields = (value: unknown, seen = new Set<unknown>()): void => {
+  if (typeof value !== 'object' || value === null || seen.has(value)) return
+  seen.add(value)
+  if (Array.isArray(value)) {
+    for (const item of value) sanitizeScreenshotFields(item, seen)
+    return
+  }
+  const record = value as Record<string, unknown>
+  if (typeof record.dataUrl === 'string' && record.dataUrl !== '') record.dataUrl = SCREENSHOT_PLACEHOLDER
+  for (const [key, child] of Object.entries(record)) {
+    if (key === 'dataUrl') continue
+    sanitizeScreenshotFields(child, seen)
+  }
+}
+
 export class AsterPiEventMapper {
-  readonly rows: AgentMessage[] = []
+  readonly rows: AgentMessage[]
   readonly entryIdsByRowId = new Map<string, string>()
   status: AgentRunStatus = 'idle'
   runtimeError: string | undefined
@@ -76,19 +98,27 @@ export class AsterPiEventMapper {
   lastAssistantUsage: unknown
   private readonly newId: () => string
   private readonly now: () => number
-  private readonly engineId: string | undefined
-  private readonly engineName: string | undefined
-  private readonly model: string | undefined
+  private engineId: string | undefined
+  private engineName: string | undefined
+  private model: string | undefined
+  private readonly sessionManager: SessionManager | undefined
+  private readonly persistedRowIds = new Set<string>()
+  private readonly scheduledRowIds = new Set<string>()
+  private readonly standaloneRowIds = new Set<string>()
+  private readonly pendingPersistToolIds = new Set<string>()
   private pendingUserId: string | null = null
+  private currentUserId: string | null = null
   private assistantRowId: string | null = null
   private readonly toolRowIds = new Map<string, string>()
 
   constructor(options: AsterPiEventMapperOptions = {}) {
+    this.rows = options.rows ?? []
     this.newId = options.newId ?? (() => crypto.randomUUID())
     this.now = options.now ?? (() => Date.now())
     this.engineId = options.engineId
     this.engineName = options.engineName
     this.model = options.model
+    this.sessionManager = options.sessionManager
   }
 
   /** Called by the host before `session.prompt()` so the user's display row exists immediately. */
@@ -113,9 +143,138 @@ export class AsterPiEventMapper {
     return this.rows.find((row) => row.id === id)
   }
 
+  /** Update the engine/model stamped on assistant rows created after an in-chat switch. */
+  setEngine(engineId: string, engineName: string | undefined, model: string): void {
+    this.engineId = engineId
+    this.engineName = engineName
+    this.model = model
+  }
+
+  /** Adopt a row appended by a non-run writer (skill cards) and persist it as a standalone row. */
+  adoptRow(row: AgentMessage): void {
+    if (this.rowById(row.id) !== undefined) return
+    this.rows.push(row)
+    this.standaloneRowIds.add(row.id)
+    this.persistRow(row)
+  }
+
   rowByToolCallId(toolCallId: string): AgentMessage | undefined {
     const id = this.toolRowIds.get(toolCallId)
     return id === undefined ? undefined : this.rowById(id)
+  }
+
+  /** Add a UI-only row (engine switch, skill card) and persist it as its own custom entry. */
+  addUiRow(row: AgentMessage): void {
+    this.rows.push(row)
+    this.standaloneRowIds.add(row.id)
+    this.persistRow(row)
+  }
+
+  /** Patch a row in place; a standalone UI row gets a fresh custom entry carrying the latest metadata. */
+  patchRow(id: string, patch: Partial<AgentMessage>): void {
+    const row = this.rowById(id)
+    if (row === undefined) return
+    Object.assign(row, patch)
+    if (this.persistedRowIds.has(id) && this.standaloneRowIds.has(id)) this.persistRow(row, true)
+  }
+
+  /** Attach the recorded reason to rows the stop already marked stopped. */
+  markStopReason(reason: string): void {
+    for (const row of this.rows) {
+      if (row.status === 'stopped') row.stopReason = reason as NonNullable<AgentMessage['stopReason']>
+    }
+  }
+
+  /** A stop patches anything still running to stopped; the persisted metadata is updated too. */
+  markStopped(): void {
+    const endedAt = this.now()
+    for (const row of this.rows) {
+      if (row.status !== 'running') continue
+      row.status = 'stopped'
+      row.endedAt = endedAt
+      if (this.persistedRowIds.has(row.id)) this.persistRow(row, true)
+    }
+    if (this.outcome === null) this.outcome = 'aborted'
+    this.status = 'idle'
+    this.canContinueQueue = false
+  }
+
+  private persistRow(row: AgentMessage, force = false): void {
+    if (this.sessionManager === undefined) return
+    if (!force && this.persistedRowIds.has(row.id)) return
+    const meta = this.rowMeta(row, !this.standaloneRowIds.has(row.id))
+    this.persistedRowIds.add(row.id)
+    this.scheduledRowIds.delete(row.id)
+    const entryId = this.sessionManager.appendCustomEntry('aster.row', meta)
+    this.entryIdsByRowId.set(row.id, entryId)
+  }
+
+  /**
+   * Message entries are persisted by AgentSession after our listener returns, so the metadata entry
+   * is appended on the next microtask: that keeps it a child of the message entry and makes a branch
+   * at this row include the message itself.
+   */
+  private persistRowAfterMessage(row: AgentMessage): void {
+    if (this.sessionManager === undefined) return
+    if (this.persistedRowIds.has(row.id) || this.scheduledRowIds.has(row.id)) return
+    this.scheduledRowIds.add(row.id)
+    queueMicrotask(() => {
+      if (!this.scheduledRowIds.delete(row.id) || this.persistedRowIds.has(row.id)) return
+      this.persistRow(row)
+    })
+  }
+
+  /** Flat metadata shape shared with `src/shared/pi-chat-projection.ts` (`AsterRowData`). */
+  private rowMeta(row: AgentMessage, attached: boolean): Record<string, unknown> {
+    const data: Record<string, unknown> = { rowId: row.id, role: row.role }
+    if (row.kind !== undefined) data.kind = row.kind
+    if (!attached) {
+      if (row.role === 'user') data.displayText = row.text
+      else data.text = row.text
+      if (row.result !== undefined) data.result = row.result
+      if (row.toolName !== undefined) data.toolName = row.toolName
+      if (row.args !== undefined) data.args = row.args
+      if (row.details !== undefined) data.details = row.details
+    } else if (row.role === 'user') {
+      data.displayText = row.text
+      if (row.images !== undefined && row.images.length > 0) data.imageCount = row.images.length
+    } else if (row.role === 'tool') {
+      if (row.toolName !== undefined) data.toolName = row.toolName
+      if (row.args !== undefined) data.args = row.args
+      if (row.text.length > 0) data.text = row.text
+      if (row.details !== undefined) data.details = row.details
+    }
+    if (row.status !== undefined) data.status = row.status
+    data.startedAt = row.startedAt
+    if (row.endedAt !== undefined) data.endedAt = row.endedAt
+    if (row.references !== undefined) data.references = row.references
+    if (row.skill !== undefined) data.skill = row.skill
+    if (row.site !== undefined) data.site = row.site
+    if (row.engineId !== undefined) data.engineId = row.engineId
+    if (row.engineName !== undefined) data.engineName = row.engineName
+    if (row.model !== undefined) data.model = row.model
+    if (row.omitted !== undefined) data.omitted = row.omitted
+    if (row.stopReason !== undefined) data.stopReason = row.stopReason
+    sanitizeScreenshotFields(data)
+    return data
+  }
+
+  /**
+   * The live agent state keeps the full tool result (including screenshot bytes for the model), while
+   * the persisted toolResult message gets a sanitized copy. AgentSession appends `event.message` after
+   * notifying listeners, so replacing the event's message here writes only the on-disk copy.
+   */
+  private sanitizePersistedMessage(event: AgentSessionEvent, message: UnknownRecord): void {
+    if (message.role !== 'toolResult') return
+    const copy = structuredClone(message) as UnknownRecord
+    sanitizeScreenshotFields(copy.details)
+    if (Array.isArray(copy.content)) {
+      copy.content = copy.content.map((block) => {
+        if (!isRecord(block) || block.type !== 'image') return block
+        return { type: 'text', text: '[image omitted after reload]' }
+      })
+    }
+    ;(event as unknown as { message: unknown }).message = copy
   }
 
   apply(event: AgentSessionEvent): void {
@@ -134,9 +293,12 @@ export class AsterPiEventMapper {
       case 'message_update':
         this.onMessageUpdate(recordOf(event.message), recordOf(event.assistantMessageEvent))
         break
-      case 'message_end':
-        this.onMessageEnd(recordOf(event.message))
+      case 'message_end': {
+        const message = recordOf(event.message)
+        this.onMessageEnd(message)
+        this.sanitizePersistedMessage(event, message)
         break
+      }
       case 'tool_execution_start':
         this.onToolExecutionStart(
           typeof event.toolCallId === 'string' ? event.toolCallId : '',
@@ -193,17 +355,21 @@ export class AsterPiEventMapper {
     if (message.role === 'user') {
       const text = textFromContent(message.content)
       const existing = this.pendingUserId === null ? undefined : this.rowById(this.pendingUserId)
-      if (existing === undefined) {
-        const images = imagesFromContent(message.content)
-        this.rows.push({
-          id: this.newId(),
-          role: 'user',
-          text,
-          startedAt: this.now(),
-          ...(images.length > 0 ? { images } : {})
-        })
-        this.pendingUserId = this.rows[this.rows.length - 1]?.id ?? null
+      if (existing !== undefined) {
+        this.currentUserId = existing.id
+        this.pendingUserId = null
+        return
       }
+      const images = imagesFromContent(message.content)
+      const row: AgentMessage = {
+        id: this.newId(),
+        role: 'user',
+        text,
+        startedAt: this.now(),
+        ...(images.length > 0 ? { images } : {})
+      }
+      this.rows.push(row)
+      this.currentUserId = row.id
       return
     }
     if (message.role === 'assistant') {
@@ -244,7 +410,9 @@ export class AsterPiEventMapper {
   private onMessageEnd(message: UnknownRecord): void {
     const role = message.role
     if (role === 'user') {
-      this.onMessageStart(message)
+      if (this.currentUserId === null) this.onMessageStart(message)
+      const row = this.currentUserId === null ? undefined : this.rowById(this.currentUserId)
+      if (row !== undefined) this.persistRowAfterMessage(row)
       return
     }
     if (role === 'assistant') {
@@ -254,9 +422,12 @@ export class AsterPiEventMapper {
     if (role === 'toolResult') {
       const toolCallId = typeof message.toolCallId === 'string' ? message.toolCallId : ''
       const row = this.rowByToolCallId(toolCallId)
-      if (row !== undefined && row.status === 'running') {
+      if (row === undefined) return
+      if (row.status === 'running') {
         this.finalizeToolRow(row, message.details, message.isError === true, textFromContent(message.content))
       }
+      this.pendingPersistToolIds.delete(toolCallId)
+      this.persistRowAfterMessage(row)
     }
   }
 
@@ -281,6 +452,7 @@ export class AsterPiEventMapper {
     row.status = status
     row.endedAt = this.now()
     this.assistantRowId = null
+    this.persistRowAfterMessage(row)
   }
 
   private onToolExecutionStart(toolCallId: string, toolName: string, args: unknown): void {
@@ -322,6 +494,7 @@ export class AsterPiEventMapper {
           : textFromContent(resultRecord.content)) || 'Tool failed'
       : ''
     this.finalizeToolRow(row, details !== undefined ? details : result, isError, errorText)
+    this.pendingPersistToolIds.add(toolCallId)
   }
 
   private finalizeToolRow(row: AgentMessage, details: unknown, isError: boolean, errorText: string): void {
@@ -332,6 +505,11 @@ export class AsterPiEventMapper {
   }
 
   private onAgentEnd(): void {
+    for (const toolCallId of this.pendingPersistToolIds) {
+      const row = this.rowByToolCallId(toolCallId)
+      if (row !== undefined) this.persistRowAfterMessage(row)
+    }
+    this.pendingPersistToolIds.clear()
     if (this.outcome === null) this.outcome = 'completed'
     this.status = this.outcome === 'error' ? 'error' : 'idle'
     this.canContinueQueue = this.outcome === 'completed'

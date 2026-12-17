@@ -1,7 +1,7 @@
-import type { StoredWireMessage } from './chat-store'
 import type { AgentMessage, AgentState } from '../shared/types'
 import type { QueueItem } from './message-queue'
-import type { ChatRecord, ChatStore } from './chat-store'
+import type { PiChatRecord } from './pi/chat-sessions'
+import type { ChatRecord } from './chat-store'
 import type { EngineInfo, EngineSelection } from '../shared/engines'
 import type { AgentEngine } from './engines/contract'
 import type { EngineFailure } from '../shared/engine-failure'
@@ -36,8 +36,12 @@ import type { EngineFailure } from '../shared/engine-failure'
  * together is the 683-reference change this session already decided against: slices are cut by concept,
  * each small enough to read, each revertible on its own.
  */
+export interface ChatCompatibilityStore {
+  directory(): string
+  load(id: string): ChatRecord | null
+}
+
 export const session = {
-  wireHistory: [] as StoredWireMessage[],
   transcript: [] as AgentMessage[],
   runtimeError: undefined as string | undefined,
   /** The structured half of the same moment: cause, model, status, host. Set and cleared with runtimeError. */
@@ -52,14 +56,14 @@ export const session = {
    * more assume it is set - so the initial value is the contract, and the order that fills it is the
    * second half of the same contract.
    */
-  chats: null as ChatStore | null,
+  chats: null as ChatCompatibilityStore | null,
   status: 'idle' as AgentState['status'],
   selection: null as EngineSelection | null,
   /** What runs now, but is not the pair the chat asked for; discovery may still replace it. */
   selectionProvisional: false,
   /** Bumped by every explicit selection change; a discovery answer only applies when it has not. */
   selectionRevision: 0,
-  chat: null as ChatRecord | null,
+  chat: null as PiChatRecord | null,
   /** The runners this process can use. Rebuilt when the provider changes. */
   engines: new Map<string, AgentEngine>(),
   /** The models those runners reported. Published in the state snapshot, so the screen lists what exists. */

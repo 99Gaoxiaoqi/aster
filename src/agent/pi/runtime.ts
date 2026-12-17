@@ -23,7 +23,8 @@ export const PI_COMPACTION_RESERVE_TOKENS = ASTER_MODEL_CONTEXT_WINDOW - PI_COMP
 export const PI_COMPACTION_KEEP_RECENT_TOKENS = 20_000
 
 export interface AsterPiRuntimePaths {
-  authPath: string
+  /** Optional so background turns can run without a user data directory; the provider key is registered in memory. */
+  authPath?: string
   /** null keeps models.json out of the runtime; Aster registers its provider programmatically. */
   modelsPath?: string | null
 }
@@ -48,7 +49,7 @@ export const asterThinkingLevel = (effort: string | null | undefined): ThinkingL
 export const createAsterModelRuntime = async (paths: AsterPiRuntimePaths): Promise<ModelRuntime> => {
   const sdk = await loadPiSdk()
   return sdk.ModelRuntime.create({
-    authPath: paths.authPath,
+    ...(paths.authPath === undefined ? {} : { authPath: paths.authPath }),
     modelsPath: paths.modelsPath ?? null,
     refreshOnCreate: false
   })

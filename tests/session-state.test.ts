@@ -45,7 +45,7 @@ import {
 const ROOT = process.env.ASTER_REPO_ROOT ?? ''
 if (ROOT === '') throw new Error('the test runner must pass ASTER_REPO_ROOT')
 
-const ARRAY_FIELDS = ['wireHistory', 'transcript', 'queue'] as const
+const ARRAY_FIELDS = ['transcript', 'queue'] as const
 const SCALAR_FIELDS = [
   'runtimeError',
   'runtimeFailure',
@@ -57,6 +57,7 @@ const SCALAR_FIELDS = [
   'selectionProvisional',
   'selectionRevision',
   'chat',
+  'chats',
   'engines',
   'engineCatalog',
   'unavailableEngines',
@@ -458,7 +459,7 @@ test('⑧ `session.transcript|chat|wireHistory` are written only in the door, co
   const counts = Object.fromEntries([...byField].map(([field, hits]) => [field, hits.length]))
   assert.deepEqual(
     counts,
-    { 'chat.messages': 0, 'chat.wireHistory': 0, 'wireHistory.push': 1, 'array mutation': 0, transcript: 6, chat: 2, wireHistory: 2 },
+    { 'chat.messages': 0, 'chat.wireHistory': 0, 'wireHistory.push': 0, 'array mutation': 0, transcript: 6, chat: 2, wireHistory: 0 },
     `a new write shape in the door is a decision, not a diff: ${JSON.stringify([...byField])}`
   )
 })
@@ -468,17 +469,12 @@ test('⑧ `session.transcript|chat|wireHistory` are written only in the door, co
 // nobody has audited. Cut 2 owes the same discipline in reverse - the doors are only a door while the call
 // sites actually go through them.
 const DOOR_CALLERS: Array<{ door: string; sites: number }> = [
-  // `configure` attaches twice: once for the record it just reloaded (the running->stopped rewrite) and
-  // once after the selection is chosen. The first count I wrote in the commit body said seven; the door's
-  // own caller count said eight, which is what this assertion is for.
-  { door: 'attachChat', sites: 8 },
+  { door: 'attachChat', sites: 7 },
   { door: 'patchChat', sites: 8 },
-  { door: 'replaceConversation', sites: 1 },
-  { door: 'appendMessage', sites: 7 },
-  { door: 'appendWire', sites: 6 },
-  { door: 'appendUnchecked', sites: 1 },
+  { door: 'adoptTranscript', sites: 1 },
+  { door: 'appendMessage', sites: 3 },
   { door: 'patchMessage', sites: 2 },
-  { door: 'patchUnchecked', sites: 4 }
+  { door: 'patchUnchecked', sites: 2 }
 ]
 
 test('⑨ every exit in the door has call sites in index.ts and skill-write.ts, at the counted number', () => {
@@ -495,81 +491,78 @@ test('⑨ every exit in the door has call sites in index.ts and skill-write.ts, 
 
 // ⑩-⑫ The doors' own behaviour. ⑧ and ⑨ are source assertions, and a source assertion cannot tell whether
 // `attachChat` adopts the record's arrays or copies them - only that it is the only place that assigns.
-test('⑩ attachChat adopts the record\'s own arrays, and null means two empty arrays', () => {
-  const saved = { chat: session.chat, transcript: session.transcript, wireHistory: session.wireHistory }
+test("⑩ attachChat adopts the record's own rows, and null means an empty transcript", () => {
+  const saved = { chat: session.chat, transcript: session.transcript }
   try {
     const record = {
-      version: 1 as const,
       id: 'probe-chat',
-      name: 'probe',
-      createdAt: 1,
-      updatedAt: 1,
+      filePath: 'probe.jsonl',
+      readOnly: false,
       messages: [],
-      wireHistory: []
+      summary: { id: 'probe-chat', name: 'probe', createdAt: 1, updatedAt: 1, messageCount: 0 },
+      manager: null,
+      entries: [],
+      leafId: null,
+      rowEntryIds: new Map()
     }
     attachChat(record)
     assert.equal(session.chat, record)
     assert.equal(session.transcript, record.messages, 'a copy here splits the conversation in two')
-    assert.equal(session.wireHistory, record.wireHistory)
     attachChat(null)
     assert.equal(session.chat, null)
     assert.deepEqual(session.transcript, [])
-    assert.deepEqual(session.wireHistory, [])
   } finally {
     session.chat = saved.chat
     session.transcript = saved.transcript
-    session.wireHistory = saved.wireHistory
   }
 })
 
 test('⑪ patchChat changes fields, removes a field given undefined, and refuses when no chat is open', () => {
-  const saved = { chat: session.chat, transcript: session.transcript, wireHistory: session.wireHistory }
+  const saved = { chat: session.chat, transcript: session.transcript }
   try {
     attachChat({
-      version: 1,
       id: 'probe-chat',
-      name: 'probe',
-      createdAt: 1,
-      updatedAt: 1,
+      filePath: 'probe.jsonl',
+      readOnly: false,
       messages: [],
-      wireHistory: [],
+      summary: { id: 'probe-chat', name: 'probe', createdAt: 1, updatedAt: 1, messageCount: 0 },
+      manager: null,
+      entries: [],
+      leafId: null,
+      rowEntryIds: new Map(),
       effort: 'high'
     })
     const before = session.transcript
-    patchChat({ name: 'renamed' })
-    assert.equal(session.chat?.name, 'renamed')
+    patchChat({ summary: { id: 'probe-chat', name: 'renamed', createdAt: 1, updatedAt: 1, messageCount: 0 } })
+    assert.equal(session.chat?.summary.name, 'renamed')
     assert.equal(session.transcript, before, 'a chat field must not touch the arrays')
     patchChat({ effort: undefined })
     assert.equal('effort' in (session.chat as object), false, 'undefined removes the field rather than storing it')
     attachChat(null)
-    assert.throws(() => patchChat({ name: 'nowhere' }), /no chat is open/, 'a patch with no chat is a call-ordering bug')
+    assert.throws(() => patchChat({ summary: { id: 'x', name: 'nowhere', createdAt: 1, updatedAt: 1, messageCount: 0 } }), /no chat is open/, 'a patch with no chat is a call-ordering bug')
   } finally {
     session.chat = saved.chat
     session.transcript = saved.transcript
-    session.wireHistory = saved.wireHistory
   }
 })
 
 test('⑫ the checked exits refuse what the unchecked ones are allowed to do', () => {
-  const saved = { chat: session.chat, transcript: session.transcript, wireHistory: session.wireHistory }
+  const saved = { chat: session.chat, transcript: session.transcript }
   try {
     const message = (id: string): { id: string; role: 'assistant'; text: string; startedAt: number } => ({ id, role: 'assistant', text: '', startedAt: 1 })
     attachChat(null)
     appendMessage(message('a'))
     assert.throws(() => appendMessage(message('a')), /already has a message with id a/, 'a duplicate id makes every patch ambiguous')
-    // The same call through the unchecked exit is allowed - that is the difference the name promises.
     appendUnchecked(message('a'))
     assert.equal(session.transcript.filter((entry) => entry.id === 'a').length, 2)
     assert.throws(() => patchMessage('missing', { text: 'x' }), /no message missing/, 'a caller that believes the message is there deserves to know it is not')
     patchMessage('a', { text: 'patched' })
     assert.equal(session.transcript.filter((entry) => entry.id === 'a' && entry.text === 'patched').length, 2, 'patchMessage patches every match: one more reason ids are unique')
-    // Predicate patches may match nothing: the stop sweeps run over transcripts with nothing to sweep.
     patchUnchecked((entry) => entry.id === 'nothing-matches', () => ({ text: 'x' }))
     assert.equal(session.transcript.length, 2)
   } finally {
     session.chat = saved.chat
     session.transcript = saved.transcript
-    session.wireHistory = saved.wireHistory
   }
 })
 

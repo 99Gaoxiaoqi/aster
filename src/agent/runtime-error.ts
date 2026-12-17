@@ -19,6 +19,7 @@
  */
 import { EngineFailureError } from './engines/direct'
 import type { AgentState } from '../shared/types'
+import type { EngineFailure } from '../shared/engine-failure'
 import { session } from './session-state'
 
 /**
@@ -44,4 +45,10 @@ export const errorMessageOf = (error: unknown): string => (error instanceof Erro
 export const setRuntimeFailure = (error: unknown): void => {
   session.runtimeError = errorMessageOf(error)
   session.runtimeFailure = error instanceof EngineFailureError ? error.failure : undefined
+}
+
+/** Record a failure the caller already classified (the pi SDK path supplies its own failure data). */
+export const setRuntimeFailureValue = (message: string, failure: EngineFailure | undefined): void => {
+  session.runtimeError = message
+  session.runtimeFailure = failure
 }

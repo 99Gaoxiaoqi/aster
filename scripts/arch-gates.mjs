@@ -307,7 +307,9 @@ const GRANDFATHERED = new Map([
   // four call sites) became one call to `resetConversationScopedState()` - measured net -6.
   // 1368 -> 1169 in #209: the six-function skill-write pipeline (199 logic) left for `skill-write.ts`; the
   // entry point now constructs it with the run/publication host. Measured, not the card's arithmetic.
-  ['agent/index.ts', 1169],
+  // 1169 -> 1165 in the Lane B pi SDK cutover: chat-file helpers, the system prompt and the pi failure
+  // classifier left the entry point for `pi/chat-files.ts`, `system-prompt.ts` and `pi/runtime-failure.ts`.
+  ['agent/index.ts', 1165],
   ['renderer/src/messages.ts', 1970],
   ['renderer/src/agent-panel.tsx', 1020]
 ])
