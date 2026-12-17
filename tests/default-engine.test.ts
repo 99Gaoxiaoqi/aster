@@ -117,18 +117,19 @@ test('an effort-only switch moves the chat, not the global pair', () => {
   assert.match(switchEngine, /lastUsedModels = \{ \.\.\.lastUsedModels, \[next\.engineId\]: next\.model \}/)
 })
 
-test('newChat asks the shared rule, and the default moves only after a successful switch', () => {
+test('#236 newChat asks the shared rule, applies it to the chat, and does not move the global default', () => {
   const source = readFileSync(join(root, 'src/agent/index.ts'), 'utf8').replace(/\r\n/g, '\n')
-  const newChat = source.slice(source.indexOf('function newChat('), source.indexOf('function openChat('))
+  const actions = readFileSync(join(root, 'src/agent/chat-actions.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const newChat = actions.slice(actions.indexOf('const newChat = async'), actions.indexOf('const openChat = async'))
   assert.match(
     newChat,
-    /const start = newChatSelection\(session\.engineCatalog, defaultEngine, lastUsedModels, inherited\)/,
+    /const start = newChatSelection\(host\.engineCatalog\(\), host\.defaultEngine\(\), host\.lastUsedModels\(\), inherited\)/,
     'newChat no longer asks the rule this file tests'
   )
-  // The answer lands on the open chat and nowhere else. #194 moved the write behind `patchChat`, so the
-  // literal assignment is gone; the two things this test is about - the rule is asked, the answer is
-  // applied, the global pair does not move here - are still asserted, and the last one is the teeth.
-  assert.match(newChat, /patchChat\(start\)/, 'the rule\'s answer must be applied to the chat')
+  // The answer lands on the open chat and nowhere else. #236 moved the write behind the host's
+  // patchRuntimeChat, so the literal assignment is gone; the three things this test is about - the rule
+  // is asked, the answer is applied, the global pair does not move here - are still asserted.
+  assert.match(newChat, /host\.patchRuntimeChat\(foreground, start\)/, 'the rule\'s answer must be applied to the chat')
   assert.doesNotMatch(newChat, /defaultEngine =/, 'newChat must not move the global default itself')
 
   const switchEngine = source.slice(source.indexOf('function switchEngine('), source.indexOf('function listChats('))

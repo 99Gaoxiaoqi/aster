@@ -469,16 +469,23 @@ test('⑧ `session.transcript|chat|wireHistory` are written only in the door, co
 // nobody has audited. Cut 2 owes the same discipline in reverse - the doors are only a door while the call
 // sites actually go through them.
 const DOOR_CALLERS: Array<{ door: string; sites: number }> = [
-  { door: 'attachChat', sites: 7 },
-  { door: 'patchChat', sites: 8 },
+  { door: 'attachChat', sites: 8 },
+  { door: 'patchChat', sites: 2 },
   { door: 'adoptTranscript', sites: 1 },
   { door: 'appendMessage', sites: 3 },
   { door: 'patchMessage', sites: 2 },
   { door: 'patchUnchecked', sites: 2 }
 ]
 
-test('⑨ every exit in the door has call sites in index.ts and skill-write.ts, at the counted number', () => {
-  const callers = [index, read('src/agent/skill-write.ts')].join('\n')
+test('⑨ every exit in the door has call sites in the agent modules, at the counted number', () => {
+  const callers = [
+    index,
+    read('src/agent/skill-write.ts'),
+    read('src/agent/chat-runtime-store.ts'),
+    read('src/agent/chat-persist.ts'),
+    read('src/agent/chat-stop-marks.ts'),
+    read('src/agent/chat-actions.ts')
+  ].join('\n')
   const actual = Object.fromEntries(
     DOOR_CALLERS.map(({ door }) => [door, callers.split('\n').filter((line) => line.includes(`${door}(`)).length])
   )
@@ -641,8 +648,9 @@ test('⑭ the chat switches share one reset, and the stop-wait flag keeps both o
   const count = (text: string, pattern: RegExp): number => (text.match(pattern) ?? []).length
 
   // The four switches call one function, and that function is defined once: one definition plus four calls.
+  const actions = read('src/agent/chat-actions.ts')
   assert.equal(count(code(index), /function resetConversationScopedState\(\): void/g), 1, 'the reset is defined once')
-  assert.equal(count(code(index), /resetConversationScopedState\(\)(?!:)/g), 4, 'newChat / openChat / deleteChat / branchChat all call it')
+  assert.equal(count(code(actions), /resetConversationScopedState\(\)(?!:)/g), 4, 'newChat / openChat / deleteChat / branchChat all call it')
 
   // What only the reset may clear: the queue and the stop reason (4 -> 1 and 7 -> 4 on the #205 base).
   const queueWrites = code(sources.map((entry) => entry.text).join('\n')).match(/session\.queue = \[\]/g) ?? []
@@ -687,7 +695,8 @@ test('⑮ the run-ending reason has one write point and three named clear exits'
       .filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
       .join('\n')
   assert.equal((code(index).match(/runStopReason\(\)/g) ?? []).length, 2, 'two reads: the run error branch and the published state')
-  assert.equal((index.match(/recordRunStopReason\(reason\)/g) ?? []).length, 1, 'the real write names the recording exit')
+  const stopMarks = read('src/agent/chat-stop-marks.ts')
+  assert.equal((stopMarks.match(/recordRunStopReason\(reason\)/g) ?? []).length, 1, 'the real write names the recording exit')
 
   recordRunStopReason('user')
   assert.equal(runStopReason(), 'user')
