@@ -15,7 +15,7 @@ when the two differ. To change a line, change the code and regenerate.
 | call sites in this file, outside the segment | `.name(` occurrences of the segment methods in this same file but outside its line range. The first column counts who is *outside*; this one counts who is *above and below* - the callers that a move has to re-point |
 | verdict | the worse of three dimensions: crossing at most 2, no outside caller and at most 2 same-file callers is a move; 3-6 on either call count, or any outside caller, needs a port designed first; more needs the shape written down |
 
-The class runs from line 195 to 2717 and holds 136 methods,
+The class runs from line 195 to 2706 and holds 136 methods,
 calling 10 module-level functions of the same file.
 
 ## Segments
@@ -24,15 +24,15 @@ calling 10 module-level functions of the same file.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 264-271 | 6 | 2 | 0 / **0** | 1 | **4** | **0** | (none) | needs a port designed first |
 | 264-404 | 50 | 15 | 1 / **1** | 11 | **18** | **8** | electron profiles | write the shape down first |
-| 406-842 | 394 | 14 | 8 / **21** | 29 | **31** | **24** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-tabs agent-visuals electron link-status-view node:path page-tools pages profiles selection-surface tab-owner tab-record types user-groups | write the shape down first |
-| 854-907 | 36 | 4 | 0 / **1** | 2 | **1** | **4** | profiles tab-sleep-view tab-wake | needs a port designed first |
-| 915-939 | 13 | 3 | 0 / **0** | 2 | **2** | **1** | (none) | needs a port designed first |
-| 962-1047 | 51 | 9 | 1 / **3** | 1 | **29** | **0** | (none) | needs a port designed first |
-| 1049-1203 | 129 | 6 | 2 / **17** | 10 | **9** | **9** | agent-presence electron profiles quick-look quick-look-view split-layout | write the shape down first |
-| 1205-1673 | 366 | 32 | 15 / **25** | 14 | **103** | **20** | clear-tabs node:path profiles site-search-probe tab-drag tab-ownership tab-reconcile tab-record types user-groups | write the shape down first |
-| 1707-2076 | 248 | 26 | 8 / **29** | 15 | **56** | **12** | agent-presence electron link-routes page-hang pages record-protocol record-script | write the shape down first |
-| 2078-2567 | 473 | 11 | 5 / **27** | 29 | **51** | **6** | activity-log agent-cursor agent-page-view agent-pointer browser-identity confirm-tab context-menu electron node:crypto profiles quick-look tab-record tidy types window-open | write the shape down first |
-| 2577-2716 | 110 | 10 | 1 / **4** | 14 | **4** | **63** | quick-look split-layout types zoom | write the shape down first |
+| 406-845 | 397 | 14 | 8 / **21** | 29 | **31** | **24** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-tabs agent-visuals browser-identity electron link-status-view node:path page-tools pages profiles selection-surface tab-owner tab-record types user-groups | write the shape down first |
+| 857-910 | 36 | 4 | 0 / **1** | 2 | **1** | **4** | profiles tab-sleep-view tab-wake | needs a port designed first |
+| 918-942 | 13 | 3 | 0 / **0** | 2 | **2** | **1** | (none) | needs a port designed first |
+| 965-1050 | 51 | 9 | 1 / **3** | 1 | **29** | **0** | (none) | needs a port designed first |
+| 1052-1206 | 129 | 6 | 2 / **17** | 10 | **9** | **9** | agent-presence electron profiles quick-look quick-look-view split-layout | write the shape down first |
+| 1208-1676 | 366 | 32 | 15 / **25** | 14 | **103** | **20** | clear-tabs node:path profiles site-search-probe tab-drag tab-ownership tab-reconcile tab-record types user-groups | write the shape down first |
+| 1710-2079 | 248 | 26 | 8 / **29** | 15 | **56** | **12** | agent-presence electron link-routes page-hang pages record-protocol record-script | write the shape down first |
+| 2081-2556 | 459 | 11 | 5 / **27** | 29 | **51** | **6** | activity-log agent-cursor agent-page-view agent-pointer confirm-tab context-menu electron node:crypto profiles quick-look tab-record tidy types window-open | write the shape down first |
+| 2566-2705 | 110 | 10 | 1 / **4** | 14 | **4** | **63** | quick-look split-layout types zoom | write the shape down first |
 
 ## The seams
 

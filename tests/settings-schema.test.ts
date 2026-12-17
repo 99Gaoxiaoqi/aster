@@ -61,7 +61,8 @@ const COMPLETE: Settings = {
     host: '127.0.0.1',
     port: 8080,
     pacUrl: '',
-    bypass: 'localhost'
+    bypass: 'localhost',
+    webRtcPolicy: 'default'
   },
   agentModels: {
     subagent: { engineId: '', model: '' },

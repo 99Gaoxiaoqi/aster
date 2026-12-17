@@ -287,7 +287,9 @@ function frozenMismatch(path, frozen, logic, total, label) {
 }
 const GRANDFATHERED = new Map([
   ['main/index.ts', 1395],
-  ['main/browser-manager.ts', 1877],
+  // 1877 -> 1873 in #234: identity injection moved from did-navigate/dom-ready executeJavaScript
+  // to the frame preload registered on each session, removing the navigation-time injection block.
+  ['main/browser-manager.ts', 1873],
   // 1672 -> 1673 in #193 cut 1 (the status door's import). 1673 -> 1642 in #194: the conversation's 49
   // direct writes left the file for `session-owner.ts`, and this is the measured net (-31 logic). The one
   // line the first cut borrowed is paid back by that cut, not by deleting a line to hit a number.

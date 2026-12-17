@@ -25,7 +25,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
-  IDENTITY_SCRIPT,
   acceptLanguages,
   brandList,
   chromeUserAgent,
@@ -43,19 +42,6 @@ const ELECTRON_UA =
 /** What stock Chrome reports on the same machine: no app, no Electron, a reduced Chrome version. */
 const STOCK_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'
-
-const appOf = (window: Record<string, unknown>): Record<string, unknown> =>
-  (window.chrome as Record<string, unknown>).app as Record<string, unknown>
-
-/** Run the injected source against a stand-in `window`, as the page's main world would. */
-const inject = (window: Record<string, unknown>, navigator: Record<string, unknown> = {}): Record<string, unknown> => {
-  const run = new Function('window', 'navigator', IDENTITY_SCRIPT) as (
-    target: Record<string, unknown>,
-    nav: Record<string, unknown>
-  ) => void
-  run(window, navigator)
-  return window
-}
 
 test('the app token and Electron are gone, and the real chrome version survives', () => {
   // Premise, asserted: a fixture without these tokens would let a no-op pass the test below.
@@ -143,55 +129,6 @@ test('the header and the tag list are the same order, so navigator.languages can
   assert.doesNotMatch(header.split(',')[0] ?? '', /;q=/)
 })
 
-test('the injected script compiles, which is all a string can be checked for on its own', () => {
-  assert.doesNotThrow(() => new Function(IDENTITY_SCRIPT))
-})
-
-test('the script adds chrome.app with chromium\'s members when the page has none', () => {
-  const window = inject({})
-  const app = appOf(window)
-  assert.ok(app, 'chrome.app must exist after injection')
-
-  const installState = app.InstallState as Record<string, string>
-  assert.equal(installState.NOT_INSTALLED, 'not_installed')
-  assert.equal(installState.INSTALLED, 'installed')
-  assert.equal(installState.DISABLED, 'disabled')
-
-  const runningState = app.RunningState as Record<string, string>
-  assert.equal(runningState.CANNOT_RUN, 'cannot_run')
-
-  assert.equal((app.getIsInstalled as () => boolean)(), false)
-  assert.equal((app.getDetails as () => unknown)(), null)
-  assert.equal((app.runningState as () => string)(), 'cannot_run')
-
-  const installStateCallback = app.installState as (callback: (state: string) => void) => void
-  let reported = ''
-  installStateCallback((state) => {
-    reported = state
-  })
-  assert.equal(reported, 'not_installed')
-})
-
-test('the script never replaces a chrome.app the page or an extension already has', () => {
-  const mine = { isInstalled: true }
-  const window = inject({ chrome: { app: mine } })
-  assert.equal(appOf(window), mine)
-
-  // Running it again is the same as running it once: no second object, no lost members.
-  inject(window)
-  assert.equal(appOf(window), mine)
-})
-
-test('other chrome members are kept, and a chrome that is not an object is replaced', () => {
-  const csi = (): string => 'csi'
-  const withCsi = inject({ chrome: { csi } })
-  assert.equal((withCsi.chrome as Record<string, unknown>).csi, csi)
-  assert.ok(appOf(withCsi))
-
-  const broken = inject({ chrome: null })
-  assert.ok(appOf(broken))
-})
-
 test('the plan names every piece that is wrong, so a refused login can be traced to one of them', () => {
   const session: CurrentIdentity = {
     userAgent: ELECTRON_UA,
@@ -273,50 +210,3 @@ test('the hint platform is read from the UA group, because the hint has to agree
   assert.equal(hintPlatform('Linux; Android 14'), 'Android')
   assert.equal(hintPlatform('iPad; CPU OS 17_0 like Mac OS X'), 'iOS')
 })
-
-test('the injected script patches the class prototype, because the instance is a new object each access', () => {
-  // Measured, not assumed: `navigator.userAgentData` returned a different object on every read, so the
-  // first version of this script patched a throwaway - it ran without error and changed nothing, and the
-  // probe still showed a Chromium-only brand list. The assertion below is that the patch lands on the
-  // prototype, which is the only place that survives the next read.
-  let engineBrands = [
-    { brand: 'Not:A-Brand', version: '8' },
-    { brand: 'Chromium', version: '156' }
-  ]
-  const proto = {
-    get brands() {
-      return engineBrands
-    }
-  }
-  const makeInstance = (): Record<string, unknown> => Object.create(proto)
-  const navigator: Record<string, unknown> = {}
-  Object.defineProperty(navigator, 'userAgentData', { get: makeInstance, configurable: true })
-  Object.defineProperty(navigator, 'userAgent', { value: STOCK_UA, configurable: true })
-
-  inject({}, navigator)
-  const first = (makeInstance() as { brands: { brand: string }[] }).brands.map((entry) => entry.brand)
-  const second = (makeInstance() as { brands: { brand: string }[] }).brands.map((entry) => entry.brand)
-  // Grease first: the same order the header sends (brandEntries), so the two surfaces cannot disagree.
-  assert.deepEqual(first, ['Not:A-Brand', 'Chromium', 'Google Chrome'])
-  // A fresh instance gets the same answer: the patch is on the prototype, not on one object.
-  assert.deepEqual(second, first)
-  // Running the injection again must not stack a second wrapper.
-  inject({}, navigator)
-  const third = (makeInstance() as { brands: { brand: string }[] }).brands.map((entry) => entry.brand)
-  assert.deepEqual(third, first)
-
-  // An engine that already names Chrome is left alone rather than replaced: the engine's own answer is a
-  // better source than ours, and rewriting it would be a second thing to keep in step.
-  const already = [{ brand: 'Google Chrome', version: '156' }]
-  engineBrands = already
-  const fourth = (makeInstance() as { brands: { brand: string }[] }).brands
-  assert.deepEqual(fourth, already)
-})
-
-test('an insecure context has no userAgentData, and the script says nothing rather than throwing', () => {
-  // `data:` and `about:` pages have no navigator.userAgentData at all; injecting there is not an error.
-  const window: Record<string, unknown> = {}
-  assert.doesNotThrow(() => inject(window, {}))
-  assert.ok(appOf(window))
-})
-

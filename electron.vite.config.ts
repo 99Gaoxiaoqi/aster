@@ -35,6 +35,8 @@ export default defineConfig({
         input: {
           index: resolve('src/preload/index.ts'),
           page: resolve('src/preload/page.ts'),
+          // Registered on each browsing session as a frame preload: runs before page scripts in every frame.
+          'page-identity': resolve('src/preload/page-identity-frame.ts'),
           // Injected into extension contexts only: the five Chrome APIs Electron has no backend for.
           'extension-shims': resolve('src/preload/extension-shims.ts')
         }

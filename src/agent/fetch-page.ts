@@ -17,6 +17,7 @@
  */
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
+import { chromeUserAgent } from '../main/browser-identity.js'
 
 export interface FetchPageResult {
   title: string
@@ -52,7 +53,31 @@ const MAX_REDIRECTS = 10
 const TIMEOUT_MS = 20_000
 const MAX_BYTES = 5 * 1024 * 1024
 const DEFAULT_MAX_CHARS = 24_000
-const USER_AGENT = 'Aster/0.1 (local agent; read-only page fetch)'
+const platformToken = (platform: NodeJS.Platform, arch: string): string => {
+  if (platform === 'win32') return arch === 'arm64' ? 'Windows NT 10.0; ARM64' : 'Windows NT 10.0; Win64; x64'
+  if (platform === 'darwin') return 'Macintosh; Intel Mac OS X 10_15_7'
+  return arch === 'arm64' ? 'X11; Linux aarch64' : 'X11; Linux x86_64'
+}
+
+/**
+ * The Chrome-reduced UA used by the agent's own page fetch. The main process passes the same
+ * `app.userAgentFallback` it uses for utility traffic; a direct invocation (tests) falls back to the
+ * runtime's Chromium version and platform, so the header never carries `Aster/` or `Electron/`.
+ */
+export const pageFetchUserAgent = (
+  raw: string | undefined = process.env['ASTER_BROWSER_UA'],
+  chromeVersion: string = process.versions.chrome ?? '120.0.0.0',
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch
+): string => {
+  const source =
+    raw !== undefined && raw.trim() !== ''
+      ? raw
+      : `Mozilla/5.0 (${platformToken(platform, arch)}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`
+  return chromeUserAgent(source)
+}
+
+const USER_AGENT = pageFetchUserAgent()
 
 /** 0.0.0.0/8, 10/8, 100.64/10 (CGNAT), 127/8, 169.254/16, 172.16/12, 192.168/16, 192.0.0/24, 198.18/15 */
 function isPrivateIPv4(address: string): boolean {

@@ -14,6 +14,8 @@
  * except for `fixed`, which is `fixed_servers` spelled the way a person would say it.
  */
 
+import { DEFAULT_WEBRTC_POLICY, sanitizeWebRtcPolicy, type WebRtcPolicy } from '../shared/webrtc-policy'
+
 export type ProxyMode = 'system' | 'direct' | 'fixed' | 'pac'
 
 export interface ProxySettings {
@@ -26,6 +28,8 @@ export interface ProxySettings {
   readonly pacUrl: string
   /** Hosts that skip the proxy entirely; comma or semicolon separated. */
   readonly bypass: string
+  /** WebRTC IP handling attached to every webContents. */
+  readonly webRtcPolicy: WebRtcPolicy
 }
 
 export const PROXY_DEFAULTS: ProxySettings = {
@@ -33,7 +37,8 @@ export const PROXY_DEFAULTS: ProxySettings = {
   host: '',
   port: 0,
   pacUrl: '',
-  bypass: ''
+  bypass: '',
+  webRtcPolicy: DEFAULT_WEBRTC_POLICY
 }
 
 const MAX_HOST = 255
@@ -82,22 +87,23 @@ export const sanitizeProxy = (raw: unknown): ProxySettings => {
     source.mode === 'direct' || source.mode === 'fixed' || source.mode === 'pac' ? source.mode : 'system'
 
   const bypass = typeof source.bypass === 'string' ? cleanBypass(source.bypass) : ''
+  const webRtcPolicy = sanitizeWebRtcPolicy(source.webRtcPolicy)
 
   if (mode === 'fixed') {
     const typed = typeof source.host === 'string' ? splitHostPort(source.host) : null
     const fallbackPort = typeof source.port === 'number' && Number.isFinite(source.port) ? Math.round(source.port) : 0
     const host = typed?.host ?? ''
     const port = typed !== null && typed.port !== 0 ? typed.port : fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : 0
-    return { mode, host, port, pacUrl: '', bypass }
+    return { mode, host, port, pacUrl: '', bypass, webRtcPolicy }
   }
 
   if (mode === 'pac') {
     const url = typeof source.pacUrl === 'string' ? source.pacUrl.trim().slice(0, MAX_PAC) : ''
     const usable = /^https?:\/\/\S+$/i.test(url)
-    return { mode, host: '', port: 0, pacUrl: usable ? url : '', bypass }
+    return { mode, host: '', port: 0, pacUrl: usable ? url : '', bypass, webRtcPolicy }
   }
 
-  return { mode, host: '', port: 0, pacUrl: '', bypass }
+  return { mode, host: '', port: 0, pacUrl: '', bypass, webRtcPolicy }
 }
 
 /**

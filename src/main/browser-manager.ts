@@ -42,7 +42,7 @@ import { QuickLookView } from './quick-look-view'
 import { LinkStatusView } from './link-status-view'
 import { TabPresence, type HangActionResult, type PresenceResult } from './tab-presence'
 import { join } from 'node:path'
-import { identitySource, presentsAsChrome } from './browser-identity'
+import { chromeIdentityArguments } from './browser-identity'
 import { RECORD_WORLD } from '../shared/record-protocol'
 import { recordInstallScript } from './record-script'
 import type { SelectionRect } from '../shared/selection-protocol'
@@ -752,6 +752,8 @@ export class BrowserManager {
             sandbox: true,
             contextIsolation: true,
             nodeIntegration: false,
+            // The frame preload must run in every subframe as well as the main frame.
+            nodeIntegrationInSubFrames: true,
             spellcheck: true,
             autoplayPolicy: 'user-gesture-required',
             // Private tabs get their own in-memory session; everything else gets the session of the space's
@@ -760,7 +762,8 @@ export class BrowserManager {
             session: tabSession,
             // The page-side entry: one frozen name on internal pages and a selection relay, nothing at all on a real site. The
             // whitelist is in the preload itself, so this line cannot widen the surface by being wrong.
-            preload: join(__dirname, '../preload/page.js')
+            preload: join(__dirname, '../preload/page.js'),
+            additionalArguments: chromeIdentityArguments()
           }
         })
       : new WebContentsView({ webContents: adopted })
@@ -2270,23 +2273,9 @@ export class BrowserManager {
     wc.on('did-stop-loading', () => {
       if (!wc.isLoading() && !wc.isDestroyed()) this.pages.maybeAutoTranslate(record.id)
     })
-    // The third leg of the identity: `window.chrome.app`. The session can set the UA and the header,
-    // but this object lives in the page's own world and Electron ships it empty - which is precisely
-    // what a sign-in page reads as "this is an embedded browser". Injected on every navigation,
-    // because a new document has a new window.
-    // Twice, on purpose. `did-navigate` is early enough for `window.chrome.app` (the page's own scripts can
-    // depend on it existing) but too early for `navigator.userAgentData`, which is not there yet - a probe
-    // against a live window measured exactly that: `chrome.app` present, brands still saying "Chromium".
-    // `dom-ready` is the earliest point where the navigator is populated, and the script is written to run
-    // twice without changing its own answer, so the second call is free.
-    // Nothing to inject when the engine already is Chrome: `window.chrome` and the brand list come from the
-    // binary there, and a script that overwrote them would be a second, weaker source for the same fact.
-    const injectIdentity = (): void => {
-      if (presentsAsChrome(wc.getUserAgent())) return
-      void wc.executeJavaScript(identitySource(), true).catch(() => undefined)
-    }
-    wc.on('did-navigate', injectIdentity)
-    wc.on('dom-ready', injectIdentity)
+    // The page-side Chrome identity is installed by the frame preload registered on this session in
+    // `net.ts`; it runs before the page scripts and covers subframes, so there is no navigation-time
+    // executeJavaScript injection here.
     // The bar goes in once the document is there, on every load: a tab that navigates loses the injected
     // script with the document it belonged to. `dom-ready` rather than `did-finish-load` because a page
     // whose images never finish loading is still a page people select text on.

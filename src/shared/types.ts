@@ -8,6 +8,7 @@ import type { RemoteTunnel } from './remote'
 import type { SignInRow } from './signins'
 
 import type { RunTabsOffer } from './agent-run-tabs'
+import type { WebRtcPolicy } from './webrtc-policy'
 
 export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
 
@@ -141,6 +142,7 @@ export interface ProxySettings {
   port: number
   pacUrl: string
   bypass: string
+  webRtcPolicy: WebRtcPolicy
 }
 
 export interface BehaviourSettings {
