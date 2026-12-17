@@ -491,7 +491,8 @@ test('steer is delivered to the model after the live tool step and not before th
 })
 
 test('the agent protocol wires queue removal and retry through the foreground chat runtime', () => {
-  const source = readFileSync(new URL('../src/agent/index.ts', import.meta.url), 'utf8')
+  const root = process.env.ASTER_REPO_ROOT ?? process.cwd()
+  const source = readFileSync(path.join(root, 'src/agent/index.ts'), 'utf8')
   assert.match(
     source,
     /message\.method === 'queueRemove'[\s\S]*?withdrawQueuedPrompt\(message\.params\.id, queuePort\(rt\)\)/,
