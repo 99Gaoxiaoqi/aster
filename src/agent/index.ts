@@ -191,8 +191,8 @@ async function receive(message: MainToAgent): Promise<void> {
         configuring = null
       }
       result = { configured: true }
-    } else if (message.method === 'prompt') {
-      result = await beginPrompt(message.params)
+    } else if (message.method === 'note' || message.method === 'prompt') {
+      result = message.method === 'note' ? (chatPersist.appendBrowserNote(message.params.note, emitState), { ok: true }) : await beginPrompt(message.params)
     } else if (message.method === 'stop') {
       result = await stop()
     } else if (message.method === 'stopSubagent') {

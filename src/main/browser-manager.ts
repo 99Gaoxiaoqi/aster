@@ -1580,10 +1580,10 @@ export class BrowserManager {
   accessibleToAgent(id: number): boolean {
     const record = this.tabs.get(id)
     if (!record) return false
-    return record.agent || id === this.tabs.activeId
+    return !record.private // #239: the agent may read the user's tabs in every Profile (private tabs stay refused below).
   }
 
-  /** The owner rule: own tabs, plus the active tab for the built-in agent or a granted external session. */
+  /** The owner rule: the built-in agent gets its own tabs and the user's tabs across Profiles; external sessions need their grant. */
   accessibleToCaller(caller: string, id: number, grant?: ExternalGrant, externalActiveId?: number | null): boolean {
     const record = this.tabs.get(id)
     if (!record) return false
@@ -2046,7 +2046,7 @@ export class BrowserManager {
   async readTab(id?: number, maxChars = 24_000): Promise<TabReadResult> {
     const record = this.getTab(id)
     if (!record || !this.accessibleToAgent(record.id)) {
-      throw new Error('The agent may read only its active tab or its own agent tabs.')
+      throw new Error('The agent may read any non-private tab in this browser.')
     }
     const wc = record.view.webContents
     if (wc.isDestroyed()) throw new Error('The requested tab has closed.')

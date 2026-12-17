@@ -13,6 +13,9 @@
 
 import { dialog, type BrowserWindow, type Session } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
+import type { BrowserNote } from '../../shared/browser-note'
+import { getAgentPermissionBridge } from '../agent-permission-bridge'
+import { agentSitePolicy } from './agent-policy'
 import {
   decisionFor,
   mapPermission,
@@ -31,6 +34,9 @@ export interface SitePermissionDeps {
   parentWindow: () => BrowserWindow | null
   /** The profile whose pages are the ones that carry no profile id of their own. */
   defaultProfileId: string
+  /** Injectable for tests; production reads the running agent host through the permission bridge. */
+  agentTab?: (contentsId: number) => { id: number; profileId: string | null } | null
+  onAgentDecision?: (event: { tabId: number; note: BrowserNote }) => void
 }
 
 export interface SitePermissions {
@@ -123,8 +129,36 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
     return allowed
   }
 
+  /**
+   * #239: a tab the agent owns answers without a native dialog. A remembered decision still wins;
+   * otherwise the request is refused and recorded in the conversation. Null means this page is not
+   * an agent-owned tab and follows the person's normal dialog path.
+   */
+  function answerAgentTab(
+    contentsId: number,
+    profileId: string | null,
+    origin: string,
+    permission: SitePermission
+  ): { allowed: boolean; remembered: boolean } | null {
+    const bridge = getAgentPermissionBridge()
+    const agent = deps.agentTab?.(contentsId) ?? bridge?.agentTab(contentsId) ?? null
+    if (agent === null) return null
+    const decisions = profileId === null ? [] : siteDecisionsFor(profileId)
+    const policy = agentSitePolicy(decisionFor(decisions, origin, permission))
+    const note: BrowserNote = {
+      kind: 'permission',
+      origin,
+      permission,
+      decision: policy.allowed ? 'allowed' : 'denied',
+      remembered: policy.remembered
+    }
+    if (deps.onAgentDecision !== undefined) deps.onAgentDecision({ tabId: agent.id, note })
+    else bridge?.note(note)
+    return policy
+  }
+
   function installSitePermissions(session: Session, profileId: string = defaultProfileId): void {
-    session.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const mapped = mapPermission(permission)
       const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
       const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
@@ -132,6 +166,11 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
       // nobody handles is not a decision.
       if (mapped === null || origin === null) {
         callback(false)
+        return
+      }
+      const agent = answerAgentTab(contents.id, profileId, origin, mapped)
+      if (agent !== null) {
+        callback(agent.allowed)
         return
       }
       void askSitePermission(profileId, origin, mapped).then((allowed) => callback(allowed), () => callback(false))
@@ -155,12 +194,17 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
    * granted to a page somebody opened privately, and a private grant must not outlive the window.
    */
   function installPrivateSitePermissions(session: Session): void {
-    session.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const mapped = mapPermission(permission)
       const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
       const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
       if (mapped === null || origin === null) {
         callback(false)
+        return
+      }
+      const agent = answerAgentTab(contents.id, null, origin, mapped)
+      if (agent !== null) {
+        callback(agent.allowed)
         return
       }
       void askSitePermission(null, origin, mapped).then((allowed) => callback(allowed), () => callback(false))

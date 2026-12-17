@@ -1,9 +1,9 @@
 /**
  * @kind behavior
  *
- * Owner is a caller identity, not a display flag. A built-in conversation may read its own tabs and
- * the user's active tab; it may not read another conversation's tab. External callers wait for the
- * explicit grant path and are refused here.
+ * Owner is a caller identity, not a display flag. A built-in conversation may read its own tabs in
+ * every Profile and the user's tabs across Profiles (#239); it may not read another conversation's
+ * tab. External callers wait for the explicit grant path and are refused here.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,15 +17,21 @@ test('a conversation owns its own agent tabs', () => {
   assert.equal(callerCanAccessTab('A', 'B', 4, 2), false)
 })
 
-test('the user active tab is readable, but an inactive user tab is not', () => {
+test('#239 the user tabs are readable across Profiles, but a tab the user took over is not', () => {
   assert.equal(callerCanAccessTab('A', 'user', 4, 4), true)
-  assert.equal(callerCanAccessTab('A', 'user', 4, 2), false)
-  assert.equal(callerCanAccessTab('A', undefined, 4, 4), true, 'legacy owner means user')
+  assert.equal(callerCanAccessTab('A', 'user', 4, 2), true, 'an inactive user tab in another Profile is readable')
+  assert.equal(callerCanAccessTab('A', undefined, 4, 2), true, 'legacy owner means user')
   assert.equal(
     callerCanAccessTab('A', 'user', 4, 4, 'A'),
     false,
     'a tab taken over by the user is no longer readable by the agent that opened it'
   )
+  const otherProfileOwn = { id: 6, owner: 'A', profileId: 'work', url: 'https://own.test/' }
+  const otherProfileUser = { id: 7, owner: 'user', profileId: 'work', url: 'https://user.test/' }
+  const otherAgent = { id: 8, owner: 'B', profileId: 'work', url: 'https://other.test/' }
+  assert.equal(accessFor('A', otherProfileOwn, 7), true, 'own agent tab in another Profile')
+  assert.equal(accessFor('A', otherProfileUser, 4), true, 'user tab in another Profile')
+  assert.equal(accessFor('A', otherAgent, 7), false, 'another conversation owns its agent tab')
 })
 
 test('an external caller is denied even for an active tab', () => {

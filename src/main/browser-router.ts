@@ -58,6 +58,10 @@ export interface AgentBrowser {
   privateTab(id: number): boolean
   accessibleToAgent(id: number): boolean
   accessibleToCaller(caller: string, id: number, grant?: ExternalGrant): boolean
+  /** Whether the tab was opened by an agent (not merely looked at by one). */
+  agentDriven?(id: number): boolean
+  /** The agent tab a webContents belongs to, with its Profile, or null for any other page. */
+  agentTabOfContents?(contentsId: number): { id: number; profileId: string | null } | null
   /**
    * Whether this caller owns the tab, as opposed to being allowed to look at it.
    *
@@ -262,6 +266,16 @@ export class BrowserRouter implements AgentBrowser {
 
   agentDriven(id: number): boolean {
     return this.find(id)?.agentDriven(id) ?? false
+  }
+
+  agentTabOfContents(contentsId: number): { id: number; profileId: string | null } | null {
+    for (const browser of this.regular()) {
+      const id = browser.tabIdOfWebContents(contentsId)
+      if (id === null || !browser.agentDriven(id)) continue
+      const tab = browser.listTabs().find((entry) => entry.id === id)
+      return tab === undefined ? null : { id, profileId: tab.profileId ?? null }
+    }
+    return null
   }
 
   webContentsOf(id: number): WebContents | null {

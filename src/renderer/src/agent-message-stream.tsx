@@ -11,6 +11,9 @@ import { MarkdownTableCell, MarkdownTableHeader } from './agent-panel-parts'
 import { PersistedToolRow } from './tool-row'
 import { ReplyOfferCard, RunTabsOffer, SkillQuestionCard, SkillSavedCard } from './agent-cards'
 import { offerForReply } from '../../shared/skill-suggestions'
+import type { BrowserNote } from '../../shared/browser-note'
+import { browserNoteText } from './copy/browser-note'
+import { useLanguage } from './use-i18n'
 
 export function MessageStream({ messages, chatId, entering, suggestions, runTabs, tabs, t, onState, onError, onDismissSuggestions, onBranch, readOnlyReason }: {
   messages: any[]
@@ -26,11 +29,19 @@ export function MessageStream({ messages, chatId, entering, suggestions, runTabs
   onBranch: (id: string) => void
   readOnlyReason?: string | undefined
 }): React.JSX.Element {
+  const language = useLanguage()
   return (
     <>
       {
 
           messages.map((message) => {
+            if (message.kind === 'browser-note') {
+              return (
+                <div className="agent-divider" key={message.id}>
+                  <span>{browserNoteText(language, message.result as BrowserNote)}</span>
+                </div>
+              )
+            }
             if (message.kind === 'engine-switch') {
               return (
                 <div className="agent-divider" key={message.id}>

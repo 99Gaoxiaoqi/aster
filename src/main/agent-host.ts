@@ -4,7 +4,8 @@ import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
 import { NETWORK_BODY_MAX } from './network-log'
 import { approvals } from './interaction/approval'
-import { DialogLog } from './interaction/dialog-log'
+import { DialogLog, agentDialogAnswer } from './interaction/dialog-log'
+import { setAgentPermissionBridge } from './agent-permission-bridge'
 import { networkSourceOf } from './interaction/network-source'
 import { EXPECT_MAX_TIMEOUT_MS, Interaction, settleWithin } from './interaction/session'
 import { refProblemMessage, type RefProblem } from './interaction/refs'
@@ -18,6 +19,7 @@ import type { SelectionTaskRequest } from '../shared/selection-card'
 import type { MediaQuality } from '../shared/media'
 import type { SkillSchedule } from '../shared/skill-file'
 import type { OfferedSkill } from '../shared/skill-offer'
+import type { BrowserNote } from '../shared/browser-note'
 
 export interface AgentConfig {
   provider: ProviderConfig
@@ -52,11 +54,11 @@ export class AgentHost {
   /** A browser call with no chat still gets an identity unique to this process. */
   private readonly fallbackOwner = ownerForAgent(process.pid)
   /**
-   * The profile the current run started in.
+   * The Profile the current turn started in.
    *
-   * Captured when a prompt arrives, not read per tool call: a run that switched spaces mid-way (the user
-   * working elsewhere while the agent finishes) must keep working where it began, or its next tab would
-   * land in a different profile's session and lose the sign-in it was using.
+   * #239: a queued turn follows the space on screen when it actually starts; a turn already running
+   * keeps the Profile it began in, so a mid-turn space switch cannot move its next tab to a session
+   * that lost the sign-in it was using.
    */
   private runProfile: string | null = null
   /**
@@ -84,7 +86,7 @@ export class AgentHost {
    * omit the id keep the bounded fallback: a later turn could be offered the user's own earlier words,
    * never words from anyone else.
    */
-  private readonly pendingUserTexts: Array<{ id?: string; text: string }> = []
+  private readonly pendingUserTexts: Array<{ id?: string; text: string; profile: string | null }> = []
   /** The revision at which `activeUserText` was installed; an older idle may not clear it. */
   private activeUserRevision = -1
   private lastStateRevision = -1
@@ -107,6 +109,10 @@ export class AgentHost {
     interaction: Interaction = new Interaction()
   ) {
     this.interaction = interaction
+    setAgentPermissionBridge({
+      agentTab: (contentsId) => this.browser.agentTabOfContents?.(contentsId) ?? null,
+      note: (note) => this.noteBrowser(note)
+    })
   }
 
   /** Set by index.ts. The host announces what the agent is doing to a tab; the manager holds the state. */
@@ -195,13 +201,26 @@ export class AgentHost {
 
   prompt(params: PromptRequest): Promise<{ accepted: boolean; queued?: boolean; id?: string }> {
     this.restartCount = 0
-    this.runProfile = this.browser.currentProfileId()
+    const profile = this.browser.currentProfileId()
+    // A prompt sent while a turn is already running will be queued by the child; it must not move
+    // the running turn's Profile. An idle prompt starts here, so capture its Profile immediately.
+    if (this.agentStatus !== 'running' && this.agentStatus !== 'starting') this.runProfile = profile
     if (!this.child) this.start()
     return this.call('prompt', params).then((raw) => {
       const answer = raw as { accepted: boolean; queued?: boolean; id?: string }
       if (answer.accepted) {
-        this.pendingUserTexts.push({ ...(answer.id === undefined ? {} : { id: answer.id }), text: params.text })
-        if (answer.queued !== true) this.promoteUserText()
+        // Keep the FIFO even for a queued prompt: the child runs accepted prompts in this order, so the
+        // next `running` event promotes the text without asking the agent for a turn identifier.
+        const queued = answer.queued === true
+        this.pendingUserTexts.push({
+          ...(answer.id === undefined ? {} : { id: answer.id }),
+          text: params.text,
+          profile: queued ? null : profile
+        })
+        if (!queued) {
+          this.runProfile = profile
+          this.promoteUserText()
+        }
       }
       return answer
     })
@@ -214,7 +233,11 @@ export class AgentHost {
 
   /** Stop the running reply and answer one queued message next. */
   sendNow(id: string): Promise<AgentState> {
-    return this.call('sendNow', { id }) as Promise<AgentState>
+    const profile = this.browser.currentProfileId()
+    return (this.call('sendNow', { id }) as Promise<AgentState>).then((state) => {
+      if (state.status === 'running' || state.status === 'starting') this.runProfile = profile
+      return state
+    })
   }
 
   /** Withdraw one still-queued message; an id already consumed is a no-op. */
@@ -437,7 +460,44 @@ export class AgentHost {
     const next = this.pendingUserTexts.shift()
     if (next === undefined) return
     this.activeUserText = next.text
+    this.runProfile = next.profile ?? this.browser.currentProfileId()
     this.activeUserRevision = this.lastStateRevision
+  }
+
+  /** Record a browser decision in the conversation, addressed to the agent that asked. */
+  noteBrowser(note: BrowserNote): void {
+    if (!this.child) return
+    void this.call('note', { note }).catch(() => undefined)
+  }
+
+  /** Watch a tab's dialogs; an agent-owned tab answers by policy and leaves a visible note. */
+  private watchDialogs(tabId: number, contents: WebContents): void {
+    const auto = this.browser.agentDriven?.(tabId) === true
+    this.dialogs.watch(
+      tabId,
+      contents,
+      auto
+        ? {
+            answer: (dialog) => agentDialogAnswer(dialog.type),
+            onAnswer: (dialog, answer) => {
+              this.noteBrowser({
+                kind: 'dialog',
+                type: dialog.type,
+                decision: answer.accept ? 'accepted' : 'dismissed',
+                message: dialog.message,
+                ...(dialog.url === '' ? {} : { url: dialog.url })
+              })
+            }
+          }
+        : {}
+    )
+  }
+
+  /** The Profile label attached to browser tool results. */
+  private profileTag(tabId: number | null | undefined): { profile?: string } {
+    if (tabId === null || tabId === undefined) return {}
+    const tab = this.browser.listTabs().find((entry) => entry.id === tabId)
+    return tab?.profileId === undefined ? {} : { profile: tab.profileId }
   }
 
   private async runBrowserMethod(id: number, method: string, params: unknown, owner: string): Promise<void> {
@@ -527,17 +587,22 @@ export class AgentHost {
           .listTabs()
           .filter((tab) => tab.private !== true)
           .filter((tab) => this.browser.accessibleToCaller(caller, tab.id))
+          .map((tab) => ({ ...tab, profile: tab.profileId ?? 'default' }))
       case 'read_tab':
-        return this.browser.readTab(targetId ?? undefined, optionalNumber(args.maxChars))
+        return { ...(await this.browser.readTab(targetId ?? undefined, optionalNumber(args.maxChars))), ...this.profileTag(targetId) }
       case 'screenshot_tab':
-        return this.browser.screenshotTab(targetId ?? undefined)
-      case 'open_tab':
-        return this.browser.openAgentTab(
+        return { ...(await this.browser.screenshotTab(targetId ?? undefined)), ...this.profileTag(targetId) }
+      case 'open_tab': {
+        const opened = await this.browser.openAgentTab(
           requiredString(args.url),
           optionalString(args.group) ?? 'Agent work',
           this.runProfile ?? undefined,
           caller
         )
+        const contents = this.browser.webContentsOf(opened.id)
+        if (contents !== null) this.watchDialogs(opened.id, contents)
+        return opened
+      }
       case 'navigate_tab':
         return this.browser.navigateAgentTab(requiredNumber(targetId), requiredString(args.url))
       case 'close_tab':
@@ -625,7 +690,7 @@ export class AgentHost {
         // Watching dialogs starts here rather than at tab creation: this is the first call that will
         // block on a dialog, and a listener per tab that the agent never observes is a listener nobody
         // asked for.
-        this.dialogs.watch(tabId, contents)
+        this.watchDialogs(tabId, contents)
         const start = optionalNumber(args.start)
         const limit = optionalNumber(args.limit)
         const answer = await this.interaction.observe(tabId, contents, {
@@ -654,7 +719,7 @@ export class AgentHost {
         const throttle = approvals.check(repeat)
         if (!throttle.allowed) return { blocked: throttle.blocked, dialogs: await this.dialogs.report(tabId) }
         const contents = this.contentsOf(tabId)
-        this.dialogs.watch(tabId, contents)
+        this.watchDialogs(tabId, contents)
         // The first gate has to answer before dispatch, because a click on a submit button submits the
         // form synchronously - a check afterwards would describe damage already done.
         if (action === 'click' || action === 'press') {
@@ -710,7 +775,7 @@ export class AgentHost {
       case 'expect': {
         const tabId = requiredNumber(targetId)
         const contents = this.contentsOf(tabId)
-        this.dialogs.watch(tabId, contents)
+        this.watchDialogs(tabId, contents)
         const timeoutMs = optionalNumber(args.timeoutMs)
         const value = optionalString(args.value)
         const text = optionalString(args.text)

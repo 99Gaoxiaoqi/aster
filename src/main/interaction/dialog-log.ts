@@ -38,6 +38,29 @@ export interface DialogRecord {
   readonly message: string
   readonly url: string
   readonly open: boolean
+  /** Set when an agent-controlled tab was answered automatically. */
+  readonly answer?: 'accepted' | 'dismissed'
+  readonly answeredBy?: 'agent'
+}
+
+export interface DialogAnswer {
+  readonly accept: boolean
+  readonly promptText?: string
+}
+
+export interface DialogWatchOptions {
+  /** Called for each opening dialog; null leaves it for the person (the default). */
+  readonly answer?: (dialog: DialogRecord) => DialogAnswer | null
+  readonly onAnswer?: (dialog: DialogRecord, answer: DialogAnswer) => void
+}
+
+/**
+ * #239 policy for a tab the agent opened: never block on a person. Alerts and beforeunload are
+ * acknowledged (they ask no decision); confirm and prompt are dismissed so the agent never accepts a
+ * consequential question or invents text on the page's behalf. The caller records the answer visibly.
+ */
+export function agentDialogAnswer(type: string): DialogAnswer {
+  return { accept: type === 'alert' || type === 'beforeunload' }
 }
 
 export interface DialogReport {
@@ -63,6 +86,8 @@ interface TabDialogs {
   open: number
   failure: string | null
   enabling: Promise<void> | null
+  answer?: ((dialog: DialogRecord) => DialogAnswer | null) | undefined
+  onAnswer?: ((dialog: DialogRecord, answer: DialogAnswer) => void) | undefined
 }
 
 const errorMessage = (error: unknown): string =>
@@ -78,9 +103,13 @@ export class DialogLog {
    * stack trace that turns into "the tool is broken". A stub that reports `available:false` is exactly the
    * fail-loud shape C21 asks for, and the same shape C20's count needs.
    */
-  watch(tabId: number, target: DialogTarget): void {
+  watch(tabId: number, target: DialogTarget, options: DialogWatchOptions = {}): void {
     const existing = this.tabs.get(tabId)
-    if (existing !== undefined && existing.target === target) return
+    if (existing !== undefined && existing.target === target) {
+      existing.answer = options.answer
+      existing.onAnswer = options.onAnswer
+      return
+    }
     if (existing !== undefined) this.stop(existing)
     const record: TabDialogs = {
       target,
@@ -89,7 +118,9 @@ export class DialogLog {
       records: [],
       open: 0,
       failure: null,
-      enabling: null
+      enabling: null,
+      answer: options.answer,
+      onAnswer: options.onAnswer
     }
     record.listener = (_event: unknown, method: string, params: unknown): void => {
       this.handle(record, method, params)
@@ -166,19 +197,46 @@ export class DialogLog {
       const payload = (params ?? {}) as Record<string, unknown>
       record.opened += 1
       record.open += 1
-      record.records.push({
+      const dialog: DialogRecord = {
         at: Date.now(),
         type: typeof payload.type === 'string' ? payload.type : 'alert',
         message: typeof payload.message === 'string' ? payload.message.slice(0, 500) : '',
         url: typeof payload.url === 'string' ? payload.url : record.target.getURL(),
         open: true
-      })
+      }
+      record.records.push(dialog)
       if (record.records.length > KEEP) record.records.splice(0, record.records.length - KEEP)
+      let decision: DialogAnswer | null = null
+      try {
+        decision = record.answer?.(dialog) ?? null
+      } catch {
+        decision = null
+      }
+      if (decision !== null) {
+        const answered: DialogRecord = {
+          ...dialog,
+          answer: decision.accept ? 'accepted' : 'dismissed',
+          answeredBy: 'agent'
+        }
+        const last = record.records.length - 1
+        record.records[last] = answered
+        void record.target.debugger
+          .sendCommand('Page.handleJavaScriptDialog', {
+            accept: decision.accept,
+            ...(decision.promptText === undefined ? {} : { promptText: decision.promptText })
+          })
+          .catch(() => undefined)
+        try {
+          record.onAnswer?.(answered, decision)
+        } catch {
+          // A note sink failing must not leave the page blocked.
+        }
+      }
       return
     }
     if (method === 'Page.javascriptDialogClosed') {
-      // One close event per dialog, and it is the renderer telling us the person answered it (or the
-      // page's own handler did). Nothing here answers; this only stops claiming the page is blocked.
+      // One close event per dialog, and it is the renderer telling us it was answered (the person or the
+      // agent policy). This only stops claiming the page is blocked.
       record.open = Math.max(0, record.open - 1)
       const last = record.records.at(-1)
       if (last !== undefined) record.records[record.records.length - 1] = { ...last, open: false }

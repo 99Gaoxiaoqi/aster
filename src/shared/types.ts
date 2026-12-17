@@ -365,7 +365,7 @@ export interface AgentMessage {
    * history has one copy, while the renderer localizes the sentence. The skill kinds carry the result
    * the save/ask tools produced, so the card can offer Edit, answer and Undo without a second store.
    */
-  kind?: 'engine-switch' | 'skill-question' | 'skill-saved'
+  kind?: 'engine-switch' | 'skill-question' | 'skill-saved' | 'browser-note'
   /** The runner a switch moved to, and the model it will use. */
   engineId?: string
   engineName?: string

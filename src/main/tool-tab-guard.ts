@@ -73,7 +73,7 @@ export interface TabTargetBrowser {
    * branch below silently disappear from the test suite.
    */
   privateTab(id: number): boolean
-  /** Whether this caller owns the tab, or it is the user's active tab. External callers are denied here. */
+  /** Whether this caller may reach the tab: its own agent tabs or any user tab. External callers are denied here. */
   accessibleToCaller(caller: string, id: number): boolean
   /**
    * Whether this caller is the tab's owner, as opposed to merely being allowed to look at it.
@@ -123,7 +123,7 @@ export function resolveToolTarget(
   if (target === null && allowsUrlWithoutTab(access, requested, args)) return null
   if (target === null) throw new NoTargetTabRefusal(access.touchesTab === 'byArg' && access.required)
   // A default-resolved target is the active tab and is necessarily in scope. This check has teeth
-  // only for an explicit id: it must be an agent tab or the active one.
+  // only for an explicit id: it must be the caller's agent tab or a user tab (#239: across Profiles).
   if (!browser.accessibleToCaller(caller, target.id)) throw new AccessRefusal()
   // Private before write: on a private tab the useful sentence is "that page is private", not "that is
   // someone else's tab". Both are true, and only one tells the model what it can do next (nothing).

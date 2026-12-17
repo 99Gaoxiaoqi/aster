@@ -1,8 +1,9 @@
 /**
  * Who may touch a tab.
  *
- * The caller is a built-in conversation id (or, later, an external client id). User-owned tabs are
- * readable only while they are the active tab; agent-owned tabs are readable only by their owner.
+ * The caller is a built-in conversation id (or, later, an external client id). A built-in conversation
+ * may read its own agent tabs and the user's tabs across Profiles (#239); agent-owned tabs stay with
+ * their owner, and a user tab the agent opened and the user took over stays out of that agent's reach.
  * An external caller is refused unless it carries the explicit session grant.
  */
 
@@ -69,9 +70,12 @@ export function accessFor(
 ): boolean {
   const actual = tab.owner === undefined || tab.owner === '' ? USER_TAB_OWNER : tab.owner
   if (!caller.startsWith('external:')) {
-    // The user's active tab is a standing "look at this" gesture only when the user opened it. A tab
-    // the agent opened and the user took over stays readable by the user, never by that agent.
-    return actual === caller || (actual === USER_TAB_OWNER && tab.id === activeId && tab.openedBy === undefined)
+    // #239: a built-in conversation may read the user's tabs in every Profile, not only the active one.
+    // A tab the agent opened and the user took over stays out of that agent's reach; another
+    // conversation's agent tab stays out of every other conversation's reach. Private tabs are refused
+    // by the tool guard before content is read, and list_tabs filters them out.
+    if (actual === caller) return true
+    return actual === USER_TAB_OWNER && tab.openedBy === undefined
   }
   if (grant === undefined || grant.caller !== caller || grant.profile !== (tab.profileId ?? '')) return false
   if (tab.private === true) return false
