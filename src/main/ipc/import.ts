@@ -19,7 +19,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { DEFAULT_PROFILE_ID } from '../../shared/profiles'
 import { ImportCoordinator, type ImportHost } from '../import/coordinator'
@@ -35,9 +35,9 @@ export interface ImportIpcDeps {
 }
 
 export function registerImportIpc(deps: ImportIpcDeps): void {
-ipcMain.handle('aster:import:sources', () => runImportTask({ type: 'sources' }))
+handleIpc('aster:import:sources', ['shell'], () => runImportTask({ type: 'sources' }))
 
-ipcMain.handle('aster:import:preview', (_event, choice: unknown) => {
+handleIpc('aster:import:preview', ['shell'], (_event, choice: unknown) => {
   if (typeof choice !== 'object' || choice === null) return null
   if (!('sourceId' in choice) || !isImportSourceId(choice.sourceId)) return null
   if (!('profileDir' in choice) || typeof choice.profileDir !== 'string') return null
@@ -48,7 +48,7 @@ ipcMain.handle('aster:import:preview', (_event, choice: unknown) => {
   return runImportTask({ type: 'preview', sourceRoot, profileDir: dir })
 })
 
-ipcMain.handle('aster:import:run', async (_event, raw: unknown) => {
+handleIpc('aster:import:run', ['shell'], async (_event, raw: unknown) => {
   const request = importRequestOf(raw, DEFAULT_PROFILE_ID)
   if (request === null) return { status: 'refused' as const, message: '导入请求不完整。' }
   const release = acquireImport()

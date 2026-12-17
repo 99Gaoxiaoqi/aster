@@ -28,7 +28,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { AgentModelsSettings, ProviderConfig } from '../../shared/types'
 import type { ActivityRuntime } from '../activity-runtime'
@@ -45,12 +45,12 @@ export interface SettingsAgentIpcDeps {
 }
 
 export function registerSettingsAgentIpc(deps: SettingsAgentIpcDeps): void {
-ipcMain.handle('aster:settings:saveProvider', (_event, provider: ProviderConfig) => {
+handleIpc('aster:settings:saveProvider', ['shell'], (_event, provider: ProviderConfig) => {
   deps.settings()?.setProvider(provider)
   void deps.agent()?.configure(provider).catch(() => undefined)
   return deps.settings()?.publicPath()
 })
-ipcMain.handle('aster:settings:agentModels', (_event, patch: Partial<AgentModelsSettings>) => {
+handleIpc('aster:settings:agentModels', ['shell'], (_event, patch: Partial<AgentModelsSettings>) => {
   const kept = deps.settings()?.setAgentModels(patch) ?? null
   // The agent process holds the choices, so a save must reach it now rather than on the next
   // provider change - the next skill save is exactly the turn the choice was made for.
@@ -60,7 +60,7 @@ ipcMain.handle('aster:settings:agentModels', (_event, patch: Partial<AgentModels
   deps.activityRuntime()?.modelsChanged()
   return kept
 })
-ipcMain.handle('aster:settings:siteLearning', (_event, on: boolean) => {
+handleIpc('aster:settings:siteLearning', ['shell'], (_event, on: boolean) => {
   const kept = deps.settings()?.setSiteLearning(on === true) ?? false
   // The agent process decides after a run, so the switch has to reach it before the next one ends.
   const store = deps.settings()

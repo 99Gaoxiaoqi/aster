@@ -12,7 +12,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { SpacesStore } from '../spaces-store'
 
@@ -22,7 +22,7 @@ export interface PinsIpcDeps {
 }
 
 export function registerPinsIpc(deps: PinsIpcDeps): void {
-ipcMain.handle('aster:pins:list', () => deps.spaces()?.state().pins ?? [])
-ipcMain.handle('aster:pins:add', (_event, url: string, title: string) => deps.spaces()?.addPin(url, title) ?? null)
-ipcMain.handle('aster:pins:remove', (_event, id: string) => deps.spaces()?.removePin(id) ?? false)
+handleIpc('aster:pins:list', ['shell'], () => deps.spaces()?.state().pins ?? [])
+handleIpc('aster:pins:add', ['shell'], (_event, url: string, title: string) => deps.spaces()?.addPin(url, title) ?? null)
+handleIpc('aster:pins:remove', ['shell'], (_event, id: string) => deps.spaces()?.removePin(id) ?? false)
 }

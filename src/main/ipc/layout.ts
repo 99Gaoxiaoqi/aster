@@ -10,7 +10,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BrowserManager } from '../browser-manager'
 
@@ -20,6 +20,6 @@ export interface LayoutIpcDeps {
 }
 
 export function registerLayoutIpc(deps: LayoutIpcDeps): void {
-ipcMain.handle('aster:layout:setContentBounds', (event, bounds) => deps.browserFor(event)?.setContentBounds(bounds))
-ipcMain.handle('aster:layout:setPageHidden', (event, hidden: boolean) => deps.browserFor(event)?.setPageHidden(hidden))
+handleIpc('aster:layout:setContentBounds', ['shell', 'little'], (event, bounds) => deps.browserFor(event)?.setContentBounds(bounds))
+handleIpc('aster:layout:setPageHidden', ['shell'], (event, hidden: boolean) => deps.browserFor(event)?.setPageHidden(hidden))
 }

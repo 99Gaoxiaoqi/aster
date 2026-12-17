@@ -75,5 +75,5 @@ test('a Little Window is centred, transient, and can move into a regular window'
   assert.match(main, /littleWindowBounds\(/, 'the Little Window has no position rule')
   assert.match(main, /function moveLittleToRegular\(context: WindowContext\): boolean/, 'the Little Window cannot be taken into Aster')
   assert.match(main, /regular\.browser\.createTab\(\{ url: tab\.url, active: true \}\)/, 'moving the page does not create the tab')
-  assert.match(main, /handle\('aster:little:moveToAster'/, 'nothing serves the Little Window action')
+  assert.match(main, /handleIpc\('aster:little:moveToAster'/, 'nothing serves the Little Window action')
 })

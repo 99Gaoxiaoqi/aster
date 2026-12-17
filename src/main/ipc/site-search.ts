@@ -23,7 +23,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BrowserManager } from '../browser-manager'
 import { learnSearchTemplate, sanitizeProbe } from '../site-search'
@@ -47,7 +47,7 @@ export function registerSiteSearchIpc(deps: SiteSearchIpcDeps): void {
  * back: an empty answer means "this page has no discoverable search", and writing that down would make
  * the settings page show rows that cannot search.
  */
-ipcMain.handle('aster:site-search:probe', async (event, tabId?: number) => {
+handleIpc('aster:site-search:probe', ['shell'], async (event, tabId?: number) => {
   const manager = tabId === undefined ? deps.browserFor(event) : deps.managerOfTab(tabId)
   const read = await manager?.probeSearch(tabId)
   if (!read) return { ok: false as const, reason: '这个页面读不到（可能已经关闭，或不是 http 页面）' }
@@ -58,6 +58,6 @@ ipcMain.handle('aster:site-search:probe', async (event, tabId?: number) => {
   if (!stored.ok) return { ok: false as const, reason: stored.invalid }
   return { ok: true as const, host: stored.host, template }
 })
-ipcMain.handle('aster:site-search:list', () => deps.siteSearch()?.all() ?? [])
-ipcMain.handle('aster:site-search:forget', (_event, host: string) => deps.siteSearch()?.forget(host) ?? false)
+handleIpc('aster:site-search:list', ['shell'], () => deps.siteSearch()?.all() ?? [])
+handleIpc('aster:site-search:forget', ['shell'], (_event, host: string) => deps.siteSearch()?.forget(host) ?? false)
 }

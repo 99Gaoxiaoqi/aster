@@ -23,7 +23,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { ActivityEntry } from '../activity-log'
 import type { ActivityStore } from '../activity-store'
@@ -44,7 +44,7 @@ export interface DataUndoIpcDeps {
 }
 
 export function registerDataUndoIpc(deps: DataUndoIpcDeps): void {
-ipcMain.handle('aster:data:undoClear', (_event, kind: unknown) => {
+handleIpc('aster:data:undoClear', ['shell'], (_event, kind: unknown) => {
   if (kind === 'downloads') {
     if (deps.clearedDownloads.current.length === 0) return false
     const restored = deps.downloads()?.restore(deps.clearedDownloads.current) ?? 0

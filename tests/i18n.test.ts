@@ -139,7 +139,7 @@ test('the language hook and the translator read the same snapshot', () => {
  *
  * Read from the source, because the handler is a registration and the window is not a function: it lives
  * in the composition root or in a family under `src/main/ipc/` (#92), and its body is bounded by the next
- * `ipcMain.handle(` rather than by an indentation, which moves with the file.
+ * `handleIpc(` rather than by an indentation, which moves with the file.
  */
 test('writing the language publishes it to every window and rebuilds the native menu', () => {
   const handlers = [readFileSync(path.join(process.env.ASTER_REPO_ROOT ?? '', 'src/main/index.ts'), 'utf8')]
@@ -149,9 +149,9 @@ test('writing the language publishes it to every window and rebuilds the native 
     }
   }
   const source = handlers.join('\n')
-  const at = source.indexOf("ipcMain.handle('aster:settings:language'")
+  const at = source.indexOf("handleIpc('aster:settings:language'")
   assert.ok(at >= 0, 'the language handler is gone from main')
-  const nextHandler = source.indexOf('\nipcMain.handle(', at)
+  const nextHandler = source.indexOf('\nhandleIpc(', at)
   const end = nextHandler === -1 ? source.length : nextHandler
   const handler = source.slice(at, end)
   assert.ok(handler.length >= 300, `the handler came out ${handler.length} chars: that is not its body`)

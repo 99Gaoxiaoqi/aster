@@ -1,6 +1,6 @@
 // The channel side of page commands, kept apart from `index.ts` so it can be tested without Electron.
 //
-// `index.ts` calls `createPageCommandListener` once inside `ipcMain.handle`, so the channel name stays
+// `ipc/page.ts` calls `createPageCommandListener` once inside `handleIpc`, so the channel name stays
 // a literal where the wiring gate can see it. Nothing else about print / view-source / devtools lives
 // there.
 
@@ -22,7 +22,7 @@ export interface PageCommandReply {
 /**
  * The listener itself, handed to `ipcMain.handle` by the caller.
  *
- * A factory rather than a registrar: `ipcMain.handle('aster:page:command', ...)` in `index.ts` keeps
+ * A factory rather than a registrar: `handleIpc('aster:page:command', ...)` in `ipc/page.ts` keeps
  * the channel name as a literal, and the wiring gate reads literals. A registrar would keep the name
  * in this file - tidier to read, and invisible to the one check that proves the channel is handled.
  */

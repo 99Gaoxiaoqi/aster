@@ -20,7 +20,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { RunTabsOffer } from '../../shared/agent-run-tabs'
 import type { BrowserRouter } from '../browser-router'
@@ -35,16 +35,16 @@ export interface AgentOfferIpcDeps {
 }
 
 export function registerAgentOfferIpc(deps: AgentOfferIpcDeps): void {
-ipcMain.handle('aster:agent:runTabs', () => deps.runTabsOffer())
+handleIpc('aster:agent:runTabs', ['shell'], () => deps.runTabsOffer())
 
-ipcMain.handle('aster:agent:closeRunTabs', (_event, replyId: string) => {
+handleIpc('aster:agent:closeRunTabs', ['shell'], (_event, replyId: string) => {
   const offer = deps.runTabsOffer()
   if (offer === null || offer.replyId !== replyId) return { closed: 0, restorable: [] }
   deps.setRunTabsOffer(null)
   return deps.browserRouter()?.closeRunTabs(offer.tabIds) ?? { closed: 0, restorable: [] }
 })
 
-ipcMain.handle('aster:agent:keepRunTabs', (_event, replyId: string) => {
+handleIpc('aster:agent:keepRunTabs', ['shell'], (_event, replyId: string) => {
   // One read into a local: the null check and the id comparison must see the same offer.
   const offer = deps.runTabsOffer()
   if (offer === null || offer.replyId !== replyId) return false

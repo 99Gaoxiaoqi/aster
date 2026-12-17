@@ -12,7 +12,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { PREVIEW_WIDTH, canPreview, previewFor, toPreviewEntry, upsertPreview, type PreviewEntry } from '../page-previews'
 import type { BrowserManager } from '../browser-manager'
@@ -25,7 +25,7 @@ export interface PreviewIpcDeps {
 export function registerPreviewIpc(deps: PreviewIpcDeps): void {
 let previewCache: PreviewEntry[] = []
 
-ipcMain.handle('aster:preview:get', async (_event, tabId: number) => {
+handleIpc('aster:preview:get', ['shell'], async (_event, tabId: number) => {
   const manager = deps.managerOfTab(tabId)
   if (!manager) return null
   const info = manager.getTab(tabId)

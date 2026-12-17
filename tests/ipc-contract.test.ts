@@ -59,7 +59,7 @@ test('every contract channel is invoked by the preload', () => {
 
 test('every contract channel has a handler in the main process', () => {
   const sources = handlerSources()
-  const missing = contractChannels().filter((name) => !sources.some((source) => source.includes(`handle('${name}'`)))
+  const missing = contractChannels().filter((name) => !sources.some((source) => source.includes(`handleIpc('${name}'`)))
   assert.deepEqual(missing, [], 'these channels are in the contract but nothing serves them')
 })
 

@@ -24,7 +24,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { SignIns } from '../sign-ins'
 
@@ -34,20 +34,20 @@ export interface SignInsIpcDeps {
 }
 
 export function registerSignInsIpc(deps: SignInsIpcDeps): void {
-ipcMain.handle('aster:signins:list', () => deps.signIns()?.rows() ?? [])
-ipcMain.handle('aster:signins:remove', (_event, site: string) => deps.signIns()?.remove(site) ?? [])
-ipcMain.handle('aster:signins:check', async (_event, site?: string) => {
+handleIpc('aster:signins:list', ['shell'], () => deps.signIns()?.rows() ?? [])
+handleIpc('aster:signins:remove', ['shell'], (_event, site: string) => deps.signIns()?.remove(site) ?? [])
+handleIpc('aster:signins:check', ['shell'], async (_event, site?: string) => {
   const tracker = deps.signIns()
   if (tracker === null) return []
   if (typeof site === 'string' && site !== '') await tracker.checkSite(site)
   else await tracker.scan()
   return tracker.rows()
 })
-ipcMain.handle('aster:signins:renew', (_event, site: string) => deps.signIns()?.renewNow(site) ?? [])
-ipcMain.handle('aster:signins:keepAlive', (_event, site: string, keepAlive: boolean) =>
+handleIpc('aster:signins:renew', ['shell'], (_event, site: string) => deps.signIns()?.renewNow(site) ?? [])
+handleIpc('aster:signins:keepAlive', ['shell'], (_event, site: string, keepAlive: boolean) =>
   deps.signIns()?.setKeepAlive(site, keepAlive === true) ?? []
 )
-ipcMain.handle('aster:signins:open', (_event, site: string) => {
+handleIpc('aster:signins:open', ['shell'], (_event, site: string) => {
   deps.signIns()?.open(site)
   return true
 })

@@ -34,7 +34,7 @@
  * load - see the note at that call site. Handlers must exist before a renderer can invoke them.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 import type { Session } from 'electron'
 
 import type { ExtensionState, ExtensionResult } from '../../shared/extensions'
@@ -80,10 +80,10 @@ export interface ExtensionsIpcDeps {
 export function registerExtensionsIpc(deps: ExtensionsIpcDeps): void {
 // Extensions: one state shape for every call, so the surface never reads a list from one moment and
 // an error from another. A mutation returns the state it produced, not void.
-ipcMain.handle('aster:extensions:state', () => deps.extensionState())
+handleIpc('aster:extensions:state', ['shell'], () => deps.extensionState())
 // What the toolbar strip needs: the tab the buttons act on (a webContents id, which is what the
 // library's <browser-action> element expects) and the pinned extensions in pin order.
-ipcMain.handle('aster:extensions:toolbar', (event) => {
+handleIpc('aster:extensions:toolbar', ['shell'], (event) => {
   // Extensions are not visible in a private or Little window: the buttons would act on the primary
   // window's tab, which is a control for a page the person is not looking at.
   const context = deps.contextOfEvent(event)
@@ -113,7 +113,7 @@ ipcMain.handle('aster:extensions:toolbar', (event) => {
     partition: deps.pageSession() === deps.defaultSession ? null : deps.webSessionPartition()
   }
 })
-ipcMain.handle('aster:extensions:setEnabled', async (_event, id: string, enabled: boolean) => {
+handleIpc('aster:extensions:setEnabled', ['shell'], async (_event, id: string, enabled: boolean) => {
   try {
     await deps.extensions()?.setEnabled(id, enabled)
   } catch (error) {
@@ -124,11 +124,11 @@ ipcMain.handle('aster:extensions:setEnabled', async (_event, id: string, enabled
   }
   return deps.extensionState()
 })
-ipcMain.handle('aster:extensions:setPinned', (_event, id: string, pinned: boolean) => {
+handleIpc('aster:extensions:setPinned', ['shell'], (_event, id: string, pinned: boolean) => {
   deps.extensions()?.setPinned(id, pinned)
   return deps.extensionState()
 })
-ipcMain.handle('aster:extensions:remove', async (_event, id: string) => {
+handleIpc('aster:extensions:remove', ['shell'], async (_event, id: string) => {
   try {
     await deps.extensions()?.uninstall(id)
   } catch (error) {
@@ -139,27 +139,27 @@ ipcMain.handle('aster:extensions:remove', async (_event, id: string) => {
   }
   return deps.extensionState()
 })
-ipcMain.handle('aster:extensions:loadUnpacked', () =>
+handleIpc('aster:extensions:loadUnpacked', ['shell'], () =>
   deps.extensionInstallTarget(async (target) => {
     const folder = await pickFolder(target)
     return folder === null ? { code: 'cancelled' } : loadUnpackedFolder(target, folder)
   })
 )
-ipcMain.handle('aster:extensions:installFile', () =>
+handleIpc('aster:extensions:installFile', ['shell'], () =>
   deps.extensionInstallTarget(async (target) => {
     const file = await pickPackage(target)
     return file === null ? { code: 'cancelled' } : installPackageFile(target, file)
   })
 )
-ipcMain.handle('aster:extensions:reload', (_event, id: string) =>
+handleIpc('aster:extensions:reload', ['shell'], (_event, id: string) =>
   deps.extensionInstallTarget((target) => reloadUnpacked(target, id))
 )
-ipcMain.handle('aster:extensions:openOptions', (event, id: string) => {
+handleIpc('aster:extensions:openOptions', ['shell'], (event, id: string) => {
   const url = deps.extensions()?.optionsUrl(id) ?? null
   if (url === null) return null
   return deps.browserFor(event)?.createTab({ url, active: true }) ?? null
 })
-ipcMain.handle('aster:extensions:answerPrompt', (_event, id: string, allowed: boolean) => {
+handleIpc('aster:extensions:answerPrompt', ['shell'], (_event, id: string, allowed: boolean) => {
   deps.settleExtensionPrompt(id, allowed)
   return deps.extensionState()
 })
@@ -169,7 +169,7 @@ ipcMain.handle('aster:extensions:answerPrompt', (_event, id: string, allowed: bo
  * A test hook, off unless ASTER_TEST_HOOKS=1, and it goes through the same prompt and the same load
  * path as the dialog: a hook that skipped the prompt would verify a flow the product does not have.
  */
-ipcMain.handle('aster:extensions:testLoadFolder', (_event, folder: string) => {
+handleIpc('aster:extensions:testLoadFolder', ['shell'], (_event, folder: string) => {
   if (process.env.ASTER_TEST_HOOKS !== '1') throw new Error('test hooks are off')
   return deps.extensionInstallTarget((target) => loadUnpackedFolder(target, folder))
 })

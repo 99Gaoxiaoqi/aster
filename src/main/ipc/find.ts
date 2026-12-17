@@ -25,7 +25,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BrowserManager } from '../browser-manager'
 
@@ -42,7 +42,7 @@ export interface FindIpcDeps {
 }
 
 export function registerFindIpc(deps: FindIpcDeps): void {
-ipcMain.handle('aster:find:start', (event, text: unknown, options: unknown) => {
+handleIpc('aster:find:start', ['shell'], (event, text: unknown, options: unknown) => {
   const manager = deps.browserFor(event)
   const query = typeof text === 'string' ? text : ''
   const wc = manager?.pages.activeWebContents() ?? null
@@ -70,7 +70,7 @@ ipcMain.handle('aster:find:start', (event, text: unknown, options: unknown) => {
   return { started: true, reason: '' }
 })
 
-ipcMain.handle('aster:find:stop', (event) => {
+handleIpc('aster:find:stop', ['shell'], (event) => {
   const manager = deps.browserFor(event)
   const wc = manager?.pages.activeWebContents() ?? null
   if (wc === null) return false

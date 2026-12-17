@@ -20,7 +20,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 export interface DefaultBrowserIpcDeps {
   /** Electron's `app`. */
@@ -30,7 +30,7 @@ export interface DefaultBrowserIpcDeps {
 }
 
 export function registerDefaultBrowserIpc(deps: DefaultBrowserIpcDeps): void {
-ipcMain.handle('aster:defaultBrowser:status', () => {
+handleIpc('aster:defaultBrowser:status', ['shell'], () => {
   if (process.platform !== 'win32') return { answer: 'unknown' as const, detail: '这个平台还没有实现判定' }
   try {
     // Electron asks the OS directly (measured 0ms on this machine); the old `reg query`
@@ -41,7 +41,7 @@ ipcMain.handle('aster:defaultBrowser:status', () => {
   }
 })
 
-ipcMain.handle('aster:defaultBrowser:open', () => {
+handleIpc('aster:defaultBrowser:open', ['shell'], () => {
   if (process.platform !== 'win32') return { opened: false }
   // The documented scheme: it opens Settings at this app's default-apps page. It cannot select the
   // app, and pretending otherwise would be the same lie as a fake success above.

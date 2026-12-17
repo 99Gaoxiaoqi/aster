@@ -75,7 +75,7 @@ test('the handler registers an interval, and replaces one before making a new on
   // object literal inside it - a lazy non-greedy stop at the first `})` truncated the body to two
   // lines and the interval check looked at prose, not code. Anchored instead on the closing shape
   // this handler actually ends with.
-  const handler = /ipcMain\.handle\(\s*'aster:cpu:watch'[\s\S]*?return undefined\s*\}\)/.exec(main)
+  const handler = /handleIpc\(\s*'aster:cpu:watch'[\s\S]*?return undefined\s*\}\)/.exec(main)
   assert.ok(handler !== null, "the aster:cpu:watch handler is missing from src/main/index.ts - the wiring test above would also catch it, but this one names the interval")
   assert.match(handler[0], /setInterval\(/, 'the handler never starts a sampler interval')
   assert.match(handler[0], /\.close\(\)/, 'the handler never closes a previous interval, so every re-call stacks another sampler')

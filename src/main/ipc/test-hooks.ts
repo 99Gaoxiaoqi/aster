@@ -16,7 +16,8 @@
  * synchronous stretch as the first page load.
  */
 
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow } from 'electron'
+import { handleIpc } from '../ipc-handle'
 import { writeFileSync } from 'node:fs'
 
 import type { BrowserManager } from '../browser-manager'
@@ -36,7 +37,7 @@ export function registerTestHooksIpc(deps: TestHooksIpcDeps): void {
 // renders. Registered only under ASTER_TEST_HOOKS=1: with the variable unset the channel
 // does not exist and invoke rejects, which is what makes the hook provably absent.
 if (process.env.ASTER_TEST_HOOKS === '1') {
-  ipcMain.handle('aster:tabs:debugTakeOver', (event, id: number) => deps.browserFor(event)?.takeOverTab(id) ?? null)
+  handleIpc('aster:tabs:debugTakeOver', ['shell'], (event, id: number) => deps.browserFor(event)?.takeOverTab(id) ?? null)
 }
 }
 

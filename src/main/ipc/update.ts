@@ -12,7 +12,8 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain, net } from 'electron'
+import { net } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { describeVerdict, verdictFor } from '../update'
 
@@ -22,7 +23,7 @@ export interface UpdateIpcDeps {
 }
 
 export function registerUpdateIpc(deps: UpdateIpcDeps): void {
-ipcMain.handle('aster:update:check', async (_event, feedUrl: unknown, current: unknown) => {
+handleIpc('aster:update:check', ['shell'], async (_event, feedUrl: unknown, current: unknown) => {
   const url = typeof feedUrl === 'string' ? feedUrl.trim() : ''
   const version = typeof current === 'string' && current.trim() !== '' ? current.trim() : deps.app.getVersion()
   let parsed: URL | null = null

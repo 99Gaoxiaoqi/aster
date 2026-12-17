@@ -19,7 +19,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { SpacesStore } from '../spaces-store'
 
@@ -39,23 +39,23 @@ export interface SpacesIpcDeps {
 }
 
 export function registerSpacesIpc(deps: SpacesIpcDeps): void {
-ipcMain.handle('aster:spaces:state', () => deps.spaces()?.state() ?? null)
-ipcMain.handle('aster:spaces:create', (_event, name: string, colour: string) => {
+handleIpc('aster:spaces:state', ['shell'], () => deps.spaces()?.state() ?? null)
+handleIpc('aster:spaces:create', ['shell'], (_event, name: string, colour: string) => {
   const made = deps.spaces()?.create(name, colour) ?? null
   if (made !== null) deps.broadcast({ type: 'profiles', profiles: deps.profileState().profiles })
   return made
 })
-ipcMain.handle('aster:spaces:rename', (_event, id: string, name: string) => deps.spaces()?.rename(id, name) ?? null)
-ipcMain.handle('aster:spaces:remove', (_event, id: string) => {
+handleIpc('aster:spaces:rename', ['shell'], (_event, id: string, name: string) => deps.spaces()?.rename(id, name) ?? null)
+handleIpc('aster:spaces:remove', ['shell'], (_event, id: string) => {
   const removed = deps.spaces()?.remove(id) ?? false
   if (removed) deps.broadcast({ type: 'profiles', profiles: deps.profileState().profiles })
   return removed
 })
-ipcMain.handle('aster:spaces:activate', (_event, id: string) => deps.spaces()?.activate(id) ?? null)
-ipcMain.handle('aster:spaces:remember', (_event, id: string, urls: string[], activeIndex: number) =>
+handleIpc('aster:spaces:activate', ['shell'], (_event, id: string) => deps.spaces()?.activate(id) ?? null)
+handleIpc('aster:spaces:remember', ['shell'], (_event, id: string, urls: string[], activeIndex: number) =>
   deps.spaces()?.remember(id, urls, activeIndex) ?? null
 )
-ipcMain.handle('aster:spaces:setProfile', (_event, id: string, profileId: string) => {
+handleIpc('aster:spaces:setProfile', ['shell'], (_event, id: string, profileId: string) => {
   const moved = deps.spaces()?.setProfile(id, profileId) ?? null
   if (moved !== null) deps.broadcast({ type: 'profiles', profiles: deps.profileState().profiles })
   return moved

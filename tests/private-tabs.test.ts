@@ -72,7 +72,7 @@ test('the action and its channel agree, which is what makes the key work', () =>
     if (name.endsWith('.ts')) handlers.push(source(`src/main/ipc/${name}`))
   }
   const main = handlers.join('\n')
-  assert.match(main, /handle\('aster:tabs:newPrivate'/, 'no handler for the private-tab action')
+  assert.match(main, /handleIpc\('aster:tabs:newPrivate'/, 'no handler for the private-tab action')
   assert.match(source('src/shared/actions.ts'), /id: 'tabs:newPrivate'/, 'the action is gone from the table')
 })
 

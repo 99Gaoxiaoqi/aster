@@ -23,7 +23,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { MediaQuality } from '../../shared/media'
 import type { BrowserManager } from '../browser-manager'
@@ -37,11 +37,11 @@ export interface MediaIpcDeps {
 }
 
 export function registerMediaIpc(deps: MediaIpcDeps): void {
-ipcMain.handle('aster:media:list', (event, tabId?: number) => {
+handleIpc('aster:media:list', ['shell'], (event, tabId?: number) => {
   const id = tabId ?? deps.browserFor(event)?.activeTab()?.id
   return id === undefined ? [] : deps.mediaManager()?.list(id) ?? []
 })
-ipcMain.handle('aster:media:download', async (_event, tabId: number, itemId: string, quality: MediaQuality) => {
+handleIpc('aster:media:download', ['shell'], async (_event, tabId: number, itemId: string, quality: MediaQuality) => {
   const manager = deps.mediaManager()
   if (manager === null) return { ok: false, error: 'Media downloads are not available.' }
   try {
@@ -51,5 +51,5 @@ ipcMain.handle('aster:media:download', async (_event, tabId: number, itemId: str
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
 })
-ipcMain.handle('aster:media:tools', () => deps.mediaManager()?.toolsState() ?? { ready: false, installing: null, versions: {} })
+handleIpc('aster:media:tools', ['shell'], () => deps.mediaManager()?.toolsState() ?? { ready: false, installing: null, versions: {} })
 }

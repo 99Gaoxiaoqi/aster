@@ -21,7 +21,7 @@
  * explains why they are two channels travelled with them.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BookmarkStore } from '../bookmark-store'
 import type { HistoryListRow } from '../history-import'
@@ -44,12 +44,12 @@ export interface HistoryIpcDeps {
 }
 
 export function registerHistoryIpc(deps: HistoryIpcDeps): void {
-ipcMain.handle('aster:history:list', (_event, options: { query?: string; limit?: number } = {}) => {
+handleIpc('aster:history:list', ['shell'], (_event, options: { query?: string; limit?: number } = {}) => {
   // The display merge, not the store's stream: imported visits were appended to their own file and the store
   // never reads it. `suggest` below stays on the raw store - see the note on `historyListRows`.
   return deps.historyListRows(options).rows
 })
-ipcMain.handle('aster:history:suggest', (_event, options: { query?: string; limit?: number } = {}) => {
+handleIpc('aster:history:suggest', ['shell'], (_event, options: { query?: string; limit?: number } = {}) => {
   return deps.currentStores().history.suggest(options)
 })
 }

@@ -87,9 +87,9 @@ test('the prompt handler decides the site through siteOfTab, not from the URL al
   const root = process.env.ASTER_REPO_ROOT ?? ''
   assert.notEqual(root, '', 'ASTER_REPO_ROOT is required for the wiring assertion')
   const main = mainHandlerSources(root)
-  const start = main.indexOf("ipcMain.handle('aster:agent:prompt'")
+  const start = main.indexOf("handleIpc('aster:agent:prompt'")
   assert.ok(start >= 0, 'the prompt handler was not found')
-  const handler = main.slice(start, main.indexOf("ipcMain.handle('aster:agent:stop'", start))
+  const handler = main.slice(start, main.indexOf("handleIpc('aster:agent:stop'", start))
 
   // The sender's own manager: `router.listTabs()` flattens regular windows only, so asking it would
   // answer "no such tab, not private" for exactly the tab this is about, and the leak would return

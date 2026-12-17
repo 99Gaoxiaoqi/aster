@@ -24,7 +24,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -53,7 +53,7 @@ export interface KeybindingsIpcDeps {
 }
 
 export function registerKeybindingsIpc(deps: KeybindingsIpcDeps): void {
-ipcMain.handle('aster:keybindings:get', () => {
+handleIpc('aster:keybindings:get', ['shell'], () => {
   const table = ACTIONS.filter((action) => action.accelerator !== null).map((action) => ({
     id: action.id,
     label: action.label,
@@ -63,7 +63,7 @@ ipcMain.handle('aster:keybindings:get', () => {
   return { table, collisions: collisions(deps.keyOverrides()) }
 })
 
-ipcMain.handle('aster:keybindings:save', (_event, raw: unknown) => {
+handleIpc('aster:keybindings:save', ['shell'], (_event, raw: unknown) => {
   const { overrides, problems } = sanitizeOverrides(raw)
   const problem = overrideProblem(overrides)
   if (problem !== null) return { saved: false, reason: problem, problems }

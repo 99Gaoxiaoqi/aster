@@ -95,8 +95,8 @@ test('the capture script is installed again once the new document exists', () =>
 })
 
 test('a private window cannot open a recording', () => {
-  const text = mainFiles().find((file) => file.includes("ipcMain.handle('aster:skills:record'")) ?? ''
-  const at = text.indexOf("ipcMain.handle('aster:skills:record'")
+  const text = mainFiles().find((file) => file.includes("handleIpc('aster:skills:record'")) ?? ''
+  const at = text.indexOf("handleIpc('aster:skills:record'")
   assert.ok(at > 0, 'the record handler moved; update this check')
   const body = text.slice(at, text.indexOf('\n  })', at))
   assert.ok(body.includes("context.kind !== 'regular'"), 'the window kind decides, not a second flag')

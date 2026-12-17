@@ -16,7 +16,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BrowserManager } from '../browser-manager'
 
@@ -26,5 +26,5 @@ export interface AgentPresenceIpcDeps {
 }
 
 export function registerAgentPresenceIpc(deps: AgentPresenceIpcDeps): void {
-ipcMain.handle('aster:agent:presence', (event) => deps.browserFor(event)?.presenceSnapshot() ?? { seq: 0, tabs: {} })
+handleIpc('aster:agent:presence', ['shell'], (event) => deps.browserFor(event)?.presenceSnapshot() ?? { seq: 0, tabs: {} })
 }

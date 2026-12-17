@@ -18,7 +18,6 @@
  * `onCreated` depends on the wake-up.
  */
 import {
-  ipcMain,
   webContents as allWebContents,
   type IpcMainInvokeEvent,
   type Session
@@ -31,6 +30,7 @@ import type { Visit } from '../history-store'
 import { bookmarkEvents } from './bookmarks'
 import { topSites } from './history'
 import type { LocalManifest } from './manifest'
+import { handleIpc } from '../ipc-handle'
 import { ManagementShim } from './shims-management'
 import type { Caller, ShimsHost } from './shims-host'
 
@@ -56,8 +56,8 @@ export class ExtensionShims extends ManagementShim {
     this.host.session.registerPreloadScript({ id: 'aster-crx-shims-frame', type: 'frame', filePath: preloadPath })
     if (!ExtensionShims.handling) {
       ExtensionShims.handling = true
-      // Extension pages (frames) answer on the global ipcMain.
-      ipcMain.handle(CRX_INVOKE, (event, method: unknown, args: unknown) => {
+      // Extension pages (frames) answer on the global ipcMain; the gate admits only extension frames.
+      handleIpc(CRX_INVOKE, ['extension'], (event, method: unknown, args: unknown) => {
         const shims = ExtensionShims.bySession.get(event.sender.session)
         if (shims === undefined) throw new Error('Not an extension context')
         return shims.invoke(

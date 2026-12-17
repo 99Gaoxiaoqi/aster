@@ -46,7 +46,7 @@ test('every remote channel is both invoked by the preload and handled by main', 
   const main = handlers.join('\n')
   for (const channel of CHANNELS) {
     assert.ok(preload.includes(`invoke('${channel}'`), `${channel}: the preload never invokes it`)
-    assert.ok(main.includes(`handle('${channel}'`), `${channel}: nothing serves it`)
+    assert.ok(main.includes(`handleIpc('${channel}'`), `${channel}: nothing serves it`)
   }
   // A channel name that exists in a family file nobody calls serves nothing. The scan above only
   // proves the name is written somewhere; this proves the file it lives in is registered. Since

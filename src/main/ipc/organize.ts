@@ -19,7 +19,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { OrganizeSessions, type OrganizePort } from '../tab-organizer'
 import type { AgentHost } from '../agent-host'
@@ -68,7 +68,7 @@ const organizePortOnce = (manager: BrowserManager): OrganizePort => {
   return made
 }
 
-ipcMain.handle('aster:organize:suggest', async (event) => {
+handleIpc('aster:organize:suggest', ['shell'], async (event) => {
   const target = deps.browserFor(event)
   if (target === null) return { ok: false, reason: 'no-tabs' }
   return organizeSessions.suggest(organizePortOnce(target), async (request) => {
@@ -78,11 +78,11 @@ ipcMain.handle('aster:organize:suggest', async (event) => {
     return (await agent.organizeTabs(request)).text
   })
 })
-ipcMain.handle('aster:organize:apply', (event) => {
+handleIpc('aster:organize:apply', ['shell'], (event) => {
   const target = deps.browserFor(event)
   return target === null ? { ok: false, reason: 'no-tabs' } : organizeSessions.apply(organizePortOnce(target))
 })
-ipcMain.handle('aster:organize:undo', (event) => {
+handleIpc('aster:organize:undo', ['shell'], (event) => {
   const target = deps.browserFor(event)
   return target === null ? { ok: false, restored: 0 } : organizeSessions.undo(organizePortOnce(target))
 })

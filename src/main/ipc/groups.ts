@@ -20,7 +20,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BrowserManager } from '../browser-manager'
 
@@ -30,12 +30,12 @@ export interface GroupsIpcDeps {
 }
 
 export function registerGroupsIpc(deps: GroupsIpcDeps): void {
-ipcMain.handle('aster:groups:list', (event) => deps.browserFor(event)?.listGroups() ?? [])
-ipcMain.handle('aster:groups:create', (event, name: string, color: string) => deps.browserFor(event)?.createGroup(name, color) ?? null)
-ipcMain.handle('aster:groups:setName', (event, id: string, name: string) => deps.browserFor(event)?.renameGroup(id, name) ?? [])
-ipcMain.handle('aster:groups:setColor', (event, id: string, color: string) => deps.browserFor(event)?.setGroupColor(id, color) ?? [])
-ipcMain.handle('aster:groups:setCollapsed', (event, id: string, collapsed: boolean) =>
+handleIpc('aster:groups:list', ['shell'], (event) => deps.browserFor(event)?.listGroups() ?? [])
+handleIpc('aster:groups:create', ['shell'], (event, name: string, color: string) => deps.browserFor(event)?.createGroup(name, color) ?? null)
+handleIpc('aster:groups:setName', ['shell'], (event, id: string, name: string) => deps.browserFor(event)?.renameGroup(id, name) ?? [])
+handleIpc('aster:groups:setColor', ['shell'], (event, id: string, color: string) => deps.browserFor(event)?.setGroupColor(id, color) ?? [])
+handleIpc('aster:groups:setCollapsed', ['shell'], (event, id: string, collapsed: boolean) =>
   deps.browserFor(event)?.setGroupCollapsed(id, collapsed) ?? []
 )
-ipcMain.handle('aster:groups:remove', (event, id: string) => deps.browserFor(event)?.removeGroup(id) ?? [])
+handleIpc('aster:groups:remove', ['shell'], (event, id: string) => deps.browserFor(event)?.removeGroup(id) ?? [])
 }

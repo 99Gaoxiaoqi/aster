@@ -40,7 +40,7 @@
  * load (see the note at that call site). Every handler has to exist before a renderer can invoke it.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 import { join } from 'node:path'
 
 import type { PromptRequest } from '../../shared/types'
@@ -74,7 +74,7 @@ export interface AgentIpcDeps {
 }
 
 export function registerAgentIpc(deps: AgentIpcDeps): void {
-ipcMain.handle('aster:agent:prompt', (event, request: PromptRequest) => {
+handleIpc('aster:agent:prompt', ['shell'], (event, request: PromptRequest) => {
   // The site is filled here, not by the renderer: main knows which page the tab has actually loaded,
   // and the suggestion ledger counts requests per site from the record rather than from the message.
   // A private page contributes nothing here - `siteOfTab` is where that promise is kept, because this
@@ -104,7 +104,7 @@ ipcMain.handle('aster:agent:prompt', (event, request: PromptRequest) => {
     return answer
   })
 })
-ipcMain.handle('aster:agent:stop', async () => {
+handleIpc('aster:agent:stop', ['shell'], async () => {
   // Settle, stop, settle again - and every word of that is load-bearing.
   //
   // The first settle is what the person sees: the child takes about two seconds to acknowledge a stop, and a
@@ -119,7 +119,7 @@ ipcMain.handle('aster:agent:stop', async () => {
   const after = deps.browserRouter()?.settlePresenceAfterStop() ?? 0
   return before + after
 })
-ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; index: number }) =>
+handleIpc('aster:agent:stopSubagent', ['shell'], (_event, input: { callId: string; index: number }) =>
   deps.agent()?.stopSubagent(input) ?? false
 )
 /**
@@ -131,7 +131,7 @@ ipcMain.handle('aster:agent:stopSubagent', (_event, input: { callId: string; ind
  * carries the reasoning; it lives outside this file so the refused-switch case can be tested without
  * an Electron runtime.
  */
-ipcMain.handle('aster:agent:switchEngine', async (_event, input: { engineId: string; model: string; effort?: string | null }) => {
+handleIpc('aster:agent:switchEngine', ['shell'], async (_event, input: { engineId: string; model: string; effort?: string | null }) => {
   // Captured here: the module-level store is a `let`, and a closure that read it later would not be
   // the one this switch started with.
   const store = deps.settings()
@@ -156,15 +156,15 @@ ipcMain.handle('aster:agent:switchEngine', async (_event, input: { engineId: str
     }
   })
 })
-ipcMain.handle('aster:agent:sendNow', (_event, id: string) => deps.agent()?.sendNow(id))
-ipcMain.handle('aster:agent:state', () => deps.agent()?.state())
+handleIpc('aster:agent:sendNow', ['shell'], (_event, id: string) => deps.agent()?.sendNow(id))
+handleIpc('aster:agent:state', ['shell'], () => deps.agent()?.state())
 // The explicit re-ask for CLI detection: a person who just installed a command must not wait out a cache.
-ipcMain.handle('aster:agent:refreshEngines', () => deps.agent()?.refreshEngines() ?? null)
-ipcMain.handle('aster:agent:chats', () => deps.agent()?.chats() ?? [])
-ipcMain.handle('aster:agent:chatNew', () => deps.agent()?.chatNew())
-ipcMain.handle('aster:agent:chatOpen', (_event, id: string) => deps.agent()?.chatOpen(id))
-ipcMain.handle('aster:agent:chatRename', (_event, id: string, name: string) => deps.agent()?.chatRename(id, name))
-ipcMain.handle('aster:agent:chatDelete', async (_event, id: string) => {
+handleIpc('aster:agent:refreshEngines', ['shell'], () => deps.agent()?.refreshEngines() ?? null)
+handleIpc('aster:agent:chats', ['shell'], () => deps.agent()?.chats() ?? [])
+handleIpc('aster:agent:chatNew', ['shell'], () => deps.agent()?.chatNew())
+handleIpc('aster:agent:chatOpen', ['shell'], (_event, id: string) => deps.agent()?.chatOpen(id))
+handleIpc('aster:agent:chatRename', ['shell'], (_event, id: string, name: string) => deps.agent()?.chatRename(id, name))
+handleIpc('aster:agent:chatDelete', ['shell'], async (_event, id: string) => {
   // The folder belongs to the conversation: one delete, one cleanup. Kept synchronous before the
   // agent's answer so a renderer that reloads immediately cannot re-read a half-deleted draft.
   clearDraftMedia(join(deps.userDataDir(), DRAFT_MEDIA_ROOT), id)
@@ -179,7 +179,7 @@ ipcMain.handle('aster:agent:chatDelete', async (_event, id: string) => {
   return next
 })
 // A branch copies the conversation up to one reply into a new chat; the source keeps its own file.
-ipcMain.handle('aster:agent:chatBranch', (_event, messageId: string, chatId?: string) =>
+handleIpc('aster:agent:chatBranch', ['shell'], (_event, messageId: string, chatId?: string) =>
   deps.agent()?.chatBranch(messageId, chatId)
 )
 }
