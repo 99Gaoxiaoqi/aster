@@ -9,10 +9,12 @@
  *
  * Sessions are per conversation. The first turn opens a session with an id Aster chooses, later
  * turns `--resume` it, so the CLI keeps the context it built (including its tool results) instead of
- * being re-read the transcript every message. Where a session cannot be resumed - it was pruned, a
- * different CLI was used in between, the CLI was reinstalled - the turn falls back to a fresh session
- * fed the full transcript. The fallback is one retry, and it is what makes "the chat still works"
- * true rather than a promise.
+ * being re-read the transcript every message. The host's optional `nativeSessions` store persists
+ * that id beside the chat record, so a fresh process can resume it after an app restart; the
+ * in-memory map is only a cache. Where a session cannot be resumed - it was pruned, a different CLI
+ * was used in between, the CLI was reinstalled - the turn forgets that id and falls back to a fresh
+ * session fed the full transcript. The fallback is one retry, and it is what makes "the chat still
+ * works" true rather than a promise.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -21,7 +23,7 @@ import { join } from 'node:path'
 import { CLAUDE_ENGINE } from '../../shared/engines'
 import type { EngineModelInfo } from '../../shared/engines'
 import type { StoredWireMessage } from '../chat-store'
-import type { AgentEngine, EngineTurnRequest, EngineTurnResult, ToolFunctionSpec } from './contract'
+import type { AgentEngine, CliNativeSessionStore, EngineTurnRequest, EngineTurnResult, ToolFunctionSpec } from './contract'
 import type { ToolEndpoint, ToolEndpointHost } from '../tool-endpoint'
 import { startToolEndpoint } from '../tool-endpoint'
 
@@ -41,6 +43,8 @@ export interface CliEngineHost extends ToolEndpointHost {
   /** The Electron binary, run with `ELECTRON_RUN_AS_NODE=1` as the bridge's node. */
   execPath: string
   platform?: NodeJS.Platform
+  /** Optional durable storage for CLI-native conversation ids. */
+  nativeSessions?: CliNativeSessionStore
 }
 
 interface CliEvent {
@@ -508,7 +512,7 @@ export const createCliEngine = (
   completeTurn: async (request: EngineTurnRequest): Promise<EngineTurnResult> => {
     const startedAt = Date.now()
     const key = sessionKey(runtime.id, request.conversationId)
-    const kept = sessions.get(key)
+    const kept = sessions.get(key) ?? host.nativeSessions?.read(runtime.id, request.conversationId)
     const prompt = kept === undefined ? transcriptPrompt(request.history) : latestUserPrompt(request.history)
     let outcome: CliRunOutcome
     try {
@@ -518,6 +522,7 @@ export const createCliEngine = (
       // with the transcript is the recovery; anything else is the real failure.
       if (kept === undefined || !isMissingSession(error)) throw error
       sessions.delete(key)
+      host.nativeSessions?.forget(runtime.id, request.conversationId)
       outcome = await runOnce(
         runtime,
         host,
@@ -528,20 +533,32 @@ export const createCliEngine = (
         options
       )
     }
-    if (outcome.sessionId !== undefined) sessions.set(key, outcome.sessionId)
+    if (outcome.sessionId !== undefined) {
+      sessions.set(key, outcome.sessionId)
+      host.nativeSessions?.write(runtime.id, request.conversationId, outcome.sessionId)
+    }
     return { content: outcome.text, toolCalls: [], startedAt }
   }
 })
 
 /** Forget a conversation's CLI session (a chat deleted, or its engine changed away and back). */
-export const forgetCliSession = (engineId: string, conversationId: string): void => {
+export const forgetCliSession = (
+  engineId: string,
+  conversationId: string,
+  nativeSessions?: CliNativeSessionStore
+): void => {
   sessions.delete(sessionKey(engineId, conversationId))
+  nativeSessions?.forget(engineId, conversationId)
 }
 
 /** Forget both the conversation's session and the skill writer's background session. */
-export const forgetChatCliSessions = (engineIds: Iterable<string>, chatId: string): void => {
+export const forgetChatCliSessions = (
+  engineIds: Iterable<string>,
+  chatId: string,
+  nativeSessions?: CliNativeSessionStore
+): void => {
   for (const engineId of engineIds) {
-    forgetCliSession(engineId, chatId)
+    forgetCliSession(engineId, chatId, nativeSessions)
     forgetCliSession(engineId, skillConversationId(chatId))
   }
 }

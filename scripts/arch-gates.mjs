@@ -312,7 +312,9 @@ const GRANDFATHERED = new Map([
   // 1169 -> 1165 in the Lane B pi SDK cutover: chat-file helpers, the system prompt and the pi failure
   // classifier left the entry point for `pi/chat-files.ts`, `system-prompt.ts` and `pi/runtime-failure.ts`.
   // 1165 -> 1201 in #235: the per-chat queue port, in-place retry, and queue-removal wiring.
-  ['agent/index.ts', 1201],
+  // 1201 -> 1213 in #237: the durable CLI native-session adapter is wired into the CLI host and the two
+  // forget paths without adding a field to ChatRuntime or changing the agent protocol.
+  ['agent/index.ts', 1213],
   ['renderer/src/messages.ts', 1965],
   ['renderer/src/agent-panel.tsx', 1001]
 ])

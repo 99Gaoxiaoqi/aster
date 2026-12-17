@@ -3,9 +3,11 @@
  *
  * Each chat is `<chatsDirectory>/<chatId>.jsonl`, written only by the agent process and read by the
  * main process through the pure shared projection. Legacy `.json` chats stay readable as read-only
- * records until the migration moves them; backups live under `legacy/` and are never listed.
+ * records until the migration moves them; backups live under `legacy/` and are never listed. CLI
+ * native session ids live in optional sidecars under `native-sessions/<chatId>.json`, so old chat
+ * records need no new field and a missing sidecar simply means "start a fresh CLI session".
  */
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { SessionManager } from '@earendil-works/pi-coding-agent'
@@ -23,6 +25,13 @@ import { migrateLegacyChats, readLegacyChatView, type LegacyMigrationResult } fr
 
 const CHAT_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/
 const SESSION_VERSION = 3
+const NATIVE_SESSION_VERSION = 1
+const NATIVE_SESSIONS_DIRECTORY = 'native-sessions'
+
+interface NativeSessionsFile {
+  version?: number
+  sessions?: Record<string, string>
+}
 
 export interface ChatSessionStoreOptions {
   directory: string
@@ -80,6 +89,45 @@ export class ChatSessionStore {
 
   private legacyFileFor(id: string): string {
     return join(this.directory, `${id}.json`)
+  }
+
+  private nativeSessionsFileFor(id: string): string {
+    return join(this.directory, NATIVE_SESSIONS_DIRECTORY, `${id}.json`)
+  }
+
+  private readNativeSessions(id: string): Record<string, string> {
+    try {
+      const raw: unknown = JSON.parse(readFileSync(this.nativeSessionsFileFor(id), 'utf8'))
+      if (raw === null || typeof raw !== 'object') return {}
+      const sessions = (raw as NativeSessionsFile).sessions
+      if (sessions === null || typeof sessions !== 'object') return {}
+      const valid: Record<string, string> = {}
+      for (const [engineId, sessionId] of Object.entries(sessions)) {
+        if (typeof sessionId === 'string' && sessionId.length > 0) valid[engineId] = sessionId
+      }
+      return valid
+    } catch {
+      return {}
+    }
+  }
+
+  private writeNativeSessions(id: string, sessions: Record<string, string>): void {
+    const entries = Object.entries(sessions).filter(([, sessionId]) => sessionId.length > 0)
+    if (entries.length === 0) {
+      this.removeNativeSessionsFile(id)
+      return
+    }
+    mkdirSync(join(this.directory, NATIVE_SESSIONS_DIRECTORY), { recursive: true })
+    const body: NativeSessionsFile = { version: NATIVE_SESSION_VERSION, sessions: Object.fromEntries(entries) }
+    writeFileSync(this.nativeSessionsFileFor(id), `${JSON.stringify(body)}\n`, { encoding: 'utf8', mode: 0o600 })
+  }
+
+  private removeNativeSessionsFile(id: string): void {
+    try {
+      unlinkSync(this.nativeSessionsFileFor(id))
+    } catch {
+      /* The sidecar is optional and already absent on a fresh or legacy chat. */
+    }
   }
 
   private async loadLive(id: string): Promise<PiChatRecord | null> {
@@ -202,6 +250,7 @@ export class ChatSessionStore {
     const filePath = this.fileFor(id)
     if (existsSync(filePath) || existsSync(this.legacyFileFor(id))) throw new Error('A chat with that id already exists.')
     mkdirSync(this.directory, { recursive: true })
+    this.removeNativeSessionsFile(id)
     const now = this.now()
     const timestamp = isoAt(now)
     const cleanName = name.trim().length > 0 ? name.trim() : 'New chat'
@@ -239,6 +288,7 @@ export class ChatSessionStore {
 
   delete(id: string): boolean {
     if (!isPiChatId(id)) return false
+    this.removeNativeSessionsFile(id)
     const filePath = this.fileFor(id)
     if (!existsSync(filePath)) return false
     try {
@@ -247,6 +297,38 @@ export class ChatSessionStore {
     } catch {
       return false
     }
+  }
+
+  /** The CLI's native session id saved for this chat and engine, if any. */
+  nativeSession(id: string, engineId: string): string | undefined {
+    if (!isPiChatId(id) || engineId.length === 0) return undefined
+    if (!existsSync(this.fileFor(id))) return undefined
+    return this.readNativeSessions(id)[engineId]
+  }
+
+  /** Persist a CLI session id after a successful turn; only live chat records are writable. */
+  rememberNativeSession(id: string, engineId: string, sessionId: string): void {
+    if (!isPiChatId(id) || engineId.length === 0 || sessionId.length === 0) return
+    if (!existsSync(this.fileFor(id))) return
+    const sessions = this.readNativeSessions(id)
+    if (sessions[engineId] === sessionId) return
+    sessions[engineId] = sessionId
+    this.writeNativeSessions(id, sessions)
+  }
+
+  /** Forget one engine's CLI session for a chat, removing the sidecar when it becomes empty. */
+  forgetNativeSession(id: string, engineId: string): void {
+    if (!isPiChatId(id) || engineId.length === 0) return
+    const sessions = this.readNativeSessions(id)
+    if (!(engineId in sessions)) return
+    delete sessions[engineId]
+    this.writeNativeSessions(id, sessions)
+  }
+
+  /** Forget every CLI session for a chat; a replaced or deleted chat must not resume one. */
+  forgetChatNativeSessions(id: string): void {
+    if (!isPiChatId(id)) return
+    this.removeNativeSessionsFile(id)
   }
 
   async branch(sourceId: string, messageId: string): Promise<PiChatRecord> {
