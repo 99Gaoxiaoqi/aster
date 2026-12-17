@@ -100,6 +100,19 @@ test('every shim call is checked against the caller’s manifest, not just the p
   assert.match(shims, /const CALLER_PATTERN = \/\^chrome-extension/, 'only a chrome-extension:// context may call')
 })
 
+test('the preload exposes its bridge only in chrome-extension frames', () => {
+  const gateAt = preload.indexOf("const extensionContext = location.protocol === 'chrome-extension:'")
+  assert.ok(gateAt >= 0, 'the extension protocol gate must exist')
+  const listenerAt = preload.indexOf('ipcRenderer.on(CRX_EVENT', gateAt)
+  const listenerGuardAt = preload.indexOf('if (extensionContext) {', gateAt)
+  assert.ok(listenerGuardAt >= 0 && listenerAt > listenerGuardAt, 'non-extension frames must not register the bridge listener')
+  const bottom = preload.slice(preload.indexOf('const processFlags'))
+  const guardAt = bottom.indexOf('if (extensionContext) {')
+  const exposeAt = bottom.indexOf("contextBridge.exposeInMainWorld('__asterCrxBridge'")
+  assert.ok(guardAt >= 0 && exposeAt > guardAt, 'non-extension frames must not receive the main-world bridge')
+  assert.equal(preload.match(/contextBridge\.exposeInMainWorld\('__asterCrxBridge'/g)?.length, 1)
+})
+
 test('the preload defines each API only when its permission is declared', () => {
   for (const permission of ['bookmarks', 'history', 'topSites', 'sessions', 'management']) {
     assert.match(preload, new RegExp(`permissions\\.includes\\('${permission}'\\)`))
