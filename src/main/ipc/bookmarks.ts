@@ -24,7 +24,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BookmarkStore } from '../bookmark-store'
 import type { BrowserManager } from '../browser-manager'
@@ -48,9 +48,9 @@ export interface BookmarksIpcDeps {
 }
 
 export function registerBookmarksIpc(deps: BookmarksIpcDeps): void {
-ipcMain.handle('aster:bookmarks:list', () => deps.currentStores().bookmarks.list())
-ipcMain.handle('aster:bookmarks:query', (_event, text: string) => deps.currentStores().bookmarks.query(text))
-ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
+handleIpc('aster:bookmarks:list', ['shell'], () => deps.currentStores().bookmarks.list())
+handleIpc('aster:bookmarks:query', ['shell'], (_event, text: string) => deps.currentStores().bookmarks.query(text))
+handleIpc('aster:bookmarks:add', ['shell'], (_event, url: string, title: string) => {
   const saved = deps.mutateBookmarks(deps.activeProfileId(), (store) => store.add(url, title))
   // The shell owns the feedback: a mini bar under the address bar, which does not leave the
   // window. The OS notification this used to fire interrupted whatever the person was doing and
@@ -60,13 +60,13 @@ ipcMain.handle('aster:bookmarks:add', (_event, url: string, title: string) => {
   }
   return saved
 })
-ipcMain.handle('aster:bookmarks:restore', (_event, bookmark: unknown, index: unknown) =>
+handleIpc('aster:bookmarks:restore', ['shell'], (_event, bookmark: unknown, index: unknown) =>
   deps.mutateBookmarks(deps.activeProfileId(), (store) =>
     store.restore(bookmark as Parameters<BookmarkStore['restore']>[0], Number(index))
   )
 )
-ipcMain.handle('aster:bookmarks:remove', (_event, url: string) =>
+handleIpc('aster:bookmarks:remove', ['shell'], (_event, url: string) =>
   deps.mutateBookmarks(deps.activeProfileId(), (store) => store.remove(url))
 )
-ipcMain.handle('aster:bookmarks:open', (event) => deps.browserFor(event)?.createTab({ url: 'aster://bookmarks' }) ?? null)
+handleIpc('aster:bookmarks:open', ['shell'], (event) => deps.browserFor(event)?.createTab({ url: 'aster://bookmarks' }) ?? null)
 }

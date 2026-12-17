@@ -20,7 +20,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { isSearchProvider, type SearchProviderId } from '../../shared/search'
 import type { AgentHost } from '../agent-host'
@@ -51,22 +51,22 @@ const asProvider = (value: unknown): SearchProviderId => {
 }
 
 export function registerSearchIpc(deps: SearchIpcDeps): void {
-ipcMain.handle('aster:search:state', () => deps.search()?.state() ?? null)
-ipcMain.handle('aster:search:setProvider', async (_event, provider: unknown) => {
+handleIpc('aster:search:state', ['shell'], () => deps.search()?.state() ?? null)
+handleIpc('aster:search:setProvider', ['shell'], async (_event, provider: unknown) => {
   const store = deps.search()
   if (store === null) return null
   const state = store.setProvider(asProvider(provider))
   await searchChanged(deps)
   return state
 })
-ipcMain.handle('aster:search:connect', async (_event, input: { provider?: unknown; key?: unknown }) => {
+handleIpc('aster:search:connect', ['shell'], async (_event, input: { provider?: unknown; key?: unknown }) => {
   const store = deps.search()
   if (store === null) return null
   const state = store.connect(asProvider(input?.provider), typeof input?.key === 'string' ? input.key : '')
   await searchChanged(deps)
   return state
 })
-ipcMain.handle('aster:search:disconnect', async (_event, provider: unknown) => {
+handleIpc('aster:search:disconnect', ['shell'], async (_event, provider: unknown) => {
   const store = deps.search()
   if (store === null) return null
   const state = store.disconnect(asProvider(provider))

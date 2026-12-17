@@ -35,7 +35,7 @@
  */
 
 import { join } from 'node:path'
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { AppearanceSettings, BehaviourSettings, ProxySettings } from '../../shared/types'
 import { readSessionMigrationNotice } from '../session-partition'
@@ -60,16 +60,16 @@ export interface SettingsIpcDeps {
 }
 
 export function registerSettingsIpc(deps: SettingsIpcDeps): void {
-ipcMain.handle('aster:settings:get', () => deps.settings()?.publicPath())
-ipcMain.handle('aster:settings:read', () => deps.settings()?.getAppearance() ?? null)
-ipcMain.handle('aster:settings:write', (_event, patch: Partial<AppearanceSettings>) => deps.settings()?.setAppearance(patch) ?? null)
+handleIpc('aster:settings:get', ['shell', 'little'], () => deps.settings()?.publicPath())
+handleIpc('aster:settings:read', ['shell'], () => deps.settings()?.getAppearance() ?? null)
+handleIpc('aster:settings:write', ['shell'], (_event, patch: Partial<AppearanceSettings>) => deps.settings()?.setAppearance(patch) ?? null)
 /**
  * Writing a language publishes it. A language is not one window's private value: the shell, the Little
  * Window and the native application menu all draw strings, and the menu was built once at startup with
  * the language of that moment. Broadcasting is the path the shell already listens on, so a reader who
  * picks a language in Settings does not have to reload to see it everywhere.
  */
-ipcMain.handle('aster:settings:language', (_event, language: string) => {
+handleIpc('aster:settings:language', ['shell'], (_event, language: string) => {
   const previous = deps.settings()?.getLanguage() ?? 'system'
   const written = deps.settings()?.setLanguage(language) ?? 'system'
   if (written !== previous) {
@@ -78,8 +78,8 @@ ipcMain.handle('aster:settings:language', (_event, language: string) => {
   }
   return written
 })
-ipcMain.handle('aster:settings:skills', () => deps.settings()?.getSkillsSettings() ?? { skillsMarketUrl: '', hiddenSelectionSites: [] })
-ipcMain.handle('aster:settings:skillsWrite', (_event, patch: { skillsMarketUrl?: string; hiddenSelectionSites?: string[] }) => {
+handleIpc('aster:settings:skills', ['shell'], () => deps.settings()?.getSkillsSettings() ?? { skillsMarketUrl: '', hiddenSelectionSites: [] })
+handleIpc('aster:settings:skillsWrite', ['shell'], (_event, patch: { skillsMarketUrl?: string; hiddenSelectionSites?: string[] }) => {
     const previous = deps.settings()?.getSkillsSettings().skillsMarketUrl ?? ''
     const saved = deps.settings()?.setSkillsSettings(patch) ?? { skillsMarketUrl: '', hiddenSelectionSites: [] }
     deps.broadcast({ type: 'settings', settings: deps.settings()?.publicPath() })
@@ -92,11 +92,11 @@ ipcMain.handle('aster:settings:skillsWrite', (_event, patch: { skillsMarketUrl?:
     return saved
 })
 
-ipcMain.handle('aster:firstrun:done', () => deps.settings()?.markFirstRunDone() ?? false)
+handleIpc('aster:firstrun:done', ['shell'], () => deps.settings()?.markFirstRunDone() ?? false)
 
-ipcMain.handle('aster:proxy:read', () => deps.settings()?.getProxy() ?? null)
+handleIpc('aster:proxy:read', ['shell'], () => deps.settings()?.getProxy() ?? null)
 
-ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
+handleIpc('aster:proxy:write', ['shell'], (_event, patch: ProxySettings) => {
   const saved = deps.settings()?.setProxy(patch) ?? null
   if (saved !== null) {
     deps.applyProxyToSessions(saved ?? undefined)
@@ -104,7 +104,7 @@ ipcMain.handle('aster:proxy:write', (_event, patch: ProxySettings) => {
   return saved
 })
 
-ipcMain.handle('aster:behaviour:read', () => {
+handleIpc('aster:behaviour:read', ['shell'], () => {
   const behaviour = deps.settings()?.getBehaviour() ?? null
   if (behaviour === null) return null
   return {
@@ -113,7 +113,7 @@ ipcMain.handle('aster:behaviour:read', () => {
   }
 })
 
-ipcMain.handle('aster:behaviour:write', (_event, patch: Partial<BehaviourSettings>) => {
+handleIpc('aster:behaviour:write', ['shell'], (_event, patch: Partial<BehaviourSettings>) => {
   const saved = deps.settings()?.setBehaviour(patch) ?? null
   // The page preload keeps this one as a boolean; a change has to reach pages that are already open.
   if (patch.openLinksInQuickLook !== undefined) {

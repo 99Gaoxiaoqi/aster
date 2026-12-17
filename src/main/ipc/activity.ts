@@ -21,7 +21,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { ActivityStore } from '../activity-store'
 import type { BrowserManager } from '../browser-manager'
@@ -34,11 +34,11 @@ export interface ActivityIpcDeps {
 }
 
 export function registerActivityIpc(deps: ActivityIpcDeps): void {
-ipcMain.handle('aster:activity:health', () => deps.activity()?.health() ?? null)
-ipcMain.handle('aster:activity:list', (_event, limit?: number) => deps.activity()?.list(limit ?? 200) ?? [])
-ipcMain.handle('aster:activity:clear', () => {
+handleIpc('aster:activity:health', ['shell'], () => deps.activity()?.health() ?? null)
+handleIpc('aster:activity:list', ['shell'], (_event, limit?: number) => deps.activity()?.list(limit ?? 200) ?? [])
+handleIpc('aster:activity:clear', ['shell'], () => {
   deps.activity()?.clear()
   return []
 })
-ipcMain.handle('aster:activity:open', (event) => deps.browserFor(event)?.createTab({ url: 'aster://activity' }) ?? null)
+handleIpc('aster:activity:open', ['shell'], (event) => deps.browserFor(event)?.createTab({ url: 'aster://activity' }) ?? null)
 }

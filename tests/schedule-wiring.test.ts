@@ -48,7 +48,7 @@ test('the preload invokes every scheduled channel', () => {
 test('main serves every scheduled channel', () => {
   const handlers = handlerCorpus()
   for (const channel of CHANNELS) {
-    assert.ok(handlers.includes(`handle('${channel}'`), `${channel} has no handler`)
+    assert.ok(handlers.includes(`handleIpc('${channel}'`), `${channel} has no handler`)
   }
   assert.match(code(read('src/main/index.ts')), /new ScheduledStore\(/, 'the handlers exist but no store is constructed')
 })

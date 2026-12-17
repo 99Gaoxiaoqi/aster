@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
+import { ipcSurfaceRole, registerIpcSurface } from '../src/main/ipc-sender.js'
 import { WindowRegistry } from '../src/main/window-registry.js'
 import {
   createWindow,
@@ -25,6 +26,7 @@ interface Made {
   options: Electron.BrowserWindowConstructorOptions
   registry: WindowRegistry<WindowContext>
   webContentsEvents: Array<{ name: string; handler: (...args: unknown[]) => void }>
+  webContentsId: number
   session: {
     partition: string
     clearStorageData: () => Promise<void>
@@ -58,6 +60,7 @@ const makeDeps = (): Made => {
   const events: string[] = []
   const webContentsEvents: Array<{ name: string; handler: (...args: unknown[]) => void }> = []
   let id = 7
+  let contentsId = 1000
   const registry = new WindowRegistry<WindowContext>()
   const session = {
     partition: 'aster-private-test',
@@ -68,8 +71,12 @@ const makeDeps = (): Made => {
   class FakeWindow {
     readonly id: number
     readonly webContents = {
+      id: contentsId++,
       setWindowOpenHandler: (_handler: unknown) => undefined,
       on: (name: string, handler: (...args: unknown[]) => void) => {
+        webContentsEvents.push({ name, handler })
+      },
+      once: (name: string, handler: (...args: unknown[]) => void) => {
         webContentsEvents.push({ name, handler })
       }
     }
@@ -79,6 +86,7 @@ const makeDeps = (): Made => {
       this.id = id++
       this.options = options
       made.options = options
+      made.webContentsId = this.webContents.id
       events.push('construct')
     }
 
@@ -171,6 +179,7 @@ const makeDeps = (): Made => {
         renderer: 'index.html',
         littleRenderer: 'little.html'
       },
+      registerIpcSurface: (id, surface) => registerIpcSurface(id, surface),
       windows: registry,
       windowStateByWindow: new Map(),
       privateWindowSessions: new Map(),
@@ -219,6 +228,7 @@ const makeDeps = (): Made => {
     options: {},
     registry,
     webContentsEvents,
+    webContentsId: 0,
     session
   }
 
@@ -397,4 +407,28 @@ test('a Little Window allows only its own little renderer and still routes web l
     made.events.filter((event) => event.startsWith('handleWindowOpen:')),
     ['handleWindowOpen:https://example.org/:foreground-tab']
   )
+})
+
+test('a regular window registers its webContents as the shell surface and forgets it on destroy', () => {
+  const made = makeDeps()
+  createWindow(made.deps, { kind: 'regular' })
+  assert.equal(ipcSurfaceRole(made.webContentsId), 'shell')
+  const destroyed = made.webContentsEvents.find((event) => event.name === 'destroyed')
+  assert.ok(destroyed !== undefined, 'the window must listen for its webContents being destroyed')
+  destroyed.handler()
+  assert.equal(ipcSurfaceRole(made.webContentsId), undefined)
+})
+
+test('a private window is a shell surface and a Little Window is the little surface', () => {
+  const privateMade = makeDeps()
+  createWindow(privateMade.deps, { kind: 'private' })
+  assert.equal(ipcSurfaceRole(privateMade.webContentsId), 'shell')
+  privateMade.webContentsEvents.find((event) => event.name === 'destroyed')?.handler()
+  assert.equal(ipcSurfaceRole(privateMade.webContentsId), undefined)
+
+  const littleMade = makeDeps()
+  createWindow(littleMade.deps, { kind: 'little' })
+  assert.equal(ipcSurfaceRole(littleMade.webContentsId), 'little')
+  littleMade.webContentsEvents.find((event) => event.name === 'destroyed')?.handler()
+  assert.equal(ipcSurfaceRole(littleMade.webContentsId), undefined)
 })

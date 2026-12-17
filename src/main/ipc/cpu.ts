@@ -14,7 +14,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { DEFAULT_CPU_THRESHOLDS, emptyCpuState, evaluateCpu, type CpuSample, type CpuState, type CpuThresholds } from '../cpu-monitor'
 import type { BrowserManager } from '../browser-manager'
@@ -39,7 +39,7 @@ export function registerCpuIpc(deps: CpuIpcDeps): void {
 let cpuState: CpuState = emptyCpuState
 let cpuWatch: NodeJS.Timeout | null = null
 
-ipcMain.handle('aster:cpu:watch', (_event, thresholds?: Partial<CpuThresholds>) => {
+handleIpc('aster:cpu:watch', ['shell'], (_event, thresholds?: Partial<CpuThresholds>) => {
   const merged: CpuThresholds = { ...DEFAULT_CPU_THRESHOLDS, ...(thresholds ?? {}) }
   cpuWatch?.close()
   cpuWatch = setInterval(() => {

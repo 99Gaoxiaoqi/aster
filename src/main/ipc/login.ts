@@ -14,7 +14,8 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain, session as electronSession } from 'electron'
+import { session as electronSession } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { inferLoginState, redactCookies } from '../login-state'
 import type { BrowserManager } from '../browser-manager'
@@ -29,7 +30,7 @@ export interface LoginIpcDeps {
 }
 
 export function registerLoginIpc(deps: LoginIpcDeps): void {
-ipcMain.handle('aster:login:state', async (_event, tabId?: number) => {
+handleIpc('aster:login:state', ['shell'], async (_event, tabId?: number) => {
   const record = tabId === undefined ? deps.browser()?.activeTab() ?? null : deps.managerOfTab(tabId)?.getTab(tabId) ?? null
   if (record === null) return null
   const url = record.url

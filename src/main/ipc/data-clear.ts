@@ -21,7 +21,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { sanitizeSelection } from '../../shared/clear-data'
 import type { ActivityRuntime } from '../activity-runtime'
@@ -46,7 +46,7 @@ export interface DataClearIpcDeps {
 }
 
 export function registerDataClearIpc(deps: DataClearIpcDeps): void {
-ipcMain.handle('aster:data:clear', async (_event, input: unknown) => {
+handleIpc('aster:data:clear', ['shell'], async (_event, input: unknown) => {
   const { kinds, unknown } = sanitizeSelection(input)
   const done: string[] = []
   const profileId = deps.activeProfileId()

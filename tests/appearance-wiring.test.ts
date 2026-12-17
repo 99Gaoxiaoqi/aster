@@ -189,7 +189,7 @@ test('both ends of the settings channels still agree on their names', () => {
   const missing: string[] = [];
   for (const channel of channels) {
     if (!preload.includes("invoke('" + channel + "'")) missing.push(channel + ' (preload never invokes it)');
-    if (!main.includes("handle('" + channel + "'")) missing.push(channel + ' (main never handles it)');
+    if (!main.includes("handleIpc('" + channel + "'")) missing.push(channel + ' (main never handles it)');
   }
 
   assert.deepEqual(missing, [], 'a channel used by the settings surface is not wired on both ends:\n  ' + missing.join('\n  '));
@@ -197,8 +197,8 @@ test('both ends of the settings channels still agree on their names', () => {
 
 test('the search above can fail, so its silence means something', () => {
   const main = handlerCorpus();
-  assert.equal(main.includes("handle('aster:settings:does-not-exist'"), false, 'the matcher must be able to miss');
-  assert.equal(main.includes("handle('aster:settings:read'"), true, 'and it must be able to hit');
+  assert.equal(main.includes("handleIpc('aster:settings:does-not-exist'"), false, 'the matcher must be able to miss');
+  assert.equal(main.includes("handleIpc('aster:settings:read'"), true, 'and it must be able to hit');
 });
 
 /**

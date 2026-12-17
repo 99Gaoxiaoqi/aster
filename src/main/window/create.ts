@@ -36,6 +36,7 @@ import type { inMemorySessionFor } from '../browser-manager'
 import type { privatePartitionFor, littleWindowBounds } from '../../shared/window-model'
 import type { registerShortcuts, ShortcutBinding } from '../shortcuts'
 import type { hostOf } from '../adblock-net'
+import type { IpcSurface } from '../ipc-sender'
 
 /**
  * Where a shell window is allowed to navigate.
@@ -46,8 +47,8 @@ import type { hostOf } from '../adblock-net'
  * dev server's own origin. Plain web links leave the shell through `handleWindowOpen` (the same route
  * a popup takes); everything else is refused.
  *
- * Pure on purpose: `create.ts` has no runtime imports back into the app, so the URL comparison lives
- * here (only the global `URL` is used) and the window factory calls it from the event listeners.
+ * Pure on purpose: `create.ts` has no runtime imports of app state, so the URL comparison lives here
+ * (only the global `URL` is used) and the window factory calls it from the event listeners.
  */
 export type ShellNavigationDecision = 'allow' | 'external' | 'deny'
 
@@ -150,6 +151,7 @@ export interface WindowCreateDeps {
   }
 
   /** Root-owned registries and stores that outlive one window. */
+  registerIpcSurface: (webContentsId: number, surface: IpcSurface) => () => void
   windows: WindowRegistry<WindowContext>
   windowStateByWindow: Map<number, WindowState>
   privateWindowSessions: Map<number, Session>
@@ -458,6 +460,13 @@ export function createWindow(deps: WindowCreateDeps, options: CreateWindowOption
     if (details.isMainFrame) return
     guardShellNavigation(details)
   })
+  // The privileged preload runs in this window, so its webContents is the one sender the IPC gate
+  // admits for these documents; the same navigation lock decides which URL is still one of ours.
+  const unregisterSurface = deps.registerIpcSurface(win.webContents.id, {
+    role: kind === 'little' ? 'little' : 'shell',
+    allowsUrl: (url) => decideShellNavigation(navigationLock, url) === 'allow'
+  })
+  win.webContents.once('destroyed', unregisterSurface)
   if (devUrl) {
     const base = devUrl.endsWith('/') ? devUrl : `${devUrl}/`
     void win.loadURL(kind === 'little' ? new URL('little.html', base).toString() : base)

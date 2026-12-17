@@ -193,8 +193,8 @@ test('the whole chain from the bar to findInPage is connected', () => {
   assert.match(preload, /invoke\('aster:find:stop'/, 'the preload does not call aster:find:stop')
 
   // 3. main handles both, and the start handler is what calls findInPage
-  assert.match(main, /handle\('aster:find:start'/, 'nothing in main answers aster:find:start')
-  assert.match(main, /handle\('aster:find:stop'/, 'nothing in main answers aster:find:stop')
+  assert.match(main, /handleIpc\('aster:find:start'/, 'nothing in main answers aster:find:start')
+  assert.match(main, /handleIpc\('aster:find:stop'/, 'nothing in main answers aster:find:stop')
   assert.match(main, /findInPage\(/, 'main never calls findInPage, so the channel answers without searching')
 
   // 4. the result travels back on one name, spelled the same on both sides

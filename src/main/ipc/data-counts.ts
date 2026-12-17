@@ -24,7 +24,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { megabytes } from '../../shared/clear-data'
 import { MAX_ENTRIES as MAX_ACTIVITY_ENTRIES } from '../activity-log'
@@ -47,7 +47,7 @@ export interface DataCountsIpcDeps {
 }
 
 export function registerDataCountsIpc(deps: DataCountsIpcDeps): void {
-ipcMain.handle('aster:data:counts', async () => {
+handleIpc('aster:data:counts', ['shell'], async () => {
   const session = deps.profileSessionFor(deps.activeProfileId())
   const historyStore = deps.currentStores().history
   let cookies = 0

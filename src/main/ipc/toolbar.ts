@@ -18,7 +18,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { ToolbarStore } from '../toolbar-store'
 
@@ -28,8 +28,8 @@ export interface ToolbarIpcDeps {
 }
 
 export function registerToolbarIpc(deps: ToolbarIpcDeps): void {
-ipcMain.handle('aster:toolbar:list', () => deps.toolbarStore()?.list() ?? [])
-ipcMain.handle('aster:toolbar:pin', (_event, id: string) => deps.toolbarStore()?.pin(id) ?? [])
-ipcMain.handle('aster:toolbar:unpin', (_event, id: string) => deps.toolbarStore()?.unpin(id) ?? [])
-ipcMain.handle('aster:toolbar:reorder', (_event, ids: string[]) => deps.toolbarStore()?.reorder(ids) ?? [])
+handleIpc('aster:toolbar:list', ['shell'], () => deps.toolbarStore()?.list() ?? [])
+handleIpc('aster:toolbar:pin', ['shell'], (_event, id: string) => deps.toolbarStore()?.pin(id) ?? [])
+handleIpc('aster:toolbar:unpin', ['shell'], (_event, id: string) => deps.toolbarStore()?.unpin(id) ?? [])
+handleIpc('aster:toolbar:reorder', ['shell'], (_event, ids: string[]) => deps.toolbarStore()?.reorder(ids) ?? [])
 }

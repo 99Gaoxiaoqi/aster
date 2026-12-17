@@ -23,6 +23,7 @@
  */
 
 import { ipcMain, shell } from 'electron'
+import { handleIpc } from '../ipc-handle'
 import { join } from 'node:path'
 
 import type { MarketView } from '../../shared/skill-market'
@@ -78,20 +79,20 @@ const skillRows = () =>
       ...(parsed.meta.icon === undefined ? {} : { icon: parsed.meta.icon })
     }
   })
-ipcMain.handle('aster:skills:list', () => skillRows())
-ipcMain.handle('aster:skills:read', (_event, name: string) => deps.skills()?.read(name) ?? '')
+handleIpc('aster:skills:list', ['shell'], () => skillRows())
+handleIpc('aster:skills:read', ['shell'], (_event, name: string) => deps.skills()?.read(name) ?? '')
 // One place that follows the session into the windows: page capture is on exactly while a recording is open.
 const applyRecordCapture = (on: boolean): void => {
   for (const manager of deps.recordingWindows()) manager.setRecordingCapture(on)
 }
-ipcMain.handle('aster:skill:record', (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => {
+handleIpc('aster:skill:record', ['shell'], (_event, request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => {
   const state = deps.recorder()?.handle(request?.op) ?? { recording: false, steps: [] }
   applyRecordCapture(state.recording)
   return state
 })
 // The menu's and palette's one row: recording if it is not, stopping it if it is. A `start` that
 // resets a recording already open would silently throw away the steps the person just took.
-ipcMain.handle('aster:skills:record', (event) => {
+handleIpc('aster:skills:record', ['shell'], (event) => {
   // A private window does not record: its pages never get the capture script and its visits are never reported,
   // so a recording started there would open, capture nothing, and hand back an empty skill as if the person had
   // done nothing. Kaze refuses to start in a private window for the same reason.
@@ -104,7 +105,7 @@ ipcMain.handle('aster:skills:record', (event) => {
   applyRecordCapture(state.recording)
   return state
 })
-ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: string }) => {
+handleIpc('aster:skills:save', ['shell'], (_event, input: { name: string; content: string }) => {
   // A recording whose steps never reached its renderer can still be handed to this door - the panel is one
   // caller, not the only one. A file with a replay block and no steps reads as a working skill that does
   // nothing when run, so it is refused here rather than discovered later; a hand-written skill has no replay
@@ -117,7 +118,7 @@ ipcMain.handle('aster:skills:save', (_event, input: { name: string; content: str
   }
   return deps.skills()?.save(input.name, input.content)
 })
-ipcMain.handle('aster:skills:delete', async (_event, name: string) => {
+handleIpc('aster:skills:delete', ['shell'], async (_event, name: string) => {
   // Stop first, then delete: a run still reading the file would report an ENOENT to somebody who has
   // just said they do not want it. The stop has its own 2s ceiling, so this cannot wedge the button.
   await deps.agent()?.stopSkillRuns(name).catch(() => undefined)
@@ -132,7 +133,7 @@ ipcMain.on(RECORD_STEP_CHANNEL, (_event, step: unknown) => {
 })
 // What the agent learned about sites: the learned rows are site skills, and the number of runs that
 // taught each is the counter beside the folder (`.site-learning.json`, written by the learning pass).
-ipcMain.handle('aster:skills:lessons', () => {
+handleIpc('aster:skills:lessons', ['shell'], () => {
   const store = deps.skills()
   if (store === null) return []
   const spendFile = join(deps.userDataDir(), 'skills', '.site-learning.json')
@@ -164,10 +165,10 @@ ipcMain.handle('aster:skills:lessons', () => {
 })
 // The folder is the skills page's own: newest written first is its list, and a person may want to
 // put a file there by hand. Electron returns the failure as a string, empty when it opened.
-ipcMain.handle('aster:skills:reveal', () => shell.openPath(join(deps.userDataDir(), 'skills')))
+handleIpc('aster:skills:reveal', ['shell'], () => shell.openPath(join(deps.userDataDir(), 'skills')))
 // An offer with no conversation to hang a card on: the background writer reads the evidence, and a
 // saved skill spends the offer in the same step.
-ipcMain.handle('aster:skills:offer', async (_event, input: SkillOfferRequest) => {
+handleIpc('aster:skills:offer', ['shell'], async (_event, input: SkillOfferRequest) => {
   const agentHost = deps.agent()
   if (agentHost === null) throw new Error('The agent is not running.')
   const schedule = sanitizeSkillSchedule(input?.schedule)
@@ -189,8 +190,8 @@ ipcMain.handle('aster:skills:offer', async (_event, input: SkillOfferRequest) =>
 const marketUrl = (): string => deps.settings()?.getSkillsSettings().skillsMarketUrl ?? ''
 const marketView = (): MarketView =>
   deps.market()?.view(marketUrl()) ?? { enabled: false, url: '', fetchedAt: null, error: null, entries: [], problems: [] }
-ipcMain.handle('aster:skills:market', () => marketView())
-ipcMain.handle('aster:skills:marketRefresh', async () => {
+handleIpc('aster:skills:market', ['shell'], () => marketView())
+handleIpc('aster:skills:marketRefresh', ['shell'], async () => {
   // One read of the handle: the getter would answer a fresh object each call, and a null in the middle
   // of this sequence would be a second decision about the same question.
   const marketStore = deps.market()
@@ -201,13 +202,13 @@ ipcMain.handle('aster:skills:marketRefresh', async () => {
   deps.broadcast({ type: 'market', view })
   return view
 })
-ipcMain.handle('aster:skills:marketAdd', (_event, id: string) => {
+handleIpc('aster:skills:marketAdd', ['shell'], (_event, id: string) => {
   const result = deps.market()?.add(id) ?? { ok: false, state: 'missing', reason: '市场还没准备好' }
   const view = marketView()
   deps.broadcast({ type: 'market', view })
   return { result, view }
 })
-ipcMain.handle('aster:skills:marketUpdate', (_event, id: string, force: boolean) => {
+handleIpc('aster:skills:marketUpdate', ['shell'], (_event, id: string, force: boolean) => {
   const result = deps.market()?.update(id, force === true) ?? { ok: false, state: 'missing', reason: '市场还没准备好' }
   const view = marketView()
   deps.broadcast({ type: 'market', view })
@@ -217,13 +218,13 @@ ipcMain.handle('aster:skills:marketUpdate', (_event, id: string, force: boolean)
 // ── Suggestions and skills written from a conversation ─────────────────────────────────────
 // Asking re-reads the evidence: a panel opened after a reply must see that reply, and the pass is
 // cheap (a few chat files) next to the mistake of showing yesterday's offers.
-ipcMain.handle('aster:skills:suggestions', async () => {
+handleIpc('aster:skills:suggestions', ['shell'], async () => {
   const store = deps.suggestions()
   return store === null ? { offers: [], pending: 0, learnedAt: 0, declined: 0 } : store.learn()
 })
-ipcMain.handle('aster:skills:suggestionDismiss', (_event, id: string) => deps.suggestions()?.dismiss(id) ?? null)
-ipcMain.handle('aster:skills:suggestionOffered', (_event, id: string) => deps.suggestions()?.markOffered(id) ?? null)
-ipcMain.handle('aster:skills:saveFromChat', async (_event, input: { offerId?: string; chatId: string; schedule?: unknown }) => {
+handleIpc('aster:skills:suggestionDismiss', ['shell'], (_event, id: string) => deps.suggestions()?.dismiss(id) ?? null)
+handleIpc('aster:skills:suggestionOffered', ['shell'], (_event, id: string) => deps.suggestions()?.markOffered(id) ?? null)
+handleIpc('aster:skills:saveFromChat', ['shell'], async (_event, input: { offerId?: string; chatId: string; schedule?: unknown }) => {
   const state = await deps.agent()?.writeSkill(input.chatId, sanitizeSkillSchedule(input.schedule))
   // Only a save that is the last thing in the transcript spends the offer: a writer that asked its
   // one question must leave the offer in place, and an older card must not be mistaken for it.
@@ -234,12 +235,12 @@ ipcMain.handle('aster:skills:saveFromChat', async (_event, input: { offerId?: st
   }
   return state
 })
-ipcMain.handle('aster:skills:answer', (_event, input: { messageId: string; answer: string }) =>
+handleIpc('aster:skills:answer', ['shell'], (_event, input: { messageId: string; answer: string }) =>
   deps.agent()?.answerSkill(input.messageId, input.answer)
 )
-ipcMain.handle('aster:skills:edit', (_event, input: { messageId: string; content: string }) =>
+handleIpc('aster:skills:edit', ['shell'], (_event, input: { messageId: string; content: string }) =>
   deps.agent()?.editSkill(input.messageId, input.content)
 )
-ipcMain.handle('aster:skills:undo', (_event, messageId: string) => deps.agent()?.undoSkill(messageId))
+handleIpc('aster:skills:undo', ['shell'], (_event, messageId: string) => deps.agent()?.undoSkill(messageId))
 }
 

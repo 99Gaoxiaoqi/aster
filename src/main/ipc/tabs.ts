@@ -35,7 +35,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { CreateTabOptions } from '../../shared/types'
 import type { DropTarget } from '../../shared/tab-drag'
@@ -55,30 +55,30 @@ export interface TabsIpcDeps {
 }
 
 export function registerTabsIpc(deps: TabsIpcDeps): void {
-ipcMain.handle('aster:tabs:list', (event) => deps.browserFor(event)?.listTabs() ?? [])
-ipcMain.handle('aster:tabs:create', (event, options: CreateTabOptions) => deps.browserFor(event)?.createTab(options))
-ipcMain.handle('aster:tabs:activate', (event, id: number) => deps.browserFor(event)?.activate(id))
-ipcMain.handle('aster:tabs:close', (event, id: number) => deps.browserFor(event)?.closeTab(id))
-ipcMain.handle('aster:tabs:replay', (event, urls: string[], activeIndex: number) => {
+handleIpc('aster:tabs:list', ['shell', 'little'], (event) => deps.browserFor(event)?.listTabs() ?? [])
+handleIpc('aster:tabs:create', ['shell'], (event, options: CreateTabOptions) => deps.browserFor(event)?.createTab(options))
+handleIpc('aster:tabs:activate', ['shell', 'little'], (event, id: number) => deps.browserFor(event)?.activate(id))
+handleIpc('aster:tabs:close', ['shell'], (event, id: number) => deps.browserFor(event)?.closeTab(id))
+handleIpc('aster:tabs:replay', ['shell'], (event, urls: string[], activeIndex: number) => {
   deps.browserFor(event)?.reopenUserTabs(urls, activeIndex)
   return true
 })
-ipcMain.handle('aster:tabs:navigate', (event, id: number | undefined, input: string) => deps.browserFor(event)?.navigate(id, input))
-ipcMain.handle('aster:tabs:back', (event, id?: number) => deps.browserFor(event)?.goBack(id))
-ipcMain.handle('aster:tabs:forward', (event, id?: number) => deps.browserFor(event)?.goForward(id))
-ipcMain.handle('aster:tabs:reload', (event, id?: number) => deps.browserFor(event)?.reload(id))
-ipcMain.handle('aster:tabs:stop', (event, id?: number) => deps.browserFor(event)?.stop(id))
-ipcMain.handle('aster:tabs:peek', (event, id: number) => deps.browserFor(event)?.pages.peekCapture(id) ?? null)
-ipcMain.handle('aster:tabs:setSplit', (event, id: number | null) => deps.browserFor(event)?.setSplit(id) ?? null)
-ipcMain.handle('aster:tabs:splitId', (event) => deps.browserFor(event)?.splitTabId() ?? null)
-ipcMain.handle('aster:tabs:takeOver', (event, id: number) => deps.browserFor(event)?.takeOverTab(id) ?? null)
-ipcMain.handle('aster:tabs:handBack', (event, id: number) => deps.browserFor(event)?.handBackTab(id) ?? null)
-ipcMain.handle('aster:tabs:move', (event, id: number, target: DropTarget) => deps.browserFor(event)?.moveTab(id, target) ?? false)
-ipcMain.handle('aster:tabs:setPinned', (event, id: number, pinned: boolean) => deps.browserFor(event)?.setTabPinned(id, pinned) ?? null)
+handleIpc('aster:tabs:navigate', ['shell'], (event, id: number | undefined, input: string) => deps.browserFor(event)?.navigate(id, input))
+handleIpc('aster:tabs:back', ['shell'], (event, id?: number) => deps.browserFor(event)?.goBack(id))
+handleIpc('aster:tabs:forward', ['shell'], (event, id?: number) => deps.browserFor(event)?.goForward(id))
+handleIpc('aster:tabs:reload', ['shell'], (event, id?: number) => deps.browserFor(event)?.reload(id))
+handleIpc('aster:tabs:stop', ['shell'], (event, id?: number) => deps.browserFor(event)?.stop(id))
+handleIpc('aster:tabs:peek', ['shell'], (event, id: number) => deps.browserFor(event)?.pages.peekCapture(id) ?? null)
+handleIpc('aster:tabs:setSplit', ['shell'], (event, id: number | null) => deps.browserFor(event)?.setSplit(id) ?? null)
+handleIpc('aster:tabs:splitId', ['shell'], (event) => deps.browserFor(event)?.splitTabId() ?? null)
+handleIpc('aster:tabs:takeOver', ['shell'], (event, id: number) => deps.browserFor(event)?.takeOverTab(id) ?? null)
+handleIpc('aster:tabs:handBack', ['shell'], (event, id: number) => deps.browserFor(event)?.handBackTab(id) ?? null)
+handleIpc('aster:tabs:move', ['shell'], (event, id: number, target: DropTarget) => deps.browserFor(event)?.moveTab(id, target) ?? false)
+handleIpc('aster:tabs:setPinned', ['shell'], (event, id: number, pinned: boolean) => deps.browserFor(event)?.setTabPinned(id, pinned) ?? null)
 
 // Reachable from the tab context menu and from the palette. The snapshot comes back to the renderer so
 // `tabs:reopen` can undo it - one undo mechanism, not two.
-ipcMain.handle('aster:tabs:closeOthers', (event) => {
+handleIpc('aster:tabs:closeOthers', ['shell'], (event) => {
   const pinned = deps.spaces()?.state().pins.map((pin) => pin.url) ?? []
   return deps.browserFor(event)?.closeOtherTabs(pinned) ?? { closed: 0, restorable: [] }
 })
@@ -86,10 +86,10 @@ ipcMain.handle('aster:tabs:closeOthers', (event) => {
 // Ctrl+Shift+N opens a private *window*. The tab-level private flag still exists for the manager's
 // own tests and for a private window's tabs; the action's channel answers null because no tab was
 // created in the caller's window.
-ipcMain.handle('aster:tabs:newPrivate', () => {
+handleIpc('aster:tabs:newPrivate', ['shell'], () => {
   deps.openPrivateWindow()
   return null
 })
 
-ipcMain.handle('aster:tabs:setMuted', (event, id: number, muted: boolean) => deps.browserFor(event)?.setMuted(id, muted) ?? null)
+handleIpc('aster:tabs:setMuted', ['shell'], (event, id: number, muted: boolean) => deps.browserFor(event)?.setMuted(id, muted) ?? null)
 }

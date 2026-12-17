@@ -25,7 +25,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { AdblockReport } from '../../shared/types'
 import type { AdblockStore } from '../adblock-store'
@@ -53,8 +53,8 @@ const adblockState = (): AdblockReport => {
     subscriptions: deps.subscriptions()?.report() ?? { lists: [], updated: null, failures: [] }
   }
 }
-ipcMain.handle('aster:adblock:state', () => adblockState())
-ipcMain.handle('aster:adblock:setEnabled', (_event, enabled: boolean) => {
+handleIpc('aster:adblock:state', ['shell'], () => adblockState())
+handleIpc('aster:adblock:setEnabled', ['shell'], (_event, enabled: boolean) => {
   const next = deps.adblock()?.setEnabled(enabled === true) ?? null
   if (next === null) return adblockState()
   // Existing pages keep the decision they loaded with, so the change shows up on the next load; the
@@ -63,19 +63,19 @@ ipcMain.handle('aster:adblock:setEnabled', (_event, enabled: boolean) => {
   deps.syncSubscriptions()
   return adblockState()
 })
-ipcMain.handle('aster:adblock:addRule', (_event, rule: string) => {
+handleIpc('aster:adblock:addRule', ['shell'], (_event, rule: string) => {
   deps.adblock()?.addRule(rule)
   return adblockState()
 })
-ipcMain.handle('aster:adblock:removeRule', (_event, rule: string) => {
+handleIpc('aster:adblock:removeRule', ['shell'], (_event, rule: string) => {
   deps.adblock()?.removeRule(rule)
   return adblockState()
 })
-ipcMain.handle('aster:adblock:setSiteAllowed', (_event, site: string, allowed: boolean) => {
+handleIpc('aster:adblock:setSiteAllowed', ['shell'], (_event, site: string, allowed: boolean) => {
   deps.adblock()?.setSiteAllowed(site, allowed)
   return adblockState()
 })
-ipcMain.handle('aster:adblock:setList', (_event, id: string, enabled: boolean) => {
+handleIpc('aster:adblock:setList', ['shell'], (_event, id: string, enabled: boolean) => {
   const subscriptionStore = deps.subscriptions()
   if (subscriptionStore !== null) {
     const enabledLists = subscriptionStore.enabled().filter((entry) => entry !== id)
@@ -84,7 +84,7 @@ ipcMain.handle('aster:adblock:setList', (_event, id: string, enabled: boolean) =
   }
   return adblockState()
 })
-ipcMain.handle('aster:adblock:refreshLists', async () => {
+handleIpc('aster:adblock:refreshLists', ['shell'], async () => {
   // Zero age: a click on "refresh" is a request for the network, not a lookup of the cache.
   await deps.subscriptions()?.refresh(0)
   return adblockState()

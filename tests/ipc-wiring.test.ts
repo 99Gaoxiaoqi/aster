@@ -4,7 +4,7 @@
  * Both ends of every IPC channel, checked against each other.
  *
  * A channel is a promise made by two files: `ipcRenderer.invoke('aster:x')` in the preload and
- * `ipcMain.handle('aster:x')` in main. Either half alone compiles, type-checks, passes every test, and
+ * `handleIpc('aster:x', [...], ...)` in main. Either half alone compiles, type-checks, passes every test, and
  * throws `Error: No handler registered for 'aster:x'` the first time a user clicks the thing. That is
  * the same failure shape as a modal nobody mounts and a shortcut nobody registers - the module is
  * correct, the connection is missing - and it is the shape this batch keeps producing.
@@ -43,7 +43,7 @@ const code = codeOnly;
 const handled = (): Set<string> => {
   const found = new Set<string>();
   for (const rel of walk('src/main')) {
-    for (const match of code(read(rel)).matchAll(/ipcMain\.handle\(\s*'([^']+)'/g)) found.add(match[1]);
+    for (const match of code(read(rel)).matchAll(/handleIpc\(\s*'([^']+)'/g)) found.add(match[1]);
   }
   return found;
 };
@@ -116,7 +116,7 @@ test('the event the renderer listens for is the event main emits', () => {
 test('no channel is registered twice', () => {
   const counts = new Map<string, string[]>()
   for (const rel of walk('src/main')) {
-    for (const match of code(read(rel)).matchAll(/ipcMain\.handle\(\s*'([^']+)'/g)) {
+    for (const match of code(read(rel)).matchAll(/handleIpc\(\s*'([^']+)'/g)) {
       const owners = counts.get(match[1]) ?? []
       owners.push(rel)
       counts.set(match[1], owners)

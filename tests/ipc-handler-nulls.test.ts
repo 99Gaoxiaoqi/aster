@@ -82,7 +82,7 @@ const unnormalised = (mainSource: string, managerSource: string): { found: Findi
   let examined = 0
 
   mainSource.split('\n').forEach((line, index) => {
-    const match = /ipcMain\.handle\('(aster:[^']+)',\s*\([^)]*\)\s*=>\s*(.+)/.exec(line)
+    const match = /handleIpc\('(aster:[^']+)',\s*\[[^\]]*\],\s*\([^)]*\)\s*=>\s*(.+)/.exec(line)
     if (!match) return
     const channel = match[1] ?? ''
     const body = match[2] ?? ''
@@ -131,9 +131,9 @@ test('the rule can fail: a synthetic delegate with no fallback is reported, a vo
     '}'
   ].join('\n')
   const main = [
-    "ipcMain.handle('aster:tabs:activate', (_e, id: number) => browser?.activate(id))",
-    "ipcMain.handle('aster:tabs:close', (_e, id: number) => browser?.closeTab(id))",
-    "ipcMain.handle('aster:tabs:list', () => browser?.listTabs() ?? [])"
+    "handleIpc('aster:tabs:activate', ['shell'], (_e, id: number) => browser?.activate(id))",
+    "handleIpc('aster:tabs:close', ['shell'], (_e, id: number) => browser?.closeTab(id))",
+    "handleIpc('aster:tabs:list', ['shell'], () => browser?.listTabs() ?? [])"
   ].join('\n')
 
   const { found } = unnormalised(main, manager)

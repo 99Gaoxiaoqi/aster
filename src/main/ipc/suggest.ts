@@ -11,13 +11,13 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { worthSuggesting } from '../../shared/search-suggest'
 import { SUGGESTION_TIMEOUT_MS, fetchSuggestions } from '../search-suggestions'
 
 export function registerSuggestIpc(): void {
-ipcMain.handle('aster:suggest:query', async (_event, query: string) => {
+handleIpc('aster:suggest:query', ['shell'], async (_event, query: string) => {
   if (typeof query !== 'string' || !worthSuggesting(query)) return []
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), SUGGESTION_TIMEOUT_MS)

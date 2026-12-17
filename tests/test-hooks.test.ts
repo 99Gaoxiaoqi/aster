@@ -100,7 +100,7 @@ test('the flag is spelled in exactly one way, and the renderer learns it from th
 
 test('the debug channel is registered only inside the guarded block', () => {
   const main = mainSources();
-  const registration = main.indexOf("ipcMain.handle('aster:tabs:debugTakeOver'");
+  const registration = main.indexOf("handleIpc('aster:tabs:debugTakeOver'");
   assert.notEqual(registration, -1, 'debugTakeOver is not registered at all - the hook is gone (update this test if that is intended)');
 
   const guard = main.lastIndexOf(`if (process.env.${ENV} === '1')`, registration);
@@ -117,7 +117,7 @@ test('the debug channel uses the same call as the real take-over', () => {
   // If the hook had its own path, a failure there would prove nothing about the real one: the
   // session would be exercising test code, not product code.
   const main = mainSources();
-  const handler = [...main.matchAll(/ipcMain\.handle\('aster:tabs:debugTakeOver'[^\n]*/g)].map((match) => match[0]);
+  const handler = [...main.matchAll(/handleIpc\('aster:tabs:debugTakeOver'[^\n]*/g)].map((match) => match[0]);
   assert.equal(handler.length, 1, `expected one debugTakeOver registration, found ${handler.length}`);
   assert.match(handler[0], /takeOverTab\(/, 'debugTakeOver must call the real takeOverTab, not a copy of its logic');
 });
@@ -132,7 +132,7 @@ test('a hook channel outside the root still refuses when the flag is off', () =>
     if (name.endsWith('.ts')) handlers.push(readSource(path.join(REPO_ROOT, 'src', 'main', 'ipc', name)));
   }
   const sources = handlers.join('\n');
-  const at = sources.indexOf("ipcMain.handle('aster:extensions:testLoadFolder'");
+  const at = sources.indexOf("handleIpc('aster:extensions:testLoadFolder'");
   assert.notEqual(at, -1, 'the extensions test hook is gone - update this test if that is intended');
   const body = sources.slice(at, sources.indexOf('})', at));
   assert.match(

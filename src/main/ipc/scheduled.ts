@@ -18,7 +18,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { ScheduledStore } from '../scheduled-store'
 
@@ -28,12 +28,12 @@ export interface ScheduledIpcDeps {
 }
 
 export function registerScheduledIpc(deps: ScheduledIpcDeps): void {
-ipcMain.handle('aster:scheduled:list', () => deps.scheduled()?.list() ?? [])
-ipcMain.handle('aster:scheduled:add', (_event, request: { spec: unknown }) =>
+handleIpc('aster:scheduled:list', ['shell'], () => deps.scheduled()?.list() ?? [])
+handleIpc('aster:scheduled:add', ['shell'], (_event, request: { spec: unknown }) =>
   deps.scheduled()?.add(request?.spec) ?? null
 )
-ipcMain.handle('aster:scheduled:remove', (_event, id: string) => deps.scheduled()?.remove(id) ?? false)
-ipcMain.handle('aster:scheduled:set', (_event, request: { id: string; enabled: boolean }) =>
+handleIpc('aster:scheduled:remove', ['shell'], (_event, id: string) => deps.scheduled()?.remove(id) ?? false)
+handleIpc('aster:scheduled:set', ['shell'], (_event, request: { id: string; enabled: boolean }) =>
   deps.scheduled()?.setEnabled(request?.id, request?.enabled) ?? false
 )
 }

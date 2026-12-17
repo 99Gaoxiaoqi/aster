@@ -11,7 +11,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 import { join } from 'node:path'
 
 import { DRAFT_MEDIA_ROOT, clearDraftMedia, readDraftMedia, saveDraftMedia } from '../draft-media'
@@ -22,13 +22,13 @@ export interface DraftIpcDeps {
 }
 
 export function registerDraftIpc(deps: DraftIpcDeps): void {
-ipcMain.handle('aster:draft:put', (_event, input: { chatId: string; id: string; mediaType: string; data: string }) =>
+handleIpc('aster:draft:put', ['shell'], (_event, input: { chatId: string; id: string; mediaType: string; data: string }) =>
   saveDraftMedia(join(deps.app.getPath('userData'), DRAFT_MEDIA_ROOT), input.chatId, input)
 )
-ipcMain.handle('aster:draft:read', (_event, chatId: string, path: string) =>
+handleIpc('aster:draft:read', ['shell'], (_event, chatId: string, path: string) =>
   readDraftMedia(join(deps.app.getPath('userData'), DRAFT_MEDIA_ROOT), chatId, path)
 )
-ipcMain.handle('aster:draft:clear', (_event, chatId: string) =>
+handleIpc('aster:draft:clear', ['shell'], (_event, chatId: string) =>
   clearDraftMedia(join(deps.app.getPath('userData'), DRAFT_MEDIA_ROOT), chatId)
 )
 }

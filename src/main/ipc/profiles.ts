@@ -21,7 +21,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { ProfileStore } from '../profile-store'
 import type { RemoteAccess } from '../remote-access'
@@ -46,8 +46,8 @@ export interface ProfilesIpcDeps {
 }
 
 export function registerProfilesIpc(deps: ProfilesIpcDeps): void {
-ipcMain.handle('aster:profiles:state', () => deps.profileState())
-ipcMain.handle('aster:profiles:create', (_event, name: string) => {
+handleIpc('aster:profiles:state', ['shell'], () => deps.profileState())
+handleIpc('aster:profiles:create', ['shell'], (_event, name: string) => {
   const made = deps.profiles()?.create(name) ?? null
   if (made !== null) {
     deps.broadcast({ type: 'profiles', profiles: deps.profileState().profiles })
@@ -56,12 +56,12 @@ ipcMain.handle('aster:profiles:create', (_event, name: string) => {
   }
   return made
 })
-ipcMain.handle('aster:profiles:rename', (_event, id: string, name: string) => {
+handleIpc('aster:profiles:rename', ['shell'], (_event, id: string, name: string) => {
   const renamed = deps.profiles()?.rename(id, name) ?? null
   if (renamed !== null) deps.broadcast({ type: 'profiles', profiles: deps.profileState().profiles })
   return renamed
 })
-ipcMain.handle('aster:profiles:remove', async (_event, id: string) => {
+handleIpc('aster:profiles:remove', ['shell'], async (_event, id: string) => {
   const result = await deps.removeProfile(id)
   // Removing the Profile remote access uses turns it off; a removed Profile is not a session's to keep.
   deps.remote()?.profilesChanged()

@@ -23,7 +23,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { WindowKind } from '../../shared/window-model'
 
@@ -47,18 +47,18 @@ export interface WindowIpcDeps {
 }
 
 export function registerWindowIpc(deps: WindowIpcDeps): void {
-ipcMain.handle('aster:window:minimize', (event) => deps.windowFor(event)?.minimize())
+handleIpc('aster:window:minimize', ['shell'], (event) => deps.windowFor(event)?.minimize())
 
-ipcMain.handle('aster:window:maximize', (event) => {
+handleIpc('aster:window:maximize', ['shell'], (event) => {
   const win = deps.windowFor(event)
   if (win?.isMaximized()) win.unmaximize()
   else win?.maximize()
   return win?.isMaximized() ?? false
 })
 
-ipcMain.handle('aster:window:close', (event) => deps.windowFor(event)?.close())
+handleIpc('aster:window:close', ['shell', 'little'], (event) => deps.windowFor(event)?.close())
 
-ipcMain.handle('aster:window:fullscreen', (event) => {
+handleIpc('aster:window:fullscreen', ['shell'], (event) => {
   const win = deps.windowFor(event)
   if (win === null) return false
   const next = !win.isFullScreen()
@@ -66,23 +66,23 @@ ipcMain.handle('aster:window:fullscreen', (event) => {
   return next
 })
 
-ipcMain.handle('aster:window:new', () => {
+handleIpc('aster:window:new', ['shell'], () => {
   deps.openNewRegularWindow()
   return true
 })
 
 // What kind of window asked. The renderer hides the agent surface in a private window; nothing in
 // the page can change this answer.
-ipcMain.handle('aster:window:kind', (event) => deps.contextOfEvent(event)?.kind ?? 'regular')
+handleIpc('aster:window:kind', ['shell'], (event) => deps.contextOfEvent(event)?.kind ?? 'regular')
 
-ipcMain.handle('aster:little:moveToAster', (event) => {
+handleIpc('aster:little:moveToAster', ['little'], (event) => {
   const context = deps.contextOfEvent(event)
   return context === null ? false : deps.moveLittleToRegular(context)
 })
 
-ipcMain.handle('aster:app:quit', () => deps.app.quit())
+handleIpc('aster:app:quit', ['shell'], () => deps.app.quit())
 
-ipcMain.handle('aster:window:isMaximized', (event) => deps.windowFor(event)?.isMaximized() ?? false)
+handleIpc('aster:window:isMaximized', ['shell'], (event) => deps.windowFor(event)?.isMaximized() ?? false)
 
-ipcMain.handle('aster:app:version', () => deps.app.getVersion())
+handleIpc('aster:app:version', ['shell'], () => deps.app.getVersion())
 }

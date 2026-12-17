@@ -14,7 +14,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { ConfirmAction } from '../../shared/types'
 import type { BrowserManager } from '../browser-manager'
@@ -25,11 +25,11 @@ export interface PermissionIpcDeps {
 }
 
 export function registerPermissionIpc(deps: PermissionIpcDeps): void {
-ipcMain.handle('aster:permission:respond', (event, id: string, allowed: boolean, remember: boolean) =>
+handleIpc('aster:permission:respond', ['shell'], (event, id: string, allowed: boolean, remember: boolean) =>
   deps.browserFor(event)?.respondPermission(id, allowed, remember) ?? false
 )
-ipcMain.handle('aster:permission:list', (event) => deps.browserFor(event)?.listPermissions() ?? [])
-ipcMain.handle('aster:permission:forget', (event, origin: string, action: ConfirmAction) =>
+handleIpc('aster:permission:list', ['shell'], (event) => deps.browserFor(event)?.listPermissions() ?? [])
+handleIpc('aster:permission:forget', ['shell'], (event, origin: string, action: ConfirmAction) =>
   deps.browserFor(event)?.forgetPermission(origin, action)
 )
 }

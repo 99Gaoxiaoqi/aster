@@ -15,7 +15,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { addRoute, type RouteRuleInput } from '../route-rules'
 import type { BrowserManager } from '../browser-manager'
@@ -29,9 +29,9 @@ export interface RoutesIpcDeps {
 }
 
 export function registerRoutesIpc(deps: RoutesIpcDeps): void {
-ipcMain.handle('aster:routes:list', () => deps.settings()?.getBehaviour().routes ?? [])
+handleIpc('aster:routes:list', ['shell'], () => deps.settings()?.getBehaviour().routes ?? [])
 
-ipcMain.handle('aster:routes:add', (_event, input: RouteRuleInput) => {
+handleIpc('aster:routes:add', ['shell'], (_event, input: RouteRuleInput) => {
   const current = deps.settings()?.getBehaviour().routes ?? []
   // Refused before it is stored, and the refusal says which part is wrong: a rule written into the file
   // but unable to match anything looks exactly like a rule that never matched, and by then the person
@@ -40,9 +40,9 @@ ipcMain.handle('aster:routes:add', (_event, input: RouteRuleInput) => {
   if (!verdict.ok) return verdict
   return { ok: true as const, routes: deps.settings()?.setBehaviour({ routes: [...verdict.routes] }).routes ?? [] }
 })
-ipcMain.handle('aster:routes:remove', (_event, pattern: string) => {
+handleIpc('aster:routes:remove', ['shell'], (_event, pattern: string) => {
   const current = deps.settings()?.getBehaviour().routes ?? []
   return deps.settings()?.setBehaviour({ routes: current.filter((rule) => rule.pattern !== pattern) }).routes ?? []
 })
-ipcMain.handle('aster:routes:resolve', (_event, url: string) => deps.browser()?.routeFor(url) ?? { action: 'leave', url })
+handleIpc('aster:routes:resolve', ['shell'], (_event, url: string) => deps.browser()?.routeFor(url) ?? { action: 'leave', url })
 }

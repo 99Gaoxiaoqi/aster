@@ -13,7 +13,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BrowserManager } from '../browser-manager'
 import type { ZoomStore } from '../zoom-store'
@@ -26,7 +26,7 @@ export interface ZoomIpcDeps {
 }
 
 export function registerZoomIpc(deps: ZoomIpcDeps): void {
-ipcMain.handle('aster:zoom:step', (event, direction: 1 | -1) => {
+handleIpc('aster:zoom:step', ['shell'], (event, direction: 1 | -1) => {
   const store = deps.zoomStore()
   const manager = deps.browserFor(event)
   if (store === null || manager === null) return 1
@@ -34,7 +34,7 @@ ipcMain.handle('aster:zoom:step', (event, direction: 1 | -1) => {
   return manager.stepZoom(direction)
 })
 
-ipcMain.handle('aster:zoom:reset', (event) => {
+handleIpc('aster:zoom:reset', ['shell'], (event) => {
   const store = deps.zoomStore()
   const manager = deps.browserFor(event)
   if (store === null || manager === null) return 1

@@ -17,7 +17,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { AgentHost } from '../agent-host'
 
@@ -27,7 +27,7 @@ export interface McpIpcDeps {
 }
 
 export function registerMcpIpc(deps: McpIpcDeps): void {
-ipcMain.handle('aster:mcp:states', () => deps.agent()?.mcpStates() ?? { states: [], problem: null })
+handleIpc('aster:mcp:states', ['shell'], () => deps.agent()?.mcpStates() ?? { states: [], problem: null })
 
-ipcMain.handle('aster:mcp:reload', () => deps.agent()?.reloadMcp() ?? { states: [], problem: null })
+handleIpc('aster:mcp:reload', ['shell'], () => deps.agent()?.reloadMcp() ?? { states: [], problem: null })
 }

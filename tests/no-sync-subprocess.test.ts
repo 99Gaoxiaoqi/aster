@@ -41,7 +41,7 @@ test('default-browser status does not spawn reg', () => {
       .filter((name) => name.endsWith('.ts'))
       .map((name) => readFileSync(path.join(ipcDir, name), 'utf8'))
   ].join(String.fromCharCode(10))
-  const start = source.indexOf("ipcMain.handle('aster:defaultBrowser:status'")
+  const start = source.indexOf("handleIpc('aster:defaultBrowser:status'")
   assert.ok(start > 0, 'the default-browser status handler moved')
   const end = source.indexOf('\n  })', start)
   const handler = source.slice(start, end)

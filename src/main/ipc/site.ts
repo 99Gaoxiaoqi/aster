@@ -12,7 +12,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { siteTrust, type CertificateFacts } from '../site-trust'
 import type { BrowserManager } from '../browser-manager'
@@ -23,7 +23,7 @@ export interface SiteIpcDeps {
 }
 
 export function registerSiteIpc(deps: SiteIpcDeps): void {
-ipcMain.handle('aster:site:trust', async (_event, tabId: number) => {
+handleIpc('aster:site:trust', ['shell'], async (_event, tabId: number) => {
   const manager = deps.managerOfTab(tabId)
   const info = manager?.getTab(tabId)
   if (!info) return siteTrust({ url: null, certificate: null, verification: null, checkedAt: Date.now() })

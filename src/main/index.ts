@@ -21,6 +21,7 @@ import { firstSentence } from '../shared/agent-attention'
 import { offerTabIds, type RunTabsOffer } from '../shared/agent-run-tabs'
 import { WindowRegistry } from './window-registry'
 import { createWindow, type CreateWindowOptions, type WindowContext, type WindowCreateDeps } from './window/create'
+import { registerIpcSurface } from './ipc-sender'
 import { appArguments, classifyPath, launchTargets } from './launch-targets'
 import { ExtensionManager } from './extensions/manager'
 import { ExtensionShims } from './extensions/shims'
@@ -818,11 +819,10 @@ const windowCreateDeps: WindowCreateDeps = {
     renderer: join(__dirname, '../renderer/index.html'),
     littleRenderer: join(__dirname, '../renderer/little.html')
   },
-  windows,
-  windowStateByWindow,
+  registerIpcSurface,
+  windows, windowStateByWindow,
   privateWindowSessions,
-  persistence,
-  agentNotifications,
+  persistence, agentNotifications,
   networkLog,
   sitePermissions,
   storesFor,

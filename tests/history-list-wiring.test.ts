@@ -70,7 +70,7 @@ test('the query filters imported rows too, before the limit truncates', () => {
 
 test('the list handler reads the imported file, and the page draws the same rows', () => {
   const main = handlerCorpus()
-  const handler = /ipcMain\.handle\(\s*'aster:history:list'[\s\S]*?\n\s*\}\)/.exec(main)
+  const handler = /handleIpc\(\s*'aster:history:list'[\s\S]*?\n\s*\}\)/.exec(main)
   assert.ok(handler !== null, "the aster:history:list handler is missing from src/main/index.ts")
   assert.match(handler[0], /historyListRows\(/, 'the list handler does not go through the display merge')
   // #116: the page moved to protocol/pages/history.ts; the merge call moved with it.
@@ -83,7 +83,7 @@ test('the list handler reads the imported file, and the page draws the same rows
 
 test('the address bar keeps the raw store: the display merge must not reach suggest', () => {
   const main = handlerCorpus()
-  const handler = /ipcMain\.handle\(\s*'aster:history:suggest'[\s\S]*?\n\s*\}\)/.exec(main)
+  const handler = /handleIpc\(\s*'aster:history:suggest'[\s\S]*?\n\s*\}\)/.exec(main)
   assert.ok(handler !== null, "the aster:history:suggest handler is missing from src/main/index.ts")
   assert.match(handler[0], /\.history\.suggest\(/, 'suggest no longer reads the raw store')
   assert.doesNotMatch(
@@ -96,5 +96,5 @@ test('the address bar keeps the raw store: the display merge must not reach sugg
 test('the channel is declared, exposed by the preload, and served by main', () => {
   assert.match(read('src/shared/ipc.ts'), /'aster:history:list':/, 'the contract does not declare aster:history:list')
   assert.match(read('src/preload/index.ts'), /invoke\('aster:history:list'/, 'the preload does not expose the history list')
-  assert.match(handlerCorpus(), /handle\('aster:history:list'/, 'nothing serves aster:history:list')
+  assert.match(handlerCorpus(), /handleIpc\('aster:history:list'/, 'nothing serves aster:history:list')
 })

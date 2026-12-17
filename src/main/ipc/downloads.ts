@@ -12,7 +12,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BrowserManager } from '../browser-manager'
 import type { DownloadStore } from '../download-store'
@@ -25,7 +25,7 @@ export interface DownloadsIpcDeps {
 }
 
 export function registerDownloadsIpc(deps: DownloadsIpcDeps): void {
-ipcMain.handle('aster:downloads:list', () => deps.downloads()?.list() ?? [])
+handleIpc('aster:downloads:list', ['shell'], () => deps.downloads()?.list() ?? [])
 
-ipcMain.handle('aster:downloads:open', (event) => deps.browserFor(event)?.createTab({ url: 'aster://downloads' }) ?? null)
+handleIpc('aster:downloads:open', ['shell'], (event) => deps.browserFor(event)?.createTab({ url: 'aster://downloads' }) ?? null)
 }

@@ -48,7 +48,7 @@ const mainSources = (): string[] => {
 const handledChannels = (): Set<string> => {
   const found = new Set<string>()
   for (const source of mainSources()) {
-    for (const match of source.matchAll(/ipcMain\.(?:handle|on)\(\s*'([^']+)'/g)) found.add(match[1])
+    for (const match of source.matchAll(/(?:handleIpc|ipcMain\.on)\(\s*'([^']+)'/g)) found.add(match[1])
   }
   return found
 }
@@ -165,7 +165,7 @@ test('fullscreen is F11 and lands on the channel that actually toggles the windo
   // or F11 would be a one-way trip into full screen with no way back from the keyboard.
   assert.match(
     MAIN,
-    /ipcMain\.handle\('aster:window:fullscreen'[\s\S]{0,240}?isFullScreen\(\)[\s\S]{0,160}?setFullScreen\(/
+    /handleIpc\('aster:window:fullscreen'[\s\S]{0,240}?isFullScreen\(\)[\s\S]{0,160}?setFullScreen\(/
   )
 })
 

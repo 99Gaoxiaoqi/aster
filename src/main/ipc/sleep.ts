@@ -15,7 +15,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import { DEFAULT_SLEEP_POLICY, planSleep, stillSleepable, type SleepPolicy } from '../tab-sleep'
 import type { BrowserManager } from '../browser-manager'
@@ -35,7 +35,7 @@ export interface SleepIpcDeps {
 }
 
 export function registerSleepIpc(deps: SleepIpcDeps): void {
-ipcMain.handle('aster:sleep:run', (event, policy?: Partial<SleepPolicy>) => {
+handleIpc('aster:sleep:run', ['shell'], (event, policy?: Partial<SleepPolicy>) => {
   const context = deps.contextOfEvent(event)
   const manager = context?.browser ?? deps.browser()
   if (!manager) return { slept: [], skipped: [], review: [] }

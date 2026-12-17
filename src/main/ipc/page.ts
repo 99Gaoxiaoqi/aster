@@ -24,7 +24,7 @@
  * synchronous stretch as the first page load.
  */
 
-import { ipcMain } from 'electron'
+import { handleIpc } from '../ipc-handle'
 
 import type { BrowserManager } from '../browser-manager'
 import { createPageCommandListener } from '../page-commands-ipc'
@@ -42,11 +42,12 @@ export interface PageIpcDeps {
 }
 
 export function registerPageIpc(deps: PageIpcDeps): void {
-ipcMain.handle('aster:page:hang', (event, op: 'wait' | 'stop') =>
+handleIpc('aster:page:hang', ['shell'], (event, op: 'wait' | 'stop') =>
   deps.browserFor(event)?.hangAction(op === 'stop' ? 'stop' : 'wait') ?? { stopped: false, reason: 'not-hanging' }
 )
-ipcMain.handle(
+handleIpc(
   'aster:page:command',
+  ['shell'],
   // WebContents satisfies CommandableContents structurally; the interface names only the five
   // methods the commands use, so the cast is the type system asking to be told what it already is.
   createPageCommandListener((event) => {
@@ -54,9 +55,9 @@ ipcMain.handle(
     return (context?.browser.activePageContents() ?? null) as never
   })
 )
-ipcMain.handle('aster:page:translatePage', (event, id?: number) => deps.browserFor(event)?.pages.translatePage(id) ?? false)
-ipcMain.handle('aster:page:translateOriginal', (event, id?: number) => deps.browserFor(event)?.pages.showOriginal(id) ?? false)
-ipcMain.handle('aster:page:translateSite', (event, id?: number) => deps.browserFor(event)?.pages.toggleSiteTranslation(id) ?? false)
+handleIpc('aster:page:translatePage', ['shell'], (event, id?: number) => deps.browserFor(event)?.pages.translatePage(id) ?? false)
+handleIpc('aster:page:translateOriginal', ['shell'], (event, id?: number) => deps.browserFor(event)?.pages.showOriginal(id) ?? false)
+handleIpc('aster:page:translateSite', ['shell'], (event, id?: number) => deps.browserFor(event)?.pages.toggleSiteTranslation(id) ?? false)
 
-ipcMain.handle('aster:page:reader', (event, id?: number) => deps.browserFor(event)?.pages.openReader(id) ?? false)
+handleIpc('aster:page:reader', ['shell'], (event, id?: number) => deps.browserFor(event)?.pages.openReader(id) ?? false)
 }

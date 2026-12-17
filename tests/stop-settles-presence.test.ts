@@ -74,7 +74,7 @@ test('the settling event is the table\'s own, and it lands on stopped from both 
  * Written as a function over source text so the positive controls below can hand it a broken copy.
  */
 export function stopHandlerProblems(indexSource: string): string[] {
-  const handler = indexSource.match(/ipcMain\.handle\('aster:agent:stop',[\s\S]*?\n {2}\)/)
+  const handler = indexSource.match(/handleIpc\('aster:agent:stop',[\s\S]*?\n\}\)/)
   if (!handler) return ['the stop handler is not where this check expects it']
   const body = handler[0]
   const problems: string[] = []
@@ -98,7 +98,7 @@ test('the stop channel settles on both sides of the stop', () => {
 // Positive control, first half: a handler that only settles after the stop lags by the child's shutdown.
 test('the check can see a handler with no early settle', () => {
   const source = stopHandlerSource()
-  const handler = source.match(/ipcMain\.handle\('aster:agent:stop',[\s\S]*?\n {2}\)/)
+  const handler = source.match(/handleIpc\('aster:agent:stop',[\s\S]*?\n\}\)/)
   assert.ok(handler, 'the handler must exist for this control to mean anything')
   const lateOnly = handler[0].replace(/const before = .*settlePresenceAfterStop\(\) \?\? 0/, 'const before = 0')
   const problems = stopHandlerProblems(source.replace(handler[0], lateOnly))
@@ -108,7 +108,7 @@ test('the check can see a handler with no early settle', () => {
 // Positive control, second half: a handler that only settles early misses a call that started during shutdown.
 test('the check can see a handler with no late settle', () => {
   const source = stopHandlerSource()
-  const handler = source.match(/ipcMain\.handle\('aster:agent:stop',[\s\S]*?\n {2}\)/)
+  const handler = source.match(/handleIpc\('aster:agent:stop',[\s\S]*?\n\}\)/)
   assert.ok(handler, 'the handler must exist for this control to mean anything')
   const earlyOnly = handler[0].replace(/const after = .*settlePresenceAfterStop\(\) \?\? 0/, 'const after = 0')
   const problems = stopHandlerProblems(source.replace(handler[0], earlyOnly))
