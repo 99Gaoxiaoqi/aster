@@ -80,7 +80,7 @@ test('the composer gates ask canStartRun and never agent.configured', () => {
   )
   assert.match(
     source,
-    /placeholder=\{canRun \? t\('agent\.composer'\) : failedCli === undefined \? t\('agent\.composerNoEngine'\) : t\('agent\.composerProbeFailed'\)\}/,
+    /placeholder=\{readOnly \? readOnlyPlaceholder\(language\) : canRun \? t\('agent\.composer'\) : failedCli === undefined \? t\('agent\.composerNoEngine'\) : t\('agent\.composerProbeFailed'\)\}/,
     'the placeholder no longer separates "no engine" from "found one that would not answer"'
   )
   assert.match(source, /t\('agent\.connectNone'\)/, 'the disabled reason lost the copy that names both ways to get an engine')

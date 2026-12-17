@@ -16,6 +16,7 @@
  * already uses.
  */
 import { CLAUDE_ENGINE, CODEX_ENGINE, DIRECT_ENGINE, PI_ENGINE } from '../../shared/engines'
+import { effortLabelKey } from '../../shared/effort'
 
 export function engineLabel(
   engineId: string | undefined,
@@ -96,4 +97,10 @@ export function engineModelLine(
   const label = modelLabel(model, modelId, t)
   const name = engineShortLabel(engineId, engineName, t)
   return name === '' ? label : `${name} · ${label}`
+}
+
+/** A reasoning-effort level in the reader's language, or the raw value when the catalog has no label. */
+export function effortLabel(value: string, t: (key: string) => string): string {
+  const key = effortLabelKey(value)
+  return key === null ? value : t(key)
 }

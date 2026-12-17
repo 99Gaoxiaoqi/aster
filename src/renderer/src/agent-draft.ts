@@ -12,6 +12,10 @@
  *
  * Two conversations have two drafts. `'new'` is the key used before a chat record exists.
  */
+/** Composer attachment limits, shared by the draft model and the picker. */
+export const MAX_ATTACHED_IMAGES = 4
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
 export interface DraftReference {
   tabId?: number
   title: string

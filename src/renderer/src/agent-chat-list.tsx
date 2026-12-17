@@ -9,7 +9,8 @@ import { useEffect, useState } from 'react'
 import type { AgentState, ChatSummary } from '../../shared/types'
 import { readableError } from './surface-error'
 import { useShell } from './store'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
+import { readOnlyNotice, readOnlyTag } from './copy/agent-readonly'
 
 /**
  * One way to re-read the conversation list after anything that changes it.
@@ -26,6 +27,7 @@ export const applyChatChange = (
 }
 function ChatListDialog() {
   const t = useTranslate()
+  const language = useLanguage()
   const open = useShell((state) => state.chatListOpen)
   const chats = useShell((state) => state.chats)
   const setChats = useShell((state) => state.setChats)
@@ -134,13 +136,15 @@ function ChatListDialog() {
                   >
                     <strong>{chat.name}</strong>
                     <span>
-                      {new Date(chat.updatedAt).toLocaleString()} · {t('agent.messageCount', { count: chat.messageCount })}
+                      {new Date(chat.updatedAt).toLocaleString()} · {t('agent.messageCount', { count: chat.messageCount })}{chat.readOnly === true ? ` · ${readOnlyTag(language)}` : ''}
                     </span>
                     {chat.preview ? <small>{chat.preview}</small> : null}
                   </button>
                   <div className="chat-actions">
                     <button
                       className="ghost"
+                      data-disabled-reason={chat.readOnly === true ? readOnlyNotice(language) : undefined}
+                      disabled={chat.readOnly === true}
                       onClick={() => {
                         setEditingId(chat.id)
                         setName(chat.name)
@@ -173,7 +177,13 @@ function ChatListDialog() {
                         </button>
                       </>
                     ) : (
-                      <button className="ghost" onClick={() => setConfirmDeleteId(chat.id)} type="button">
+                      <button
+                        className="ghost"
+                        data-disabled-reason={chat.readOnly === true ? readOnlyNotice(language) : undefined}
+                        disabled={chat.readOnly === true}
+                        onClick={() => setConfirmDeleteId(chat.id)}
+                        type="button"
+                      >
                         {t('agent.delete')}
                       </button>
                     )}

@@ -11,6 +11,12 @@ import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import { isUrlText, textOf } from './markdown-table'
 import { useExitWhenClosed } from './use-exit-presence'
 
+
+/** The sparkle on an empty conversation; a leaf that moved out with the other parts. */
+export const SparkIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M7.5 7.5l3 3M13.5 13.5l3 3M16.5 7.5l-3 3M10.5 13.5l-3 3" /></svg>
+)
+
 type MarkdownCellProps = ComponentPropsWithoutRef<'td'> & { node?: unknown }
 
 /**

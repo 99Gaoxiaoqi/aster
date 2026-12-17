@@ -1320,6 +1320,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
    panel is grey, the card is white, and the separator above it is gone - the card's edge is the
    separator. */
 .composer-wrap { padding: 16px; }
+/* One line above the composer on a legacy chat that could not be migrated: visible, not writable. */
+.agent-readonly-note { margin: 0 0 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.4; }
 .composer {
   display: grid;
   /* One track that can fall below the widest child's min-content: a nowrap hint or a long model
@@ -1353,6 +1355,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   font-size: calc(13px * var(--font-scale)); line-height: 1.55;
 }
 .composer textarea::placeholder { color: var(--ink-faint); }
+.composer textarea:disabled { color: var(--ink-faint); cursor: not-allowed; }
 .composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .composer-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .composer-submit { display: flex; align-items: center; gap: 8px; flex: none; }
