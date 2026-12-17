@@ -52,7 +52,9 @@ const NEVER_CONSTRUCTED: Record<string, string> = {
     Scheduler:
       'the deciding is finished and tested - a missed run is skipped and counted instead of replayed, a witnessed occurrence runs, and a task added to a running scheduler does not inherit a backlog. Nothing constructs one yet because the interval that calls tick belongs to the main process. The wiring point is src/main/index.ts building one Scheduler from the stored tasks and calling tick on an interval; a ticker inside this module would need a fake clock to test, which is exactly what driving it from outside avoids',
   AsterPiEventMapper:
-    'Lane A additive foundation: the pi AgentSessionEvent to Aster row translator is constructed by its tests only. The wiring point is src/agent/index.ts in Lane B, which builds one mapper for the live pi session and subscribes the session events to it; that cutover removes this record'
+    'Lane A additive foundation: the pi AgentSessionEvent to Aster row translator is constructed by its tests only. The wiring point is src/agent/index.ts in Lane B, which builds one mapper for the live pi session and subscribes the session events to it; that cutover removes this record',
+  ChatSessionStore:
+    'Lane B1 additive storage: the pi JSONL chat-session store is constructed by its tests only while the old ChatStore still serves the loop. The wiring point is src/agent/index.ts in the Lane B cutover, which replaces the old store with this one and removes this record'
 };
 
 const MIN_REASON_WORDS = 12;
