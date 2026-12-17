@@ -53,6 +53,9 @@ const install = (): void => {
   const electron = electronForPage();
   if (electron === null) return;
 
+  // Subframes inherit this preload; their relays belong to the main frame only.
+  if ((process as { isMainFrame?: boolean }).isMainFrame === false) return;
+
   const bridge = electron.contextBridge;
   const page = (globalThis as { location?: { protocol: string } }).location;
   if (bridge !== undefined && page !== undefined) {

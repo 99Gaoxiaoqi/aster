@@ -124,7 +124,8 @@ export class AgentHost {
     clearTimeout(this.restartTimer)
     const child = utilityProcess.fork(join(__dirname, 'agent.js'), [], {
       serviceName: 'Aster Agent',
-      stdio: 'inherit'
+      stdio: 'inherit',
+      env: { ...process.env, ASTER_BROWSER_UA: app.userAgentFallback }
     })
     this.child = child
     child.on('message', (raw: unknown) => this.receive(raw))

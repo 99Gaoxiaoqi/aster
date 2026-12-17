@@ -17,6 +17,7 @@
  * written twice: the major version and the platform come from the string that is already being sent, which
  * is the only way the header and the page cannot drift apart.
  */
+import { chromeIdentityArguments as chromeIdentityArgs } from '../shared/chrome-identity'
 
 /** Chrome's UA shape, which is also what its reduced UA (major.0.0.0) reports. */
 const CHROME_TOKEN = /Chrome\/(\d{1,4})(?:\.\d+){0,3}/
@@ -186,50 +187,10 @@ export const brandList = (userAgent: string, engineBrands: readonly { brand: str
 }
 
 /**
- * The one thing a server cannot see and a sign-in page still checks: `window.chrome.app`.
- *
- * Written as source text because it is injected into every frame's main world, ahead of the page's own
- * scripts - a page that reads `chrome.app` during parse has to find it already there. The members are
- * Chromium's, all reporting "not installed", because that is the truth for a browser that ships no
- * installable apps, and a page asking `getIsInstalled()` is asking about exactly that.
- *
- * Runs twice safely: an existing `chrome.app` is left entirely alone, and other `chrome` members
- * (`csi`, `loadTimes`, an extension's own) are never touched.
- *
- * The brands patch is here for the same reason as `chrome.app` - it is a page-side value that has to be in
- * place before the page reads it - and it edits the array in place through the existing getter, so a page
- * that captured `navigator.userAgentData` earlier still sees the corrected list.
- */
-/**
- * The values a page can read that the session cannot set: `window.chrome.app` and `userAgentData.brands`.
- *
- * Written as source text because it is injected into every frame's main world, ahead of the page's own
- * scripts - a page that reads these during parse has to find them already there.
- *
- * Two measured facts shaped this, both from probing a live window instead of reasoning about one:
- *
- *   `navigator.userAgentData` returns a NEW OBJECT on every access, so patching the instance that was read
- *   changes nothing at all - the next read gets a fresh one. The getter lives on `NavigatorUAData.prototype`
- *   and that is what has to be replaced. (The first version of this script did patch the instance; it ran
- *   without an error, changed nothing, and the probe still showed a Chromium-only brand list.)
- *
- *   `userAgentData` does not exist in insecure contexts, so the script may run on a page where there is
- *   nothing to patch. That is not an error: it is a page with no fingerprint to fix.
- *
- * Runs twice safely: the app injects it on both `did-navigate` and `dom-ready` (the navigator is populated
- * only by the second), and an engine `brands` that already names Google Chrome is left alone. Other
- * `chrome` members (`csi`, `loadTimes`, an extension's own) are never touched.
- */
-/**
  * The tags `navigator.languages` has to report, so it agrees with `Accept-Language`.
  *
- * Measured on this machine: the engine reports `["zh-CN","zh-Hans-CN"]` while the header goes out as
- * `zh-CN,zh;q=0.9,en;q=0.8`. A real Chrome on a zh-CN Windows reports `["zh-CN","zh"]`, so both the extra
- * tag and the disagreement are tells - the same shape as the brand list, one array further in.
- *
- * Module state rather than a parameter: the injection happens in `browser-manager` on every navigation, and
- * the locale is decided once in `index.ts`. Passing it through two layers would make the caller responsible
- * for remembering it on each call.
+ * Kept in module state because the locale is decided once at startup and the frame preload reads it when
+ * a tab view is created. The preload itself applies the value in the page's main world.
  */
 let reportedLanguages: readonly string[] = []
 
@@ -237,102 +198,12 @@ export const setReportedLanguages = (tags: readonly string[]): void => {
   reportedLanguages = [...tags]
 }
 
-export const identitySource = (): string => identityScriptFor(reportedLanguages)
+/** The language tags the next frame preload should report. */
+export const reportedLanguageTags = (): string[] => [...reportedLanguages]
 
-const identityScriptFor = (languages: readonly string[]): string => `(() => {
-  const root = window.chrome && typeof window.chrome === 'object' ? window.chrome : (window.chrome = {});
-  if (!root.app) {
-    const member = {
-      InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
-      RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
-      getDetails: () => null,
-      getIsInstalled: () => false,
-      installState: (callback) => {
-        if (typeof callback === 'function') callback(member.InstallState.NOT_INSTALLED);
-      },
-      runningState: () => member.RunningState.CANNOT_RUN
-    };
-    root.app = member;
-  }
-  const patchBrands = () => {
-  try {
-    const probe = navigator.userAgentData;
-    if (!probe) return;
-    const proto = Object.getPrototypeOf(probe);
-    const engineGetter = Object.getOwnPropertyDescriptor(proto, 'brands');
-    if (!engineGetter || typeof engineGetter.get !== 'function') return;
-    if (engineGetter.get.__asterPatched) return;
-    const major = (String(navigator.userAgent).match(/Chrome\\/(\\d{1,4})/) || [])[1];
-    if (!major) return;
-    // One list, built the way the header builds it: the engine's grease entry first (its value is a fact),
-    // then Chromium, then the product name. The header and this array disagreeing is its own fingerprint -
-    // it was measured: sec-ch-ua said Not:A-Brand;v="99" while this array said 8.
-    const greaseOf = (list) => {
-      const found = (list || []).find((entry) => /not.?a.?brand/i.test(String(entry && entry.brand)));
-      return found ? { brand: String(found.brand), version: String(found.version) } : { brand: '${GREASE_BRAND}', version: '${GREASE_VERSION}' };
-    };
-    const brandsFor = (list) => {
-      const engine = list || [];
-      if (engine.some((entry) => /google chrome/i.test(String(entry && entry.brand)))) return engine;
-      return [greaseOf(engine), { brand: 'Chromium', version: major }, { brand: 'Google Chrome', version: major }];
-    };
-    const patched = function () {
-      return brandsFor(engineGetter.get.call(this));
-    };
-    patched.__asterPatched = true;
-    Object.defineProperty(proto, 'brands', { configurable: true, get: patched });
-    // getHighEntropyValues is the surface a sign-in page actually asks: it returns the brands again, a
-    // full-version list, and uaFullVersion. Left alone it answered with Chromium alone and a four-part
-    // version no released Chrome reports for that brand - the same claim as the header, contradicted.
-    const engineHev = proto.getHighEntropyValues;
-    if (typeof engineHev === 'function' && !engineHev.__asterPatched) {
-      const patchedHev = function (hints) {
-        return engineHev.call(this, hints).then((values) => {
-          if (!values || typeof values !== 'object') return values;
-          const engine = values.brands || (engineGetter.get.call(this) || []);
-          const brandList = brandsFor(engine);
-          const full = String(values.uaFullVersion || '');
-          const result = Object.assign({}, values, { brands: brandList });
-          if (full) {
-            const grease = greaseOf(Array.isArray(values.fullVersionList) ? values.fullVersionList : engine);
-            result.uaFullVersion = full;
-            result.fullVersionList = [
-              { brand: grease.brand, version: /\./.test(grease.version) ? grease.version : grease.version + '.0.0.0' },
-              { brand: 'Chromium', version: full },
-              { brand: 'Google Chrome', version: full }
-            ];
-          }
-          return result;
-        });
-      };
-      patchedHev.__asterPatched = true;
-      Object.defineProperty(proto, 'getHighEntropyValues', {
-        configurable: true,
-        writable: true,
-        value: patchedHev
-      });
-    }
-  } catch (error) {
-    void error;
-  }
-  };
-  patchBrands();
-  try {
-    const tags = ${JSON.stringify(languages)};
-    if (tags.length > 0) {
-      const same = navigator.languages.length === tags.length && tags.every((tag, index) => navigator.languages[index] === tag);
-      if (!same) {
-        Object.defineProperty(Navigator.prototype, 'languages', { configurable: true, get: () => tags.slice() });
-        Object.defineProperty(Navigator.prototype, 'language', { configurable: true, get: () => tags[0] });
-      }
-    }
-  } catch (error) {
-    void error;
-  }
-})()`;
+/** The additionalArguments list for a tab view's frame preloads. */
+export const chromeIdentityArguments = (): string[] => chromeIdentityArgs(reportedLanguageTags())
 
-/** The script without a language list: the chrome and brands half, for callers that cannot know the locale. */
-export const IDENTITY_SCRIPT = identityScriptFor([])
 
 /**
  * Whether the engine already presents itself as Chrome, in which case none of the laundering below applies.
@@ -370,7 +241,7 @@ export interface IdentityPlan {
   readonly acceptLanguage: string
   /** The headers that must accompany every request. */
   readonly clientHints: Record<string, string>
-  /** Whether `IDENTITY_SCRIPT` has to be injected (the page has no `window.chrome.app`, or no Chrome brand). */
+  /** Whether the page is missing the Chrome-only members or brand list. */
   readonly injectScript: boolean
   /** The aspects that differ from what the session has now: the list a settings page shows. */
   readonly changes: readonly IdentityAspect[]

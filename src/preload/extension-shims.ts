@@ -19,15 +19,20 @@ type Listener = (...args: unknown[]) => unknown
 
 const listeners = new Map<string, Set<Listener>>()
 
-ipcRenderer.on(CRX_EVENT, (_event, value: CrxEvent) => {
-  for (const listener of listeners.get(value.name) ?? []) {
-    try {
-      listener(...value.args)
-    } catch (error) {
-      console.error(error)
+// The frame registration runs in every tab subframe; only extension frames may see the bridge.
+const extensionContext = location.protocol === 'chrome-extension:'
+
+if (extensionContext) {
+  ipcRenderer.on(CRX_EVENT, (_event, value: CrxEvent) => {
+    for (const listener of listeners.get(value.name) ?? []) {
+      try {
+        listener(...value.args)
+      } catch (error) {
+        console.error(error)
+      }
     }
-  }
-})
+  })
+}
 
 interface Bridge {
   invoke: (method: string, args: unknown[]) => Promise<unknown>
@@ -419,13 +424,15 @@ function install(): void {
 
 // Sandboxed preloads say so through process.contextIsolated; a service worker runs without isolation.
 const processFlags: { contextIsolated?: boolean } = process as unknown as { contextIsolated?: boolean }
-if (processFlags.contextIsolated === false) {
-  // A service worker has no isolated world: this preload already runs where the extension does.
-  // Isolation off means this preload and the extension share one global object; the name is ours.
-  const globals = globalThis as unknown as { __asterCrxBridge?: Bridge }
-  globals.__asterCrxBridge = bridge
-  install()
-} else {
-  contextBridge.exposeInMainWorld('__asterCrxBridge', bridge)
-  contextBridge.executeInMainWorld({ func: install })
+if (extensionContext) {
+  if (processFlags.contextIsolated === false) {
+    // A service worker has no isolated world: this preload already runs where the extension does.
+    // Isolation off means this preload and the extension share one global object; the name is ours.
+    const globals = globalThis as unknown as { __asterCrxBridge?: Bridge }
+    globals.__asterCrxBridge = bridge
+    install()
+  } else {
+    contextBridge.exposeInMainWorld('__asterCrxBridge', bridge)
+    contextBridge.executeInMainWorld({ func: install })
+  }
 }

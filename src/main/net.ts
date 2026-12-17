@@ -12,7 +12,7 @@
  * itself holds no second copy of anything the root owns.
  */
 
-import { app, session as electronSession, type OnBeforeSendHeadersListenerDetails, type Session } from 'electron'
+import { app, session as electronSession, webContents, type OnBeforeSendHeadersListenerDetails, type Session } from 'electron'
 
 import type { AdblockStore } from './adblock-store'
 import type { AdblockSubscriptions } from './adblock-subscriptions'
@@ -30,7 +30,9 @@ import {
 } from './browser-identity'
 import type { DnrManager } from './extensions/dnr/manager'
 import { protectedFromExtensions } from './extensions/protected-pages'
+import { installPageIdentityPreload } from './page-identity-preload'
 import { toElectronProxy } from './proxy'
+import { applyWebRtcPolicy, DEFAULT_WEBRTC_POLICY, type WebRtcPolicy } from '../shared/webrtc-policy'
 import type { SettingsStore } from './settings-store'
 
 /** The stores and session maps the composition root owns; every one is read per call, never captured. */
@@ -65,6 +67,9 @@ export function createNetServices(deps: NetServiceDeps): NetServices {
    * the person set it precisely so that the traffic they would not want seen goes through it.
    */
   function applyProxyToSessions(proxy = getProxy()): void {
+    // The WebRTC policy is a per-webContents setting; apply it alongside every proxy update so a
+    // settings change takes effect on already-open tabs and not only on the next launch.
+    applyWebRtcPolicy(webContents.getAllWebContents(), proxy?.webRtcPolicy ?? DEFAULT_WEBRTC_POLICY)
     if (proxy === undefined) return
     const rules = toElectronProxy(proxy)
     for (const target of [
@@ -172,19 +177,26 @@ export function createNetServices(deps: NetServiceDeps): NetServices {
   }
 
   function applyBrowserIdentity(target: Session): void {
+    // The page-side members live in a frame preload, before every document and subframe script.
+    installPageIdentityPreload(target)
     const locale = app.getLocale() === '' ? 'zh-CN' : app.getLocale()
+    // Read the engine UA before changing `app.userAgentFallback`: the fallback is also what an unset
+    // session reports, so updating it first would make this look like a native Chrome session and skip
+    // the session UA, Accept-Language and client-hint writers below.
+    const currentUserAgent = target.getUserAgent()
     // A build that already is Chrome is left alone: setting the UA on one of those takes its client hints away,
     // which is the opposite of the point. `presentsAsChrome` asks the engine rather than reading a flag, so a
     // future stock Electron that drops its own token is handled without an edit here.
-    if (presentsAsChrome(target.getUserAgent())) {
+    if (presentsAsChrome(currentUserAgent)) {
+      applyUserAgentFallback()
       console.log(`[identity] the engine presents as Chrome already; nothing to set`)
       return
     }
-    const userAgent = chromeUserAgent(target.getUserAgent())
+    applyUserAgentFallback()
+    const userAgent = chromeUserAgent(currentUserAgent)
     const hints = clientHintHeaders(userAgent)
-    // Pages read `navigator.languages` too, and it has to say what the header says. Set here rather than
-    // threaded through the injection call: the locale is decided once, the injection happens on every
-    // navigation.
+    // Pages read `navigator.languages` too, and it has to say what the header says. Set here because the
+    // locale is decided once; each tab's frame preload reads this value when the view is created.
     setReportedLanguages(languageTags(locale))
     target.setUserAgent(userAgent, acceptLanguages(locale))
     // Kept as a writer rather than registered here: the session's one onBeforeSendHeaders listener is
@@ -210,6 +222,19 @@ export function createNetServices(deps: NetServiceDeps): NetServices {
     // useful fact, and it is gone by the time anybody asks unless it was written down here.
     console.log(`[identity] locale=${locale} changes=${plan.changes.join(',') || 'none'} ua=${plan.userAgent}`)
   }
+
+  /** The fallback UA covers requests outside a session (utility processes and net.fetch defaults). */
+  function applyUserAgentFallback(): void {
+    const fallback = app.userAgentFallback
+    if (presentsAsChrome(fallback)) return
+    const identity = chromeUserAgent(fallback)
+    if (identity !== fallback) app.userAgentFallback = identity
+  }
+
+  const currentWebRtcPolicy = (): WebRtcPolicy => getProxy()?.webRtcPolicy ?? DEFAULT_WEBRTC_POLICY
+  app.on('web-contents-created', (_event, contents) => {
+    applyWebRtcPolicy([contents], currentWebRtcPolicy())
+  })
 
   /**
    * The session's network rules: extension DNR first, the built-in blocker only when no extension had an
