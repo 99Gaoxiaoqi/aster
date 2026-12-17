@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "id": "11111111-1111-4111-8111-111111111111",
+  "name": "迁移夹具",
+  "createdAt": 1792231200000,
+  "updatedAt": 1792231209000,
+  "engineId": "direct",
+  "model": "gpt-test",
+  "effort": "high",
+  "messages": [
+    {
+      "id": "u1",
+      "role": "user",
+      "text": "总结这个页面",
+      "site": "news.example.com",
+      "references": [
+        {
+          "tabId": 3,
+          "title": "News",
+          "url": "https://news.example.com/a"
+        }
+      ],
+      "skill": "research",
+      "startedAt": 1792231200000
+    },
+    {
+      "id": "t1",
+      "role": "tool",
+      "text": "",
+      "toolName": "screenshot_tab",
+      "args": {
+        "tabId": 3
+      },
+      "result": {
+        "dataUrl": "data:image/png;base64,AAAA",
+        "width": 10,
+        "height": 10
+      },
+      "status": "done",
+      "startedAt": 1792231200100,
+      "endedAt": 1792231200200
+    },
+    {
+      "id": "t2",
+      "role": "tool",
+      "text": "",
+      "toolName": "read_tab",
+      "args": {
+        "tabId": 3
+      },
+      "result": {
+        "ok": true
+      },
+      "status": "done",
+      "startedAt": 1792231200250,
+      "endedAt": 1792231200260
+    },
+    {
+      "id": "a1",
+      "role": "assistant",
+      "text": "完成",
+      "status": "done",
+      "startedAt": 1792231200300,
+      "endedAt": 1792231200400
+    },
+    {
+      "id": "d1",
+      "role": "assistant",
+      "text": "",
+      "kind": "engine-switch",
+      "engineId": "direct",
+      "engineName": "Direct",
+      "model": "gpt-test",
+      "status": "done",
+      "startedAt": 1792231200450
+    },
+    {
+      "id": "u2",
+      "role": "user",
+      "text": "继续",
+      "site": "news.example.com",
+      "startedAt": 1792231200500
+    },
+    {
+      "id": "a2",
+      "role": "assistant",
+      "text": "半截回答",
+      "status": "stopped",
+      "stopReason": "user",
+      "startedAt": 1792231200600,
+      "endedAt": 1792231200650
+    },
+    {
+      "id": "s1",
+      "role": "assistant",
+      "text": "",
+      "kind": "skill-saved",
+      "result": {
+        "saved": true,
+        "name": "summarize"
+      },
+      "status": "done",
+      "startedAt": 1792231200700
+    }
+  ],
+  "wireHistory": [
+    {
+      "role": "user",
+      "content": "summarize this page"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "screenshot_tab",
+          "arguments": "{\"tabId\":3}"
+        },
+        {
+          "id": "c2",
+          "name": "read_tab",
+          "arguments": "{\"tabId\":3}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "c1",
+      "content": "{\"dataUrl\":\"The screenshot was shown to the user.\",\"width\":10}"
+    },
+    {
+      "role": "user",
+      "content": "The screenshot was shown to the user.",
+      "images": [
+        {
+          "mediaType": "image/png",
+          "data": "AAAA"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "c2",
+      "content": "{\"ok\":true}"
+    },
+    {
+      "role": "assistant",
+      "content": "完成"
+    },
+    {
+      "role": "user",
+      "content": "继续"
+    }
+  ]
+}

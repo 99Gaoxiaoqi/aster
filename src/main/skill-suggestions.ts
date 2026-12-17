@@ -12,6 +12,7 @@
  */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { projectPiChatJsonl } from '../shared/pi-chat-projection'
 
 import {
   buildSuggestions,
@@ -64,13 +65,9 @@ const siteOfUrl = (value: unknown): string | undefined => {
  * existed), the first page the person quoted is used: it is a fact they attached to the request, not a
  * guess from the request's words.
  */
-export const promptsFromChat = (chat: unknown): ObservedPrompt[] => {
-  if (typeof chat !== 'object' || chat === null || Array.isArray(chat)) return []
-  // Parsed JSON: the shape is checked field by field below, then named once for local use.
-  const record = chat as { id?: unknown; messages?: unknown }
-  if (typeof record.id !== 'string' || !Array.isArray(record.messages)) return []
-  const chatId = record.id
-  const messages: StoredChatMessage[] = record.messages
+export const promptsFromMessages = (chatId: string, rawMessages: unknown[]): ObservedPrompt[] => {
+  if (chatId === '') return []
+  const messages: StoredChatMessage[] = rawMessages
     .filter((entry): entry is StoredChatMessage => typeof entry === 'object' && entry !== null && !Array.isArray(entry))
   const prompts: ObservedPrompt[] = []
   for (let index = 0; index < messages.length; index += 1) {
@@ -110,6 +107,22 @@ export const promptsFromChat = (chat: unknown): ObservedPrompt[] => {
     })
   }
   return prompts
+}
+
+export const promptsFromChat = (chat: unknown): ObservedPrompt[] => {
+  if (typeof chat !== 'object' || chat === null || Array.isArray(chat)) return []
+  // Parsed JSON: the shape is checked field by field below, then named once for local use.
+  const record = chat as { id?: unknown; messages?: unknown }
+  if (typeof record.id !== 'string' || record.id === '' || !Array.isArray(record.messages)) return []
+  return promptsFromMessages(record.id, record.messages)
+}
+
+/** Requests from one pi JSONL session file, including rows that only exist as legacy metadata. */
+export const promptsFromPiChat = (text: string, fallbackChatId = ''): ObservedPrompt[] => {
+  const projection = projectPiChatJsonl(text, fallbackChatId === '' ? {} : { chatId: fallbackChatId })
+  const chatId = projection.header?.id ?? fallbackChatId
+  if (chatId === '') return []
+  return promptsFromMessages(chatId, projection.messages)
 }
 
 export class SkillSuggestions {
@@ -154,20 +167,36 @@ export class SkillSuggestions {
     }
   }
 
-  /** Every chat file in the directory, newest first. A broken file is skipped, not fatal. */
+  /** Every top-level chat file, newest first; a .jsonl file wins over its legacy .json twin. */
   private readChats(): ObservedPrompt[] {
     let files: string[] = []
     try {
-      files = readdirSync(this.chatsDirectory)
-        .filter((name) => name.endsWith('.json'))
-        .slice(0, MAX_CHATS)
+      files = readdirSync(this.chatsDirectory, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && (entry.name.endsWith('.jsonl') || entry.name.endsWith('.json')))
+        .map((entry) => entry.name)
     } catch {
       return []
     }
-    const prompts: ObservedPrompt[] = []
+    const stems = new Map<string, { jsonl: boolean; json: boolean }>()
     for (const name of files) {
+      const isJsonl = name.endsWith('.jsonl')
+      const stem = isJsonl ? name.slice(0, -'.jsonl'.length) : name.slice(0, -'.json'.length)
+      const current = stems.get(stem) ?? { jsonl: false, json: false }
+      if (isJsonl) current.jsonl = true
+      else current.json = true
+      stems.set(stem, current)
+    }
+    const prompts: ObservedPrompt[] = []
+    for (const [stem, kinds] of [...stems.entries()].slice(0, MAX_CHATS)) {
       try {
-        prompts.push(...promptsFromChat(JSON.parse(readFileSync(join(this.chatsDirectory, name), 'utf8'))))
+        if (kinds.jsonl) {
+          const text = readFileSync(join(this.chatsDirectory, `${stem}.jsonl`), 'utf8')
+          const projection = projectPiChatJsonl(text, { chatId: stem })
+          const chatId = projection.header?.id ?? stem
+          prompts.push(...promptsFromMessages(chatId, projection.messages))
+        } else if (kinds.json) {
+          prompts.push(...promptsFromChat(JSON.parse(readFileSync(join(this.chatsDirectory, `${stem}.json`), 'utf8'))))
+        }
       } catch {
         continue
       }

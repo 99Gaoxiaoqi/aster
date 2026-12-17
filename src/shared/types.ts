@@ -392,6 +392,8 @@ export interface ChatSummary {
   updatedAt: number
   messageCount: number
   preview?: string
+  /** A legacy chat that could not be migrated is visible but cannot be continued or changed. */
+  readOnly?: boolean
 }
 
 export type AgentRunStatus = 'idle' | 'starting' | 'running' | 'error'
@@ -410,6 +412,8 @@ import type { EngineFailure } from './engine-failure'
 
 export interface AgentState {
   status: AgentRunStatus
+  /** The open chat is a read-only legacy record; the input is disabled and a notice is shown. */
+  chatReadOnly?: boolean
   /** The skill the running turn is using, when there is one; the page names it when asking to delete. */
   runningSkill?: string
   /**

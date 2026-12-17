@@ -115,6 +115,8 @@ const AWAITING_WIRING: Record<string, string> = {
     "Lane A additive foundation: the single factory that builds an Aster pi AgentSession from the SDK, runtime, resource loader and guarded tools. It is deliberately not wired yet; the wiring point is src/agent/index.ts when Lane B replaces the old run() loop, and that cutover removes this record",
   'src/agent/pi/tools.ts':
     "Lane A additive foundation: wraps Aster's existing tool table and MCP tool sources as pi ToolDefinitions with the sequential guard. Nothing in production imports it until Lane B moves tool execution onto the SDK session; the wiring point is src/agent/index.ts, where this record then comes out",
+  'src/agent/pi/chat-sessions.ts':
+    "Lane B1 additive storage: the JSONL chat-session store and index (create/list/load/rename/delete/branch) sits beside the old ChatStore without wiring the loop. Its wiring point is src/agent/index.ts in the Lane B cutover, where the old ChatStore is removed and this record comes out",
   'src/agent/pi/events.ts':
     "Lane A additive foundation: the only translator from pi AgentSessionEvent shapes into Aster transcript rows and run status. It stays unwired while the old loop is untouched; the wiring point is src/agent/index.ts in Lane B, which subscribes the live session to this mapper and removes this record",
 
