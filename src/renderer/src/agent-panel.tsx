@@ -2,9 +2,9 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useShell } from './store'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
 import { useExitWhenClosed } from './use-exit-presence'
-import { readImage, StopButton } from './agent-panel-parts'
+import { readImage, SparkIcon, StopButton } from './agent-panel-parts'
 import { MessageStream } from './agent-message-stream'
 import { EngineFailureNote, readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
@@ -14,7 +14,7 @@ import { applyChatChange, ChatListDialog } from './agent-chat-list'
 import { canStartRun, canSwitchEngine, modelInfoOf } from '../../shared/engines'
 import type { EngineInfo } from '../../shared/engines'
 import { FIRST_ENGINE_MENU_PAGE, menuModelsEngine, menuOtherEngines, modelRowTag, type EngineMenuPage } from '../../shared/engine-menu'
-import { engineLabel, engineModelLine, modelLabel } from './engine-label'
+import { effortLabel, engineLabel, engineModelLine, modelLabel } from './engine-label'
 import { EngineMark } from './engine-mark'
 import { FallbackNote } from './engine-fallback'
 import { groupModelsByBrand } from '../../shared/engine-brand'
@@ -31,23 +31,17 @@ import {
 } from '../../shared/skill-run'
 import { welcomeModel } from '../../shared/skill-suggestions'
 import type { SkillListRow } from '../../shared/ipc'
-import { effortLabelKey } from '../../shared/effort'
 import { SkillRunCard } from './skill-run-card'
+import { readOnlyNotice, readOnlyPlaceholder } from './copy/agent-readonly'
 import { arrivalsFor, type ArrivalState } from './message-arrival'
 import {
   emptyDraft,
   loadDraft,
+  MAX_ATTACHED_IMAGES, MAX_IMAGE_BYTES,
   saveDraft,
   type ComposerDraft,
   type DraftImage
 } from './agent-draft'
-
-const SparkIcon = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M7.5 7.5l3 3M13.5 13.5l3 3M16.5 7.5l-3 3M10.5 13.5l-3 3" /></svg>
-)
-
-const MAX_ATTACHED_IMAGES = 4
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
 export function AgentPanel({ leaving = false, onAnimationEnd }: {
   /** Its dock in App is fading it out; the class carries the exit, the handler reports the end. */
@@ -55,6 +49,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   onAnimationEnd?: (event: React.AnimationEvent<HTMLElement>) => void
 } = {}): React.JSX.Element {
   const t = useTranslate()
+  const language = useLanguage()
   const agent = useShell((state) => state.agent)
   const runTabs = useShell((state) => state.runTabs)
   const setAgent = useShell((state) => state.setAgent)
@@ -71,6 +66,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   // A run needs a usable engine, not a configured built-in provider: a CLI on this machine is
   // ready without any key. `canStartRun` reads the same catalog the model menu shows.
   const canRun = canStartRun(agent.engines)
+  const readOnly = agent.chatReadOnly === true
   // A CLI that exists but could not answer is a different fact from "nothing installed": the catalog
   // hides it (a row failing on its first message is worse than no row), so its reason travels here.
   const failedCli = agent.unavailableEngines?.find((entry) => entry.failure !== undefined)
@@ -473,7 +469,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
    */
   const startRun = (): void => {
     const current = runRef.current
-    if (current === null || current.phase !== 'collecting' || !canRun || agent.status === 'running') return
+    if (current === null || current.phase !== 'collecting' || !canRun || agent.status === 'running' || readOnly) return
     const started = reduceSkillRun(current, { type: 'start', startIndex: agent.messages.length })
     if (started.phase !== 'running') return
     applyRun(started)
@@ -536,6 +532,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   const submit = (): void => {
     // The send button is only the visible half of the gate; Enter reaches this function directly, so
     // the check lives here and the four disabled/placeholder branches only keep the screen honest.
+    if (readOnly) return
     if (!canRun) return
     if (runRef.current?.phase === 'collecting') {
       startRun()
@@ -578,11 +575,6 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
         })
         .catch((caught: unknown) => setComposerError(readableError(caught)))
     )
-  }
-
-  const labelForEffort = (value: string): string => {
-    const key = effortLabelKey(value)
-    return key === null ? value : t(key)
   }
 
   const currentModel = agent.engines === undefined
@@ -665,7 +657,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                       onClick={() => switchTo(engine.id, model.id, level)}
                       type="button"
                     >
-                      {labelForEffort(level)}
+                      {effortLabel(level, t)}
                     </button>
                   ))}
                   {unknownEffort && agent.effort !== undefined ? (
@@ -829,6 +821,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             onError={setActionError}
             onDismissSuggestions={(view) => { if (view) setSuggestions(view) }}
             onBranch={branchFrom}
+            readOnlyReason={readOnly ? readOnlyNotice(language) : undefined}
           />
         )}
       </div>
@@ -862,6 +855,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
       {agent.failure ? <EngineFailureNote failure={agent.failure} /> : agent.error ? <div className="agent-error">{agent.error}</div> : null}
       {actionError ? <div className="agent-error">{actionError}</div> : null}
       <div className="composer-wrap">
+        {readOnly ? <p className="agent-readonly-note" role="status">{readOnlyNotice(language)}</p> : null}
         <div className="composer">
           {/* The page this message quotes, at the top of the card: the agent is handed these facts,
               so they are what the card shows first. */}
@@ -944,6 +938,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             />
           ) : null}
           <textarea
+            disabled={readOnly}
             onChange={(event) => commitDraft({ text: event.target.value })}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
@@ -951,8 +946,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 submit()
               }
             }}
-            placeholder={canRun ? t('agent.composer') : failedCli === undefined ? t('agent.composerNoEngine') : t('agent.composerProbeFailed')}
-            title={t('agent.hint')}
+            placeholder={readOnly ? readOnlyPlaceholder(language) : canRun ? t('agent.composer') : failedCli === undefined ? t('agent.composerNoEngine') : t('agent.composerProbeFailed')}
+            title={readOnly ? readOnlyNotice(language) : t('agent.hint')}
             value={draft.text}
           />
           {/* One chip row at 24px: attach, quote, skill, record. The record control used to be a
@@ -961,6 +956,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             <button
               aria-label={t('agent.attachImage')}
               className="tool-button tool-icon"
+              data-disabled-reason={readOnly ? readOnlyNotice(language) : undefined} disabled={readOnly}
               onClick={() => fileRef.current?.click()}
               title={t('agent.attachImage')}
               type="button"
@@ -970,8 +966,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             <button
               aria-label={t('agent.referenceTab')}
               className="tool-button tool-icon"
-              data-disabled-reason={activeTab === undefined ? t('pins.noPage') : undefined}
-              disabled={activeTab === undefined}
+              data-disabled-reason={readOnly ? readOnlyNotice(language) : activeTab === undefined ? t('pins.noPage') : undefined}
+              disabled={readOnly || activeTab === undefined}
               onClick={addReference}
               title={t('agent.referenceTab')}
               type="button"
@@ -982,7 +978,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
               <select
                 aria-label={t('agent.skill')}
                 className="skill-select"
-                disabled={run !== null && runInFlight(run.phase)}
+                disabled={readOnly || (run !== null && runInFlight(run.phase))}
                 onChange={(event) => chooseSkill(event.target.value)}
                 value={draft.skill ?? ''}
               >
@@ -996,7 +992,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
               </select>
               <svg aria-hidden="true" className="skill-caret" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
             </span>
-            <SkillRecorderPanel available={agent.messages.length > 0} />
+            <SkillRecorderPanel available={!readOnly && agent.messages.length > 0} />
             <input
               accept="image/*"
               hidden
@@ -1030,7 +1026,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                   >
                     <span className="model-name">{currentPillText}</span>
                     {agent.effort === undefined ? null : (
-                      <span className="model-effort">{unknownEffort ? agent.effort : labelForEffort(agent.effort)}</span>
+                      <span className="model-effort">{unknownEffort ? agent.effort : effortLabel(agent.effort, t)}</span>
                     )}
                     <ChevronDown aria-hidden="true" className="model-caret" size={16} />
                   </button>
@@ -1121,7 +1117,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 aria-label={agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}
                 className="send"
                 data-disabled-reason={
-                  !canRun
+                  readOnly ? readOnlyNotice(language) : !canRun
                     ? (failedCli?.reason ?? t('agent.connectNone'))
                     : run?.phase === 'collecting'
                       ? missingRunInputs.length > 0
@@ -1132,6 +1128,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                         : undefined
                 }
                 disabled={
+                  readOnly ||
                   !canRun ||
                   sending ||
                   (run?.phase === 'collecting' ? missingRunInputs.length > 0 : !draft.text.trim())

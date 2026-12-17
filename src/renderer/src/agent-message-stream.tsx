@@ -12,7 +12,7 @@ import { PersistedToolRow } from './tool-row'
 import { ReplyOfferCard, RunTabsOffer, SkillQuestionCard, SkillSavedCard } from './agent-cards'
 import { offerForReply } from '../../shared/skill-suggestions'
 
-export function MessageStream({ messages, chatId, entering, suggestions, runTabs, tabs, t, onState, onError, onDismissSuggestions, onBranch }: {
+export function MessageStream({ messages, chatId, entering, suggestions, runTabs, tabs, t, onState, onError, onDismissSuggestions, onBranch, readOnlyReason }: {
   messages: any[]
   chatId: string | undefined
   entering: ReadonlySet<string>
@@ -24,6 +24,7 @@ export function MessageStream({ messages, chatId, entering, suggestions, runTabs
   onError: (message: string) => void
   onDismissSuggestions: (view: any) => void
   onBranch: (id: string) => void
+  readOnlyReason?: string | undefined
 }): React.JSX.Element {
   return (
     <>
@@ -100,8 +101,10 @@ export function MessageStream({ messages, chatId, entering, suggestions, runTabs
                   <div className="message-actions">
                     <button
                       className="message-branch"
+                      data-disabled-reason={readOnlyReason}
+                      disabled={readOnlyReason !== undefined}
                       onClick={() => onBranch(message.id)}
-                      title={t('agent.branchHint')}
+                      title={readOnlyReason ?? t('agent.branchHint')}
                       type="button"
                     >
                       {t('agent.branch')}
