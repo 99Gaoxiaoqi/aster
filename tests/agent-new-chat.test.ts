@@ -33,11 +33,12 @@ test('the title bar has a one-click new conversation, named for a screen reader'
   assert.match(panel, /window\.aster\.agent\s*\n?\s*\.chatNew\(\)/, 'the button does not start a conversation')
 })
 
-test('it is disabled with a reason on a run and on an empty conversation', () => {
-  const reason = /const newChatReason =\s*\n\s*agent\.status === 'running'\s*\n\s*\? t\('agent\.switchWhileRunning'\)\s*\n\s*: agent\.messages\.length === 0\s*\n\s*\? t\('agent\.newChatEmpty'\)/
-  assert.match(panel, reason, 'the two disabled cases are not the ones the card asks for')
+test('it is disabled with a reason only on an empty conversation (a running chat keeps going in the background)', () => {
+  const reason = /const hasConversation = agent\.messages\.length > 0\s*\n\s*const newChatEmpty = !hasConversation\s*\n\s*const newChatReason = newChatEmpty\s*\n\s*\? t\('agent\.newChatEmpty'\)\s*\n\s*: undefined/
+  assert.match(panel, reason, 'the empty-conversation disabled case is not the one the card asks for')
+  assert.doesNotMatch(panel, /const newChatReason =[^?]*agent\.status === 'running'/, 'a running reply must not lock the new-chat button')
   assert.match(panel, /data-disabled-reason=\{newChatReason\}/, 'the reason is computed but never put on the control')
-  assert.match(panel, /disabled=\{newChatReason !== undefined\}/, 'the control is not actually disabled')
+  assert.match(panel, /disabled=\{newChatDisabled\}/, 'the control is not actually disabled')
 })
 
 test('the new conversation goes through the same change helper as the dialog', () => {

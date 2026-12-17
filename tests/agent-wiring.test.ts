@@ -38,6 +38,17 @@ const bodyCode = (source: string, signature: string, minChars: number): string =
 const lineCode = (source: string, signature: string, minChars: number): string =>
   codeOnly(lineOf(source, signature, minChars))
 
+/** A function nested inside a factory (chat-actions.ts), closing on a two-space-indented brace. */
+const actionBody = (source: string, signature: string, minChars: number): string => {
+  const at = source.indexOf(signature)
+  assert.ok(at >= 0, `missing signature: ${signature}`)
+  const end = source.indexOf('\n  }', at)
+  assert.ok(end > at, `${signature} does not close on an indented line`)
+  const body = codeOnly(source.slice(at, end + 4))
+  assert.ok(body.length >= minChars, `${signature} came out ${body.length} chars, under the ${minChars} this call needs`)
+  return body
+}
+
 test('runOnce refuses image history before it resolves the endpoint or spawns', () => {
   const source = read('src/agent/engines/cli.ts')
   const runOnce = bodyCode(source, 'const runOnce = async (', 4_000)
@@ -50,7 +61,7 @@ test('runOnce refuses image history before it resolves the endpoint or spawns', 
 
 test('a run goes through the live pi session with the selected model and guarded tools', () => {
   const source = read('src/agent/index.ts')
-  const start = bodyCode(source, 'async function startPrompt(request: PromptRequest): Promise<void> {', 500)
+  const start = bodyCode(source, 'async function startPrompt(rt: ChatRuntime, request: PromptRequest): Promise<void> {', 500)
   assert.match(start, /ensureLiveSession\(/, 'the run builds or reuses the live pi session at start')
   assert.match(start, /runPrompt\(/, 'the run hands the request to the pi prompt runner')
 
@@ -61,6 +72,7 @@ test('a run goes through the live pi session with the selected model and guarded
 
 test('cache edits, Undo, skill writes and chat switches all pass the gate', () => {
   const index = read('src/agent/index.ts')
+  const chatActions = read('src/agent/chat-actions.ts')
   const writePipeline = read('src/agent/skill-write.ts')
   // Since #203 the rule (`exclusiveWorkConflict`) is consulted inside `session-owner.ts`, so what a caller
   // has to show is that it goes through a door rather than that it names the rule: `openChat` only asks,
@@ -71,9 +83,9 @@ test('cache edits, Undo, skill writes and chat switches all pass the gate', () =
     [writePipeline, 'async function answerQuestion(host: SkillWriteHost, messageId: string, answer: string): Promise<AgentState> {', /exclusiveConflict\('skill-write'\)/],
     [writePipeline, 'async function editCard(host: SkillWriteHost, messageId: string, content: string): Promise<AgentState> {', /withExclusive\('skill-edit'/],
     [index, 'async function undoSavedSkill(messageId: string): Promise<AgentState> {', /withExclusive\('skill-undo'/],
-    [index, 'async function openChat(id: string): Promise<AgentState> {', /exclusiveConflict\('switch-chat'\)/]
+    [chatActions, 'const openChat = async (id: string): Promise<AgentState> => {', /exclusiveConflict\('switch-chat'\)/]
   ] as const) {
-    assert.match(bodyCode(source, signature, 200), door, `${signature} must consult the gate`)
+    assert.match(actionBody(source, signature, 200), door, `${signature} must consult the gate`)
   }
   assert.match(
     bodyCode(writePipeline, 'async function editCard(host: SkillWriteHost, messageId: string, content: string): Promise<AgentState> {', 500),
@@ -100,7 +112,7 @@ test('the offer writer cannot wait forever', () => {
   const source = read('src/agent/background-turn.ts')
   const writer = bodyCode(source, 'const offerWriter = async (prompt: string)', 500)
   assert.match(writer, /milliseconds: OFFER_WRITE_TIMEOUT_MS,/, 'the deadline is the constant, not a literal in the call')
-  const turn = bodyCode(source, 'const runBackgroundTurn = async (input: RunBackgroundTurnInput)', 2_000)
+  const turn = actionBody(source, 'const runBackgroundTurn = async (', 2_000)
   assert.match(turn, /withTimeout\(/, 'the background turn is bounded by a deadline when one is given')
   assert.match(turn, /controller\.abort\(\)/, 'the deadline also frees the provider request')
   assert.doesNotMatch(turn, /signal: new AbortController\(\)\.signal/, 'a signal nobody owns is the wait this fixes')
@@ -122,11 +134,17 @@ test('a stop ends the run, records why, and is not published as an error', () =>
     'a clean stop writes "Stopped." into the error field, which the panel renders as needs-attention'
   )
 
-  const fresh = bodyCode(source, 'async function newChat(): Promise<AgentState> {', 600)
-  // The spelling followed the write into the door in #193; the behaviour it guards did not change, and
-  // 'setStatus' with no argument check would pass on a call that kept the old status, so the argument is pinned.
-  assert.match(fresh, /setStatus\('idle', /, 'a new chat is not left needing attention')
-  assert.doesNotMatch(fresh, /session\.status\s*=(?!=)/, 'and it reaches idle through the door, not by assigning the field')
+  const fresh = actionBody(read('src/agent/chat-actions.ts'), 'const newChat = async (): Promise<AgentState> => {', 600)
+  // The chat transitions moved to chat-actions in #236. The host's setIdle is the door that reaches
+  // setStatus('idle') in index.ts; pin both halves so a new chat cannot be left needing attention or
+  // assign the field directly.
+  assert.match(fresh, /host\.setIdle\(/, 'a new chat reaches idle through the host door')
+  assert.doesNotMatch(fresh, /session\.status\s*=(?!=)/, 'and it never assigns the field')
+  assert.match(
+    source,
+    /setIdle: \(why\) => \{\s*\n\s*setStatus\('idle', why\)/,
+    'the host idle door uses the status door with an explicit argument'
+  )
   // Same behaviour, new spelling since #205: the stop reason is cleared by the shared reset, so the
   // assertion follows the call. What it guards - a new chat must not inherit the previous stop reason - has
   // not changed, and `session-state.test.ts` ⑭ pins that the reset's body actually clears the field.
@@ -140,13 +158,14 @@ test('a stop reason is cleared where a run is not the current one any more', () 
   // missing clear produces a state that looks valid.
   // #205: the clear lives in `resetConversationScopedState` and the four switches call it. Two assertions
   // keep both halves honest - each switch goes through the door, and the door clears the field.
+  const chatActions = read('src/agent/chat-actions.ts')
   for (const signature of [
-    'async function newChat(): Promise<AgentState> {',
-    'async function openChat(id: string): Promise<AgentState> {',
-    'async function branchChat(input: { messageId: string; chatId?: string }): Promise<AgentState> {',
-    'async function deleteChat(id: string): Promise<AgentState> {'
+    'const newChat = async (): Promise<AgentState> => {',
+    'const openChat = async (id: string): Promise<AgentState> => {',
+    'const branchChat = async (input: { messageId: string; chatId?: string }): Promise<AgentState> => {',
+    'const deleteChat = async (id: string): Promise<AgentState> => {'
   ]) {
-    const body = bodyCode(source, signature, 300)
+    const body = actionBody(chatActions, signature, 300)
     assert.match(body, /resetConversationScopedState\(\)/, `${signature} leaves the previous run's stop reason behind`)
   }
   assert.match(
@@ -155,7 +174,7 @@ test('a stop reason is cleared where a run is not the current one any more', () 
     'the shared reset names the conversation-switch exit'
   )
   assert.match(
-    bodyCode(source, 'async function startPrompt(request: PromptRequest): Promise<void> {', 500),
+    bodyCode(source, 'async function startPrompt(rt: ChatRuntime, request: PromptRequest): Promise<void> {', 500),
     /clearRunStopReasonAtRunStart\(\)/,
     'the run-start exit is a named call, not a field write'
   )

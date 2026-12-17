@@ -37,8 +37,10 @@ export const exclusiveWorkConflict = (
   action: ExclusiveAction,
   state: ExclusivityState = {}
 ): string | null => {
+  // Conversations have their own runtime since #236: a reply or a stop wait in one does not own another
+  // chat's transcript. Only a non-run action that holds the gate (skill write/edit/undo) blocks a switch.
+  if (action === 'switch-chat') return state.busy === true ? 'Stop the current run before switching chats.' : null
   if (!state.stopping && !state.busy && canStartSkillWrite(status)) return null
-  if (action === 'switch-chat') return 'Stop the current run before switching chats.'
   if (action === 'skill-edit') return 'Stop the current reply before editing a skill.'
   if (action === 'skill-undo') return 'Stop the current reply before undoing a skill.'
   return 'Stop the current reply before writing a skill.'

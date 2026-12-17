@@ -1,6 +1,6 @@
 import { readFile, rm } from 'node:fs/promises'
 import { skillDirectory } from '../main/skill-path'
-import type { AgentModelsSettings, AgentState, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig, SkillStopReason } from '../shared/types'
+import type { AgentModelsSettings, AgentState, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig } from '../shared/types'
 import type { AgentConfiguration, AgentToMain, MainToAgent } from '../shared/agent-protocol'
 import type { EngineModelInfo, EngineSelection } from '../shared/engines'
 import {
@@ -10,7 +10,6 @@ import {
   engineById,
   imageInputProblem,
   modelInfoOf,
-  newChatSelection,
   planEngineSwitch,
   resolveStoredSelection
 } from '../shared/engines'
@@ -21,16 +20,15 @@ import { provisionalFrom } from './fallback-note'
 import { ownerForAgent, ownerForChat } from '../main/tab-owner'
 import { providerConfigured } from '../shared/provider-readiness'
 import { ChatSessionStore, type PiChatRecord } from './pi/chat-sessions'
-import { appendRowsToFileSync, assertWritableChat, chatCompatibilityStore, ensureChatRecord, standaloneRowData } from './pi/chat-files'
+import { chatCompatibilityStore, ensureChatRecord } from './pi/chat-files'
 import { AsterPiEventMapper } from './pi/events'
 import { buildPiTools, piActiveToolNames, type PiToolExecutor } from './pi/tools'
-import { createAsterPiSession, type AsterPiSessionHandle } from './pi/session'
-import { asterThinkingLevel, createAsterModelRuntime, registerAsterProvider } from './pi/runtime'
-import { registerBridgeModel } from './pi/bridges'
-import type { AgentSessionEvent, ModelRuntime } from '@earendil-works/pi-coding-agent'
-import type { Api, Model } from '@earendil-works/pi-ai'
+import { createAsterPiSession } from './pi/session'
+import { asterThinkingLevel, createAsterModelRuntime } from './pi/runtime'
+import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent'
+import type { Model } from '@earendil-works/pi-ai'
 import { session } from './session-state'
-import { adoptTranscript, attachChat, beginStopWait, clearRunStopReasonAtRunStart, clearRunStopReasonForConversationSwitch, clearRunStopReasonWhenRemovalStopsNothing, endStopWait, exclusiveConflict, patchChat, patchMessage, patchUnchecked, recordRunStopReason, runStopReason, setStatus, withExclusive } from './session-owner'
+import { attachChat, beginStopWait, clearRunStopReasonAtRunStart, clearRunStopReasonForConversationSwitch, clearRunStopReasonWhenRemovalStopsNothing, endStopWait, patchChat, patchMessage, runStopReason, setStatus, withExclusive } from './session-owner'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
 import { planSkillRemoval, removalStopReason } from './skill-run-removal'
@@ -42,6 +40,7 @@ import { McpHost } from './mcp-client'
 import { createSkillStore } from './skill-store'
 import { createSkillProposals } from './skill-proposal'
 import { resolveContextBudgetChars } from './context-budget'
+import { wireTextFor } from './wire-text'
 import {
   buildEngineSet,
   catalogWithModels,
@@ -56,12 +55,18 @@ import { createSkillWrite, type SkillSavedCard } from './skill-write'
 import { enqueueMessage, summarizeQueue, takeNextMessage } from './message-queue'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { learnFromRun, pagesFromRun } from './site-learning'
-import { recordPiRuntimeFailure } from './pi/runtime-failure'
+import { piRuntimeFailure } from './pi/runtime-failure'
 import { normaliseSite } from '../shared/skill-file'
 import { runSubagents, stopSubagent } from './subagents'
 import { engineTools, offeredTools } from './tool-offering'
 import { listSkills, readSkill, skillCatalog } from './tools/impl/skills-catalog'
 import { HELPER_TOOLS, runDelegate, runSkillReplay, type DelegatePort, type ReplayPort, type ToolContext } from './tools/impl/delegate'
+import { type ChatRuntime, type LivePiSession } from './chat-runtime'
+import { createRuntimeStore } from './chat-runtime-store'
+import { createChatActions } from './chat-actions'
+import { createChatPersist } from './chat-persist'
+import { createStopMarks } from './chat-stop-marks'
+import { createLiveModel } from './pi/live-model'
 
 interface UtilityPort {
   on(event: 'message', listener: (event: { data: unknown }) => void): void
@@ -82,21 +87,11 @@ let skillsDirectory = ''
 /** Real chat storage; `session.chats` is the synchronous facade skill-write.ts still calls. */
 let chatStore: ChatSessionStore | null = null
 
-interface LivePiSession {
-  chatId: string
-  record: PiChatRecord
-  runtime: ModelRuntime
-  handle: AsterPiSessionHandle
-  mapper: AsterPiEventMapper
-  toolSignature: string
-  engineId: string
-  model: string
-}
+/** One runtime per conversation, so a reply in one chat cannot touch another. */
+const runtimes = new Map<string, ChatRuntime>()
+/** The conversation on screen; null until storage is wired. */
+let foreground: ChatRuntime | null = null
 
-/** The one live AgentSession for the open chat; null until a run or switch opens it. */
-let active: LivePiSession | null = null
-
-let abortController: AbortController | null = null
 /**
  * The skill the current turn was started with, or null.
  *
@@ -129,14 +124,15 @@ const proposals = createSkillProposals({ turns: backgroundTurns, store: skillSto
 const skillWrite = createSkillWrite({
   endCurrentRun,
   startAbortController: () => {
-    abortController = new AbortController()
-    return abortController.signal
+    const controller = new AbortController()
+    if (foreground !== null) foreground.abortController = controller
+    return controller.signal
   },
   setEffortAdjusted: (adjusted) => {
-    effortAdjusted = adjusted
+    writeEffortAdjusted(foreground ?? foregroundRuntime(), adjusted)
   },
   emitState,
-  persistChat,
+  persistChat: () => persistChat(),
   currentState,
   continueQueue,
   selectForChat: (record) => selectForChat(record as unknown as PiChatRecord),
@@ -269,23 +265,89 @@ async function receive(message: MainToAgent): Promise<void> {
     })
   }
 }
-/** Dispose the live AgentSession (idle only), leaving its persisted file untouched. */
-function disposeActive(): void {
-  if (active === null) return
-  const handle = active.handle
-  active = null
-  try {
-    handle.dispose()
-  } catch {
-    // Disposal is best-effort; the session file is already on disk.
+const runtimeStore = createRuntimeStore({
+  session,
+  runtimes,
+  foreground: () => foreground,
+  setForeground: (rt) => {
+    foreground = rt
+  },
+  setEffortAdjusted: (adjusted) => {
+    effortAdjusted = adjusted
+  },
+  setCurrentRunSkill: (skill) => {
+    currentRunSkill = skill
   }
-}
+})
+const {
+  isForeground,
+  runtimeFor,
+  foregroundRuntime,
+  writeStatus,
+  writeQueue,
+  writeRuntimeError,
+  writeRuntimeFailure,
+  writeEffortAdjusted,
+  writeCurrentRunSkill,
+  writeAbortController,
+  adoptRuntime,
+  patchRuntimeChat,
+  disposeLive,
+  disposeAllRuntimes,
+  setOpenChat
+} = runtimeStore
 
-/** Make `record` the open chat and drop any live session belonging to the previous one. */
-function setOpenChat(record: PiChatRecord | null): void {
-  disposeActive()
-  attachChat(record)
-}
+const { markStopReason, markStopped } = createStopMarks(isForeground, foregroundRuntime)
+
+const chatPersist = createChatPersist({
+  foreground: () => foreground,
+  foregroundRuntime,
+  isForeground,
+  shell: () => session,
+  patchRuntimeChat
+})
+const { persistChat, persistRuntimeChat } = chatPersist
+
+const chatActions = createChatActions({
+  store: () => chatStore,
+  shell: () => session,
+  ensureChat,
+  persistChat,
+  storedPair,
+  defaultEngine: () => defaultEngine,
+  lastUsedModels: () => lastUsedModels,
+  engineCatalog: () => session.engineCatalog,
+  selectForChat,
+  resetConversationScopedState,
+  setIdle: (why) => {
+    setStatus('idle', why)
+    if (foreground !== null) foreground.status = 'idle'
+  },
+  runtimeFor,
+  runtimeOf: (id) => runtimes.get(id),
+  deleteRuntime: (id) => {
+    runtimes.delete(id)
+  },
+  foreground: () => foreground,
+  adoptRuntime,
+  setOpenChat,
+  patchRuntimeChat,
+  patchForegroundChat: (patch) => {
+    if (foreground !== null) patchRuntimeChat(foreground, patch)
+    else patchChat(patch)
+  },
+  endRun,
+  abortActiveRun,
+  writeStatus,
+  markStopped,
+  disposeLive,
+  forgetCliSessions: (id) => {
+    forgetChatCliSessions(session.engines.keys(), id)
+  },
+  emitState,
+  currentState
+})
+const { newChat, openChat, renameChat, deleteChat, branchChat } = chatActions
 
 /** The engine+model a chat record remembers; an empty engine means it never chose. */
 function storedPair(record: PiChatRecord): Partial<EngineSelection> {
@@ -304,7 +366,8 @@ function rememberSelection(next: EngineSelection | null): void {
     chat.engineId !== next.engineId ||
     chat.model !== next.model ||
     (chat.effort ?? '') !== (next.effort ?? '')
-  patchChat({
+  const rt = foreground ?? foregroundRuntime()
+  patchRuntimeChat(rt, {
     engineId: next.engineId,
     model: next.model,
     ...(next.effort ? { effort: next.effort } : {})
@@ -312,7 +375,7 @@ function rememberSelection(next: EngineSelection | null): void {
   if (!changed || chat.readOnly || chat.manager === null) return
   // With a live AgentSession, setModel/setThinkingLevel own these entries. Before the session is
   // created (configure / first open), record them directly so the file keeps the chosen pair.
-  if (active === null || active.chatId !== chat.id) {
+  if (rt.live === null || rt.live.chatId !== chat.id) {
     chat.manager.appendModelChange(next.engineId, next.model)
     if (next.effort !== undefined) chat.manager.appendThinkingLevelChange(next.effort)
   }
@@ -325,6 +388,10 @@ function applyEngineSelectionFromChat(): void {
   if (resolved.selection === null) return
   session.selection = resolved.selection
   session.selectionProvisional = (storedPair(session.chat).engineId ?? '') !== '' && !resolved.matched
+  if (foreground !== null) {
+    foreground.selection = session.selection
+    foreground.selectionProvisional = session.selectionProvisional
+  }
   if (!session.selectionProvisional) rememberSelection(resolved.selection)
 }
 
@@ -358,13 +425,17 @@ function selectForChat(record: PiChatRecord): void {
   session.selection = resolved.selection ?? fallback.selection ?? session.selection
   const preferred = (wanted.engineId ?? '') !== ''
   session.selectionProvisional = preferred && session.selection !== null && !resolved.matched
+  if (foreground !== null) {
+    foreground.selection = session.selection
+    foreground.selectionProvisional = session.selectionProvisional
+  }
   if (!session.selectionProvisional) rememberSelection(session.selection)
 }
 
 async function configure(input: AgentConfiguration): Promise<void> {
   // Set this before provider validation: `tabOwners` must answer at startup even when the install
   // has no provider yet, so restored tabs can be reconciled without inventing a pid or chat list.
-  disposeActive()
+  disposeAllRuntimes()
   chatStore = new ChatSessionStore({ directory: input.chatsDirectory, cwd: process.cwd() })
   session.chats = chatCompatibilityStore(chatStore)
   await chatStore.migrateLegacy()
@@ -392,6 +463,11 @@ async function configure(input: AgentConfiguration): Promise<void> {
       record.messages = settled
       attachChat(record)
     }
+  }
+  if (foreground === null && session.chat !== null) {
+    const rt = runtimeFor(session.chat)
+    rt.record = session.chat
+    foreground = rt
   }
 
   agentModels = input.agentModels ?? null
@@ -447,6 +523,15 @@ async function configure(input: AgentConfiguration): Promise<void> {
   void syncMcp(input.mcpConfigPath)
   setRuntimeError(undefined)
   setStatus('idle', 'configure: a new provider and chat state are in place')
+  if (foreground !== null) {
+    foreground.status = 'idle'
+    foreground.runtimeError = undefined
+    foreground.runtimeFailure = undefined
+    foreground.record = session.chat ?? foreground.record
+    foreground.queue = session.queue
+    foreground.selection = session.selection
+    foreground.selectionProvisional = session.selectionProvisional
+  }
   emitState()
   void refreshEngines(generation, piSupport)
 }
@@ -520,112 +605,53 @@ async function refreshEngines(
  * user had to try again. Queueing keeps it, in the agent process, so closing the panel does not lose
  * it. The message is still one message: it starts its own run when its turn comes.
  */
+async function ensureForegroundRuntime(): Promise<ChatRuntime> {
+  const record = await ensureChat()
+  if (foreground === null || foreground.chatId !== record.id) setOpenChat(record)
+  return foreground!
+}
+
 async function beginPrompt(request: PromptRequest): Promise<{ accepted: boolean; queued: boolean }> {
   if (!provider) throw new Error('Configure a model provider first.')
   if (!request.text.trim()) throw new Error('The prompt is empty.')
-  if (session.chat?.readOnly === true) throw new Error('This chat is read-only.')
+  const rt = await ensureForegroundRuntime()
+  if (foreground === null) throw new Error('No chat is open.')
+  if (rt.record.readOnly === true) throw new Error('This chat is read-only.')
   const imageProblem = imageInputProblem(session.engineCatalog, session.selection, request.images?.length ?? 0)
   if (imageProblem !== null) throw new Error(imageProblem)
-  if (session.status === 'running' || session.status === 'starting') {
-    const added = enqueueMessage(session.queue, request)
-    session.queue = added.items
+  if (rt.status === 'running') {
+    const added = enqueueMessage(rt.queue, request)
+    writeQueue(rt, added.items)
     emitState()
     return { accepted: true, queued: true }
   }
-  await startPrompt(request)
+  await startPrompt(rt, request)
   return { accepted: true, queued: false }
-}
-
-/** The attributes of a page reference, escaped so a title with a quote cannot break the block. */
-const attribute = (value: string): string =>
-  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
-/**
- * What the model receives for a user turn.
- *
- * The display keeps the user's words alone; this adds the facts the model needs and the panel shows
- * as chips: which tab they were looking at, which pages they quoted, and which local skill was chosen.
- */
-function wireTextFor(request: PromptRequest): string {
-  const blocks: string[] = [request.text]
-  if (request.activeTabId != null) blocks.push(`<active-tab id="${request.activeTabId}" />`)
-  if (request.references && request.references.length > 0) {
-    blocks.push(
-      request.references
-        .map(
-          (reference) =>
-            `<tab${reference.tabId == null ? '' : ` id="${reference.tabId}"`} title="${attribute(reference.title)}" url="${attribute(reference.url)}" />`
-        )
-        .join('\n')
-    )
-  }
-  if (request.skill) {
-    blocks.push(
-      `<skill name="${attribute(request.skill)}" instruction="Read this skill with read_skill before answering." />`
-    )
-  }
-  return blocks.join('\n\n')
-}
-
-async function resolveModelForSelection(
-  runtime: ModelRuntime,
-  selection: EngineSelection,
-  conversationId: string
-): Promise<Model<Api>> {
-  if (!provider) throw new Error('Configure a model provider first.')
-  const engine = session.engines.get(selection.engineId)
-  if (!engine) throw new Error('The selected engine is not available.')
-  if (selection.engineId === PI_ENGINE) {
-    return registerAsterProvider(runtime, { ...provider, model: selection.model }) as Model<Api>
-  }
-  return registerBridgeModel(runtime, {
-    engine,
-    engineId: selection.engineId,
-    modelId: selection.model,
-    conversationId,
-    budgetTokens: contextBudgetTokens,
-    budgetChars: contextBudgetChars,
-    supportsImages: provider.supportsImages === true,
-    apiKey: 'aster-bridge'
-  })
-}
-
-/** Point an existing AgentSession at a new engine/model, letting the SDK record the change. */
-async function applySelectionToLive(live: LivePiSession, selection: EngineSelection): Promise<void> {
-  const model = await resolveModelForSelection(live.runtime, selection, live.chatId)
-  await live.handle.session.setModel(model)
-  const levels = modelInfoOf(session.engineCatalog, selection)?.effortLevels ?? []
-  live.handle.session.setThinkingLevel(asterThinkingLevel(negotiateEffort(selection.effort, levels).effort))
-  const engine = engineById(session.engineCatalog, selection.engineId)
-  live.mapper.setEngine(selection.engineId, engine?.name, selection.model)
-  live.engineId = selection.engineId
-  live.model = selection.model
 }
 
 const currentToolSignature = (): string => piActiveToolNames(searchConfig, mcp).join('\n')
 
-/** Open (or reuse) the live pi AgentSession for the chat on screen. */
-async function ensureLiveSession(): Promise<LivePiSession> {
+/** Open (or reuse) the live pi AgentSession for one conversation. */
+async function ensureLiveSession(rt: ChatRuntime): Promise<LivePiSession> {
   if (!provider) throw new Error('Configure a model provider first.')
-  const record = await ensureChat()
+  const record = isForeground(rt) ? await ensureChat() : rt.record
   if (record.readOnly) throw new Error('This chat is read-only.')
   const signature = currentToolSignature()
-  if (active !== null && active.chatId === record.id && active.toolSignature === signature) {
-    if (session.chat?.id !== active.chatId || session.transcript !== active.mapper.rows) {
-      const current = session.chat?.id === active.chatId ? session.chat : active.record
-      current.messages = active.mapper.rows
-      attachChat(current)
-    }
-    return active
+  if (rt.live !== null && rt.live.chatId === record.id && rt.live.toolSignature === signature) {
+    record.messages = rt.live.mapper.rows
+    rt.record = record
+    if (isForeground(rt)) attachChat(record)
+    return rt.live
   }
-  disposeActive()
+  disposeLive(rt)
   if (chatStore === null) throw new Error('Chat storage is not configured.')
   const loaded = record.manager !== null ? record : await chatStore.load(record.id)
   if (loaded === null || loaded.readOnly || loaded.manager === null) throw new Error('This chat is read-only.')
-  if (session.chat?.id === loaded.id) attachChat(loaded)
-  else setOpenChat(loaded)
-  if (session.selection === null) throw new Error('Configure a model provider first.')
-  const selection = session.selection
+  rt.record = loaded
+  if (isForeground(rt)) attachChat(loaded)
+  const selection = isForeground(rt) ? session.selection : rt.selection
+  if (selection === null) throw new Error('Configure a model provider first.')
+  rt.selection = selection
   const runtime = await createAsterModelRuntime({ modelsPath: null })
   const model = await resolveModelForSelection(runtime, selection, loaded.id)
   const toolSpecs = engineTools(offeredTools(searchConfig), mcp)
@@ -640,13 +666,13 @@ async function ensureLiveSession(): Promise<LivePiSession> {
           subagents: subagents.map((entry) => ({ ...entry }))
         })
       }
-    })
+    }, rt)
     const workName = `${name}:${context.callId}`
-    inflight.set(workName, work)
+    rt.inflight.set(workName, work)
     try {
       return await work
     } finally {
-      inflight.delete(workName)
+      rt.inflight.delete(workName)
     }
   }
   const tools = await buildPiTools({
@@ -678,14 +704,15 @@ async function ensureLiveSession(): Promise<LivePiSession> {
     activeTools: activeNames,
     onEvent: (event: AgentSessionEvent) => {
       mapper.apply(event)
-      if (event.type === 'session_info_changed' && typeof event.name === 'string' && session.chat?.id === loaded.id) {
-        if (session.chat !== null) patchChat({ summary: { ...session.chat.summary, name: event.name } })
+      if (event.type === 'session_info_changed' && typeof event.name === 'string') {
+        patchRuntimeChat(rt, { summary: { ...rt.record.summary, name: event.name } })
       }
-      if (session.chat?.id === loaded.id) emitState()
+      if (isForeground(rt)) emitState()
     }
   })
   loaded.messages = mapper.rows
-  attachChat(loaded)
+  rt.record = loaded
+  if (isForeground(rt)) attachChat(loaded)
   const live: LivePiSession = {
     chatId: loaded.id,
     record: loaded,
@@ -696,30 +723,58 @@ async function ensureLiveSession(): Promise<LivePiSession> {
     engineId: selection.engineId,
     model: selection.model
   }
-  active = live
+  rt.live = live
   return live
 }
 
-async function startPrompt(request: PromptRequest): Promise<void> {
-  if (session.chat?.readOnly === true) throw new Error('This chat is read-only.')
-  session.generation++
-  currentRunSkill = request.skill ?? null
-  clearRunStopReasonAtRunStart()
-  const token = session.generation.toString()
-  session.generationToken = token
-  abortController = new AbortController()
-  setStatus('running', 'startPrompt: this turn takes the session')
-  setRuntimeError(undefined)
-  effortAdjusted = false
-  const live = await ensureLiveSession()
-  if (token !== session.generationToken) return
-  effortAdjusted = session.selection !== null && negotiateEffort(session.selection.effort, modelInfoOf(session.engineCatalog, session.selection)?.effortLevels ?? []).adjusted
-  if (session.chat && session.chat.summary.name === 'New chat' && session.transcript.length === 0) {
-    const name = request.text.trim().slice(0, 80)
-    patchChat({ summary: { ...session.chat.summary, name } })
-    if (session.chat.manager !== null && !session.chat.readOnly) session.chat.manager.appendSessionInfo(name)
+/** A fresh token for a run in one conversation; background runs never touch the foreground's token. */
+function beginRunToken(rt: ChatRuntime): string {
+  if (isForeground(rt)) {
+    session.generation++
+    rt.generation = session.generation
+    rt.generationToken = session.generation.toString()
+    session.generationToken = rt.generationToken
+  } else {
+    rt.generation++
+    rt.generationToken = `${rt.chatId}:${rt.generation}`
   }
-  const runStart = session.transcript.length
+  return rt.generationToken
+}
+
+/** End whatever run is current for one conversation, so every guard inside it answers "not mine". */
+function endRun(rt: ChatRuntime): void {
+  if (isForeground(rt)) {
+    session.generation++
+    rt.generation = session.generation
+    rt.generationToken = session.generation.toString()
+    session.generationToken = rt.generationToken
+  } else {
+    rt.generation++
+    rt.generationToken = `${rt.chatId}:${rt.generation}`
+  }
+}
+
+async function startPrompt(rt: ChatRuntime, request: PromptRequest): Promise<void> {
+  if (rt.record.readOnly === true) throw new Error('This chat is read-only.')
+  const token = beginRunToken(rt)
+  writeCurrentRunSkill(rt, request.skill ?? null)
+  if (isForeground(rt)) clearRunStopReasonAtRunStart()
+  rt.runStopReason = undefined
+  writeAbortController(rt, new AbortController())
+  writeStatus(rt, 'running', 'startPrompt: this turn takes the session')
+  writeRuntimeError(rt, undefined)
+  writeEffortAdjusted(rt, false)
+  const live = await ensureLiveSession(rt)
+  if (token !== rt.generationToken) return
+  const selection = isForeground(rt) ? session.selection : rt.selection
+  writeEffortAdjusted(rt, selection !== null && negotiateEffort(selection.effort, modelInfoOf(session.engineCatalog, selection)?.effortLevels ?? []).adjusted)
+  const record = rt.record
+  if (record.summary.name === 'New chat' && record.messages.length === 0) {
+    const name = request.text.trim().slice(0, 80)
+    patchRuntimeChat(rt, { summary: { ...record.summary, name } })
+    if (record.manager !== null && !record.readOnly) record.manager.appendSessionInfo(name)
+  }
+  const runStart = rt.record.messages.length
   live.mapper.beginPrompt({
     text: request.text,
     ...(request.images && request.images.length > 0 ? { images: request.images } : {}),
@@ -727,24 +782,26 @@ async function startPrompt(request: PromptRequest): Promise<void> {
     ...(request.skill ? { skill: request.skill } : {}),
     ...(request.site ? { site: normaliseSite(request.site) } : {})
   })
-  emitState()
-  void runPrompt(token, live, request, runStart).catch((error: unknown) => {
-    if (token !== session.generationToken) return
-    if (runStopReason() !== undefined) {
-      setStatus('idle', 'run: ended with a recorded reason, so it is idle whatever ended it')
-      setRuntimeError(undefined)
-      persistChat()
-      emitState()
+  if (isForeground(rt)) emitState()
+  void runPrompt(rt, token, live, request, runStart).catch((error: unknown) => {
+    if (token !== rt.generationToken) return
+    const stopped = isForeground(rt) ? runStopReason() !== undefined : rt.runStopReason !== undefined
+    if (stopped) {
+      writeStatus(rt, 'idle', 'run: ended with a recorded reason, so it is idle whatever ended it')
+      writeRuntimeError(rt, undefined)
+      persistRuntimeChat(rt)
+      if (isForeground(rt)) emitState()
       return
     }
-    setStatus('error', 'run: the turn failed on its own')
-    recordPiRuntimeFailure(error instanceof Error ? error.message : String(error), provider, session.selection)
-    persistChat()
-    emitState()
+    writeStatus(rt, 'error', 'run: the turn failed on its own')
+    const message = error instanceof Error ? error.message : String(error)
+    writeRuntimeFailure(rt, message, piRuntimeFailure(message, provider, selection))
+    persistRuntimeChat(rt)
+    if (isForeground(rt)) emitState()
   })
 }
 
-async function runPrompt(token: string, live: LivePiSession, request: PromptRequest, runStart: number): Promise<void> {
+async function runPrompt(rt: ChatRuntime, token: string, live: LivePiSession, request: PromptRequest, runStart: number): Promise<void> {
   const images = (request.images ?? []).map((image) => ({
     type: 'image' as const,
     data: image.data,
@@ -755,47 +812,54 @@ async function runPrompt(token: string, live: LivePiSession, request: PromptRequ
     expandPromptTemplates: false,
     ...(images.length > 0 ? { images } : {})
   })
-  if (token !== session.generationToken) return
+  if (token !== rt.generationToken) return
   const outcome = live.mapper.outcome ?? 'completed'
   if (outcome === 'completed') {
-    setStatus('idle', 'run: the reply finished')
-    setRuntimeError(undefined)
-    emitState()
-    applyPendingEngineRefresh()
-    learnAfterRun(runStart)
-    continueQueue()
+    writeStatus(rt, 'idle', 'run: the reply finished')
+    writeRuntimeError(rt, undefined)
+    persistRuntimeChat(rt)
+    if (isForeground(rt)) {
+      emitState()
+      applyPendingEngineRefresh()
+    }
+    learnAfterRun(rt, runStart)
+    continueQueue(rt)
     return
   }
   if (outcome === 'aborted') {
-    setStatus('idle', 'run: stopped')
-    emitState()
+    writeStatus(rt, 'idle', 'run: stopped')
+    persistRuntimeChat(rt)
+    if (isForeground(rt)) emitState()
     return
   }
-  setStatus('error', 'run: the model returned an error')
-  recordPiRuntimeFailure(live.mapper.runtimeError ?? 'The model returned an error.', provider, session.selection)
-  emitState()
+  writeStatus(rt, 'error', 'run: the model returned an error')
+  const message = live.mapper.runtimeError ?? 'The model returned an error.'
+  writeRuntimeFailure(rt, message, piRuntimeFailure(message, provider, isForeground(rt) ? session.selection : rt.selection))
+  persistRuntimeChat(rt)
+  if (isForeground(rt)) emitState()
 }
 
-/** Start the oldest queued message, if the agent is idle. Called only after a reply finished. */
-function continueQueue(): void {
-  if (session.status !== 'idle' || session.queue.length === 0) return
-  const imageProblem = imageInputProblem(session.engineCatalog, session.selection, session.queue[0]?.request.images?.length ?? 0)
+/** Start the oldest queued message for one chat, if that chat is idle. */
+function continueQueue(rt: ChatRuntime = foregroundRuntime()): void {
+  if (rt.status !== 'idle' || rt.queue.length === 0) return
+  const selection = isForeground(rt) ? session.selection : rt.selection
+  const imageProblem = imageInputProblem(session.engineCatalog, selection, rt.queue[0]?.request.images?.length ?? 0)
   if (imageProblem !== null) {
-    // The switch guard makes this unreachable today; if it ever is not, keep the message and say why
-    // instead of starting a turn that would silently lose the attachment.
-    setStatus('error', 'continueQueue: the queued message cannot carry its image')
-    setRuntimeError(imageProblem)
-    persistChat()
-    emitState()
+    writeStatus(rt, 'error', 'continueQueue: the queued message cannot carry its image')
+    writeRuntimeError(rt, imageProblem)
+    persistRuntimeChat(rt)
+    if (isForeground(rt)) emitState()
     return
   }
-  const next = takeNextMessage(session.queue)
+  const next = takeNextMessage(rt.queue)
   if (!next) return
-  session.queue = next.items
-  void startPrompt(next.item.request).catch((error: unknown) => {
-    setStatus('error', 'continueQueue: the queued prompt could not start')
-    recordPiRuntimeFailure(error instanceof Error ? error.message : String(error), provider, session.selection)
-    emitState()
+  writeQueue(rt, next.items)
+  void startPrompt(rt, next.item.request).catch((error: unknown) => {
+    writeStatus(rt, 'error', 'continueQueue: the queued prompt could not start')
+    const message = error instanceof Error ? error.message : String(error)
+    writeRuntimeFailure(rt, message, piRuntimeFailure(message, provider, isForeground(rt) ? session.selection : rt.selection))
+    persistRuntimeChat(rt)
+    if (isForeground(rt)) emitState()
   })
 }
 
@@ -805,43 +869,49 @@ function continueQueue(): void {
  * which the helper checks after the wait to learn whether a newer request already took the run.
  */
 function sendNowHost(): SendNowHost<AgentState> {
+  const rt = foregroundRuntime()
   return {
-    queue: () => session.queue,
+    queue: () => (isForeground(rt) ? session.queue : rt.queue),
     setQueue: (items) => {
-      session.queue = items
+      if (isForeground(rt)) session.queue = items
+      rt.queue = items
     },
-    status: () => session.status,
+    status: () => (isForeground(rt) ? session.status : rt.status),
     beginStop: () => {
       // The one place a stop is written outside `stop()`, because send-now takes the message over without
       // going through the skill flow. It ends the run the same way, or the reply it replaced keeps running.
       endCurrentRun()
       abortActiveRun()
       setStatus('idle', 'sendNow: the message being taken over ends the run it replaces')
+      rt.status = 'idle'
       beginStopWait()
       markStopped()
       return session.generation
     },
     settleStop: async () => {
       try {
-        await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+        await stopWithin([...rt.inflight].map(([name, work]): PendingWork => ({ name, work })))
       } finally {
         endStopWait()
       }
-      setRuntimeError(undefined)
-      persistChat()
-      emitState()
+      writeRuntimeError(rt, undefined)
+      persistRuntimeChat(rt)
+      if (isForeground(rt)) emitState()
       applyPendingEngineRefresh()
     },
     generation: () => session.generation,
     start: (request) => {
-      void startPrompt(request).catch((error: unknown) => {
-        setStatus('error', 'sendNow: the replacement prompt could not start')
-        recordPiRuntimeFailure(error instanceof Error ? error.message : String(error), provider, session.selection)
-        emitState()
+      void startPrompt(rt, request).catch((error: unknown) => {
+        writeStatus(rt, 'error', 'sendNow: the replacement prompt could not start')
+        const message = error instanceof Error ? error.message : String(error)
+        writeRuntimeFailure(rt, message, piRuntimeFailure(message, provider, isForeground(rt) ? session.selection : rt.selection))
+        if (isForeground(rt)) emitState()
       })
     },
-    resumeQueue: continueQueue,
-    emit: emitState,
+    resumeQueue: () => continueQueue(rt),
+    emit: () => {
+      if (isForeground(rt)) emitState()
+    },
     state: currentState
   }
 }
@@ -879,13 +949,16 @@ async function switchEngine(input: { engineId: string; model: string; effort?: s
     ...(input.effort ? { effort: input.effort } : {})
   }
   const previousEngineId = session.selection?.engineId
+  const rt = foregroundRuntime()
   session.selection = next
   session.selectionProvisional = false
+  rt.selection = next
+  rt.selectionProvisional = false
   session.selectionRevision++
   engineRefreshPending = false
   const effort = negotiateEffort(next.effort, modelInfoOf(session.engineCatalog, next)?.effortLevels ?? [])
-  effortAdjusted = effort.adjusted
-  const live = await ensureLiveSession()
+  writeEffortAdjusted(rt, effort.adjusted)
+  const live = await ensureLiveSession(rt)
   if (session.chat) {
     // A CLI session contains only what ran inside that CLI. Leaving the runner means the intervening
     // turns (answered by Direct or pi) will never be in it, so resuming it after switching back
@@ -897,7 +970,7 @@ async function switchEngine(input: { engineId: string; model: string; effort?: s
       forgetChatCliSessions([previousEngineId], session.chat.id)
     }
     await applySelectionToLive(live, next)
-    patchChat({
+    patchRuntimeChat(rt, {
       engineId: next.engineId,
       model: next.model,
       ...(next.effort ? { effort: next.effort } : {})
@@ -928,34 +1001,20 @@ async function switchEngine(input: { engineId: string; model: string; effort?: s
 
 // Captured synchronously before the async run starts.
 
-/**
- * End whatever run is current, so that every guard inside it starts answering "not mine".
- *
- * The counter and the token have to move together. `generation` alone decides nothing: the run compares its
- * own `token` against `generationToken`, so a stop that bumped only the counter left every check saying "still
- * current" and the aborted turn's own rejection came back as a failure of that turn.
- */
+/** End the foreground run, so every guard inside it starts answering "not mine". */
 function endCurrentRun(): void {
-  session.generation++
-  session.generationToken = session.generation.toString()
+  endRun(foregroundRuntime())
 }
 
-/**
- * Every tool call that is still in flight, by name, so a stop can wait for them and report the ones that
- * did not end. Before this, `stop()` set the status to idle and returned at once: the run looked stopped
- * while a capture or an MCP request kept running, and the next prompt started on top of it.
- */
-const inflight = new Map<string, Promise<unknown>>()
-
 /** Abort the active pi run and the legacy abort signal, tracking pi's abort promise for Stop. */
-function abortActiveRun(): void {
-  abortController?.abort()
-  const live = active !== null && active.chatId === session.chat?.id ? active : null
+function abortActiveRun(rt: ChatRuntime = foregroundRuntime()): void {
+  rt.abortController?.abort()
+  const live = rt.live
   if (live === null) return
   const work = live.handle.session.abort()
   const workName = 'pi:abort'
-  inflight.set(workName, work)
-  void work.finally(() => inflight.delete(workName))
+  rt.inflight.set(workName, work)
+  void work.finally(() => rt.inflight.delete(workName))
 }
 
 /**
@@ -970,7 +1029,8 @@ function abortActiveRun(): void {
 async function stop(
   options: { deferEmit?: boolean } = {}
 ): Promise<{ stopped: boolean; status: 'stopped' | 'nothing-to-stop' | 'gave-up'; text: string }> {
-  if (session.status !== 'running') {
+  const rt = foreground
+  if (rt === null || rt.status !== 'running') {
     const outcome = await stopWithin([])
     return { stopped: false, status: outcome.status, text: describeStop(outcome) }
   }
@@ -980,6 +1040,7 @@ async function stop(
   endCurrentRun()
   abortActiveRun()
   setStatus('idle', 'stop: the run the person stopped is over')
+  rt.status = 'idle'
   markStopped()
   // A stop the person pressed has a reason like any other. Only on this path: `deferEmit` belongs to the
   // skill removal, whose caller records the real reason after the await and publishes one state - writing
@@ -990,63 +1051,28 @@ async function stop(
   beginStopWait()
   try {
     outcome =
-      inflight.size === 0
+      rt.inflight.size === 0
         ? // Nothing else to wait for, so this turn is stopped here and now. `stopWithin([])` answers
           // "nothing-to-stop", and saying that about a run that was running is simply false - it was
           // read, in the window, as "the plan and the status disagree".
           { status: 'stopped', waitedMs: 0 }
-        : await stopWithin([...inflight].map(([name, work]): PendingWork => ({ name, work })))
+        : await stopWithin([...rt.inflight].map(([name, work]): PendingWork => ({ name, work })))
   } finally {
     endStopWait()
   }
   // Only a stop that could not finish its work is an error. The sentence for a clean stop is the card's, and
   // putting it here is what made the panel say "needs attention" about a run the person ended on purpose.
-  setRuntimeError(stopRuntimeError(outcome))
-  persistChat()
-  if (options.deferEmit !== true) emitState()
-  applyPendingEngineRefresh()
+  if (isForeground(rt)) setRuntimeError(stopRuntimeError(outcome))
+  rt.runtimeError = stopRuntimeError(outcome)
+  rt.runtimeFailure = undefined
+  persistRuntimeChat(rt)
+  if (options.deferEmit !== true && isForeground(rt)) emitState()
+  if (isForeground(rt)) applyPendingEngineRefresh()
   return { stopped: true, status: outcome.status, text: describeStop(outcome) }
 }
 
 async function ensureChat(): Promise<PiChatRecord> {
   return ensureChatRecord(chatStore, () => session.chat, (record) => setOpenChat(record))
-}
-
-function syncTranscriptIntoMapper(mapper: AsterPiEventMapper): void {
-  for (const row of session.transcript) {
-    const existing = mapper.rowById(row.id)
-    if (existing === undefined) mapper.adoptRow(row)
-    else if (existing !== row) mapper.patchRow(row.id, row)
-  }
-  adoptTranscript(mapper.rows)
-}
-
-function persistChat(): void {
-  const chat = session.chat
-  if (chat === null) return
-  if (active !== null && active.chatId === chat.id) {
-    syncTranscriptIntoMapper(active.mapper)
-    chat.messages = active.mapper.rows
-    active.record.messages = active.mapper.rows
-  } else {
-    // skill-write can attach a synchronous view of a chat that has no live session yet; persist any
-    // rows it appended directly so a later open sees the card.
-    const known = new Set(chat.messages.map((row) => row.id))
-    const added = session.transcript.filter((row) => !known.has(row.id))
-    if (added.length > 0 && chat.manager === null) appendRowsToFileSync(chat, added)
-    else if (added.length > 0 && chat.manager !== null && !chat.readOnly) {
-      for (const row of added) chat.manager.appendCustomEntry('aster.row', standaloneRowData(row))
-    }
-    chat.messages = session.transcript
-  }
-  if (session.selection && !session.selectionProvisional) {
-    const next: Partial<PiChatRecord> = {
-      engineId: session.selection.engineId,
-      model: session.selection.model,
-      ...(session.selection.effort ? { effort: session.selection.effort } : {})
-    }
-    patchChat(next)
-  }
 }
 
 async function listChats(): Promise<ChatSummary[]> {
@@ -1061,109 +1087,16 @@ async function listChats(): Promise<ChatSummary[]> {
  */
 function resetConversationScopedState(): void {
   session.queue = []
+  if (foreground !== null) foreground.queue = []
   setRuntimeError(undefined)
+  if (foreground !== null) {
+    foreground.runtimeError = undefined
+    foreground.runtimeFailure = undefined
+  }
   effortAdjusted = false
+  if (foreground !== null) foreground.effortAdjusted = false
   clearRunStopReasonForConversationSwitch()
-}
-
-async function newChat(): Promise<AgentState> {
-  if (session.status === 'running') throw new Error('Stop the current run before starting a new chat.')
-  const current = await ensureChat()
-  persistChat()
-  const inherited = storedPair(current)
-  if (chatStore === null) throw new Error('Chat storage is not configured.')
-  disposeActive()
-  const created = await chatStore.create('New chat')
-  setOpenChat(created)
-  session.selectionRevision++
-  const start = newChatSelection(session.engineCatalog, defaultEngine, lastUsedModels, inherited)
-  if (start !== null) {
-    patchChat(start)
-    if (session.chat?.manager !== null && session.chat?.manager !== undefined && !session.chat.readOnly) {
-      if (start.engineId !== undefined && start.model !== undefined) {
-        session.chat.manager.appendModelChange(start.engineId, start.model)
-        if (start.effort) session.chat.manager.appendThinkingLevelChange(start.effort)
-      }
-    }
-  }
-  selectForChat(session.chat!)
-  resetConversationScopedState()
-  setStatus('idle', 'newChat: nothing is running in a chat that has not spoken')
-  emitState()
-  return currentState()
-}
-
-async function openChat(id: string): Promise<AgentState> {
-  const conflict = exclusiveConflict('switch-chat')
-  if (conflict !== null) throw new Error(conflict)
-  if (chatStore === null) throw new Error('Chat storage is not configured.')
-  persistChat()
-  const loaded = await chatStore.load(id)
-  if (!loaded) throw new Error('That chat does not exist.')
-  setOpenChat(loaded)
-  session.selectionRevision++
-  selectForChat(loaded)
-  resetConversationScopedState()
-  setStatus('idle', 'openChat: the loaded chat has its own status')
-  emitState()
-  return currentState()
-}
-
-async function renameChat(id: string, name: string): Promise<AgentState> {
-  if (chatStore === null) throw new Error('Chat storage is not configured.')
-  const trimmed = name.trim()
-  if (!trimmed) throw new Error('A chat name cannot be empty.')
-  assertWritableChat(session.chat?.id === id ? session.chat : await chatStore.load(id))
-  const open = session.chat?.id === id
-  if (open && session.chat !== null) patchChat({ summary: { ...session.chat.summary, name: trimmed } })
-  const renamed = await chatStore.rename(id, trimmed)
-  if (!renamed) throw new Error('That chat does not exist.')
-  if (open && session.chat !== null) patchChat({ summary: { ...session.chat.summary, name: renamed.name } })
-  emitState()
-  return currentState()
-}
-
-async function deleteChat(id: string): Promise<AgentState> {
-  if (session.status === 'running' && session.chat?.id === id) throw new Error('Stop the current run before deleting this chat.')
-  if (chatStore === null) throw new Error('Chat storage is not configured.')
-  assertWritableChat(session.chat?.id === id ? session.chat : await chatStore.load(id))
-  chatStore.delete(id)
-  forgetChatCliSessions(session.engines.keys(), id)
-  if (session.chat?.id === id) {
-    const remaining = await chatStore.list()
-    const next = remaining[0] ? await chatStore.load(remaining[0].id) : null
-    const replacement = next ?? (await chatStore.create('New chat'))
-    setOpenChat(replacement)
-    session.selectionRevision++
-    selectForChat(replacement)
-    resetConversationScopedState()
-    setStatus('idle', 'deleteChat: the replacement chat has not run anything')
-  }
-  emitState()
-  return currentState()
-}
-
-/**
- * Branch the open conversation at one of its replies. The pi session file is the transcript owner, so
- * `ChatSessionStore.branch` creates the branched session file at that entry; the source is untouched.
- */
-async function branchChat(input: { messageId: string; chatId?: string }): Promise<AgentState> {
-  if (session.status === 'running') throw new Error('Stop the current reply before branching.')
-  if (chatStore === null) throw new Error('Chat storage is not configured.')
-  persistChat()
-  const source = input.chatId === undefined || input.chatId === session.chat?.id
-    ? session.chat
-    : await chatStore.load(input.chatId)
-  if (!source) throw new Error('That chat does not exist.')
-  assertWritableChat(source)
-  const created = await chatStore.branch(source.id, input.messageId)
-  setOpenChat(created)
-  session.selectionRevision++
-  selectForChat(created)
-  resetConversationScopedState()
-  setStatus('idle', 'branchChat: the branch starts where the source left off')
-  emitState()
-  return currentState()
+  if (foreground !== null) foreground.runStopReason = undefined
 }
 
 /**
@@ -1171,15 +1104,19 @@ async function branchChat(input: { messageId: string; chatId?: string }): Promis
  * the notes of the sites it touched. Deliberately outside the run: a slow or failed model must not
  * hold the next message, and its answer is never part of the conversation.
  */
-function learnAfterRun(runStart: number): void {
+function learnAfterRun(rt: ChatRuntime, runStart: number): void {
   if (!siteLearning || skillsDirectory === '') return
-  const messages = session.transcript.slice(runStart)
+  const messages = rt.record.messages.slice(runStart)
   if (messages.length === 0) return
   void learnFromRun({
     skillsDir: skillsDirectory,
     messages,
     pages: pagesFromRun(messages),
-    interpret: async (request) => (await backgroundTurns.activityInterpret(request)).text
+    interpret: async (request) => (await backgroundTurns.activityInterpret(request, {
+      selection: rt.selection,
+      engineCatalog: session.engineCatalog,
+      engines: session.engines
+    })).text
   }).catch((error: unknown) => {
     console.warn('[site-learning]', error instanceof Error ? error.message : String(error))
   })
@@ -1203,6 +1140,14 @@ const contextBudgetChars = resolveContextBudgetChars(
   Number(process.env.ASTER_CONTEXT_BUDGET_CHARS)
 )
 
+const liveModel = createLiveModel({
+  provider: () => provider,
+  engines: () => session.engines,
+  engineCatalog: () => session.engineCatalog,
+  budgetTokens: contextBudgetTokens,
+  budgetChars: contextBudgetChars
+})
+const { resolveModelForSelection, applySelectionToLive } = liveModel
 
 
 
@@ -1225,12 +1170,17 @@ const contextBudgetChars = resolveContextBudgetChars(
 
 
 
-function browserCall(method: string, args: unknown): Promise<unknown> {
+
+function browserCall(method: string, args: unknown, chatId?: string): Promise<unknown> {
   const id = ++rpcId
   const { promise, resolve, reject } = Promise.withResolvers<unknown>()
   pendingBrowser.set(id, { resolve, reject })
-  // Owner vocabulary is defined by ownerForChat/ownerForAgent; this is the write side.
-  post({ type: 'browser', id, method, params: args, owner: session.chat === null ? ownerForAgent(process.pid) : ownerForChat(session.chat.id) })
+  // Owner vocabulary is defined by ownerForChat/ownerForAgent; a background chat's tool call carries its
+  // own owner so the main process routes the result to that chat, never to the one on screen.
+  const owner = chatId !== undefined
+    ? ownerForChat(chatId)
+    : session.chat === null ? ownerForAgent(process.pid) : ownerForChat(session.chat.id)
+  post({ type: 'browser', id, method, params: args, owner })
   return promise
 }
 
@@ -1278,51 +1228,71 @@ async function stopSkillRuns(name: string): Promise<'settled' | 'timeout' | 'not
   if (plan.dropped.length > 0) {
     const dropped = new Set(plan.dropped)
     session.queue = session.queue.filter((item) => !dropped.has(item.id))
+    if (foreground !== null) foreground.queue = session.queue
     emitState()
+  }
+  const backgroundRuns: ChatRuntime[] = []
+  for (const rt of runtimes.values()) {
+    if (isForeground(rt)) continue
+    const dropped = new Set(rt.queue.filter((item) => item.request.skill === name).map((item) => item.id))
+    if (dropped.size > 0) writeQueue(rt, rt.queue.filter((item) => !dropped.has(item.id)))
+    if (rt.status === 'running' && rt.currentRunSkill === name) backgroundRuns.push(rt)
   }
   // Nothing is using the skill, so this removal stops nothing - and `runStopReason()` still describes the
   // previous run. Leaving it there let the next card read somebody else's ending (#13); clearing it here is the
   // other half of the card's `sawRunning` guard.
   if (!plan.stopRunning) {
-    clearRunStopReasonWhenRemovalStopsNothing()
-    return 'nothing'
+    if (backgroundRuns.length === 0) {
+      clearRunStopReasonWhenRemovalStopsNothing()
+      return 'nothing'
+    }
   }
 
-  // `stop()` is the one stop in this process: it aborts, waits for the tool calls that are still holding
-  // the run (`stopWithin`), and reports what it found. Setting `status = 'idle'` here instead would make
-  // the wait meaningless - the status is already idle the moment abort is called, which is exactly the
-  // "looks stopped while a capture keeps running" bug `stop()` was written to end.
   let capTimer: ReturnType<typeof setTimeout> | undefined
   const cap = new Promise<null>((resolve) => {
     capTimer = setTimeout(() => resolve(null), SKILL_REMOVAL_STOP_MS)
   })
   let outcome: Awaited<ReturnType<typeof stop>> | null = null
   let threw = false
-  // The one emit for this ending is below, after the reason is recorded - `stop()` must not publish an
-  // "idle, no reason" state first, or the card acts on that one and calls an interrupted run finished.
-  const stopWork = stop({ deferEmit: true })
-  try {
-    outcome = await Promise.race([stopWork, cap])
-  } catch (error) {
-    // A stop that throws is not a stop that finished: the record says "requested", and the error goes to
-    // the log where somebody can find it - swallowing it here would be the silence this lane is about.
-    threw = true
-    console.warn(`[skills] stop for "${name}" failed:`, error)
-  } finally {
-    // The losing timer keeps a test process alive for its full 2s and makes exit times look slower.
+  let stopWork: ReturnType<typeof stop> | null = null
+  if (plan.stopRunning) {
+    // The one emit for this ending is below, after the reason is recorded - `stop()` must not publish an
+    // "idle, no reason" state first, or the card acts on that one and calls an interrupted run finished.
+    stopWork = stop({ deferEmit: true })
+    try {
+      outcome = await Promise.race([stopWork, cap])
+    } catch (error) {
+      threw = true
+      console.warn(`[skills] stop for "${name}" failed:`, error)
+    } finally {
+      clearTimeout(capTimer)
+    }
+  } else {
     clearTimeout(capTimer)
   }
 
-  // Four ways out, and only one of them means "the run really stopped"; the mapping is a value in
-  // `skill-run-removal.ts` so each branch can be tested without an engine.
+  let backgroundSettled = true
+  for (const rt of backgroundRuns) {
+    endRun(rt)
+    abortActiveRun(rt)
+    writeStatus(rt, 'idle', 'stopSkillRuns: the background run using this skill is over')
+    markStopped(rt)
+    const bgOutcome = rt.inflight.size === 0
+      ? { status: 'stopped' as const, waitedMs: 0 }
+      : await stopWithin([...rt.inflight].map(([name, work]): PendingWork => ({ name, work })))
+    if (bgOutcome.status === 'gave-up') backgroundSettled = false
+    markStopReason(removalStopReason({ stopped: true, status: bgOutcome.status }, false), rt)
+    persistRuntimeChat(rt)
+  }
+
+  if (!plan.stopRunning) {
+    return backgroundSettled ? 'settled' : 'timeout'
+  }
   const reason = removalStopReason(outcome, threw)
   markStopReason(reason)
   persistChat()
   emitState()
-  // When the 2s ceiling won, `stop()` is still waiting on a call that outlived it. Its own ending is a
-  // later fact - the runtime error it writes says which calls are still going - so it gets its own push
-  // rather than being folded into the one above, which claimed only that the stop was requested.
-  if (outcome === null) {
+  if (outcome === null && stopWork !== null) {
     void stopWork.then(
       () => emitState(),
       () => undefined
@@ -1393,31 +1363,31 @@ async function undoSavedSkill(messageId: string): Promise<AgentState> {
  * that captured them at module load would answer with the state from before the user changed
  * anything - the failure `#104` paid for once already.
  */
-const delegatePort: DelegatePort = {
+const delegatePortFor = (rt?: ChatRuntime): DelegatePort => ({
   offeredTools: () => offeredTools(searchConfig),
-  executeTool: (name, args, context) => executeTool(name, args, context),
+  executeTool: (name, args, context) => executeTool(name, args, context, rt),
   engineCatalog: () => session.engineCatalog,
-  selection: () => session.selection,
+  selection: () => (rt === undefined ? session.selection : rt.selection),
   subagentModel: () => agentModels?.subagent ?? null,
   engines: () => session.engines,
   runSubagents // 注入的理由同 executeTool：它会起真引擎，测试里不能有
-}
+})
 
-const replayPort: ReplayPort = {
+const replayPortFor = (rt?: ChatRuntime): ReplayPort => ({
   readSkill: (name) => readSkill(skillsDirectory, name),
-  browserCall: (method, args) => browserCall(method, args)
-}
+  browserCall: (method, args) => browserCall(method, args, rt?.chatId)
+})
 
-async function executeTool(name: string, args: Record<string, unknown>, context?: ToolContext): Promise<unknown> {
+async function executeTool(name: string, args: Record<string, unknown>, context?: ToolContext, rt?: ChatRuntime): Promise<unknown> {
   // A helper cannot delegate, schedule or reconfigure: there is nobody behind it to answer a second
   // layer, and the limits are about the main run.
   if (context?.helper === true && !HELPER_TOOLS.has(name)) {
     throw new Error(`${name} is not available to a helper.`)
   }
-  if (name === 'delegate') return runDelegate(args, context, delegatePort)
+  if (name === 'delegate') return runDelegate(args, context, delegatePortFor(rt))
   if (name === 'list_skills') return listSkills(skillsDirectory)
   if (name === 'read_skill') return { name: String(args.name), content: await readSkill(skillsDirectory, String(args.name)) }
-  if (name === 'replay_skill') return runSkillReplay(args, replayPort)
+  if (name === 'replay_skill') return runSkillReplay(args, replayPortFor(rt))
   if (name.startsWith('mcp__')) {
     // External tool. Its failures are returned as text rather than thrown, so the model can read
     // what went wrong and decide - a thrown error ends the turn and says nothing useful.
@@ -1438,35 +1408,18 @@ async function executeTool(name: string, args: Record<string, unknown>, context?
     const maxChars = typeof args.maxChars === 'number' ? args.maxChars : undefined
     return fetchPage(String(args.url), maxChars === undefined ? {} : { maxChars })
   }
-  return browserCall(name, args)
+  return browserCall(name, args, rt?.chatId)
 }
 
 
 
 /** Give the turns that already stopped a reason, once the outcome of the stop is known. */
-function markStopReason(reason: SkillStopReason): void {
-  // The state publishes `runStopReason()`; the messages keep a copy for the archive.
-  recordRunStopReason(reason)
-  if (active !== null && active.chatId === session.chat?.id) {
-    active.mapper.markStopReason(reason)
-    return
-  }
-  patchUnchecked((message) => message.status === 'stopped', () => ({ stopReason: reason }))
-}
-
-function markStopped(): void {
-  if (active !== null && active.chatId === session.chat?.id) {
-    active.mapper.markStopped()
-    return
-  }
-  patchUnchecked((message) => message.status === 'running', () => ({ status: 'stopped', endedAt: Date.now() }))
-}
-
 function emitState(): void {
   post({ type: 'event', event: { type: 'agent', state: currentState() } })
 }
 
 function currentState(): AgentState {
+  const currentChat = session.chat
   const currentEngine = session.selection ? engineById(session.engineCatalog, session.selection.engineId) : undefined
   const stopReason = runStopReason()
   return {
@@ -1486,8 +1439,8 @@ function currentState(): AgentState {
     engines: structuredClone(session.engineCatalog),
     ...(session.unavailableEngines.length === 0 ? {} : { unavailableEngines: structuredClone(session.unavailableEngines) }),
     queue: summarizeQueue(session.queue),
-    ...(session.chat ? { chatId: session.chat.id, chatName: session.chat.summary.name } : {}),
-    ...(session.chat?.readOnly === true ? { chatReadOnly: true } : {}),
+    ...(currentChat ? { chatId: currentChat.id, chatName: currentChat.summary.name } : {}),
+    ...(currentChat?.readOnly === true ? { chatReadOnly: true } : {}),
     ...runtimeErrorFields(),
     messages: structuredClone(session.transcript)
   }

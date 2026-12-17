@@ -80,8 +80,6 @@ function ChatListDialog() {
           </div>
           <button
             className="primary"
-            data-disabled-reason={agent.status === 'running' ? t('agent.switchWhileRunning') : undefined}
-            disabled={agent.status === 'running'}
             onClick={() => {
               void window.aster.agent.chatNew()
                 .then(afterChange)
@@ -122,10 +120,6 @@ function ChatListDialog() {
                 <>
                   <button
                     className="chat-open"
-                    data-disabled-reason={
-                      agent.status === 'running' && chat.id !== agent.chatId ? t('agent.switchWhileRunning') : undefined
-                    }
-                    disabled={agent.status === 'running' && chat.id !== agent.chatId}
                     onClick={() => {
                       void window.aster.agent.chatOpen(chat.id)
                         .then(afterChange)

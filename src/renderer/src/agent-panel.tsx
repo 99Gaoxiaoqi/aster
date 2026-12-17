@@ -673,14 +673,14 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
       </Fragment>
     ))
 
-  // Two reasons, in the order the person would hit them: a run in flight cannot be abandoned by
-  // starting a chat, and an empty conversation has nothing to leave behind.
-  const newChatReason =
-    agent.status === 'running'
-      ? t('agent.switchWhileRunning')
-      : agent.messages.length === 0
-        ? t('agent.newChatEmpty')
-        : undefined
+  // A run in one conversation no longer locks the list: a new chat can be started while it finishes in
+  // the background. The only disabled case is an empty conversation with nothing to leave behind.
+  const hasConversation = agent.messages.length > 0
+  const newChatEmpty = !hasConversation
+  const newChatReason = newChatEmpty
+    ? t('agent.newChatEmpty')
+    : undefined
+  const newChatDisabled = newChatReason !== undefined
 
   const statusText = agent.status === 'running'
     ? t('agent.working')
@@ -715,14 +715,13 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
           </span>
         </div>
         {/* One click is a new conversation; the history button beside it is for switching, not for
-            this. Disabled, with the reason in data-disabled-reason, while a run is in flight (the same
-            rule the dialog's New button uses) and on a conversation that has nothing in it yet - a
-            second click there would only make another empty one. */}
+            this. Disabled only on a conversation that has nothing in it yet - a second click there
+            would only make another empty one. A running reply keeps running in the background. */}
         <button
           aria-label={t('agent.newChat')}
           className="icon-button"
           data-disabled-reason={newChatReason}
-          disabled={newChatReason !== undefined}
+          disabled={newChatDisabled}
           onClick={() => {
             void window.aster.agent
               .chatNew()

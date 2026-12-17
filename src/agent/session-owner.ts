@@ -1,4 +1,4 @@
-import type { AgentMessage, AgentState, SkillStopReason } from '../shared/types'
+import type { AgentMessage, SkillStopReason } from '../shared/types'
 import type { PiChatRecord } from './pi/chat-sessions'
 import type { ChatRecord } from './chat-store'
 import { session } from './session-state'
@@ -63,8 +63,7 @@ const ALLOWED: Record<SessionStatus, readonly SessionStatus[]> = {
  * message has to say *who* wanted the move, or the next reader is left with "a transition was illegal"
  * and 18 candidates. It is not a log line and nothing reads it on the happy path.
  */
-export function setStatus(next: SessionStatus, why: string): void {
-  const previous = session.status as AgentState['status']
+export function transitionStatus(previous: SessionStatus, next: SessionStatus, why: string): SessionStatus {
   if (previous !== 'idle' && previous !== 'running' && previous !== 'error') {
     // `starting` exists in the shared type and is never written by the agent process. If that changes, it
     // arrives here as an unhandled state rather than as a value this table quietly allows.
@@ -73,7 +72,24 @@ export function setStatus(next: SessionStatus, why: string): void {
   if (!ALLOWED[previous].includes(next)) {
     throw new Error(`${why}: refusing ${previous} -> ${next}; the legal edges from '${previous}' are ${ALLOWED[previous].join(', ')}`)
   }
+  return next
+}
+
+function writeStatusValue(next: SessionStatus): void {
   session.status = next
+}
+
+export function setStatus(next: SessionStatus, why: string): void {
+  const previous = session.status as SessionStatus
+  writeStatusValue(transitionStatus(previous, next, why))
+}
+
+/** Adopt the status of the conversation that just took the screen: a switch is not a run transition. */
+export function adoptStatus(next: SessionStatus, why: string): void {
+  if (next !== 'idle' && next !== 'running' && next !== 'error') {
+    throw new Error(`${why}: session.status was '${next}', which this process does not write`)
+  }
+  writeStatusValue(next)
 }
 
 /**
@@ -187,6 +203,11 @@ export function clearRunStopReasonWhenRemovalStopsNothing(): void {
 
 /** Record the reason a run actually ended early. */
 export function recordRunStopReason(reason: SkillStopReason): void {
+  setRunStopReason(reason)
+}
+
+/** Adopt the stop reason of the conversation that just took the screen. */
+export function adoptRunStopReason(reason: SkillStopReason | undefined): void {
   setRunStopReason(reason)
 }
 

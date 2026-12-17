@@ -150,18 +150,21 @@ export function createBackgroundTurns(
   session: BackgroundTurnSession,
   settings: () => BackgroundTurnSettings
 ) {
-  const runBackgroundTurn = async (input: RunBackgroundTurnInput): Promise<BackgroundTurnResult> => {
+  const runBackgroundTurn = async (
+    input: RunBackgroundTurnInput,
+    view: BackgroundTurnSession = session
+  ): Promise<BackgroundTurnResult> => {
     const current = settings()
-    if (!current.provider || !session.selection) throw new Error('Configure a model provider first.')
+    if (!current.provider || !view.selection) throw new Error('Configure a model provider first.')
     const job = resolveJobSelection(
-      session.engineCatalog,
-      session.selection,
+      view.engineCatalog,
+      view.selection,
       current.models?.background ?? { engineId: '', model: '' }
     )
     if (!job) throw new Error('The selected engine is not available.')
-    const engine = session.engines.get(job.engineId)
+    const engine = view.engines.get(job.engineId)
     if (!engine) throw new Error('The selected engine is not available.')
-    const modelInfo = modelInfoOf(session.engineCatalog, job)
+    const modelInfo = modelInfoOf(view.engineCatalog, job)
     const requested = input.effort === 'selected' ? job.effort : input.effort
     const decision = negotiateEffort(requested, modelInfo?.effortLevels ?? [])
     const conversationId =
@@ -203,7 +206,10 @@ export function createBackgroundTurns(
 
   // These wrappers keep the callers' differences visible at their call site rather than hiding them
   // behind a kind switch inside the shared turn.
-  const activityInterpret = (input: { system: string; prompt: string; maxTokens: number }): Promise<BackgroundTurnResult> =>
+  const activityInterpret = (
+    input: { system: string; prompt: string; maxTokens: number },
+    view: BackgroundTurnSession = session
+  ): Promise<BackgroundTurnResult> =>
     runBackgroundTurn({
       system: input.system,
       prompt: input.prompt,
@@ -211,7 +217,7 @@ export function createBackgroundTurns(
       conversation: { prefix: 'activity' },
       trim: false,
       emptyAnswer: 'throw'
-    })
+    }, view)
 
   const organizeTabs = (input: { system: string; prompt: string }): Promise<BackgroundTurnResult> =>
     runBackgroundTurn({

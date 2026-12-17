@@ -109,11 +109,17 @@ test('withExclusive holds the gate across the await and releases it on success a
   }
 })
 
-test('the door refuses exactly while a run is starting or running', () => {
+test('#236: while a run is starting or running only non-switch actions are refused; switch-chat stays open unless busy', () => {
   try {
     for (const status of ['starting', 'running'] as const) {
       session.status = status
-      for (const action of ACTIONS) assert.equal(exclusiveConflict(action), REFUSAL[action], `${status} / ${action}`)
+      for (const action of ACTIONS) {
+        assert.equal(
+          exclusiveConflict(action),
+          action === 'switch-chat' ? null : REFUSAL[action],
+          `${status} / ${action}`
+        )
+      }
     }
     for (const status of ['idle', 'error'] as const) {
       session.status = status

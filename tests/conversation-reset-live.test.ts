@@ -44,7 +44,7 @@ type State = {
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-test('every chat switch clears the queue, the error, the negotiated effort and the stop reason', async () => {
+test('#236 chat switches preserve each chat runtime, and fresh chats start clean', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'aster-reset-'))
   const chats = path.join(root, 'chats')
   const skills = path.join(root, 'skills')
@@ -179,30 +179,43 @@ test('every chat switch clears the queue, the error, the negotiated effort and t
       assert.equal(after.runStopReason, undefined, entry + ' must clear the stop reason')
     }
 
-    // ---- the four entry points, each with a stop reason and a queued message behind it ----
+    // ---- #236: each chat keeps its own queue/stop reason; a new or branched chat starts clean ----
     const prepared = await prepareStopWithQueue()
-    assert.equal(prepared.runStopReason, 'user', 'the fixture produces a stop reason for the switch to clear')
+    assert.equal(prepared.runStopReason, 'user', 'the fixture produces a stop reason for the chat to keep')
+    assert.equal(prepared.queue?.length, 1, 'the stopped chat keeps its own queued message')
     const firstChat = prepared.chatId as string
-    expectFresh('chatNew', await send('chatNew').then((answer) => (answer.outcome as { result?: State }).result as State))
+    const newChatState = await send('chatNew').then((answer) => (answer.outcome as { result?: State }).result as State)
+    expectFresh('chatNew', newChatState)
+    assert.notEqual(newChatState.chatId, firstChat, 'chatNew opens a different conversation')
 
-    // chatOpen needs a destination chat that is not the open one: make one, prepare on it, then return.
+    // Run and stop on the new chat too, so both conversations have their own queue and reason.
     const preparedAgain = await prepareStopWithQueue()
     assert.equal(preparedAgain.runStopReason, 'user', 'the second fixture run must also be stopped')
     const secondChat = preparedAgain.chatId as string
     assert.notEqual(secondChat, firstChat)
-    expectFresh('chatOpen', await send('chatOpen', { id: firstChat }).then((answer) => (answer.outcome as { result?: State }).result as State))
 
-    const preparedThird = await prepareStopWithQueue()
-    const thirdChat = preparedThird.chatId as string
-    expectFresh('chatDelete', await send('chatDelete', { id: thirdChat }).then((answer) => (answer.outcome as { result?: State }).result as State))
+    const backToFirst = await send('chatOpen', { id: firstChat }).then((answer) => (answer.outcome as { result?: State }).result as State)
+    assert.equal(backToFirst.chatId, firstChat, 'chatOpen selects the requested chat')
+    assert.equal(backToFirst.queue?.length, 1, 'switching back restores the chat own queue')
+    assert.equal(backToFirst.runStopReason, 'user', 'switching back restores the chat own stop reason')
+    assert.equal(backToFirst.error, undefined, 'the other chat had no error')
+    assert.equal(backToFirst.effortAdjusted, undefined, 'the other chat had no negotiated effort')
 
-    const preparedFourth = await prepareStopWithQueue()
-    const branchFrom = (preparedFourth.messages ?? []).filter((message) => message.role === 'assistant').at(-1)
+    const backToSecond = await send('chatOpen', { id: secondChat }).then((answer) => (answer.outcome as { result?: State }).result as State)
+    assert.equal(backToSecond.chatId, secondChat, 'chatOpen switches to the second chat')
+    assert.equal(backToSecond.queue?.length, 1, 'the second chat keeps its own queue across a switch')
+    assert.equal(backToSecond.runStopReason, 'user', 'the second chat keeps its own stop reason')
+
+    // Deleting the open chat adopts the remaining chat's runtime instead of clearing its state.
+    const afterDelete = await send('chatDelete', { id: secondChat }).then((answer) => (answer.outcome as { result?: State }).result as State)
+    assert.equal(afterDelete.chatId, firstChat, 'deleting the open chat falls back to the remaining chat')
+    assert.equal(afterDelete.queue?.length, 1, 'the remaining chat keeps its queued message')
+    assert.equal(afterDelete.runStopReason, 'user', 'the remaining chat keeps its stop reason')
+
+    const branchFrom = (afterDelete.messages ?? []).filter((message) => message.role === 'assistant').at(-1)
     assert.ok(branchFrom?.id !== undefined, 'the stopped run left a reply to branch from')
-    expectFresh(
-      'chatBranch',
-      await send('chatBranch', { messageId: branchFrom.id }).then((answer) => (answer.outcome as { result?: State }).result as State)
-    )
+    const branched = await send('chatBranch', { messageId: branchFrom.id }).then((answer) => (answer.outcome as { result?: State }).result as State)
+    expectFresh('chatBranch', branched)
 
     // ---- the two run-lifecycle exits that are not chat switches ----
     const beforeRunStart = await prepareStop()
@@ -219,12 +232,16 @@ test('every chat switch clears the queue, the error, the negotiated effort and t
     assert.equal(removalOutcome.result, 'nothing', 'the fixture removal really took the stops-nothing branch')
     assert.equal((await state()).runStopReason, undefined, 'a removal that stops nothing must clear the stale reason')
 
-    // ---- the error field: a failing provider, then a switch ----
+    // ---- the error field stays on the failing chat; a fresh chat is clean ----
+    const failingChat = (await state()).chatId as string
     mode = 'fail'
     await send('prompt', { text: 'this one fails' })
     const failed = await until((s) => s.status === 'error' && s.error !== undefined, 'the failing run to record its error')
     assert.equal(failed.runStopReason, undefined, 'a failure is not a stop')
     expectFresh('chatNew (after a failed run)', await send('chatNew').then((answer) => (answer.outcome as { result?: State }).result as State))
+    const backToFailed = await send('chatOpen', { id: failingChat }).then((answer) => (answer.outcome as { result?: State }).result as State)
+    assert.equal(backToFailed.status, 'error', 'switching back restores the failed chat status')
+    assert.ok(backToFailed.error !== undefined, 'switching back restores the failed chat error')
 
     // ---- effortAdjusted: a run negotiated down from 'xhigh' to the declared 'low' ----
     mode = 'ok'
