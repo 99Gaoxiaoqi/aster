@@ -26,13 +26,17 @@ test('only the current generation may publish a skill result', () => {
   assert.equal(skillWriteIsCurrent('7', '8'), false, 'Stop bumped the generation; the old write is stale')
 })
 
-test('every action that touches skill files or the open chat shares one refusal', () => {
-  for (const action of ['skill-write', 'skill-edit', 'skill-undo', 'switch-chat'] as const) {
+test('#236 skill actions are refused during a run; switch-chat is open unless another action is busy', () => {
+  for (const action of ['skill-write', 'skill-edit', 'skill-undo'] as const) {
     assert.equal(exclusiveWorkConflict('running', action), expectedConflict(action))
     assert.equal(exclusiveWorkConflict('starting', action), expectedConflict(action))
     assert.equal(exclusiveWorkConflict('idle', action), null)
     assert.equal(exclusiveWorkConflict('error', action), null)
   }
+  for (const status of ['starting', 'running', 'idle', 'error'] as const) {
+    assert.equal(exclusiveWorkConflict(status, 'switch-chat'), null, `switch-chat while ${status} and not busy`)
+  }
+  assert.equal(exclusiveWorkConflict('running', 'switch-chat', { busy: true }), expectedConflict('switch-chat'))
 })
 
 const expectedConflict = (action: 'skill-write' | 'skill-edit' | 'skill-undo' | 'switch-chat'): string =>
