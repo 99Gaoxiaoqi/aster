@@ -11,7 +11,7 @@
  *   - only a normally completed run lets the queue continue (`canContinueQueue`).
  */
 import type { AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent'
-import type { AgentImage, AgentMessage, AgentReference, AgentRunStatus } from '../../shared/types'
+import type { AgentImage, AgentMessage, AgentReference, AgentRetryState, AgentRunStatus } from '../../shared/types'
 
 export type PiRunOutcome = 'completed' | 'aborted' | 'error'
 
@@ -33,6 +33,8 @@ export interface AsterPiEventMapperOptions {
   model?: string
   /** When supplied, every finalized row is persisted as an `aster.row` custom entry. */
   sessionManager?: SessionManager
+  /** Called when pi delivers a queued steer as a user message. */
+  onSteerDelivered?: (wireText: string) => void
 }
 
 type UnknownRecord = Record<string, unknown>
@@ -96,16 +98,19 @@ export class AsterPiEventMapper {
   thinkingLevel: string | undefined
   lastCompactionError: string | undefined
   lastAssistantUsage: unknown
+  retry: AgentRetryState | undefined
   private readonly newId: () => string
   private readonly now: () => number
   private engineId: string | undefined
   private engineName: string | undefined
   private model: string | undefined
   private readonly sessionManager: SessionManager | undefined
+  private readonly onSteerDelivered: ((wireText: string) => void) | undefined
   private readonly persistedRowIds = new Set<string>()
   private readonly scheduledRowIds = new Set<string>()
   private readonly standaloneRowIds = new Set<string>()
   private readonly pendingPersistToolIds = new Set<string>()
+  private readonly pendingDeliveries: Array<{ wireText: string; input: PromptRowInput }> = []
   private pendingUserId: string | null = null
   private currentUserId: string | null = null
   private assistantRowId: string | null = null
@@ -119,12 +124,20 @@ export class AsterPiEventMapper {
     this.engineName = options.engineName
     this.model = options.model
     this.sessionManager = options.sessionManager
+    this.onSteerDelivered = options.onSteerDelivered
   }
 
   /** Called by the host before `session.prompt()` so the user's display row exists immediately. */
   beginPrompt(input: PromptRowInput): string {
+    this.retry = undefined
     const id = this.newId()
-    const row: AgentMessage = {
+    this.rows.push(this.userRow(id, input))
+    this.pendingUserId = id
+    return id
+  }
+
+  private userRow(id: string, input: PromptRowInput): AgentMessage {
+    return {
       id,
       role: 'user',
       text: input.text,
@@ -134,9 +147,22 @@ export class AsterPiEventMapper {
       ...(input.skill !== undefined ? { skill: input.skill } : {}),
       ...(input.site !== undefined ? { site: input.site } : {})
     }
-    this.rows.push(row)
-    this.pendingUserId = id
-    return id
+  }
+
+  /** A steer has been put into pi's queue; its display row appears when pi delivers the user message. */
+  expectDelivery(wireText: string, input: PromptRowInput): void {
+    this.pendingDeliveries.push({ wireText, input })
+  }
+
+  /** A steer was taken back before pi delivered it. */
+  forgetDelivery(wireText: string): void {
+    const index = this.pendingDeliveries.findIndex((entry) => entry.wireText === wireText)
+    if (index >= 0) this.pendingDeliveries.splice(index, 1)
+  }
+
+  /** Steers still in this list did not reach pi and will start later as ordinary queued prompts. */
+  clearPendingDeliveries(): void {
+    this.pendingDeliveries.length = 0
   }
 
   rowById(id: string): AgentMessage | undefined {
@@ -187,6 +213,7 @@ export class AsterPiEventMapper {
 
   /** A stop patches anything still running to stopped; the persisted metadata is updated too. */
   markStopped(): void {
+    this.retry = undefined
     const endedAt = this.now()
     for (const row of this.rows) {
       if (row.status !== 'running') continue
@@ -324,10 +351,30 @@ export class AsterPiEventMapper {
         break
       case 'agent_settled':
         this.settled = true
+        this.retry = undefined
         if (event.aborted === true && this.outcome === null) this.outcome = 'aborted'
         if (this.outcome === null) this.outcome = 'completed'
         this.status = this.outcome === 'error' ? 'error' : 'idle'
         this.canContinueQueue = this.outcome === 'completed'
+        break
+      case 'auto_retry_start':
+        this.removeTrailingRetryFailure()
+        this.retry = {
+          attempt: event.attempt,
+          maxAttempts: event.maxAttempts,
+          delayMs: event.delayMs,
+          error: event.errorMessage
+        }
+        this.status = 'running'
+        this.runtimeError = undefined
+        this.outcome = null
+        this.canContinueQueue = false
+        break
+      case 'auto_retry_end':
+        this.retry = undefined
+        if (!event.success && event.finalError !== undefined && this.outcome === null) {
+          this.runtimeError = event.finalError
+        }
         break
       case 'compaction_end':
         if (typeof event.errorMessage === 'string') this.lastCompactionError = event.errorMessage
@@ -358,6 +405,15 @@ export class AsterPiEventMapper {
       if (existing !== undefined) {
         this.currentUserId = existing.id
         this.pendingUserId = null
+        return
+      }
+      const deliveryIndex = this.pendingDeliveries.findIndex((entry) => entry.wireText === text)
+      if (deliveryIndex >= 0) {
+        const delivery = this.pendingDeliveries.splice(deliveryIndex, 1)[0]!
+        const row = this.userRow(this.newId(), delivery.input)
+        this.rows.push(row)
+        this.currentUserId = row.id
+        this.onSteerDelivered?.(delivery.wireText)
         return
       }
       const images = imagesFromContent(message.content)
@@ -502,6 +558,20 @@ export class AsterPiEventMapper {
     row.endedAt = this.now()
     row.result = details
     if (isError) row.text = errorText
+  }
+
+  /** Before pi retries, the failed assistant attempt is not part of the visible reply. */
+  private removeTrailingRetryFailure(): void {
+    while (this.rows.length > 0) {
+      const last = this.rows[this.rows.length - 1]!
+      if (last.role !== 'assistant' || last.status !== 'error') break
+      this.rows.pop()
+      this.scheduledRowIds.delete(last.id)
+      if (this.assistantRowId === last.id) this.assistantRowId = null
+      this.currentUserId = null
+      this.outcome = null
+      this.runtimeError = undefined
+    }
   }
 
   private onAgentEnd(): void {

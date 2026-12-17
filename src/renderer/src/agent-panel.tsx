@@ -6,6 +6,7 @@ import { useLanguage, useTranslate } from './use-i18n'
 import { useExitWhenClosed } from './use-exit-presence'
 import { readImage, SparkIcon, StopButton } from './agent-panel-parts'
 import { MessageStream } from './agent-message-stream'
+import { AgentRunControls } from './agent-turn-controls'
 import { EngineFailureNote, readableError } from './surface-error'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
@@ -529,7 +530,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
     if (draftRef.current.skill !== null) commitDraft({ skill: null, inputs: {} })
   }
 
-  const submit = (): void => {
+  const submit = (alternate?: 'followUp'): void => {
     // The send button is only the visible half of the gate; Enter reaches this function directly, so
     // the check lives here and the four disabled/placeholder branches only keep the screen honest.
     if (readOnly) return
@@ -550,8 +551,10 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
     const text = supplied.length === 0
       ? typed
       : `${typed}\n\n${t('agent.skillInputsHeader')}\n${supplied.map((entry) => `- ${entry.name}: ${entry.value}`).join('\n')}`
+    const running = agent.status === 'running' || agent.status === 'starting'
     const request = {
       text,
+      ...(running ? { mode: alternate === 'followUp' ? 'followUp' as const : 'steer' as const } : {}),
       ...(activeId == null ? {} : { activeTabId: activeId }),
       ...(current.images.length === 0
         ? {}
@@ -826,31 +829,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
       </div>
 
       <PermissionCardView />
-
-      {agent.queue && agent.queue.length > 0 ? (
-        <section aria-label={t('agent.queueLabel')} className="agent-queue">
-          {agent.queue.map((item) => (
-            <div className="queue-item" key={item.id}>
-              <span className="queue-tag">{t('agent.queuedTag')}</span>
-              <p>{item.text}</p>
-              <button
-                className="queue-send"
-                onClick={() => {
-                  void window.aster.agent.sendNow(item.id)
-                    .then((state) => {
-                      if (state) setAgent(state)
-                    })
-                    .catch((caught: unknown) => setActionError(readableError(caught)))
-                }}
-                type="button"
-              >
-                {t('agent.sendNow')}
-              </button>
-            </div>
-          ))}
-        </section>
-      ) : null}
-
+      <AgentRunControls agent={agent} onError={setActionError} onState={(state) => { if (state) setAgent(state) }} readOnly={readOnly} t={t} />
       {agent.failure ? <EngineFailureNote failure={agent.failure} /> : agent.error ? <div className="agent-error">{agent.error}</div> : null}
       {actionError ? <div className="agent-error">{actionError}</div> : null}
       <div className="composer-wrap">
@@ -942,7 +921,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
-                submit()
+                submit(event.altKey ? 'followUp' : undefined)
               }
             }}
             placeholder={readOnly ? readOnlyPlaceholder(language) : canRun ? t('agent.composer') : failedCli === undefined ? t('agent.composerNoEngine') : t('agent.composerProbeFailed')}
@@ -1113,7 +1092,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 </span>
               ) : null}
               <button
-                aria-label={agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}
+                aria-label={agent.status === 'running' ? t('agent.steerSend') : t('agent.send')}
                 className="send"
                 data-disabled-reason={
                   readOnly ? readOnlyNotice(language) : !canRun
@@ -1132,8 +1111,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                   sending ||
                   (run?.phase === 'collecting' ? missingRunInputs.length > 0 : !draft.text.trim())
                 }
-                onClick={submit}
-                title={agent.status === 'running' ? t('agent.queueSend') : t('agent.send')}
+                onClick={() => submit()}
+                title={agent.status === 'running' ? t('agent.steerSend') : t('agent.send')}
                 type="button"
               >
                 <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="M12 19V6m0 0-6 6m6-6 6 6" /></svg>

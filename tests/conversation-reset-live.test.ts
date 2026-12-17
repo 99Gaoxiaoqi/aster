@@ -65,8 +65,9 @@ test('#236 chat switches preserve each chat runtime, and fresh chats start clean
         return
       }
       if (mode === 'fail') {
-        response.writeHead(500, { 'content-type': 'application/json' })
-        response.end(JSON.stringify({ error: { message: 'the fixture refuses' } }))
+        // Non-retryable, so auto retry does not turn this deliberate failure into a recovery.
+        response.writeHead(400, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: { message: 'the fixture refuses', type: 'invalid_request_error' } }))
         return
       }
       response.writeHead(200, { 'content-type': 'text/event-stream' })

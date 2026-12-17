@@ -159,6 +159,8 @@ const api = {
     switchEngine: (input: { engineId: string; model: string; effort?: string | null }) =>
       ipcRenderer.invoke('aster:agent:switchEngine', input) as Promise<AgentState>,
     sendNow: (id: string) => ipcRenderer.invoke('aster:agent:sendNow', id) as Promise<AgentState>,
+    queueRemove: (id: string) => ipcRenderer.invoke('aster:agent:queueRemove', id) as Promise<AgentState>,
+    retry: () => ipcRenderer.invoke('aster:agent:retry') as Promise<AgentState>,
     state: () => ipcRenderer.invoke('aster:agent:state') as Promise<AgentState>,
     refreshEngines: () => ipcRenderer.invoke('aster:agent:refreshEngines') as Promise<AgentState | null>,
     chats: () => ipcRenderer.invoke('aster:agent:chats') as Promise<ChatSummary[]>,

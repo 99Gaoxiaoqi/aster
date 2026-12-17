@@ -49,10 +49,9 @@ test('a prompt after a failed run starts from the error state instead of being r
       requestBodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as AnyMessage)
       round += 1
       if (round === 1) {
-        // A provider that answers badly, not a stream the agent has to parse: the run has to end in `error`
-        // through its own catch, which is the state this test needs to start the retry from.
-        response.writeHead(500, { 'content-type': 'application/json' })
-        response.end(JSON.stringify({ error: { message: 'the fake provider is down', type: 'server_error' } }))
+        // A non-retryable provider error ends the run in `error` immediately; auto retry is covered elsewhere.
+        response.writeHead(400, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: { message: 'the fake provider refused the request', type: 'invalid_request_error' } }))
         return
       }
       const NL = String.fromCharCode(10)

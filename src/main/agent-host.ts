@@ -79,12 +79,12 @@ export class AgentHost {
    * so the next `running` event promotes the head. The cost is memory only, one short string per prompt
    * the user sent while a reply was still running, dropped when that prompt starts or the run errors.
    *
-   * Known limit: a queued message the user withdraws before it starts is not removed from here, because
-   * the child's queue event says which entries remain but a prompt call was answered with no id we could
-   * match against them. The direction is bounded and worth stating: a later turn could be offered the
-   * user's own earlier words, never words from anyone else.
+   * Each queued prompt carries the id the child returned, so a withdrawn or delivered message leaves
+   * this list as soon as the next state reports it is no longer in `state.queue`. Older children that
+   * omit the id keep the bounded fallback: a later turn could be offered the user's own earlier words,
+   * never words from anyone else.
    */
-  private readonly pendingUserTexts: string[] = []
+  private readonly pendingUserTexts: Array<{ id?: string; text: string }> = []
   /** The revision at which `activeUserText` was installed; an older idle may not clear it. */
   private activeUserRevision = -1
   private lastStateRevision = -1
@@ -193,16 +193,14 @@ export class AgentHost {
     return (await this.call('mcpReload', undefined)) as { states: unknown[]; problem: string | null }
   }
 
-  prompt(params: PromptRequest): Promise<{ accepted: boolean; queued?: boolean }> {
+  prompt(params: PromptRequest): Promise<{ accepted: boolean; queued?: boolean; id?: string }> {
     this.restartCount = 0
     this.runProfile = this.browser.currentProfileId()
     if (!this.child) this.start()
     return this.call('prompt', params).then((raw) => {
-      const answer = raw as { accepted: boolean; queued?: boolean }
+      const answer = raw as { accepted: boolean; queued?: boolean; id?: string }
       if (answer.accepted) {
-        // Keep the FIFO even for a queued prompt: the child runs accepted prompts in this order, so the
-        // next `running` event promotes the text without asking the agent for a turn identifier.
-        this.pendingUserTexts.push(params.text)
+        this.pendingUserTexts.push({ ...(answer.id === undefined ? {} : { id: answer.id }), text: params.text })
         if (answer.queued !== true) this.promoteUserText()
       }
       return answer
@@ -217,6 +215,16 @@ export class AgentHost {
   /** Stop the running reply and answer one queued message next. */
   sendNow(id: string): Promise<AgentState> {
     return this.call('sendNow', { id }) as Promise<AgentState>
+  }
+
+  /** Withdraw one still-queued message; an id already consumed is a no-op. */
+  queueRemove(id: string): Promise<AgentState> {
+    return this.call('queueRemove', { id }) as Promise<AgentState>
+  }
+
+  /** Retry the last user turn in place. */
+  retry(): Promise<AgentState> {
+    return this.call('retry', undefined) as Promise<AgentState>
   }
 
   stop(): Promise<void> {
@@ -411,6 +419,13 @@ export class AgentHost {
         // An error ends the whole run, so queued prompts may never get their own running event.
         if (state.status === 'error') this.pendingUserTexts.length = 0
       }
+      if (state.queue !== undefined) {
+        const queuedIds = new Set(state.queue.map((item) => item.id))
+        for (let index = this.pendingUserTexts.length - 1; index >= 0; index -= 1) {
+          const entry = this.pendingUserTexts[index]!
+          if (entry.id !== undefined && !queuedIds.has(entry.id)) this.pendingUserTexts.splice(index, 1)
+        }
+      }
       this.relay(message.event)
     }
   }
@@ -421,7 +436,7 @@ export class AgentHost {
     if (this.agentStatus !== 'running' && this.agentStatus !== 'starting') return
     const next = this.pendingUserTexts.shift()
     if (next === undefined) return
-    this.activeUserText = next
+    this.activeUserText = next.text
     this.activeUserRevision = this.lastStateRevision
   }
 

@@ -400,6 +400,17 @@ export interface ChatSummary {
 
 export type AgentRunStatus = 'idle' | 'starting' | 'running' | 'error'
 
+/** How a message sent during a run reaches the agent. */
+export type DeliveryMode = 'steer' | 'followUp'
+
+/** The automatic retry currently waiting in the model call. */
+export interface AgentRetryState {
+  attempt: number
+  maxAttempts: number
+  delayMs: number
+  error: string
+}
+
 /** A message the user sent while a reply was still running. */
 export interface QueuedPrompt {
   id: string
@@ -408,6 +419,7 @@ export interface QueuedPrompt {
   images: number
   references: number
   skill?: string
+  mode: DeliveryMode
 }
 
 import type { EngineFailure } from './engine-failure'
@@ -467,6 +479,8 @@ export interface AgentState {
   unavailableEngines?: Array<{ id: string; name: string; reason: string; failure?: 'timeout' | 'exit' | 'no-version' }>
   /** Messages waiting behind the running reply, oldest first. */
   queue?: QueuedPrompt[]
+  /** Present while the model call is waiting to try again. */
+  retry?: AgentRetryState
   chatId?: string
   chatName?: string
   error?: string
@@ -484,6 +498,8 @@ export interface PromptRequest {
   skill?: string
   /** Filled by main from the active tab, so the suggestion ledger can count per site. */
   site?: string
+  /** While a run is active: steer injects before the next model call, followUp waits for the run. */
+  mode?: DeliveryMode
 }
 
 /** Events main relays to the shell. */

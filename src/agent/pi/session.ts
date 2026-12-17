@@ -6,7 +6,7 @@
  *   - an explicit `DefaultResourceLoader` with all filesystem discovery off, plus our inline
  *     prompt/context extension;
  *   - `SessionManager` as transcript owner (passed in; in-memory for tests);
- *   - `SettingsManager` with `retry.enabled = false` and pi compaction as the fallback threshold;
+ *   - `SettingsManager` with Kaze's abortable auto-retry defaults and pi compaction as the fallback threshold;
  *   - `session.agent.toolExecution = 'sequential'` as the second lock beside each tool's own
  *     `executionMode: 'sequential'`.
  */
@@ -52,7 +52,14 @@ export interface AsterPiSessionOptions {
     reserveTokens?: number
     keepRecentTokens?: number
   }
+  /** Defaults to on: Kaze's 3 retries, 2 s base delay, 60 s per-agent cap. */
   retryEnabled?: boolean
+  retry?: {
+    enabled?: boolean
+    maxRetries?: number
+    baseDelayMs?: number
+    maxAgentDelayMs?: number
+  }
   onEvent?: (event: AgentSessionEvent) => void
 }
 
@@ -69,7 +76,13 @@ export const createAsterPiSession = async (options: AsterPiSessionOptions): Prom
   const settingsManager =
     options.settingsManager ??
     sdk.SettingsManager.inMemory({
-      retry: { enabled: options.retryEnabled ?? false },
+      retry: {
+        enabled: options.retryEnabled ?? options.retry?.enabled ?? true,
+        maxRetries: options.retry?.maxRetries ?? 3,
+        baseDelayMs: options.retry?.baseDelayMs ?? 2000,
+        maxAgentDelayMs: options.retry?.maxAgentDelayMs ?? 60000,
+        provider: { maxRetryDelayMs: 60000 }
+      },
       compaction: {
         enabled: options.compaction?.enabled ?? true,
         reserveTokens: options.compaction?.reserveTokens ?? PI_COMPACTION_RESERVE_TOKENS,

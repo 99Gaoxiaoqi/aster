@@ -12,6 +12,7 @@ export interface QueueItem {
   id: string
   request: PromptRequest
   createdAt: number
+  mode: 'steer' | 'followUp'
 }
 
 export interface QueueWithItem {
@@ -25,7 +26,7 @@ export const enqueueMessage = (
   now: number = Date.now(),
   id: string = crypto.randomUUID()
 ): QueueWithItem => {
-  const item: QueueItem = { id, request, createdAt: now }
+  const item: QueueItem = { id, request, createdAt: now, mode: request.mode === 'steer' ? 'steer' : 'followUp' }
   return { items: [...items, item], item }
 }
 
@@ -67,11 +68,16 @@ export const requeueMessage = (
 
 /** The queue as the panel sees it: text and counts, no image bytes or tool payloads. */
 export const summarizeQueue = (items: readonly QueueItem[]): QueuedPrompt[] =>
-  items.map(({ id, request, createdAt }) => ({
+  items.map(({ id, request, createdAt, mode }) => ({
     id,
     text: request.text,
     createdAt,
     images: request.images?.length ?? 0,
     references: request.references?.length ?? 0,
+    mode,
     ...(request.skill ? { skill: request.skill } : {})
   }))
+
+/** After a stop, or a run ending before pi took a steer: it waits as an ordinary follow-up. */
+export const holdPendingSteers = (items: readonly QueueItem[]): QueueItem[] =>
+  items.map((item) => (item.mode === 'steer' ? { ...item, mode: 'followUp' as const } : item))

@@ -498,6 +498,13 @@ export const projectPiChatEntries = (rawEntries: readonly unknown[], options: Pr
     entries.push({ ...raw, type: raw.type, id: raw.id, parentId: raw.parentId } as PiSessionEntry)
   }
   const path = piSessionBranchEntries(entries, options.leafId)
+  const omittedEntryIds = new Set<string>()
+  for (const entry of path) {
+    const raw = entry as unknown as Record<string, unknown>
+    if (raw.type === 'context_edit' && raw.replacement === null && typeof raw.targetId === 'string') {
+      omittedEntryIds.add(raw.targetId)
+    }
+  }
   const metadata = metadataByMessageEntry(path)
   const attachedEntryIds = new Set([...metadata.values()].map((item) => item.entry.id))
   const messages: AgentMessage[] = []
@@ -517,6 +524,7 @@ export const projectPiChatEntries = (rawEntries: readonly unknown[], options: Pr
   const toolCalls = new Map<string, { name: string; arguments: unknown }>()
 
   for (const entry of path) {
+    if (omittedEntryIds.has(entry.id)) continue
     if (entry.type === 'message') {
       const message = entry.message
       if (!isRecord(message)) continue

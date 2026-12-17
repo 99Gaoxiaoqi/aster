@@ -52,11 +52,12 @@ import { forgetChatCliSessions } from './engines/cli'
 import { forgetDiscoveredModels } from './model-discovery'
 import { planSkillUndo } from './skill-undo'
 import { createSkillWrite, type SkillSavedCard } from './skill-write'
-import { enqueueMessage, summarizeQueue, takeNextMessage } from './message-queue'
+import { holdPendingSteers, summarizeQueue, takeNextMessage } from './message-queue'
+import { safeHost } from './endpoint-label'
+import { holdQueuedSteers, markSteerDelivered, promptRowInput, queueRunningPrompt, retryLastTurn, withdrawQueuedPrompt, type QueueControlPort } from './pi/turn-controller'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { learnFromRun, pagesFromRun } from './site-learning'
 import { piRuntimeFailure } from './pi/runtime-failure'
-import { normaliseSite } from '../shared/skill-file'
 import { runSubagents, stopSubagent } from './subagents'
 import { engineTools, offeredTools } from './tool-offering'
 import { listSkills, readSkill, skillCatalog } from './tools/impl/skills-catalog'
@@ -201,6 +202,14 @@ async function receive(message: MainToAgent): Promise<void> {
       result = await switchEngine(message.params)
     } else if (message.method === 'sendNow') {
       result = await runSendQueuedNow(sendNowHost(), message.params.id)
+    } else if (message.method === 'queueRemove') {
+      const rt = foreground
+      if (rt !== null && await withdrawQueuedPrompt(message.params.id, queuePort(rt))) {
+        if (isForeground(rt)) emitState()
+      }
+      result = currentState()
+    } else if (message.method === 'retry') {
+      result = await retryTurn()
     } else if (message.method === 'mcpStates') {
       result = { states: mcp.states(), problem: session.mcpProblem }
     } else if (message.method === 'mcpReload') {
@@ -611,7 +620,7 @@ async function ensureForegroundRuntime(): Promise<ChatRuntime> {
   return foreground!
 }
 
-async function beginPrompt(request: PromptRequest): Promise<{ accepted: boolean; queued: boolean }> {
+async function beginPrompt(request: PromptRequest): Promise<{ accepted: boolean; queued: boolean; id?: string }> {
   if (!provider) throw new Error('Configure a model provider first.')
   if (!request.text.trim()) throw new Error('The prompt is empty.')
   const rt = await ensureForegroundRuntime()
@@ -620,14 +629,22 @@ async function beginPrompt(request: PromptRequest): Promise<{ accepted: boolean;
   const imageProblem = imageInputProblem(session.engineCatalog, session.selection, request.images?.length ?? 0)
   if (imageProblem !== null) throw new Error(imageProblem)
   if (rt.status === 'running') {
-    const added = enqueueMessage(rt.queue, request)
-    writeQueue(rt, added.items)
-    emitState()
-    return { accepted: true, queued: true }
+    return queueRunningPrompt(request, queuePort(rt))
   }
   await startPrompt(rt, request)
   return { accepted: true, queued: false }
 }
+
+const queuePort = (rt: ChatRuntime): QueueControlPort => ({
+  getQueue: () => rt.queue,
+  setQueue: (items) => writeQueue(rt, items),
+  live: rt.live !== null && rt.live.chatId === rt.record.id ? { session: rt.live.handle.session, mapper: rt.live.mapper } : null,
+  isActive: () => rt.status === 'running',
+  emit: () => {
+    if (isForeground(rt)) emitState()
+  },
+  continueQueue: () => continueQueue(rt)
+})
 
 const currentToolSignature = (): string => piActiveToolNames(searchConfig, mcp).join('\n')
 
@@ -687,7 +704,8 @@ async function ensureLiveSession(rt: ChatRuntime): Promise<LivePiSession> {
     ...(engineById(session.engineCatalog, selection.engineId) === undefined
       ? {}
       : { engineName: engineById(session.engineCatalog, selection.engineId)!.name }),
-    model: selection.model
+    model: selection.model,
+    onSteerDelivered: (wireText) => markSteerDelivered(queuePort(rt), wireText)
   })
   const basePrompt = await systemPrompt(await skillCatalog(skillsDirectory))
   const handle = await createAsterPiSession({
@@ -703,7 +721,8 @@ async function ensureLiveSession(rt: ChatRuntime): Promise<LivePiSession> {
     tools,
     activeTools: activeNames,
     onEvent: (event: AgentSessionEvent) => {
-      mapper.apply(event)
+      const current = rt.live !== null && rt.live.chatId === loaded.id ? rt.live.mapper : mapper
+      current.apply(event)
       if (event.type === 'session_info_changed' && typeof event.name === 'string') {
         patchRuntimeChat(rt, { summary: { ...rt.record.summary, name: event.name } })
       }
@@ -754,7 +773,7 @@ function endRun(rt: ChatRuntime): void {
   }
 }
 
-async function startPrompt(rt: ChatRuntime, request: PromptRequest): Promise<void> {
+async function startPrompt(rt: ChatRuntime, request: PromptRequest, wireText?: string): Promise<void> {
   if (rt.record.readOnly === true) throw new Error('This chat is read-only.')
   const token = beginRunToken(rt)
   writeCurrentRunSkill(rt, request.skill ?? null)
@@ -775,15 +794,9 @@ async function startPrompt(rt: ChatRuntime, request: PromptRequest): Promise<voi
     if (record.manager !== null && !record.readOnly) record.manager.appendSessionInfo(name)
   }
   const runStart = rt.record.messages.length
-  live.mapper.beginPrompt({
-    text: request.text,
-    ...(request.images && request.images.length > 0 ? { images: request.images } : {}),
-    ...(request.references && request.references.length > 0 ? { references: request.references } : {}),
-    ...(request.skill ? { skill: request.skill } : {}),
-    ...(request.site ? { site: normaliseSite(request.site) } : {})
-  })
+  live.mapper.beginPrompt(promptRowInput(request))
   if (isForeground(rt)) emitState()
-  void runPrompt(rt, token, live, request, runStart).catch((error: unknown) => {
+  void runPrompt(rt, token, live, request, runStart, wireText).catch((error: unknown) => {
     if (token !== rt.generationToken) return
     const stopped = isForeground(rt) ? runStopReason() !== undefined : rt.runStopReason !== undefined
     if (stopped) {
@@ -801,19 +814,20 @@ async function startPrompt(rt: ChatRuntime, request: PromptRequest): Promise<voi
   })
 }
 
-async function runPrompt(rt: ChatRuntime, token: string, live: LivePiSession, request: PromptRequest, runStart: number): Promise<void> {
+async function runPrompt(rt: ChatRuntime, token: string, live: LivePiSession, request: PromptRequest, runStart: number, wireText?: string): Promise<void> {
   const images = (request.images ?? []).map((image) => ({
     type: 'image' as const,
     data: image.data,
     mimeType: image.mediaType
   }))
   live.handle.session.setActiveToolsByName(piActiveToolNames(searchConfig, mcp))
-  await live.handle.session.prompt(wireTextFor(request), {
+  await live.handle.session.prompt(wireText ?? wireTextFor(request), {
     expandPromptTemplates: false,
     ...(images.length > 0 ? { images } : {})
   })
   if (token !== rt.generationToken) return
   const outcome = live.mapper.outcome ?? 'completed'
+  holdQueuedSteers(queuePort(rt))
   if (outcome === 'completed') {
     writeStatus(rt, 'idle', 'run: the reply finished')
     writeRuntimeError(rt, undefined)
@@ -851,7 +865,7 @@ function continueQueue(rt: ChatRuntime = foregroundRuntime()): void {
     if (isForeground(rt)) emitState()
     return
   }
-  const next = takeNextMessage(rt.queue)
+  const next = takeNextMessage(holdPendingSteers(rt.queue))
   if (!next) return
   writeQueue(rt, next.items)
   void startPrompt(rt, next.item.request).catch((error: unknown) => {
@@ -861,6 +875,34 @@ function continueQueue(rt: ChatRuntime = foregroundRuntime()): void {
     persistRuntimeChat(rt)
     if (isForeground(rt)) emitState()
   })
+}
+
+/** Run the last user turn again in place; the failed reply stays on an abandoned branch. */
+async function retryTurn(): Promise<AgentState> {
+  const rt = foregroundRuntime()
+  if (rt.status === 'running') throw new Error('Wait for the current reply to finish.')
+  if (rt.record.readOnly === true) throw new Error('This chat is read-only.')
+  const live = await ensureLiveSession(rt)
+  const selection = isForeground(rt) ? session.selection : rt.selection
+  const engine = selection ? engineById(session.engineCatalog, selection.engineId) : undefined
+  await retryLastTurn({
+    manager: live.record.manager,
+    session: live.handle.session,
+    live,
+    ...(engine === undefined ? {} : { engineName: engine.name }),
+    attach: (record) => {
+      const next = record as PiChatRecord
+      rt.record = next
+      if (rt.live !== null) rt.live.record = next
+      if (isForeground(rt)) attachChat(next)
+    },
+    emit: () => {
+      if (isForeground(rt)) emitState()
+    },
+    markDeliveredSteer: (wireText) => markSteerDelivered(queuePort(rt), wireText),
+    startPrompt: (request, wireText) => startPrompt(rt, request, wireText)
+  })
+  return currentState()
 }
 
 /**
@@ -894,6 +936,7 @@ function sendNowHost(): SendNowHost<AgentState> {
       } finally {
         endStopWait()
       }
+      holdQueuedSteers(queuePort(rt))
       writeRuntimeError(rt, undefined)
       persistRuntimeChat(rt)
       if (isForeground(rt)) emitState()
@@ -1060,6 +1103,7 @@ async function stop(
   } finally {
     endStopWait()
   }
+  holdQueuedSteers(queuePort(rt))
   // Only a stop that could not finish its work is an error. The sentence for a clean stop is the card's, and
   // putting it here is what made the panel say "needs attention" about a run the person ended on purpose.
   if (isForeground(rt)) setRuntimeError(stopRuntimeError(outcome))
@@ -1422,6 +1466,7 @@ function currentState(): AgentState {
   const currentChat = session.chat
   const currentEngine = session.selection ? engineById(session.engineCatalog, session.selection.engineId) : undefined
   const stopReason = runStopReason()
+  const live = foreground?.live
   return {
     status: session.status,
     revision: ++session.stateRevision,
@@ -1439,21 +1484,13 @@ function currentState(): AgentState {
     engines: structuredClone(session.engineCatalog),
     ...(session.unavailableEngines.length === 0 ? {} : { unavailableEngines: structuredClone(session.unavailableEngines) }),
     queue: summarizeQueue(session.queue),
+    ...(live !== null && live !== undefined && live.chatId === currentChat?.id && live.mapper.retry !== undefined ? { retry: { ...live.mapper.retry } } : {}),
     ...(currentChat ? { chatId: currentChat.id, chatName: currentChat.summary.name } : {}),
     ...(currentChat?.readOnly === true ? { chatReadOnly: true } : {}),
     ...runtimeErrorFields(),
     messages: structuredClone(session.transcript)
   }
 }
-
-function safeHost(input: string): string {
-  try {
-    return new URL(input).hostname
-  } catch {
-    return 'custom endpoint'
-  }
-}
-
 
 function post(message: AgentToMain | MainToAgent): void {
   port.postMessage(message)
