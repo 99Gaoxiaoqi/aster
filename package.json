@@ -22,7 +22,7 @@
   "type": "commonjs",
   "dependencies": {
     "@earendil-works/pi-ai": "^1.5.2",
-    "@earendil-works/pi-coding-agent": "^1.5.2",
+    "@earendil-works/pi-coding-agent": "1.5.2",
     "electron-chrome-extensions": "4.9.0",
     "electron-chrome-web-store": "0.13.0",
     "lucide-react": "^1.86.0",

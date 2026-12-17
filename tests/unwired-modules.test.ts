@@ -111,6 +111,12 @@ const AWAITING_WIRING: Record<string, string> = {
     "answers one question for the pi-coding-agent migration - whether the engine loads where the agent runs - and scripts/probe-pi-engine.mjs already answers it today; the module is the injectable form of that rule, and it gains its importer from src/agent/index.ts when the migration's second step moves a real tool onto the engine - that step has not started, and its order is recorded in docs/pi-agent-migration.md",
   'src/shared/ipc.ts':
     "names the wire: one table of channel names and shapes that preload, main and the renderer all read, so a shape stops living in three hand-copied places. Nothing imports it yet because migration starts with the next batch; the pins channels are already registered against it by tests/ipc-contract.test.ts, which reads this file as text. The wiring point is src/preload/index.ts plus the renderer's bridge importing from here - the contract gate tightens onto the real imports then, and this record comes out",
+  'src/agent/pi/session.ts':
+    "Lane A additive foundation: the single factory that builds an Aster pi AgentSession from the SDK, runtime, resource loader and guarded tools. It is deliberately not wired yet; the wiring point is src/agent/index.ts when Lane B replaces the old run() loop, and that cutover removes this record",
+  'src/agent/pi/tools.ts':
+    "Lane A additive foundation: wraps Aster's existing tool table and MCP tool sources as pi ToolDefinitions with the sequential guard. Nothing in production imports it until Lane B moves tool execution onto the SDK session; the wiring point is src/agent/index.ts, where this record then comes out",
+  'src/agent/pi/events.ts':
+    "Lane A additive foundation: the only translator from pi AgentSessionEvent shapes into Aster transcript rows and run status. It stays unwired while the old loop is untouched; the wiring point is src/agent/index.ts in Lane B, which subscribes the live session to this mapper and removes this record",
 
 };
 const MIN_REASON_WORDS = 12;
@@ -169,16 +175,20 @@ const runtimeSpecifiers = (text: string): string[] => {
 const hasRuntimeCode = (text: string): boolean =>
   /export\s+(?:const|let|var|function|class|async|default|enum)\b/.test(text.replace(/export\s*\{\s*\}/g, ''));
 
-const importsModule = (text: string, rel: string): boolean => {
-  const base = path.basename(rel).replace(/\.(ts|tsx)$/, '');
-  const folder = path.basename(path.posix.dirname(rel));
-  const names = base === 'index' ? [folder] : [base];
-  const specifiers = runtimeSpecifiers(text);
-  const pattern = (name: string): RegExp =>
-    // `./page-commands.js` is a real ESM import; a matcher that demands a quote right after the
-    // name reads it as no import at all, which is how this gate called a wired module dead.
-    new RegExp('/' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\.(js|ts|tsx|jsx))?$');
-  return specifiers.some((specifier) => names.some((name) => pattern(name).test(specifier)));
+const importsModule = (fromRel: string, text: string, rel: string): boolean => {
+  // Resolve relative specifiers against the importing file instead of matching basenames:
+  // a bare basename match made every `session.ts` look imported by `./interaction/session`.
+  const target = rel.replace(/\.(ts|tsx)$/, '');
+  const fromDir = path.posix.dirname(fromRel);
+  for (const specifier of runtimeSpecifiers(text)) {
+    if (!specifier.startsWith('.')) continue;
+    const resolved = path.posix
+      .normalize(path.posix.join(fromDir, specifier))
+      .replace(/\.(js|ts|tsx|jsx)$/, '');
+    if (resolved === target) return true;
+    if (target.endsWith('/index') && resolved === target.slice(0, -'/index'.length)) return true;
+  }
+  return false;
 };
 
 test('every module is imported by something, or says why it is not', () => {
@@ -193,7 +203,7 @@ test('every module is imported by something, or says why it is not', () => {
     if (!hasRuntimeCode(text)) continue;
     if (rel.endsWith('.d.ts')) continue;
 
-    const importers = all.filter((other) => other.rel !== rel && importsModule(other.text, rel));
+    const importers = all.filter((other) => other.rel !== rel && importsModule(other.rel, other.text, rel));
     if (importers.length === 0) unwired.push(rel);
   }
 
@@ -234,7 +244,7 @@ test('a module recorded as unwired has actually been wired since, and must be re
   const wired: string[] = [];
 
   for (const rel of Object.keys(AWAITING_WIRING)) {
-    const importers = all.filter((other) => other.rel !== rel && importsModule(other.text, rel));
+    const importers = all.filter((other) => other.rel !== rel && importsModule(other.rel, other.text, rel));
     if (importers.length > 0) wired.push(rel + ' -> ' + importers.map((entry) => entry.rel).join(', '));
   }
 
