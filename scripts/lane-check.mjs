@@ -442,7 +442,7 @@ free=${freeGiB.toFixed(2)}GB
     timeout: 20 * 60 * 1000,
     env: { ...process.env, ASTER_BENCH_LOCK_NESTED: '1' }
   })
-  const combinedMatch = /# combined: total from (\d+) file\(s\): tests (\d+) \/ pass (\d+) \/ fail (\d+) \/ skipped (\d+)/.exec(suite.text)
+  const combinedMatch = /# combined: total from (\d+) file\(s\)(?: in \d+ batch\(es\))?: tests (\d+) \/ pass (\d+) \/ fail (\d+) \/ skipped (\d+)/.exec(suite.text)
   const combinedLine = lineOf(suite.text, (line) => line.startsWith('# combined:'))
   const suiteOk = suite.code === 0 && combinedMatch !== null && Number(combinedMatch[4]) === 0
   const summary = combinedMatch
