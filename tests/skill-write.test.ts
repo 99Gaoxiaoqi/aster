@@ -15,7 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { ChatStore, type ChatRecord } from '../src/agent/chat-store'
+import type { PiChatRecord } from '../src/agent/pi/chat-sessions'
 import { createSkillStore } from '../src/agent/skill-store'
 import { createSkillWrite, type SkillWriteHost } from '../src/agent/skill-write'
 import { attachChat, exclusiveConflict } from '../src/agent/session-owner'
@@ -33,8 +33,8 @@ type WriterInput = {
 type Harness = {
   root: string
   skills: string
-  target: ChatRecord
-  other: ChatRecord
+  target: PiChatRecord
+  other: PiChatRecord
   host: SkillWriteHost
   pipeline: ReturnType<typeof createSkillWrite>
   writes: { endRun: number; controllers: number; effort: boolean[]; emit: number; persist: number; continueQueue: number; select: string[] }
@@ -54,15 +54,21 @@ function harness(): Harness {
   mkdirSync(chats, { recursive: true })
   let liveSkills = skills
 
-  const store = new ChatStore(chats)
-  const target = store.create('Target chat')
-  target.messages = [user, assistant]
-  store.save(target)
-  const other = store.create('Other chat')
-  other.messages = [{ id: 'other-user', role: 'user', text: 'Other work.', startedAt: 1 }]
-  store.save(other)
-
-  session.chats = store
+  const makeRecord = (id: string, name: string, messages: PiChatRecord['messages']): PiChatRecord => ({
+    id,
+    filePath: path.join(chats, `${id}.jsonl`),
+    readOnly: false,
+    messages,
+    summary: { id, name, createdAt: 1, updatedAt: 1, messageCount: messages.length },
+    manager: null,
+    entries: [],
+    leafId: null,
+    rowEntryIds: new Map()
+  })
+  const target = makeRecord('target', 'Target chat', [user, assistant])
+  const other = makeRecord('other', 'Other chat', [{ id: 'other-user', role: 'user', text: 'Other work.', startedAt: 1 }])
+  const records = new Map([[target.id, target], [other.id, other]])
+  session.chats = { directory: () => chats, load: (id) => (records.get(id) ?? null) as unknown as import('../src/agent/chat-store').ChatRecord | null }
   attachChat(other)
   let response: (input: WriterInput) => Promise<unknown> | unknown = () => ({
     skill: { name: 'Weekly Report', instructions: '# Weekly report\n\nRead the tabs and write the summary.' }
@@ -88,11 +94,7 @@ function harness(): Harness {
     },
     persistChat: () => {
       writes.persist += 1
-      if (session.chats && session.chat) {
-        session.chat.messages = session.transcript
-        session.chat.wireHistory = session.wireHistory
-        session.chats.save(session.chat)
-      }
+      if (session.chat) session.chat.messages = session.transcript
     },
     currentState: () => ({ status: session.status, messages: structuredClone(session.transcript) }) as AgentState,
     continueQueue: () => {
@@ -137,7 +139,6 @@ function saveSession(): Record<string, unknown> {
     chats: session.chats,
     chat: session.chat,
     transcript: session.transcript,
-    wireHistory: session.wireHistory,
     status: session.status,
     generation: session.generation,
     generationToken: session.generationToken,

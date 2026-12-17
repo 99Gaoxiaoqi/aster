@@ -107,19 +107,8 @@ const AWAITING_WIRING: Record<string, string> = {
   // file has to be reachable from the renderer first. One record, so the table has one truth.
   // Six modules finished and tested by the lanes that wrote them, none reachable yet. Each record names the
   // exact wiring point, so the next person does not have to guess whether "tested" meant "in use".
-  'src/agent/pi-probe.ts':
-    "answers one question for the pi-coding-agent migration - whether the engine loads where the agent runs - and scripts/probe-pi-engine.mjs already answers it today; the module is the injectable form of that rule, and it gains its importer from src/agent/index.ts when the migration's second step moves a real tool onto the engine - that step has not started, and its order is recorded in docs/pi-agent-migration.md",
   'src/shared/ipc.ts':
     "names the wire: one table of channel names and shapes that preload, main and the renderer all read, so a shape stops living in three hand-copied places. Nothing imports it yet because migration starts with the next batch; the pins channels are already registered against it by tests/ipc-contract.test.ts, which reads this file as text. The wiring point is src/preload/index.ts plus the renderer's bridge importing from here - the contract gate tightens onto the real imports then, and this record comes out",
-  'src/agent/pi/session.ts':
-    "Lane A additive foundation: the single factory that builds an Aster pi AgentSession from the SDK, runtime, resource loader and guarded tools. It is deliberately not wired yet; the wiring point is src/agent/index.ts when Lane B replaces the old run() loop, and that cutover removes this record",
-  'src/agent/pi/tools.ts':
-    "Lane A additive foundation: wraps Aster's existing tool table and MCP tool sources as pi ToolDefinitions with the sequential guard. Nothing in production imports it until Lane B moves tool execution onto the SDK session; the wiring point is src/agent/index.ts, where this record then comes out",
-  'src/agent/pi/chat-sessions.ts':
-    "Lane B1 additive storage: the JSONL chat-session store and index (create/list/load/rename/delete/branch) sits beside the old ChatStore without wiring the loop. Its wiring point is src/agent/index.ts in the Lane B cutover, where the old ChatStore is removed and this record comes out",
-  'src/agent/pi/events.ts':
-    "Lane A additive foundation: the only translator from pi AgentSessionEvent shapes into Aster transcript rows and run status. It stays unwired while the old loop is untouched; the wiring point is src/agent/index.ts in Lane B, which subscribes the live session to this mapper and removes this record",
-
 };
 const MIN_REASON_WORDS = 12;
 

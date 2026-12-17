@@ -17,7 +17,7 @@
 import type { AgentState } from '../shared/types'
 import { fallbackFromOf } from '../shared/engines'
 import type { EngineInfo } from '../shared/engines'
-import type { ChatRecord } from './chat-store'
+
 
 /**
  * The record for the pair this chat asked for, or nothing when there is nothing to report.
@@ -29,7 +29,7 @@ import type { ChatRecord } from './chat-store'
  */
 export const provisionalFrom = (
   catalog: readonly EngineInfo[],
-  chat: ChatRecord | null,
+  chat: { engineId?: string; model?: string } | null,
   providerModel: string
 ): Partial<AgentState> => {
   const engineId = chat?.engineId ?? ''

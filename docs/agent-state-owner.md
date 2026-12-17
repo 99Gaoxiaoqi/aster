@@ -1,5 +1,8 @@
 # 会话状态主人：`status` 与三件套的门
 
+> 注：pi SDK 迁移（Lane B）已删除 `wireHistory` 与 `replaceConversation`/`appendWire`，`session.chat` 现在是 `PiChatRecord`。本页 §2 的读数和门表是 #194 当时的历史快照，当前门以 `src/agent/session-owner.ts` 与 `tests/session-state.test.ts` 为准。
+
+
 > 卡：#190（设计）· #193（`status` 收门）· #194（`chat`/`transcript`/`wireHistory` 收门）
 > 坐标：`src/agent/session-owner.ts` @ `30d9573`（本页所有行号都在这一版上量）
 > 基线读数：`361e83f`（#194 的 base，树 `f0e10fc2`）

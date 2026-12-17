@@ -27,7 +27,7 @@ import {
   providerEndpoint,
   providerModelsEndpoint
 } from '../src/shared/provider-endpoint'
-import { piBaseUrl } from '../src/agent/engines/pi'
+import { asterProviderBaseUrl as piBaseUrl } from '../src/agent/pi/runtime'
 
 const root = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
 
@@ -114,6 +114,6 @@ test('the pi runner gets the base shape each SDK appends its own version-prefixe
   assert.equal(piBaseUrl({ baseUrl: 'https://host/api', protocol: 'openai-chat' }), 'https://host/api/v1')
 
   // Positive control: the model must be built through it, not with the stored base inline.
-  const pi = readFileSync(join(root, 'src/agent/engines/pi.ts'), 'utf8')
-  assert.match(pi, /baseUrl: piBaseUrl\(provider\)/, 'the pi model no longer uses the per-protocol base')
+  const runtime = readFileSync(join(root, 'src/agent/pi/runtime.ts'), 'utf8')
+  assert.match(runtime, /asterProviderBaseUrl\(provider\)/, 'the pi model no longer uses the per-protocol base')
 })

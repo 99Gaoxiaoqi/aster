@@ -1,5 +1,6 @@
 import type { AgentMessage, AgentState, SkillStopReason } from '../shared/types'
-import type { ChatRecord, StoredWireMessage } from './chat-store'
+import type { PiChatRecord } from './pi/chat-sessions'
+import type { ChatRecord } from './chat-store'
 import { session } from './session-state'
 import { exclusiveWorkConflict, type ExclusiveAction, type ExclusivityState } from './skill-write-gate'
 
@@ -236,20 +237,19 @@ export function recordRunStopReason(reason: SkillStopReason): void {
  */
 
 /** The trio as one act. `null` is a real value: no chat open means both arrays are empty. */
-export function attachChat(chat: ChatRecord | null): void {
-  session.chat = chat
-  session.transcript = chat === null ? [] : chat.messages
-  session.wireHistory = chat === null ? [] : chat.wireHistory
+export function attachChat(chat: PiChatRecord | ChatRecord | null): void {
+  const record = chat as PiChatRecord | null
+  session.chat = record
+  session.transcript = record === null ? [] : record.messages
   // The guard is on this file's own work, not on the caller: a copy made "to be safe" would split the
-  // conversation in two, and the two halves would only start to disagree once somebody wrote to one of
-  // them. Reading them straight off the record is what keeps a save and a transcript the same fact.
-  if (chat !== null && (session.transcript !== chat.messages || session.wireHistory !== chat.wireHistory)) {
-    throw new Error(`attachChat: the chat's own arrays must be adopted, not copies (${chat.id})`)
+  // conversation in two. The session owns one row array; UI updates must mutate it in place.
+  if (record !== null && session.transcript !== record.messages) {
+    throw new Error(`attachChat: the chat's own rows must be adopted, not copies (${record.id})`)
   }
 }
 
 /** One or more fields of the open chat. `undefined` removes the field rather than storing it empty. */
-export function patchChat(patch: Partial<ChatRecord>): void {
+export function patchChat(patch: Partial<PiChatRecord>): void {
   const chat = session.chat
   if (chat === null) {
     // Refused, not ignored: a chat patch with no chat open is a call-ordering bug, and swallowing it would
@@ -257,21 +257,10 @@ export function patchChat(patch: Partial<ChatRecord>): void {
     throw new Error(`patchChat: no chat is open, so ${Object.keys(patch).join(', ')} had nowhere to land`)
   }
   const next = { ...chat, ...patch }
-  for (const key of Object.keys(patch) as Array<keyof ChatRecord>) {
+  for (const key of Object.keys(patch) as Array<keyof PiChatRecord>) {
     if (patch[key] === undefined) delete next[key]
   }
   session.chat = next
-}
-
-/**
- * A whole conversation that is not the chat record's: today the streaming placeholder being removed after
- * a completed turn. Both arrays are handed over together so no caller can replace one and forget the
- * other; nothing is copied, and the chat record is left where it is until the next `persistChat` rebuilds
- * it from these two.
- */
-export function replaceConversation(messages: AgentMessage[], wire: StoredWireMessage[]): void {
-  session.transcript = messages
-  session.wireHistory = wire
 }
 
 /**
@@ -281,16 +270,16 @@ export function replaceConversation(messages: AgentMessage[], wire: StoredWireMe
  * would silently patch two messages at once - the card would show an edit on an answer, or a streaming
  * delta on a finished turn.
  */
+/** Adopt a new transcript array (the live pi mapper's rows) without copying it. */
+export function adoptTranscript(messages: AgentMessage[]): void {
+  session.transcript = messages
+}
+
 export function appendMessage(message: AgentMessage): void {
   if (session.transcript.some((entry) => entry.id === message.id)) {
     throw new Error(`appendMessage: the transcript already has a message with id ${message.id}`)
   }
   session.transcript = [...session.transcript, message]
-}
-
-/** One wire entry while a turn is being built. The wire history addresses nothing by id, so there is no check. */
-export function appendWire(entry: StoredWireMessage): void {
-  session.wireHistory.push(entry)
 }
 
 /**
