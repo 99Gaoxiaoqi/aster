@@ -8,7 +8,7 @@
 import type { CopyLanguage } from './engine-status'
 
 const notice: Record<CopyLanguage, string> = {
-  'zh-CN': '这个旧会话未能迁移，现在是只读的：可以查看，不能继续对话或修改。',
+  'zh-CN': '旧会话未能迁移，只读：可以查看，不能继续对话或修改。',
   en: 'This old conversation could not be migrated. It is read-only: you can view it, but not continue or change it.'
 }
 
