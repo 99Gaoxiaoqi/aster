@@ -97,7 +97,7 @@ export const BEHAVIOUR_DEFAULTS: BehaviourSettings = {
   tidyTabTitles: false,
   tidyDownloadNames: false,
   warnBeforeQuit: true,
-  cleanAfterMinutes: 0,
+  cleanAfterMinutes: 30,
   routes: [],
   newWindowTarget: 'little'
 }

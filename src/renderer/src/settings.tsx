@@ -10,6 +10,7 @@ import { useExitWhenClosed } from './use-exit-presence'
 import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
+import { LogsSettings } from './logs-settings'
 import { SelectionSettings } from './selection-settings'
 import { ClearDataSettings } from './clear-data-settings'
 import { ImportSettings } from './import-settings'
@@ -386,6 +387,7 @@ const PANES: ReadonlyArray<{
     Pane: () => (
       <>
         <SettingsCard><BehaviourSettings /></SettingsCard>
+        <SettingsCard><LogsSettings /></SettingsCard>
         <SettingsCard><SelectionSettings /></SettingsCard>
       </>
     )

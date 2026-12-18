@@ -379,6 +379,9 @@ const api = {
     read: () => ipcRenderer.invoke('aster:behaviour:read'),
     write: (patch: Record<string, unknown>) => ipcRenderer.invoke('aster:behaviour:write', patch)
   },
+  logs: {
+    recent: () => ipcRenderer.invoke('aster:logs:recent') as Promise<{ path: string; lines: string[] }>
+  },
   /** The route table: which urls go somewhere other than the page view. */
   routes: {
     list: () => ipcRenderer.invoke('aster:routes:list'),

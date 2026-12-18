@@ -184,7 +184,9 @@ const INLINE_UNJUDGED_RULES = 1;
 // 79 since the skills page: `.skills-page` fills the page rectangle (`height: 100%`) because it is the
 // tab's whole surface, not a control in a row - the native view it stands in for had that same box. Its
 // card icons are 28px squares by `aspect-ratio`, so they add no height declaration of their own.
-const UNJUDGED_HEIGHT_RULES = 79;
+// 80 since the crash page: `.crash-page` fills the same page rectangle (`height: 100%`) while it stands
+// in for a crashed native view; its button belongs to the ordinary control row table.
+const UNJUDGED_HEIGHT_RULES = 80;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

@@ -36,6 +36,7 @@
  */
 
 import { handleIpc } from '../ipc-handle'
+import { recordCleaned } from '../cleaned-store'
 
 import type { CreateTabOptions } from '../../shared/types'
 import type { DropTarget } from '../../shared/tab-drag'
@@ -80,7 +81,9 @@ handleIpc('aster:tabs:setPinned', ['shell'], (event, id: number, pinned: boolean
 // `tabs:reopen` can undo it - one undo mechanism, not two.
 handleIpc('aster:tabs:closeOthers', ['shell'], (event) => {
   const pinned = deps.spaces()?.state().pins.map((pin) => pin.url) ?? []
-  return deps.browserFor(event)?.closeOtherTabs(pinned) ?? { closed: 0, restorable: [] }
+  const result = deps.browserFor(event)?.closeOtherTabs(pinned) ?? { closed: 0, restorable: [] }
+  recordCleaned(result.restorable)
+  return result
 })
 
 // Ctrl+Shift+N opens a private *window*. The tab-level private flag still exists for the manager's

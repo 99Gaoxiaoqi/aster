@@ -151,6 +151,15 @@ export interface PageCopy {
     readonly notFound: string
     readonly cleared: string
     readonly pending: string
+    readonly recentlyCleaned: string
+    readonly cleanedHint: string
+    readonly restore: string
+    readonly removeCleaned: string
+    readonly clearCleaned: string
+    readonly confirmClearCleaned: string
+    readonly cleanedEmpty: string
+    readonly cleanedRemoved: string
+    readonly cleanedCleared: string
   }
   readonly recall: {
     readonly title: string
@@ -343,7 +352,16 @@ const zh: PageCopy = {
     deleted: '已移除这条记录。',
     notFound: '没有找到这条记录。',
     cleared: '本地历史已清空。',
-    pending: '要清空全部历史吗？'
+    pending: '要清空全部历史吗？',
+    recentlyCleaned: '最近清理',
+    cleanedHint: '清理标签页时关闭的页面会保留 30 天。',
+    restore: '恢复',
+    removeCleaned: '移除',
+    clearCleaned: '清空',
+    confirmClearCleaned: '确认清空最近清理',
+    cleanedEmpty: '没有最近清理的标签页。',
+    cleanedRemoved: '已移除。',
+    cleanedCleared: '最近清理已清空。'
   },
   recall: {
     title: '在看过中找',
@@ -534,7 +552,16 @@ const en: PageCopy = {
     deleted: 'That visit was removed.',
     notFound: 'That visit was not found.',
     cleared: 'Local history was cleared.',
-    pending: 'Clear all history?'
+    pending: 'Clear all history?',
+    recentlyCleaned: 'Recently cleaned',
+    cleanedHint: 'Tabs closed by Clear stay here for 30 days.',
+    restore: 'Restore',
+    removeCleaned: 'Remove',
+    clearCleaned: 'Clear',
+    confirmClearCleaned: 'Confirm clear recently cleaned',
+    cleanedEmpty: 'No recently cleaned tabs.',
+    cleanedRemoved: 'Removed.',
+    cleanedCleared: 'Recently cleaned was cleared.'
   },
   recall: {
     title: 'Find in what you’ve seen',

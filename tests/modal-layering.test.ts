@@ -112,7 +112,7 @@ test('the layer fix is actually called, not just computed', () => {
   // palette screen is prepared first: the page stays visible until that surface has painted.
   assert.match(app, /const screenOpen = useShell\(\(state\) => state\.settingsOpen \|\| state\.paletteOpen\)/)
   assert.match(app, /const immediateHidden = coveringPage \|\| \(modalOpen && !screenOpen\)/)
-  assert.match(app, /usePageHidden\(screenOpen, immediateHidden\)/, 'the prepared screen hook must own the hide')
+  assert.match(app, /usePageHidden\(screenOpen \|\| crashed, immediateHidden \|\| crashed\)/, 'the prepared screen hook must own the hide')
   assert.match(app, /state\.coveringPage > 0/, 'the count comes from the store, not from a second flag list')
 })
 

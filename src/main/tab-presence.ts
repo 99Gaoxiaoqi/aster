@@ -149,7 +149,7 @@ export class TabPresence {
    * Called on a timer, so it must be cheap and must do nothing when the setting is off.
    */
   suspendIdleTabs(now: number = Date.now()): number[] {
-    const minutes = this.ports.behaviourSource()?.cleanAfterMinutes ?? 0
+    const minutes = this.ports.behaviourSource()?.cleanAfterMinutes ?? 30
     if (minutes <= 0) return []
 
     // The decision is a pure function in `tab-lifecycle`: seven conditions, each with a sentence, rather

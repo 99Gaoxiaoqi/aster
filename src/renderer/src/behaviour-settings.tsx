@@ -17,7 +17,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
+import { idleCleanupDefaultNote } from './copy/stability'
 import { Toggle, SavedNotice } from './setting-controls'
 
 import { formatRouteLine, parseRouteLine, type RouteLineError, type RouteRule } from './route-lines'
@@ -34,6 +35,7 @@ interface BehaviourState {
 
 export function BehaviourSettings(): ReactElement {
   const t = useTranslate()
+  const language = useLanguage()
   const [values, setValues] = useState<BehaviourState | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -47,7 +49,7 @@ export function BehaviourSettings(): ReactElement {
       tidyTabTitles: state.tidyTabTitles === true,
       tidyDownloadNames: state.tidyDownloadNames === true,
       warnBeforeQuit: state.warnBeforeQuit !== false,
-      cleanAfterMinutes: typeof state.cleanAfterMinutes === 'number' ? state.cleanAfterMinutes : 0,
+      cleanAfterMinutes: typeof state.cleanAfterMinutes === 'number' ? state.cleanAfterMinutes : 30,
       routes: Array.isArray(state.routes) ? state.routes : [],
       newWindowTarget: state.newWindowTarget === 'tab' ? 'tab' : 'little'
     })
@@ -168,6 +170,7 @@ export function BehaviourSettings(): ReactElement {
           <option value="180">{t('behaviour.hours', { count: 3 })}</option>
         </select>
       </label>
+      <p className="hint">{idleCleanupDefaultNote(language)}</p>
 
       <label className="field">
         <span title={t('behaviour.newWindowTargetHint')}>{t('behaviour.newWindowTarget')}</span>

@@ -13,6 +13,7 @@
 import type { PageLanguage } from '../../../shared/page-copy'
 import { pageCopy, fill } from '../../../shared/page-copy'
 import type { HistoryListRow } from '../../history-import'
+import { cleanedStore, type CleanedStore } from '../../cleaned-store'
 import { historySummary } from '../../history-summary'
 import { pageTokens } from '../page-tokens'
 import type { AsterPageDeps } from '../types'
@@ -46,6 +47,8 @@ export interface HistoryPageDeps {
   favicons: () => { urlFor(url: string): string | null } | null
   /** The one HTML escaper the root uses. */
   escapeHtml: (value: string) => string
+  /** Recently cleaned tabs, when the store has been configured. */
+  cleaned?: Pick<CleanedStore, 'list' | 'take' | 'remove' | 'clear'> | null
 }
 
 export function historyPage(url: URL, deps: HistoryPageDeps): string {
@@ -56,6 +59,7 @@ export function historyPage(url: URL, deps: HistoryPageDeps): string {
   const query = url.searchParams.get('q') ?? ''
   const action = url.searchParams.get('action')
   let notice = ''
+  let cleanedNotice = ''
   let pendingDelete: { id: string; title: string } | undefined
   if (action === 'delete') {
     const id = url.searchParams.get('id') ?? ''
@@ -71,8 +75,15 @@ export function historyPage(url: URL, deps: HistoryPageDeps): string {
   } else if (action === 'clear' && url.searchParams.get('confirm') === 'yes') {
     historyStore.clear()
     notice = copy.cleared
+  } else if (action === 'remove-cleaned') {
+    const id = url.searchParams.get('id') ?? ''
+    cleanedNotice = deps.cleaned?.remove(id) ? copy.cleanedRemoved : copy.notFound
+  } else if (action === 'clear-cleaned' && url.searchParams.get('confirm') === 'yes') {
+    deps.cleaned?.clear()
+    cleanedNotice = copy.cleanedCleared
   }
 
+  const cleaned = deps.cleaned?.list() ?? []
   const display = deps.historyListRows({ query, limit: 500 }, profileId)
   const visits = display.rows
   const total = display.total
@@ -122,6 +133,30 @@ export function historyPage(url: URL, deps: HistoryPageDeps): string {
   `).join('')
 
   const summary = historySummary(copy, notice, total, visits.length, deps.escapeHtml)
+  const showCleanedClearConfirm = action === 'clear-cleaned'
+  const cleanedHtml = cleaned.length === 0
+    ? `<section class="cleaned"><h2>${deps.escapeHtml(copy.recentlyCleaned)}</h2><p class="notice">${deps.escapeHtml(copy.cleanedEmpty)}</p></section>`
+    : `<section class="cleaned">
+      <div class="row"><h2>${deps.escapeHtml(copy.recentlyCleaned)}</h2><span class="notice">${deps.escapeHtml(copy.cleanedHint)}</span>
+      ${showCleanedClearConfirm
+        ? `<a class="danger" href="aster://history?action=clear-cleaned&confirm=yes">${deps.escapeHtml(copy.confirmClearCleaned)}</a>`
+        : `<a class="remove" href="aster://history?action=clear-cleaned">${deps.escapeHtml(copy.clearCleaned)}</a>`}</div>
+      <div class="items">
+        ${cleaned.map((tab) => `
+          <article>
+            <a class="visit" href="aster://history?action=restore&id=${encodeURIComponent(tab.id)}">
+              <span class="favicon empty" aria-hidden="true"></span>
+              <strong>${deps.escapeHtml(tab.title || tab.url)}</strong>
+              <span>${deps.escapeHtml(tab.url)}</span>
+            </a>
+            <div class="visit-side">
+              <time>${deps.escapeHtml(timeFormat.format(new Date(tab.cleanedAt)))}</time>
+              <a class="remove" href="aster://history?action=remove-cleaned&id=${encodeURIComponent(tab.id)}">${deps.escapeHtml(copy.removeCleaned)}</a>
+            </div>
+          </article>
+        `).join('')}
+      </div>
+    </section>`
 
   return `<!doctype html>
 <html lang="${htmlLang}">
@@ -164,7 +199,7 @@ ${pageTokens(deps.pageFontScale())}
     padding: 12px 16px; border-radius: var(--radius-md); background: var(--surface);
   }
   .visit { min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; color: inherit; text-decoration: none; }
-  .visit .favicon { grid-row: 1 / span 2; width: 16px; height: 16px; border-radius: var(--radius-sm); }
+  .visit .favicon { grid-column: 1; grid-row: 1 / span 2; width: 16px; height: 16px; margin: 0; padding: 0; border-radius: var(--radius-sm); }
   .visit .favicon.empty { background: var(--surface-secondary); }
   .visit strong { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); font-weight: 600;
                   transition: color var(--motion-hover) var(--motion-ease); }
@@ -210,6 +245,8 @@ ${pendingDelete === undefined ? '' : `<div class="confirm" role="alert">
   <a class="quiet" href="aster://history?q=${encodeURIComponent(query)}">${deps.escapeHtml(copy.cancel)}</a>
 </div>`}
 <main>
+  ${cleanedNotice === '' ? '' : `<p class="notice" role="status">${deps.escapeHtml(cleanedNotice)}</p>`}
+  ${cleanedHtml}
   ${visits.length === 0
     ? `<div class="empty">${deps.escapeHtml(copy.empty)}</div>`
     : groupHtml}
@@ -219,6 +256,15 @@ ${pendingDelete === undefined ? '' : `<div class="confirm" role="alert">
 }
 
 export function historyPageRoute(url: URL, deps: AsterPageDeps): Response {
+  if (url.searchParams.get('action') === 'restore') {
+    const tab = cleanedStore()?.take(url.searchParams.get('id') ?? '') ?? null
+    if (tab !== null) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: tab.url, 'cache-control': 'no-store' }
+      })
+    }
+  }
   const html = historyPage(url, {
     pageLanguage: deps.pageLanguage,
     pageFontScale: deps.pageFontScale,
@@ -226,7 +272,8 @@ export function historyPageRoute(url: URL, deps: AsterPageDeps): Response {
     storesFor: deps.storesFor,
     historyListRows: deps.historyListRows,
     favicons: deps.favicons,
-    escapeHtml: deps.escapeHtml
+    escapeHtml: deps.escapeHtml,
+    cleaned: cleanedStore()
   })
   return new Response(html, {
     headers: {
