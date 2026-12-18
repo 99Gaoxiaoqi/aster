@@ -37,6 +37,7 @@ test('last loaded extension owns the proxy and regular_only does not cover priva
   assert.equal(controller.controllerId(), 'b')
   assert.equal(controller.levelOfControl('a'), 'controlled_by_other_extensions')
   assert.equal(controller.levelOfControl('b'), 'controlled_by_this_extension')
+  assert.equal(controller.levelOfControl('c'), 'controlled_by_other_extensions')
   assert.equal(controller.configFor(false).proxyRules, 'socks4://two.example:1081')
   assert.equal(controller.configFor(true).proxyRules, 'socks4://two.example:1081')
   loaded = new Set(['a'])

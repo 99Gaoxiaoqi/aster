@@ -109,11 +109,8 @@ export class ExtensionProxy {
 
   levelOfControl(extensionId: string): LevelOfControl {
     const controller = this.controller(false)
-    if (controller?.extensionId === extensionId) return 'controlled_by_this_extension'
-    const entries = this.orderedEntries()
-    const mine = entries.findIndex((entry) => entry.extensionId === extensionId)
-    const theirs = controller === null ? -1 : entries.findIndex((entry) => entry.extensionId === controller.extensionId)
-    return mine >= 0 && theirs > mine ? 'controlled_by_other_extensions' : 'controllable_by_this_extension'
+    if (controller === null) return 'controllable_by_this_extension'
+    return controller.extensionId === extensionId ? 'controlled_by_this_extension' : 'controlled_by_other_extensions'
   }
 
   set(extensionId: string, settings: ProxySettings, scope: ProxyScope = 'regular'): void {
