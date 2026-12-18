@@ -242,6 +242,9 @@ export interface AsterApi {
     read: () => Promise<unknown>
     write: (patch: Record<string, unknown>) => Promise<unknown>
   }
+  logs: {
+    recent: () => Promise<{ path: string; lines: string[] }>
+  }
   routes: {
     list: () => Promise<unknown>
     add: (rule: { readonly pattern: string; readonly kind: 'external' | 'rewrite'; readonly target?: string }) => Promise<unknown>

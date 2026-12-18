@@ -3225,3 +3225,82 @@ a:focus-visible,
     opacity: 0;
   }
 }
+
+/* Crashed page: the shell draws this when a tab's renderer is gone. */
+.crash-page {
+  height: 100%;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  text-align: center;
+  background: var(--backboard);
+}
+
+.crash-page-mark {
+  font-size: calc(15px * var(--font-scale));
+  font-weight: 600;
+}
+
+.crash-page-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: calc(15px * var(--font-scale));
+  font-weight: 600;
+}
+
+.crash-page-detail {
+  margin: 0 0 8px;
+  max-width: 420px;
+  color: var(--ink-muted);
+  font-size: calc(13px * var(--font-scale));
+  line-height: 1.5;
+}
+
+.logs-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.logs-settings h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 600;
+}
+
+.logs-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.logs-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: calc(12px * var(--font-scale));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logs-view {
+  max-height: 240px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-md);
+  background: var(--surface-secondary);
+  color: var(--ink-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

@@ -256,6 +256,7 @@ export interface IpcContract {
   'aster:preview:get': (tabId: number) => Promise<PagePreview | null>
   'aster:cpu:watch': (thresholds?: CpuThresholds) => Promise<void>
   'aster:settings:get': () => Promise<PublicSettings>
+  'aster:logs:recent': () => Promise<{ path: string; lines: string[] }>
   'aster:settings:saveProvider': (provider: ProviderConfig) => Promise<PublicSettings>
   // The sidebar toolbar: which actions are pinned, in display order. Main drops ids this build no
   // longer knows, the two that are always on the bar, duplicates and anything past the limit, and

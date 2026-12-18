@@ -28,7 +28,7 @@ import { ExtensionShims } from './extensions/shims'
 import { DnrManager } from './extensions/dnr/manager'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import { parseSessionWindows, type SessionSnapshot } from '../shared/tab-session'
-import { userDataDecision, defaultProfilePath } from './user-data-override'
+import { userDataDecision, defaultProfilePath } from './user-data-override'; import { installUnexpectedErrors } from './unexpected-errors'; import { configureCleanedStore } from './cleaned-store'
 import { DEFAULT_WINDOW_STATE, type WindowState } from './window-state'
 import { initPersistence } from './persistence/init'
  // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line). // IPC families: alphabetical by module - a new family goes in its slot, not at the end (two batches that append collide on the same line).
@@ -182,7 +182,7 @@ const userData = userDataDecision({ env: process.env, isPackaged: app.isPackaged
 app.setName('Aster')
 const profilePath = userData.path ?? defaultProfilePath(app.getPath('appData'))
 mkdirSync(profilePath, { recursive: true })
-app.setPath('userData', profilePath)
+app.setPath('userData', profilePath); installUnexpectedErrors(() => app.getPath('userData')); configureCleanedStore(join(app.getPath('userData'), 'cleaned-tabs.json'))
 // The two refusals are said out loud: whoever set the variable believes it worked, and a silent refusal is
 // the same shape as a silent success.
 if (userData.reason === 'packaged') console.warn('[userdata] ASTER_USER_DATA ignored: this build is packaged')

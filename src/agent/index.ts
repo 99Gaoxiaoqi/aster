@@ -55,7 +55,7 @@ import { planSkillUndo } from './skill-undo'
 import { createSkillWrite, type SkillSavedCard } from './skill-write'
 import { holdPendingSteers, summarizeQueue, takeNextMessage } from './message-queue'
 import { safeHost } from './endpoint-label'
-import { holdQueuedSteers, markSteerDelivered, promptRowInput, queueRunningPrompt, retryLastTurn, withdrawQueuedPrompt, type QueueControlPort } from './pi/turn-controller'
+import { cancelStreamEmit, emitStreamEvent, holdQueuedSteers, markSteerDelivered, promptRowInput, queueRunningPrompt, retryLastTurn, withdrawQueuedPrompt, type QueueControlPort } from './pi/turn-controller'
 import { sendQueuedNow as runSendQueuedNow, type SendNowHost } from './send-now'
 import { learnFromRun, pagesFromRun } from './site-learning'
 import { piRuntimeFailure } from './pi/runtime-failure'
@@ -739,7 +739,7 @@ async function ensureLiveSession(rt: ChatRuntime): Promise<LivePiSession> {
       if (event.type === 'session_info_changed' && typeof event.name === 'string') {
         patchRuntimeChat(rt, { summary: { ...rt.record.summary, name: event.name } })
       }
-      if (isForeground(rt)) emitState()
+      if (isForeground(rt)) emitStreamEvent(event, emitState)
     }
   })
   loaded.messages = mapper.rows
@@ -1506,5 +1506,5 @@ function currentState(): AgentState {
 }
 
 function post(message: AgentToMain | MainToAgent): void {
-  port.postMessage(message)
+  cancelStreamEmit(); port.postMessage(message)
 }

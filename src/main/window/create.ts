@@ -179,6 +179,38 @@ export interface WindowCreateDeps {
   quitApp: () => void
 }
 
+/**
+ * When a crashed shell renderer comes back: after a pause that doubles with each crash in the last
+ * minute, and not by itself past the limit. A renderer that crashes as it loads would otherwise reload
+ * forever; Chrome's sad tab and VS Code's extension host stop the same way and leave the next try to
+ * the person.
+ */
+export class CrashLoop {
+  private crashes: number[] = []
+  private readonly max: number
+  private readonly windowMs: number
+  private readonly firstMs: number
+
+  constructor(max = 3, windowMs = 60_000, firstMs = 300) {
+    this.max = max
+    this.windowMs = windowMs
+    this.firstMs = firstMs
+  }
+
+  /** A crash now: the pause before bringing it back (ms), or null when it has crashed too often. */
+  next(now = Date.now()): number | null {
+    this.crashes = this.crashes.filter((at) => now - at < this.windowMs)
+    this.crashes.push(now)
+    if (this.crashes.length > this.max) return null
+    return this.firstMs * 2 ** (this.crashes.length - 1)
+  }
+
+  /** A successful load or a manual reload starts the count again. */
+  reset(): void {
+    this.crashes = []
+  }
+}
+
 export interface CreateWindowOptions {
   kind: WindowKind
   state?: WindowState
@@ -312,6 +344,20 @@ export function createWindow(deps: WindowCreateDeps, options: CreateWindowOption
     (tabId, title) => deps.mediaManager()?.setTabTitle(tabId, title)
   )
   manager.setNetworkLog(deps.networkLog)
+  const shellCrashLoop = new CrashLoop()
+  win.webContents.on('did-finish-load', () => shellCrashLoop.reset())
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit' || win.isDestroyed()) return
+    const delay = shellCrashLoop.next()
+    if (delay === null) {
+      console.error('[crash] shell renderer crashed too often; automatic reload stopped')
+      return
+    }
+    console.error('[crash] shell renderer gone:', details.reason)
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.webContents.reload()
+    }, delay)
+  })
   deps.windows.add(win.id, kind, context)
   if (kind === 'regular') deps.windowStateByWindow.set(win.id, savedState)
   if (privateSession !== null) {

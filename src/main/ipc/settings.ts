@@ -36,6 +36,7 @@
 
 import { join } from 'node:path'
 import { handleIpc } from '../ipc-handle'
+import { readRecentLog } from '../unexpected-errors'
 
 import type { AppearanceSettings, BehaviourSettings, ProxySettings } from '../../shared/types'
 import { readSessionMigrationNotice } from '../session-partition'
@@ -112,6 +113,8 @@ handleIpc('aster:behaviour:read', ['shell'], () => {
     sessionMigrationNotice: readSessionMigrationNotice(join(deps.app.getPath('userData'), 'session-migration.json'))
   }
 })
+
+handleIpc('aster:logs:recent', ['shell'], () => readRecentLog(deps.app.getPath('userData')))
 
 handleIpc('aster:behaviour:write', ['shell'], (_event, patch: Partial<BehaviourSettings>) => {
   const saved = deps.settings()?.setBehaviour(patch) ?? null

@@ -11,6 +11,7 @@ import { CpuBanner } from './cpu-banner'
 import { MediaToolsBanner } from './media-tools-banner'
 import { SessionMigrationBanner } from './session-migration-banner'
 import { PageHangPrompt } from './page-hang-prompt'
+import { CrashPage } from './crash-page'
 import { ExtensionInstallPrompt } from './extension-install-prompt'
 import { applyAppearance, watchSystemTheme } from './apply-appearance'
 import { setLanguageSetting, useTranslate } from './use-i18n'
@@ -121,6 +122,8 @@ export default function App() {
   // view out of the window; the page is rendered here, inside the rectangle the view would have had, so it
   // lines up with every other page to the pixel.
   const shellPage = tabs.find((tab) => tab.id === activeId)?.shellPage ?? null
+  const activeTab = tabs.find((tab) => tab.id === activeId)
+  const crashed = shellPage === null && activeTab?.crashed === true
   // The panel is a dock, not a modal, and the toggle, the palette and `agentShow` all drop
   // `agentOpen`; the hook keeps the dock for its 180ms push-out whichever of them closed it.
   const agentPanel = useExitWhenClosed<HTMLElement>(
@@ -146,7 +149,7 @@ export default function App() {
    */
   const coveringPage = useShell((state) => state.coveringPage > 0)
   const immediateHidden = coveringPage || (modalOpen && !screenOpen)
-  usePageHidden(screenOpen, immediateHidden)
+  usePageHidden(screenOpen || crashed, immediateHidden || crashed)
   // Written out rather than derived from a shared list: the gate in tests/modal-layering.test.ts
   // decides by finding these names in this expression. A list-based form would be tidier and reads
   // as "no modals here" to that check, so it is reverted until the gate reads collections too.
@@ -290,6 +293,13 @@ export default function App() {
         <FindBar />
         <div className="page" ref={pageRef}>
           {shellPage === 'skills' ? <SkillsPage onRecord={() => runAction('skills:record')} /> : null}
+          {crashed && activeTab !== undefined ? (
+            <CrashPage
+              onReload={() => {
+                void window.aster.tabs.navigate(activeTab.id, activeTab.url || 'about:blank')
+              }}
+            />
+          ) : null}
         </div>
         </section>
         {agentPanel.mounted && windowKind !== 'private' ? (
