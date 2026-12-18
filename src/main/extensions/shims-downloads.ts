@@ -14,9 +14,11 @@
  * `invoke` plus this assembly layer have no runtime baseline because `shims.ts` imports `electron` at
  * module top.
  */
+import { rmSync } from 'node:fs'
+
 import { app, shell } from 'electron'
 
-import type { DownloadRecord } from '../download-store'
+import { isInFolder, type DownloadRecord } from '../download-store'
 import { chromeDownloadView } from '../download-chrome-view'
 import { IdentityOffscreenRuntimeSessionsShim } from './shims-identity'
 import type { Caller, ShimsHost } from './shims-host'
@@ -109,6 +111,20 @@ export abstract class DownloadsShim extends IdentityOffscreenRuntimeSessionsShim
           this.rowIdOfDownload(args[0]),
           downloads
         )
+      case 'downloads.removeFile': {
+        const rowId = this.rowIdOfDownload(args[0])
+        const row = downloads.get(rowId)
+        if (row === undefined) throw new Error(`Invalid download id ${String(args[0])}`)
+        if (row.state !== 'done') throw new Error('The download has not finished.')
+        if (row.removed === true) return undefined
+        if (row.path === '' || !isInFolder(row.path, app.getPath('downloads'))) {
+          throw new Error('Refusing to remove a file outside the Downloads folder.')
+        }
+        rmSync(row.path, { force: true })
+        downloads.markRemoved(rowId)
+        this.downloadsChanged()
+        return undefined
+      }
       case 'downloads.erase': {
         const query = (args[0] ?? {}) as { id?: number }
         const matched = downloads.list().filter(

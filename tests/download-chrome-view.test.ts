@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { chromeDownloadView } from '../src/main/download-chrome-view.js'
-import type { DownloadRecord, DownloadState } from '../src/main/download-store.js'
+import { isInFolder, type DownloadRecord, type DownloadState } from '../src/main/download-store.js'
 
 const row = (state: DownloadState, over: Partial<DownloadRecord> = {}): DownloadRecord => ({
   id: 'a',
@@ -57,4 +57,19 @@ test('the other three states keep the shape they always had', () => {
   assert.equal(failed.state, 'interrupted', 'Chrome has no separate failure state')
   assert.equal(failed.error, undefined)
   assert.equal(failed.canResume, false)
+})
+
+test('a finished download whose file an extension removed still reports complete, but no longer exists', () => {
+  const removed = chromeDownloadView(row('done', { removed: true }), 4)
+  assert.equal(removed.state, 'complete')
+  assert.equal(removed.exists, false, 'exists must reflect downloads.removeFile')
+  assert.equal(removed.filename, 'C:\\Users\\me\\file.zip', 'the row keeps where the file was')
+})
+
+test('the Downloads containment check accepts files inside the folder and refuses the folder itself or a sibling', () => {
+  assert.equal(isInFolder('C:\\Users\\me\\Downloads\\file.zip', 'C:\\Users\\me\\Downloads'), true)
+  assert.equal(isInFolder('C:\\Users\\me\\Downloads\\sub\\file.zip', 'C:\\Users\\me\\Downloads'), true)
+  assert.equal(isInFolder('C:\\Users\\me\\Downloads', 'C:\\Users\\me\\Downloads'), false)
+  assert.equal(isInFolder('C:\\Users\\me\\Downloads-old\\file.zip', 'C:\\Users\\me\\Downloads'), false)
+  assert.equal(isInFolder('C:\\Users\\me\\file.zip', 'C:\\Users\\me\\Downloads'), false)
 })

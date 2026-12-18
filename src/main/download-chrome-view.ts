@@ -57,7 +57,7 @@ export const chromeDownloadView = (row: DownloadRecord, id: number): ChromeDownl
     totalBytes: row.totalBytes,
     fileSize: row.state === 'done' ? row.receivedBytes : 0,
     startTime: new Date(row.startedAt).toISOString(),
-    exists: row.path !== '',
+    exists: row.path !== '' && row.removed !== true,
     incognito: false,
     danger: 'safe',
     byExtensionId: undefined

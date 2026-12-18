@@ -160,3 +160,14 @@ test('chrome.privacy answers not_controllable in both callback and Promise forms
   assert.match(privacy, /hyperlinkAuditingEnabled/)
   assert.match(preload, /if \(privacyValue !== undefined\) define\('privacy', privacyValue\)/, 'the library overwrites privacy with its stub; ours must be re-applied')
 })
+
+test('downloads.removeFile only deletes a finished file inside Downloads and marks the row removed', () => {
+  const preload = source('src/preload/extension-shims.ts')
+  const downloadsShim = source('src/main/extensions/shims-downloads.ts')
+  const block = sectionOf(downloadsShim, "case 'downloads.removeFile':", "case 'downloads.erase':")
+  assert.match(preload, /removeFile: call\('downloads\.removeFile'\)/)
+  assert.match(block, /row\.state !== 'done'/, 'an unfinished download must not have a file removed')
+  assert.match(block, /isInFolder\(row\.path, app\.getPath\('downloads'\)\)/, 'only files inside Downloads may be deleted')
+  assert.match(block, /rmSync\(row\.path, \{ force: true \}\)/)
+  assert.match(block, /downloads\.markRemoved\(rowId\)/, 'the row stays in history with exists false')
+})

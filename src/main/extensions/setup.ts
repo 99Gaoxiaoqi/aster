@@ -170,7 +170,8 @@ const createShimsHost = (input: {
         item.cancel()
         return true
       },
-      remove: (id) => deps.downloads?.remove(id) ?? false
+      remove: (id) => deps.downloads?.remove(id) ?? false,
+      markRemoved: (id) => deps.downloads?.update(id, { removed: true }) !== undefined
     }
   }
 }

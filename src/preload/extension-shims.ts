@@ -388,6 +388,7 @@ function install(): void {
       pause: call('downloads.pause'),
       resume: call('downloads.resume'),
       cancel: call('downloads.cancel'),
+      removeFile: call('downloads.removeFile'),
       erase: call('downloads.erase'),
       open: call('downloads.open'),
       show: call('downloads.show'),
