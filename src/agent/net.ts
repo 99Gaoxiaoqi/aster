@@ -78,6 +78,7 @@ port?.on('message', (event) => {
       },
       cancel() {
         port?.postMessage({ type: 'fetchAbort', id: message.id })
+        cleanup(message.id ?? -1, entry)
       }
     })
     const response = new Response(stream, { status, statusText: message.statusText ?? '', headers })

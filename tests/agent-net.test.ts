@@ -31,3 +31,31 @@ test('agentFetch relays headers and streamed chunks through the parent port', as
   assert.equal(request.request.headers.accept, 'text/plain')
   delete (process as unknown as { parentPort?: unknown }).parentPort
 })
+
+test('cancelling an agent response forwards fetchAbort and ignores late chunks', async () => {
+  const posted: any[] = []
+  const fakePort = {
+    handlers: [] as Array<(event: { data: unknown }) => void>,
+    on(_event: string, listener: (event: { data: unknown }) => void) { this.handlers.push(listener) },
+    postMessage(message: any) {
+      posted.push(message)
+      if (message.type === 'fetch') {
+        setImmediate(() => {
+          this.handlers.forEach((handler) => handler({ data: { type: 'fetchHeaders', id: message.id, status: 200, statusText: 'OK', url: 'https://x.test/', headers: {} } }))
+        })
+      }
+    }
+  }
+  ;(process as unknown as { parentPort?: unknown }).parentPort = fakePort
+  const path = require.resolve('../src/agent/net')
+  delete require.cache[path]
+  const { agentFetch } = require(path) as typeof import('../src/agent/net')
+  try {
+    const response = await agentFetch('https://x.test/')
+    await response.body?.cancel()
+    assert.equal(posted.some((message) => message.type === 'fetchAbort'), true)
+    assert.doesNotThrow(() => fakePort.handlers.forEach((handler) => handler({ data: { type: 'fetchChunk', id: posted.find((m) => m.type === 'fetch').id, chunkBase64: '' } })))
+  } finally {
+    delete (process as unknown as { parentPort?: unknown }).parentPort
+  }
+})
