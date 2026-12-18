@@ -45,7 +45,8 @@ export function AuthPromptDialog({ onOpenChange }: { onOpenChange?: (open: boole
     await window.aster.auth.answer(prompt.id).catch(() => false)
     setBusy(false)
   }
-  const host = `${prompt.host}${prompt.port > 0 ? `:${prompt.port}` : ''}`
+  const host =
+    prompt.port > 0 && !prompt.host.endsWith(`:${prompt.port}`) ? `${prompt.host}:${prompt.port}` : prompt.host
   return (
     <div className="auth-backdrop" role="presentation">
       <form
@@ -59,7 +60,7 @@ export function AuthPromptDialog({ onOpenChange }: { onOpenChange?: (open: boole
         }}
       >
         <h2>{t(prompt.kind === 'proxy' ? 'auth.proxyTitle' : 'auth.siteTitle')}</h2>
-        <p>{t(prompt.kind === 'proxy' ? 'auth.proxyBody' : 'auth.siteBody', { host, port: String(prompt.port) })}</p>
+        <p>{t(prompt.kind === 'proxy' ? 'auth.proxyBody' : 'auth.siteBody', { host })}</p>
         {prompt.retry ? <p className="auth-retry">{t('auth.retry')}</p> : null}
         <label>
           <span>{t('auth.username')}</span>

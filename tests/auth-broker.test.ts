@@ -1,6 +1,8 @@
 ﻿import test from 'node:test'
 import assert from 'node:assert/strict'
 import { AuthBroker, challengeOf, type AuthCredentials } from '../src/main/auth-broker'
+import { en, zhCN } from '../src/renderer/src/messages.js'
+import { interpolate } from '../src/renderer/src/i18n.js'
 
 const info = (isProxy: boolean, host = 'proxy.example', realm = 'corp') => ({ isProxy, scheme: 'basic', host, port: 8080, realm })
 
@@ -65,4 +67,20 @@ test('challenge fields distinguish proxy and site and carry first attempt', () =
   assert.equal(challenge.isProxy, true)
   assert.equal(challenge.firstAuthAttempt, false)
   assert.equal(challenge.host, 'proxy.example')
+})
+
+test('a proxy challenge stores the host without the port Electron may already include', () => {
+  const challenge = challengeOf({ url: 'https://x.test/', firstAuthAttempt: true }, { ...info(true), host: '127.0.0.1:8080' })
+  assert.equal(challenge.host, '127.0.0.1')
+  assert.equal(challenge.port, 8080)
+})
+
+test('proxy sign-in copy renders the addressed proxy once, never a repeated port', () => {
+  const host = '127.0.0.1:19965'
+  for (const catalog of [zhCN, en]) {
+    const body = catalog['auth.proxyBody']
+    assert.equal(body.includes('{port}'), false)
+    const rendered = interpolate(body, { host })
+    assert.equal((rendered.match(/19965/g) ?? []).length, 1, rendered)
+  }
 })

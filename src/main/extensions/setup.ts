@@ -294,8 +294,10 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
       void syncProfileRuntimes()
       deps.broadcastExtensionState()
     })
-    target.extensions.on('extension-unloaded', () => {
-      controller.sync()
+    target.extensions.on('extension-unloaded', (_event, extension) => {
+      // Electron emits this event while getExtension(id) still returns the extension, so sync()
+      // would see it as loaded and re-apply its proxy. Drop the saved choice by the event's id now.
+      controller.forget(extension.id)
       deps.extensionShims()?.extensionsChanged()
       void syncProfileRuntimes()
       deps.broadcastExtensionState()

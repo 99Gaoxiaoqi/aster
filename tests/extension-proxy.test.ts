@@ -51,6 +51,28 @@ test('last loaded extension owns the proxy and regular_only does not cover priva
   assert.ok(applied.length > 0)
 })
 
+test('an unload event releases the controller while getExtension still reports the extension loaded', () => {
+  let loaded = new Set(['ext-a'])
+  const applied: Array<{ mode: string; privateOnly: boolean }> = []
+  const controller = new ExtensionProxy({
+    store: memoryStore(),
+    isLoaded: (id) => loaded.has(id),
+    apply: (config, privateOnly) => applied.push({ mode: config.mode, privateOnly }),
+    baselineSettings: () => PROXY_DEFAULTS
+  })
+  controller.set('ext-a', sanitizeProxy({ mode: 'fixed', protocol: 'socks5', host: 'proxy.example', port: 1080 }))
+  assert.equal(controller.controllerId(), 'ext-a')
+  // Electron emits extension-unloaded before getExtension(id) becomes null: sync() alone would re-apply it.
+  assert.equal(loaded.has('ext-a'), true)
+  controller.sync()
+  assert.equal(controller.controllerId(), 'ext-a')
+  controller.forget('ext-a')
+  assert.equal(controller.controllerId(), null)
+  assert.deepEqual(controller.configFor(false), { mode: 'system' })
+  assert.equal(applied[applied.length - 1]?.mode, 'system')
+  loaded = new Set()
+})
+
 test('extension proxy preferences persist in the user data file and are pruned', () => {
   const dir = mkdtempSync(join(tmpdir(), 'aster-ep-'))
   const file = join(dir, 'extension-proxy.json')

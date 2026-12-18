@@ -67,6 +67,11 @@ export class ProxyCredentials {
   }
 }
 
+const bareHost = (host: string, port: number): string => {
+  const suffix = `:${port}`
+  return port > 0 && host.endsWith(suffix) ? host.slice(0, -suffix.length) : host
+}
+
 export const challengeOf = (details: AuthDetails, info: AuthInfo): AuthChallenge => {
   const first = details.firstAuthAttempt !== false
   return {
@@ -74,7 +79,7 @@ export const challengeOf = (details: AuthDetails, info: AuthInfo): AuthChallenge
     isProxy: info.isProxy,
     status: info.isProxy ? 407 : 401,
     scheme: info.scheme,
-    host: info.host,
+    host: bareHost(info.host, info.port),
     port: info.port,
     realm: info.realm,
     firstAuthAttempt: first
