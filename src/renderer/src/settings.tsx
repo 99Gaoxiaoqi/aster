@@ -535,9 +535,24 @@ export function SettingsPage(): ReactElement | null {
     wasOpenRef.current = open
     if (open) {
       const active = document.activeElement
-      openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null
+      if (active instanceof HTMLElement && active !== document.body) openerRef.current = active
     }
   }
+
+  // A click names its control even where the browser does not move focus to it (a programmatic click, or
+  // a platform where a button does not take focus on click): remember the clicked control so closing
+  // still has somewhere to hand focus back to. Only while closed - clicks inside the dialog are not openers.
+  useEffect(() => {
+    if (open) return
+    const remember = (event: MouseEvent): void => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      const control = target.closest<HTMLElement>('button, a[href], input, select, textarea, [role="button"]')
+      if (control !== null) openerRef.current = control
+    }
+    document.addEventListener('click', remember, true)
+    return () => document.removeEventListener('click', remember, true)
+  }, [open])
 
   // A search belongs to the visit that typed it: reopening the surface starts from the whole list,
   // not from a filter that would look like a missing section.
