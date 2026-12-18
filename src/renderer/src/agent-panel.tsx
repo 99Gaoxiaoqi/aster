@@ -8,7 +8,6 @@ import { readImage, SparkIcon, StopButton } from './agent-panel-parts'
 import { MessageStream } from './agent-message-stream'
 import { AgentRunControls } from './agent-turn-controls'
 import { EngineFailureNote, readableError } from './surface-error'
-import { engineFailureSummary } from './copy/engine-status'
 import { PermissionCardView } from './permission-card'
 import { SkillRecorderPanel } from './skill-recorder-panel'
 import { usePendingAction } from './pending-action'
@@ -72,9 +71,6 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
   // A CLI that exists but could not answer is a different fact from "nothing installed": the catalog
   // hides it (a row failing on its first message is worse than no row), so its reason travels here.
   const failedCli = agent.unavailableEngines?.find((entry) => entry.failure !== undefined)
-  const failedCliSummary = failedCli === undefined
-    ? undefined
-    : engineFailureSummary({ id: failedCli.id, name: failedCli.name, failure: failedCli.failure, reason: failedCli.reason }, language)
   const [sending, runSend] = usePendingAction()
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -905,7 +901,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             <SkillRunCard
               disabledReason={
                 !canRun
-                  ? (failedCliSummary ?? t('agent.connectNone'))
+                  ? (failedCli?.reason ?? t('agent.connectNone'))
                   : agent.status === 'running'
                     ? t('runCard.busy')
                     : sending
@@ -1100,7 +1096,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
                 className="send"
                 data-disabled-reason={
                   readOnly ? readOnlyNotice(language) : !canRun
-                    ? (failedCliSummary ?? t('agent.connectNone'))
+                    ? (failedCli?.reason ?? t('agent.connectNone'))
                     : run?.phase === 'collecting'
                       ? missingRunInputs.length > 0
                         ? t('agent.skillInputsMissing')
