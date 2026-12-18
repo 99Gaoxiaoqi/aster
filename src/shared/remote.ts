@@ -67,8 +67,134 @@ export interface RemoteState {
   autoOffHours: number
   /** Remote agents connected now. */
   sessions: number
+  /** The per-device keys, as Settings lists them; never their secrets. */
+  keys: RemoteKeyInfo[]
   /** This computer can keep the key encrypted (Electron's safeStorage). */
   canEncrypt: boolean
+}
+
+/**
+ * One key per device: a phone, a laptop, a colleague's agent. Each can be named, revoked on its own
+ * (ending only the sessions it opened), and remembers the addresses it was used from so a new one
+ * can be pointed out.
+ */
+export interface RemoteKey {
+  id: string
+  name: string
+  /** 32 random bytes, base64url. Never leaves the main process except through Show/Copy. */
+  token: string
+  createdAt: number
+  lastUsedAt: number | null
+  lastIp: string | null
+  /** The addresses it has been used from (the latest last); one not here is a new source. */
+  knownIps: string[]
+}
+
+/** A key as Settings shows it: no secret; `newIp` while a new source waits to be looked at. */
+export interface RemoteKeyInfo {
+  id: string
+  name: string
+  createdAt: number
+  lastUsedAt: number | null
+  lastIp: string | null
+  /** Used from an address it never was before, and you haven't said it's you yet. */
+  newIp: string | null
+}
+
+/** A key just added: its secret, given to Settings this once. */
+export interface NewRemoteKey {
+  state: RemoteState
+  id: string
+  token: string
+}
+
+/** The addresses a key remembers (the oldest forgotten past this). */
+export const MAX_KNOWN_IPS = 50
+/** A key's longest name. */
+export const MAX_KEY_NAME = 60
+
+/** A name as typed: one line, no control characters, MAX_KEY_NAME at most. */
+export function cleanKeyName(input: unknown): string {
+  if (typeof input !== 'string') return ''
+  return input
+    .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_KEY_NAME)
+}
+
+/** A name for a key not given one: `name(n)` for the lowest n no key is called. */
+export function defaultKeyName(keys: readonly { name: string }[], name: (n: number) => string): string {
+  const taken = new Set(keys.map((key) => key.name))
+  let n = 1
+  while (taken.has(name(n))) n++
+  return name(n)
+}
+
+/** A key as made: never used yet, from nowhere. */
+export function makeKey(fields: { id: string; name: string; token: string; now: number }): RemoteKey {
+  return {
+    id: fields.id,
+    name: fields.name,
+    token: fields.token,
+    createdAt: fields.now,
+    lastUsedAt: null,
+    lastIp: null,
+    knownIps: []
+  }
+}
+
+/**
+ * The keys as kept, from what the secrets file held: today's list (anything malformed left out), or
+ * before keys were per device, its one `token` as the first key, so agents set up with it keep working.
+ */
+export function keysFrom(kept: unknown, migrated: { id: string; name: string; now: number }): RemoteKey[] {
+  const raw = (kept ?? {}) as { keys?: unknown; token?: unknown }
+  if (Array.isArray(raw.keys)) {
+    return raw.keys.flatMap((entry: Partial<RemoteKey>) =>
+      entry !== null && typeof entry === 'object' && typeof entry.id === 'string' && entry.id !== '' && typeof entry.token === 'string' && entry.token !== ''
+        ? [
+            {
+              id: entry.id,
+              name: cleanKeyName(entry.name) || migrated.name,
+              token: entry.token,
+              createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : migrated.now,
+              lastUsedAt: typeof entry.lastUsedAt === 'number' ? entry.lastUsedAt : null,
+              lastIp: typeof entry.lastIp === 'string' ? entry.lastIp : null,
+              knownIps: Array.isArray(entry.knownIps)
+                ? entry.knownIps.filter((ip): ip is string => typeof ip === 'string')
+                : []
+            }
+          ]
+        : []
+    )
+  }
+  if (typeof raw.token === 'string' && raw.token !== '') {
+    return [makeKey({ id: migrated.id, name: migrated.name, token: raw.token, now: migrated.now })]
+  }
+  return []
+}
+
+/**
+ * A request with `key` from `ip`: when and where it was last used, the address remembered. `isNew`:
+ * never used from there before (a key's first use too) - once per address, never again for it.
+ */
+export function noteKeyUse(key: RemoteKey, ip: string, now: number): { key: RemoteKey; isNew: boolean } {
+  const isNew = !key.knownIps.includes(ip)
+  const knownIps = isNew ? [...key.knownIps, ip].slice(-MAX_KNOWN_IPS) : key.knownIps
+  return { key: { ...key, lastUsedAt: now, lastIp: ip, knownIps }, isNew }
+}
+
+/** What Settings is shown of a key. */
+export function keyInfo(key: RemoteKey, newIp: string | null): RemoteKeyInfo {
+  return {
+    id: key.id,
+    name: key.name,
+    createdAt: key.createdAt,
+    lastUsedAt: key.lastUsedAt,
+    lastIp: key.lastIp,
+    newIp
+  }
 }
 
 export interface RemoteToolSpec {

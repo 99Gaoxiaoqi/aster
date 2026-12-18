@@ -14,7 +14,7 @@ import type { SkillSuggestionsView } from '../shared/skill-suggestions'
 import type { SkillOfferRequest, SkillOfferResult } from '../shared/skill-offer'
 import type { SkillSchedule } from '../shared/skill-file'
 import type { SiteLessonRow } from '../shared/ipc'
-import type { RemoteState } from '../shared/remote'
+import type { NewRemoteKey, RemoteState } from '../shared/remote'
 import type { DropTarget } from '../shared/tab-drag'
 import type { OrganizeApplied, OrganizeResult } from '../shared/tab-organize'
 
@@ -416,6 +416,12 @@ const api = {
   remote: {
     state: () => ipcRenderer.invoke('aster:remote:state') as Promise<RemoteState | null>,
     token: () => ipcRenderer.invoke('aster:remote:token') as Promise<string | null>,
+    keyToken: (id: string) => ipcRenderer.invoke('aster:remote:keyToken', id) as Promise<string | null>,
+    addKey: (name: string) => ipcRenderer.invoke('aster:remote:addKey', name) as Promise<NewRemoteKey | null>,
+    revokeKey: (id: string) => ipcRenderer.invoke('aster:remote:revokeKey', id) as Promise<RemoteState | null>,
+    renameKey: (id: string, name: string) =>
+      ipcRenderer.invoke('aster:remote:renameKey', id, name) as Promise<RemoteState | null>,
+    dismissNewIp: (id: string) => ipcRenderer.invoke('aster:remote:dismissNewIp', id) as Promise<RemoteState | null>,
     turnOn: (profileId: string) => ipcRenderer.invoke('aster:remote:turnOn', profileId) as Promise<RemoteState | null>,
     turnOff: () => ipcRenderer.invoke('aster:remote:turnOff') as Promise<RemoteState | null>,
     setProfile: (profileId: string) =>

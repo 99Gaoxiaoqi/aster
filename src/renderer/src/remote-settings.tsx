@@ -9,7 +9,8 @@ import {
   type RemoteState,
   type RemoteTunnel
 } from '../../shared/remote'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
+import { fillRemoteCopy, remoteKeysCopy } from './copy/remote-keys'
 import { readableError } from './surface-error'
 
 interface ProfileRow {
@@ -32,14 +33,17 @@ interface ProfileRow {
  */
 export function RemoteSettings(): ReactElement {
   const t = useTranslate()
+  const language = useLanguage()
+  const k = remoteKeysCopy(language)
   const [state, setState] = useState<RemoteState | null>(null)
   const [profiles, setProfiles] = useState<ProfileRow[]>([])
   const [read, setRead] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [choice, setChoice] = useState<string>(NEW_REMOTE_PROFILE)
   const [confirmed, setConfirmed] = useState(false)
-  const [showKey, setShowKey] = useState(false)
-  const [keyValue, setKeyValue] = useState<string | null>(null)
+  const [keySecrets, setKeySecrets] = useState<Record<string, string>>({})
+  const [newKey, setNewKey] = useState<{ id: string; token: string } | null>(null)
+  const [keyName, setKeyName] = useState('')
   const [copied, setCopied] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [tunnel, setTunnel] = useState<RemoteTunnel>('quick')
@@ -110,23 +114,67 @@ export function RemoteSettings(): ReactElement {
     }
   }
 
-  const reveal = async (): Promise<void> => {
-    if (showKey) {
-      setShowKey(false)
+  const revealKey = async (id: string): Promise<void> => {
+    if (keySecrets[id] !== undefined) {
+      setKeySecrets((current) => {
+        const next = { ...current }
+        delete next[id]
+        return next
+      })
       return
     }
-    const token = await secret()
-    setKeyValue(token)
-    setShowKey(token !== null)
+    try {
+      const token = await window.aster.remote.keyToken(id)
+      if (token !== null) setKeySecrets((current) => ({ ...current, [id]: token }))
+    } catch (failure) {
+      setError(t('remote.actionFailed', { detail: readableError(failure) }))
+    }
   }
 
-  const copyKey = async (): Promise<void> => {
-    const token = await secret()
-    if (token !== null) await copy(token, 'key')
+  const copyKey = async (id: string): Promise<void> => {
+    try {
+      const token = keySecrets[id] ?? (await window.aster.remote.keyToken(id))
+      if (token === null) return
+      await navigator.clipboard.writeText(token)
+      setCopied(id)
+      setTimeout(() => setCopied(null), 1_500)
+    } catch {
+      setError(k.copyFailed)
+    }
+  }
+
+  const addKey = async (): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const created = await window.aster.remote.addKey(keyName)
+      if (created === null) setError(t('remote.notReady'))
+      else {
+        setState(created.state)
+        setNewKey({ id: created.id, token: created.token })
+        setKeyName('')
+      }
+    } catch (failure) {
+      setError(fillRemoteCopy(k.addFailed, { detail: readableError(failure) }))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revokeKey = async (id: string, name: string): Promise<void> => {
+    if (!window.confirm(fillRemoteCopy(k.revokeConfirm, { name }))) return
+    setKeySecrets((current) => {
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+    if (newKey?.id === id) setNewKey(null)
+    await run(() => window.aster.remote.revokeKey(id))
   }
 
   const snippetBase = state === null ? '' : state.publicUrl ?? state.localUrl ?? ''
-  const snippetToken = showKey && keyValue !== null ? keyValue : '•••••••••••••••••••••••••••••••••••••••••••'
+  const snippetToken = '•••••••••••••••••••••••••••••••••••••••••••'
   const snippets = snippetBase === '' ? null : remoteSnippets(snippetBase, snippetToken)
   const warning = state !== null && !state.enabled && needsSignInWarning(choice, state.ownProfileId)
   const canEnable = state !== null && state.canEncrypt && !busy && (!warning || confirmed)
@@ -217,33 +265,88 @@ export function RemoteSettings(): ReactElement {
               </label>
 
               <div className="field">
-                <span title={t('remote.keyHint')}>{t('remote.key')}</span>
+                <span title={k.hint}>{k.title}</span>
+                <p className="profiles-status">{k.hint}</p>
+                {state.keys.length === 0 ? <p className="profiles-status">{k.empty}</p> : null}
+                <ul className="remote-keys">
+                  {state.keys.map((key) => (
+                    <li className="remote-key-row" key={key.id}>
+                      <div className="remote-key-head">
+                        <span className="profiles-name">{key.name}</span>
+                        <span className="profiles-count">
+                          {key.lastUsedAt === null
+                            ? k.neverUsed
+                            : fillRemoteCopy(k.lastUsed, { time: new Date(key.lastUsedAt).toLocaleString() })}
+                          {key.lastIp === null ? '' : ` · ${fillRemoteCopy(k.from, { ip: key.lastIp })}`}
+                        </span>
+                      </div>
+                      {key.newIp !== null ? (
+                        <div className="profiles-row">
+                          <span className="profiles-danger">{fillRemoteCopy(k.newIp, { ip: key.newIp })}</span>
+                          <button
+                            className="profiles-button"
+                            disabled={busy}
+                            onClick={() => void run(() => window.aster.remote.dismissNewIp(key.id))}
+                            type="button"
+                          >
+                            {k.newIpConfirm}
+                          </button>
+                        </div>
+                      ) : null}
+                      <div className="remote-actions">
+                        <input
+                          aria-label={key.name}
+                          className="remote-key"
+                          readOnly
+                          type={keySecrets[key.id] !== undefined ? 'text' : 'password'}
+                          value={keySecrets[key.id] ?? '••••••••••••••••••••••••••••'}
+                        />
+                        <button className="profiles-button" disabled={busy} onClick={() => void revealKey(key.id)} type="button">
+                          {keySecrets[key.id] !== undefined ? k.hide : k.show}
+                        </button>
+                        <button className="profiles-button" disabled={busy} onClick={() => void copyKey(key.id)} type="button">
+                          {copied === key.id ? k.copied : k.copy}
+                        </button>
+                        <button className="profiles-danger" disabled={busy} onClick={() => void revokeKey(key.id, key.name)} type="button">
+                          {k.revoke}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {newKey !== null ? (
+                  <div className="profiles-row">
+                    <span>{k.keyNew}</span>
+                    <input aria-label={k.keyNew} className="remote-key" readOnly type="text" value={newKey.token} />
+                    <button className="profiles-button" onClick={() => void copy(newKey.token, 'new-key')} type="button">
+                      {copied === 'new-key' ? k.copied : k.copy}
+                    </button>
+                  </div>
+                ) : null}
                 <div className="remote-actions">
                   <input
-                    aria-label={t('remote.key')}
-                    className="remote-key"
-                    readOnly
-                    type={showKey ? 'text' : 'password'}
-                    value={showKey ? keyValue ?? '' : '••••••••••••••••••••••••••••'}
+                    aria-label={k.nameLabel}
+                    onChange={(event) => setKeyName(event.target.value)}
+                    placeholder={k.namePlaceholder}
+                    value={keyName}
                   />
-                  <button className="profiles-button" disabled={busy} onClick={() => void reveal()} type="button">
-                    {showKey ? t('remote.hide') : t('remote.show')}
+                  <button className="profiles-button" disabled={busy} onClick={() => void addKey()} type="button">
+                    {k.add}
                   </button>
-                  <button className="profiles-button" disabled={busy} onClick={() => void copyKey()} type="button">
-                    {copied === 'key' ? t('remote.copied') : t('remote.copy')}
-                  </button>
+                </div>
+                <div className="profiles-row">
+                  <span className="profiles-count">{k.rotateHint}</span>
                   <button
                     className="profiles-danger"
                     disabled={busy}
                     onClick={() => void run(async () => {
-                      const next = await window.aster.remote.rotateKey()
-                      setKeyValue(null)
-                      setShowKey(false)
-                      return next
+                      setNewKey(null)
+                      setKeySecrets({})
+                      return window.aster.remote.rotateKey()
                     })}
                     type="button"
                   >
-                    {t('remote.newKey')}
+                    {k.rotateAll}
                   </button>
                 </div>
               </div>

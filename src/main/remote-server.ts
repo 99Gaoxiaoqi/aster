@@ -26,7 +26,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-import { REMOTE_MCP_PATH, REMOTE_REFUSED_CODE, remoteRefusal } from '../shared/remote'
+import { REMOTE_MCP_PATH, REMOTE_REFUSED_CODE, remoteRefusal, type RemoteKey } from '../shared/remote'
 import type { RemoteToolSession } from './remote-tools'
 import { ownerForExternal } from './tab-owner'
 
@@ -35,19 +35,21 @@ export const REMOTE_SERVER_PATH = REMOTE_MCP_PATH
 
 /** What the server opens a session with: one Profile's tabs, and the audit sink. */
 export interface RemoteSessionFactory {
-  (client: string, sessionId: string): RemoteToolSession
+  (client: string, sessionId: string, keyId: string): RemoteToolSession
 }
 
 export interface RemoteServerOptions {
-  /** The key requests must carry; null means none is accepted. */
-  token(): string | null
+  /** The per-device keys requests may carry; empty means none is accepted. */
+  keys?(): readonly RemoteKey[]
+  /** The single key requests must carry (before per-device keys); null means none is accepted. */
+  token?(): string | null
   /** Origins a browser may call from. Empty: no page may reach the port, only agents. */
   allowedOrigins(): string[]
   open: RemoteSessionFactory
   /** A line for main.log and the audit log (never the key). */
   log(text: string): void
-  /** A request with the right key arrived (the unused timer starts again). */
-  used?(): void
+  /** A request with the right key arrived: which key, and from which address. */
+  used?(keyId: string, ip: string): void
   /** Sessions came or went. */
   changed?(): void
   clock?: () => number
@@ -101,6 +103,8 @@ interface Caller {
 interface Entry {
   session: RemoteToolSession
   client: string
+  /** Which key opened it: revoking that key ends only its sessions. */
+  keyId: string
 }
 
 interface RpcRequest {
@@ -184,10 +188,17 @@ export class RemoteServer {
     return this.port
   }
 
-  /** Every session ended (Disconnect all, another Profile, a new key, turned off). */
-  async closeSessions(): Promise<void> {
-    const entries = [...this.sessions]
-    this.sessions.clear()
+  /** Sessions opened with one key (0 when none). */
+  sizeOf(keyId: string): number {
+    let count = 0
+    for (const entry of this.sessions.values()) if (entry.keyId === keyId) count++
+    return count
+  }
+
+  /** Sessions ended: all of them, or only those opened with `keyId` (a revoked key). */
+  async closeSessions(keyId?: string): Promise<void> {
+    const entries = [...this.sessions].filter(([, entry]) => keyId === undefined || entry.keyId === keyId)
+    for (const [id] of entries) this.sessions.delete(id)
     await Promise.allSettled(
       entries.map(async ([id, entry]) => {
         this.options.log(`${entry.client} disconnected by Aster (session ${id.slice(0, 8)})`)
@@ -229,13 +240,14 @@ export class RemoteServer {
       res.setHeader('Retry-After', String(Math.ceil((record.until - now) / 1_000)))
       return sendJson(res, 429, { error: 'too many attempts' })
     }
-    if (!sameToken(bearerToken(req.headers.authorization), this.options.token())) {
+    const key = this.keyFor(bearerToken(req.headers.authorization))
+    if (key === null) {
       this.failed(caller, now)
       res.setHeader('WWW-Authenticate', 'Bearer')
       return sendJson(res, 401, { error: 'unauthorized' })
     }
     this.callers.delete(caller)
-    this.options.used?.()
+    this.options.used?.(key.id, caller)
 
     const id = sessionOf(req.headers['mcp-session-id'])
     if (req.method === 'DELETE') {
@@ -285,8 +297,8 @@ export class RemoteServer {
     }
     const sessionId = this.newSessionId()
     const client = clientNameOf(body.params)
-    const session = this.options.open(client, sessionId)
-    this.sessions.set(sessionId, { session, client })
+    const session = this.options.open(client, sessionId, key.id)
+    this.sessions.set(sessionId, { session, client, keyId: key.id })
     res.setHeader('mcp-session-id', sessionId)
     this.options.log(`${client} connected (session ${sessionId.slice(0, 8)})`)
     this.options.changed?.()
@@ -356,6 +368,19 @@ export class RemoteServer {
     this.options.log(`${entry.client} disconnected (session ${sessionId.slice(0, 8)})`)
     this.options.changed?.()
     await entry.session.close()
+  }
+
+  /** The key a presented secret belongs to, or null. Every key is compared so time does not say which. */
+  private keyFor(given: string | null): { id: string; token: string } | null {
+    if (this.options.keys !== undefined) {
+      let matched: { id: string; token: string } | null = null
+      for (const key of this.options.keys()) {
+        if (sameToken(given, key.token)) matched = { id: key.id, token: key.token }
+      }
+      return matched
+    }
+    const expected = this.options.token?.() ?? null
+    return expected !== null && sameToken(given, expected) ? { id: 'default', token: expected } : null
   }
 
   /** A wrong key: counted, and past the free ones the caller waits. */

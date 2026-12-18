@@ -22,7 +22,7 @@
 
 import { handleIpc } from '../ipc-handle'
 
-import type { RemoteState } from '../../shared/remote'
+import type { NewRemoteKey, RemoteState } from '../../shared/remote'
 import type { RemoteAccess } from '../remote-access'
 
 export interface RemoteIpcDeps {
@@ -37,6 +37,21 @@ export function registerRemoteIpc(deps: RemoteIpcDeps): void {
 // "not ready" rather than guessing a state.
 handleIpc('aster:remote:state', ['shell'], (): RemoteState | null => deps.remote()?.state() ?? null)
 handleIpc('aster:remote:token', ['shell'], (): string | null => deps.remote()?.token() ?? null)
+handleIpc('aster:remote:keyToken', ['shell'], (_event, id: unknown): string | null =>
+  deps.remote()?.keyToken(String(id ?? '')) ?? null
+)
+handleIpc('aster:remote:addKey', ['shell'], async (_event, name: unknown): Promise<NewRemoteKey | null> =>
+  deps.remote() === null ? null : deps.remote()!.addKey(name)
+)
+handleIpc('aster:remote:revokeKey', ['shell'], async (_event, id: unknown): Promise<RemoteState | null> =>
+  deps.remote() === null ? null : deps.remote()!.revokeKey(id)
+)
+handleIpc('aster:remote:renameKey', ['shell'], async (_event, id: unknown, name: unknown): Promise<RemoteState | null> =>
+  deps.remote() === null ? null : deps.remote()!.renameKey(id, name)
+)
+handleIpc('aster:remote:dismissNewIp', ['shell'], (_event, id: unknown): RemoteState | null =>
+  deps.remote()?.dismissNewIp(id) ?? null
+)
 handleIpc('aster:remote:turnOn', ['shell'], async (_event, profileId: unknown): Promise<RemoteState | null> =>
   deps.remote() === null ? null : deps.remote()!.turnOn(String(profileId ?? ''))
 )

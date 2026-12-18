@@ -21,6 +21,11 @@ const source = (path: string): string => codeOnly(readFileSync(path, 'utf8'))
 const CHANNELS = [
   'aster:remote:state',
   'aster:remote:token',
+  'aster:remote:keyToken',
+  'aster:remote:addKey',
+  'aster:remote:revokeKey',
+  'aster:remote:renameKey',
+  'aster:remote:dismissNewIp',
   'aster:remote:turnOn',
   'aster:remote:turnOff',
   'aster:remote:setProfile',

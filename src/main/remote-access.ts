@@ -32,6 +32,10 @@ import {
   REMOTE_AUTO_OFF,
   REMOTE_TUNNELS,
   cleanHostname,
+  keyInfo,
+  noteKeyUse,
+  type NewRemoteKey,
+  type RemoteKey,
   type RemoteState,
   type RemoteTunnel,
   tunnelTokenFrom
@@ -132,6 +136,10 @@ export class RemoteAccess {
     publicUrl: null
   }
   private lastWritten = 0
+  private lastKeysWritten = 0
+  /** A key id whose new address has not been acknowledged ("It's me") yet. */
+  private readonly newIps = new Map<string, string>()
+  private readonly notes = new Map<string, { close(): void }>()
 
   constructor(host: RemoteAccessHost) {
     this.host = host
@@ -164,6 +172,7 @@ export class RemoteAccess {
       localUrl: port === null ? null : `http://127.0.0.1:${port}`,
       autoOffHours: autoOffHoursOf(settings),
       sessions: this.server?.size ?? 0,
+      keys: this.host.secrets.keys().map((key) => keyInfo(key, this.newIps.get(key.id) ?? null)),
       canEncrypt: this.host.secrets.canEncrypt()
     }
   }
@@ -178,9 +187,14 @@ export class RemoteAccess {
     return this.server?.liveOwners() ?? []
   }
 
-  /** The key, for Settings' Show and Copy (only while remote access is on). */
+  /** The first key, for Settings' Show and Copy (only while remote access is on). */
   token(): string | null {
     return this.settings.remoteAccess ? this.host.secrets.token() : null
+  }
+
+  /** One key's secret, by id (only while remote access is on). */
+  keyToken(id: string): string | null {
+    return this.settings.remoteAccess ? this.host.secrets.keyToken(id) : null
   }
 
   /** Remote access starts if it was on, unless it was left unused too long. */
@@ -238,10 +252,63 @@ export class RemoteAccess {
     return this.state()
   }
 
-  /** A new key: the old one stops working, and everyone connected with it is let go. */
+  /** A new key for another device, named (or "密钥 N"): its secret given to Settings this once. */
+  async addKey(name: unknown): Promise<NewRemoteKey> {
+    if (!this.host.secrets.canEncrypt()) {
+      throw new Error('这台电脑无法安全保存密钥，不能添加密钥。')
+    }
+    const key = this.host.secrets.createKey(name, this.clock())
+    this.log({ event: 'key-created', detail: `key "${key.name}"` }, `remote key "${key.name}" added`)
+    this.changed()
+    return { state: this.state(), id: key.id, token: key.token }
+  }
+
+  /** One key revoked: it stops working at once and only the sessions it opened end. */
+  async revokeKey(id: unknown): Promise<RemoteState> {
+    const key = typeof id === 'string' ? this.host.secrets.revokeKey(id) : null
+    if (key === null) return this.state()
+    this.newIps.delete(key.id)
+    this.notes.get(key.id)?.close()
+    this.notes.delete(key.id)
+    const ended = this.server?.sizeOf(key.id) ?? 0
+    await this.server?.closeSessions(key.id)
+    this.log(
+      { event: 'key-revoked', detail: `key "${key.name}" (${ended} session(s) ended)` },
+      `remote key "${key.name}" revoked (${ended} session(s) ended)`
+    )
+    this.changed()
+    return this.state()
+  }
+
+  /** Rename one key; an empty name leaves it as it was. */
+  async renameKey(id: unknown, name: unknown): Promise<RemoteState> {
+    const renamed = this.host.secrets.renameKey(String(id ?? ''), name)
+    if (renamed !== null) {
+      this.log({ event: 'key-renamed', detail: `key "${renamed.name}"` }, `remote key renamed to "${renamed.name}"`)
+      this.changed()
+    }
+    return this.state()
+  }
+
+  /** A key's new address looked at ("It's me"): no longer shown as new. */
+  dismissNewIp(id: unknown): RemoteState {
+    if (typeof id === 'string' && this.newIps.delete(id)) {
+      this.notes.get(id)?.close()
+      this.notes.delete(id)
+      this.changed()
+    }
+    return this.state()
+  }
+
+  /** A new key: every old one stops working, and everyone connected is let go. */
   async rotateKey(): Promise<RemoteState> {
     if (this.settings.remoteAccess && !this.host.secrets.canEncrypt()) {
       throw new Error('这台电脑无法安全保存密钥，密钥没有更换。')
+    }
+    for (const id of this.host.secrets.keys().map((key) => key.id)) {
+      this.newIps.delete(id)
+      this.notes.get(id)?.close()
+      this.notes.delete(id)
     }
     this.host.secrets.rotateToken()
     await this.server?.closeSessions()
@@ -311,6 +378,8 @@ export class RemoteAccess {
     if (this.idleTimer !== null) clearInterval(this.idleTimer)
     this.idleTimer = null
     this.ready = false
+    for (const note of this.notes.values()) note.close()
+    this.notes.clear()
     await this.end()
   }
 
@@ -344,12 +413,15 @@ export class RemoteAccess {
     try {
       if (this.server === null) {
         const server = new RemoteServer({
-          token: () => (this.settings.remoteAccess ? this.host.secrets.token() : null),
+          keys: () => (this.settings.remoteAccess ? this.host.secrets.keys() : []),
           // A browser page is never an agent. Empty by default: only MCP clients reach the port.
           allowedOrigins: () => [],
-          open: (client, sessionId) => this.openSession(client, sessionId),
+          open: (client, sessionId, keyId) => this.openSession(client, sessionId, keyId),
           log: (text) => this.serverLog(text),
-          used: () => this.markUsed(false),
+          used: (keyId, ip) => {
+            this.markUsed(false)
+            this.keyUsed(keyId, ip)
+          },
           changed: () => this.changed(),
           ...(this.host.clock === undefined ? {} : { clock: this.host.clock })
         })
@@ -458,10 +530,59 @@ export class RemoteAccess {
     this.changed()
   }
 
+  /**
+   * A request with key `keyId` from `ip`: when and where it was used, kept. From an address it was
+   * never used from (its first use too): main.log and a notification, once per address.
+   */
+  private keyUsed(keyId: string, ip: string): void {
+    const before = this.host.secrets.keys().find((key) => key.id === keyId)
+    if (before === undefined) return
+    const now = this.clock()
+    const { key, isNew } = noteKeyUse(before, ip, now)
+    const due = isNew || now - this.lastKeysWritten > USED_WRITE_MS
+    this.host.secrets.updateKey(key, due)
+    if (due) this.lastKeysWritten = now
+    if (!isNew) {
+      if (before.lastIp !== ip) this.changed()
+      return
+    }
+    this.log(
+      { event: 'new-ip', detail: `key "${key.name}" from ${ip}` },
+      `remote key "${key.name}" used from a new address: ${ip}`
+    )
+    this.newIps.set(key.id, ip)
+    this.notifyNewIp(key, ip)
+    this.changed()
+  }
+
+  /** "<key> connected from <ip>": a system notification; clicking it refreshes the settings surface. */
+  private notifyNewIp(key: RemoteKey, ip: string): void {
+    try {
+      const electron = require('electron') as typeof import('electron')
+      const Notification = electron?.Notification
+      if (typeof Notification !== 'function' || !Notification.isSupported()) return
+      this.notes.get(key.id)?.close()
+      const note = new Notification({
+        title: `远程访问密钥「${key.name}」从新地址 ${ip} 连入`,
+        body: '这个密钥从未从这个地址用过。如果不是你，请立即吊销它。'
+      })
+      note.on('click', () => this.host.settingsChanged?.())
+      note.on('close', () => {
+        if (this.notes.get(key.id) === note) this.notes.delete(key.id)
+      })
+      this.notes.set(key.id, note)
+      note.show()
+    } catch {
+      // Outside Electron (tests) there is no Notification; the log line and the new-IP mark remain.
+    }
+  }
+
   /** A remote session: the chosen Profile's tabs, through the allowlist. */
-  private openSession(client: string, sessionId: string): RemoteToolSession {
+  private openSession(client: string, sessionId: string, keyId: string): RemoteToolSession {
     const profileId = this.state().profileId
     if (profileId === null) throw new Error('remote access has no Profile')
+    const key = this.host.secrets.keys().find((entry) => entry.id === keyId)
+    this.host.log?.(`${client} is connecting with key "${key?.name ?? '?'}"`)
     return createRemoteTools({
       profileId,
       caller: `external:${sessionId}`,

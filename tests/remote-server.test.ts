@@ -15,10 +15,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { TabInfo } from '../src/shared/types'
-import { REMOTE_REFUSED_CODE } from '../src/shared/remote'
+import { REMOTE_REFUSED_CODE, makeKey } from '../src/shared/remote'
 import { RemoteServer, bearerToken, sameToken, waitAfter } from '../src/main/remote-server'
 import { accessFor, type ExternalGrant } from '../src/main/tab-ownership'
-import { createRemoteTools } from '../src/main/remote-tools'
+import { createRemoteTools, type RemoteToolSession } from '../src/main/remote-tools'
 import { RemoteMcpClient, replyIsError, replyText } from './fixtures/remote-mcp-client'
 
 const tab = (id: number, profileId: string | null, extra: Partial<TabInfo> = {}): TabInfo => ({
@@ -291,3 +291,60 @@ test('a caller that keeps sending wrong keys waits, even with the right key', as
   }
 })
 
+test('per-device keys: each opens its own sessions, and revoking one closes only those', async () => {
+  const keyA = makeKey({ id: 'key-a', name: 'Laptop', token: 'token-a', now: 1 })
+  const keyB = makeKey({ id: 'key-b', name: 'Phone', token: 'token-b', now: 2 })
+  const used: Array<{ keyId: string; ip: string }> = []
+  const openedWith: string[] = []
+  const closed: string[] = []
+  const server = new RemoteServer({
+    keys: () => [keyA, keyB],
+    allowedOrigins: () => [],
+    open: (_client, sessionId, keyId): RemoteToolSession => {
+      openedWith.push(`${keyId}:${sessionId}`)
+      return {
+        listTools: () => [],
+        callTool: async () => 'ok',
+        close: async () => {
+          closed.push(sessionId)
+        }
+      }
+    },
+    log: () => {},
+    used: (keyId, ip) => used.push({ keyId, ip })
+  })
+  const port = await server.listen(0)
+  try {
+    const url = `http://127.0.0.1:${port}/mcp`
+    const a = new RemoteMcpClient(url, 'token-a')
+    const b = new RemoteMcpClient(url, 'token-b')
+    const aAgain = new RemoteMcpClient(url, 'token-a')
+    assert.equal((await a.initialize()).status, 200)
+    assert.equal((await b.initialize()).status, 200)
+    assert.equal((await aAgain.initialize()).status, 200)
+    assert.equal(server.size, 3)
+    assert.equal(server.sizeOf('key-a'), 2)
+    assert.equal(server.sizeOf('key-b'), 1)
+    assert.equal(openedWith.some((entry) => entry.startsWith('key-b:')), true)
+    assert.equal(openedWith.filter((entry) => entry.startsWith('key-a:')).length, 2)
+    assert.deepEqual(
+      used.map((entry) => entry.keyId).sort(),
+      ['key-a', 'key-a', 'key-b']
+    )
+    assert.equal(used.every((entry) => entry.ip.length > 0), true)
+
+    // Revoking key B ends its session and leaves A's sessions working.
+    await server.closeSessions('key-b')
+    assert.equal(server.size, 2)
+    assert.equal(server.sizeOf('key-a'), 2)
+    assert.equal(closed.length, 1)
+    assert.equal((await b.request('tools/list')).status, 404)
+    assert.equal((await a.request('tools/list')).status, 200)
+    assert.equal((await aAgain.request('tools/list')).status, 200)
+
+    // A key not in the list is refused, even with the right shape.
+    assert.equal((await new RemoteMcpClient(url, 'token-c').initialize()).status, 401)
+  } finally {
+    await server.close()
+  }
+})

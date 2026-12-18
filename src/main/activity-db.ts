@@ -140,6 +140,93 @@ CREATE INDEX IF NOT EXISTS notes_time ON notes (started_at);
 CREATE INDEX IF NOT EXISTS notes_thread ON notes (thread_id);
 `
 
+/**
+ * The schema version this build writes. A file without a version is either brand new (SCHEMA made it
+ * whole) or one made before versions existed; the old one takes every step since version 1.
+ */
+export const ACTIVITY_SCHEMA_VERSION = 2
+
+/** One step from `n - 1` to `n`. Steps are idempotent so an unversioned old file upgrades safely. */
+type ActivityMigration = (database: SqliteDatabase) => void
+
+const hasColumn = (database: SqliteDatabase, table: string, column: string): boolean => {
+  const rows = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>
+  return rows.some((row) => row.name === column)
+}
+
+/**
+ * What takes a file made at version `n - 1` to `n`, run after SCHEMA: SCHEMA makes a new file at
+ * ACTIVITY_SCHEMA_VERSION whole, but its `IF NOT EXISTS` passes over a table that is already there,
+ * so a column added later reaches older files only here (and SCHEMA's indexes name no such column).
+ */
+const ACTIVITY_MIGRATIONS: Record<number, ActivityMigration> = {
+  2: (database) => {
+    if (!hasColumn(database, 'blocks', 'retry_at')) {
+      database.exec('ALTER TABLE blocks ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0')
+    }
+  }
+}
+
+const hasTables = (database: SqliteDatabase): boolean => {
+  const row = database
+    .prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .get() as { count?: unknown } | undefined
+  return Number(row?.count ?? 0) > 0
+}
+
+const readMeta = (database: SqliteDatabase, key: string): string => {
+  const row = database.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value?: unknown } | undefined
+  return typeof row?.value === 'string' ? row.value : ''
+}
+
+/** The version the file says it was written with; 0 when it has no meta table or no version yet. */
+const storedVersion = (database: SqliteDatabase): number => {
+  const meta = database
+    .prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'meta'")
+    .get() as { count?: unknown } | undefined
+  if (Number(meta?.count ?? 0) === 0) return 0
+  const stored = Number(readMeta(database, 'schema'))
+  return Number.isInteger(stored) && stored > 0 ? stored : 0
+}
+
+const writeMeta = (database: SqliteDatabase, key: string, value: string): void => {
+  database
+    .prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(key, value)
+}
+
+/**
+ * Bring a file up to ACTIVITY_SCHEMA_VERSION, one step at a time, in one transaction.
+ *
+ * A new file has no version yet and SCHEMA already built it whole, so it starts at the current
+ * version. An older file without a version (made before versions existed) starts at 1 and runs the
+ * steps since. A file from a newer build is refused rather than written with a schema this build
+ * does not understand - its data stays on disk untouched for the build that made it.
+ */
+const migrate = (database: SqliteDatabase, existed: boolean, stored: number): void => {
+  const known = stored > 0
+  const from = known ? stored : existed ? 1 : ACTIVITY_SCHEMA_VERSION
+  if (from === ACTIVITY_SCHEMA_VERSION) {
+    if (!known) writeMeta(database, 'schema', String(ACTIVITY_SCHEMA_VERSION))
+    return
+  }
+  database.exec('BEGIN')
+  try {
+    for (let next = from + 1; next <= ACTIVITY_SCHEMA_VERSION; next++) {
+      ACTIVITY_MIGRATIONS[next]?.(database)
+    }
+    writeMeta(database, 'schema', String(ACTIVITY_SCHEMA_VERSION))
+    database.exec('COMMIT')
+  } catch (error) {
+    try {
+      database.exec('ROLLBACK')
+    } catch {
+      /* a rollback that cannot run leaves the file as the failed step found it */
+    }
+    throw error
+  }
+}
+
 /** How many trace rows one database keeps before the oldest are dropped. */
 const MAX_VISITS = 20_000
 
@@ -724,15 +811,28 @@ export class ActivityDb {
       this.reason = '这个运行时里没有 node:sqlite，活动痕迹暂时不可用'
       return null
     }
+    let database: SqliteDatabase | null = null
     try {
       mkdirSync(dirname(this.file), { recursive: true })
-      const database = new module.DatabaseSync(this.file)
+      database = new module.DatabaseSync(this.file)
+      const existed = hasTables(database)
+      const stored = storedVersion(database)
+      // Checked before SCHEMA runs, so a newer build's file is not even given tables it did not have.
+      if (stored > ACTIVITY_SCHEMA_VERSION) {
+        throw new Error(`活动痕迹库版本 ${stored} 比当前程序支持的 ${ACTIVITY_SCHEMA_VERSION} 新，未改动`)
+      }
       database.exec(SCHEMA)
+      migrate(database, existed, stored)
       database.exec('PRAGMA journal_mode = WAL')
       database.exec('PRAGMA synchronous = NORMAL')
       this.database = database
       return database
     } catch (error) {
+      try {
+        database?.close()
+      } catch {
+        /* a handle that cannot close is the same broken handle that could not migrate */
+      }
       this.reason = existsSync(this.file)
         ? `活动痕迹库无法打开（${this.file}）：${error instanceof Error ? error.message : String(error)}；文件已保留`
         : `活动痕迹库无法创建（${this.file}）：${error instanceof Error ? error.message : String(error)}`
