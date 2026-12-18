@@ -245,7 +245,7 @@ export function RemoteSettings(): ReactElement {
 
           {warning ? (
             <div className="profiles-row">
-              <span className="profiles-danger">{t('remote.warning')}</span>
+              <span className="profiles-warning">{t('remote.warning')}</span>
               <label>
                 <input checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} type="checkbox" />
                 {t('remote.warningConfirm')}
@@ -282,9 +282,9 @@ export function RemoteSettings(): ReactElement {
                       </div>
                       {key.newIp !== null ? (
                         <div className="profiles-row">
-                          <span className="profiles-danger">{fillRemoteCopy(k.newIp, { ip: key.newIp })}</span>
+                          <span className="profiles-warning">{fillRemoteCopy(k.newIp, { ip: key.newIp })}</span>
                           <button
-                            className="profiles-button"
+                            className="ghost"
                             disabled={busy}
                             onClick={() => void run(() => window.aster.remote.dismissNewIp(key.id))}
                             type="button"
@@ -296,18 +296,18 @@ export function RemoteSettings(): ReactElement {
                       <div className="remote-actions">
                         <input
                           aria-label={key.name}
-                          className="remote-key"
+                          className="field-control remote-key"
                           readOnly
                           type={keySecrets[key.id] !== undefined ? 'text' : 'password'}
                           value={keySecrets[key.id] ?? '••••••••••••••••••••••••••••'}
                         />
-                        <button className="profiles-button" disabled={busy} onClick={() => void revealKey(key.id)} type="button">
+                        <button className="ghost" disabled={busy} onClick={() => void revealKey(key.id)} type="button">
                           {keySecrets[key.id] !== undefined ? k.hide : k.show}
                         </button>
-                        <button className="profiles-button" disabled={busy} onClick={() => void copyKey(key.id)} type="button">
+                        <button className="ghost" disabled={busy} onClick={() => void copyKey(key.id)} type="button">
                           {copied === key.id ? k.copied : k.copy}
                         </button>
-                        <button className="profiles-danger" disabled={busy} onClick={() => void revokeKey(key.id, key.name)} type="button">
+                        <button className="ghost profiles-danger" disabled={busy} onClick={() => void revokeKey(key.id, key.name)} type="button">
                           {k.revoke}
                         </button>
                       </div>
@@ -317,8 +317,8 @@ export function RemoteSettings(): ReactElement {
                 {newKey !== null ? (
                   <div className="profiles-row">
                     <span>{k.keyNew}</span>
-                    <input aria-label={k.keyNew} className="remote-key" readOnly type="text" value={newKey.token} />
-                    <button className="profiles-button" onClick={() => void copy(newKey.token, 'new-key')} type="button">
+                    <input aria-label={k.keyNew} className="field-control remote-key" readOnly type="text" value={newKey.token} />
+                    <button className="ghost" onClick={() => void copy(newKey.token, 'new-key')} type="button">
                       {copied === 'new-key' ? k.copied : k.copy}
                     </button>
                   </div>
@@ -326,18 +326,19 @@ export function RemoteSettings(): ReactElement {
                 <div className="remote-actions">
                   <input
                     aria-label={k.nameLabel}
+                    className="field-control"
                     onChange={(event) => setKeyName(event.target.value)}
                     placeholder={k.namePlaceholder}
                     value={keyName}
                   />
-                  <button className="profiles-button" disabled={busy} onClick={() => void addKey()} type="button">
+                  <button className="ghost" disabled={busy} onClick={() => void addKey()} type="button">
                     {k.add}
                   </button>
                 </div>
                 <div className="profiles-row">
                   <span className="profiles-count">{k.rotateHint}</span>
                   <button
-                    className="profiles-danger"
+                    className="ghost profiles-danger"
                     disabled={busy}
                     onClick={() => void run(async () => {
                       setNewKey(null)
@@ -355,10 +356,10 @@ export function RemoteSettings(): ReactElement {
                 <div className="field">
                   <span title={t('remote.snippetHint', { url: snippetBase })}>{t('remote.snippet')}</span>
                   <div className="remote-actions">
-                    <button className="profiles-button" onClick={() => void copySnippet('claude')} type="button">
+                    <button className="ghost" onClick={() => void copySnippet('claude')} type="button">
                       {copied === 'claude' ? t('remote.copied') : t('remote.snippetClaude')}
                     </button>
-                    <button className="profiles-button" onClick={() => void copySnippet('json')} type="button">
+                    <button className="ghost" onClick={() => void copySnippet('json')} type="button">
                       {copied === 'json' ? t('remote.copied') : t('remote.snippetJson')}
                     </button>
                   </div>
@@ -368,10 +369,10 @@ export function RemoteSettings(): ReactElement {
 
               <div className="profiles-row">
                 <span className="profiles-count">{t('remote.sessions', { count: state.sessions })}</span>
-                <button className="profiles-button" disabled={busy || state.sessions === 0} onClick={() => void run(() => window.aster.remote.disconnectAll())} type="button">
+                <button className="ghost" disabled={busy || state.sessions === 0} onClick={() => void run(() => window.aster.remote.disconnectAll())} type="button">
                   {t('remote.disconnectAll')}
                 </button>
-                <button className="profiles-danger" disabled={busy} onClick={() => void run(() => window.aster.remote.turnOff())} type="button">
+                <button className="ghost profiles-danger" disabled={busy} onClick={() => void run(() => window.aster.remote.turnOff())} type="button">
                   {t('remote.stop')}
                 </button>
               </div>
@@ -418,7 +419,7 @@ export function RemoteSettings(): ReactElement {
 
           {!state.enabled ? (
             <button
-              className="profiles-button"
+              className="primary"
               disabled={busy}
               onClick={() => void run(async () => {
                 const next = await window.aster.remote.setTunnel({

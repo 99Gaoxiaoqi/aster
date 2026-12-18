@@ -24,15 +24,20 @@ const source = (relative: string): string => readFileSync(join(ROOT, relative), 
 
 const css = (): string => source('src/renderer/src/styles.css')
 
-/** The declaration block of one selector, matched exactly so `.skills-tab` cannot borrow `.skills-tabs`. */
+/** The declaration block of one selector, matched as one whole comma-separated part so `.skills-tab`
+ *  cannot borrow `.skills-tabs` and a shared rule (`.ghost, .primary, .field-control {`) is still found. */
 const block = (text: string, selector: string): string => {
-  const at = text.indexOf(selector + ' {')
-  assert.ok(at >= 0, `no rule for ${selector}`)
-  return text.slice(at, text.indexOf('}', at))
+  const bare = text.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const [, selectors, body] of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (selectors.split(',').some((part) => part.trim().replace(/\s+/g, ' ') === selector)) return body
+  }
+  assert.fail(`no rule for ${selector}`)
+  return ''
 }
 
 test('the three skills controls answer the pointer the way the rows above them do', () => {
   const text = css()
+  const bare = text.replace(/\/\*[\s\S]*?\*\//g, '')
   const row = block(text, '.skills-item:hover')
   assert.match(row, /var\(--wash\)/, 'the row hover changed its colour token, so the buttons below are stale')
 
@@ -47,7 +52,6 @@ test('the three skills controls answer the pointer the way the rows above them d
   // No rule may repaint a primary button's background on hover: it has one fill, and hover brightens it.
   // Comments carry the word `primary` too, and a comment is not a selector: strip them before scanning,
   // or this check reports prose as a rule (which is how it failed the first time it ran).
-  const bare = text.replace(/\/\*[\s\S]*?\*\//g, '')
   const repaints = [...bare.matchAll(/([^{}]*:hover[^{}]*)\{([^}]*)\}/g)].filter(([, selector, body]) => {
     const reachesPrimary = selector.split(',').some((part) => /primary/.test(part) && !/:not\(\s*\.primary\s*\)/.test(part))
     return reachesPrimary && /background:/.test(body)

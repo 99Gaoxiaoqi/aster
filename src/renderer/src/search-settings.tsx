@@ -94,7 +94,7 @@ export function SearchSettings(): ReactElement {
       </label>
       <div className="provider-actions">
         <button
-          className="primary"
+          className="ghost"
           disabled={busy || draft.trim() === ''}
           onClick={() => void run(() => window.aster.search.connect(provider, draft))}
           type="button"
@@ -103,7 +103,7 @@ export function SearchSettings(): ReactElement {
         </button>
         {connected ? (
           <button
-            className="skills-button"
+            className="ghost"
             disabled={busy}
             onClick={() => void run(() => window.aster.search.disconnect(provider))}
             type="button"

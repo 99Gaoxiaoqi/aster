@@ -308,7 +308,7 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
           {tab === 'mine' ? (
             <input
               aria-label={t('skills.filter')}
-              className="skills-input skills-page-search"
+              className="field-control skills-page-search"
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t('skills.filter')}
               value={query}
@@ -400,7 +400,7 @@ export function SkillsPage({ onRecord }: { onRecord: () => void }): ReactElement
           {creating !== null ? (
             <div className="skills-editor">
               <input
-                className="skills-input"
+                className="field-control"
                 onChange={(event) => setCreating((current) => current === null ? null : { ...current, name: event.target.value })}
                 placeholder={t('skills.newName')}
                 value={creating.name}

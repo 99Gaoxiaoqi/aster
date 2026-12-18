@@ -21,17 +21,19 @@ export function Toggle(props: {
   onChange: (next: boolean) => void
 }): ReactElement {
   return (
-    <button
-      aria-checked={props.checked}
-      aria-label={props.label}
-      className={`switch${props.checked ? ' on' : ''}`}
-      disabled={props.disabled}
-      onClick={() => props.onChange(!props.checked)}
-      role="switch"
-      type="button"
-    >
-      <span className="switch-knob" />
-    </button>
+    <span className="switch-hit">
+      <button
+        aria-checked={props.checked}
+        aria-label={props.label}
+        className={`switch${props.checked ? ' on' : ''}`}
+        disabled={props.disabled}
+        onClick={() => props.onChange(!props.checked)}
+        role="switch"
+        type="button"
+      >
+        <span className="switch-knob" />
+      </button>
+    </span>
   )
 }
 

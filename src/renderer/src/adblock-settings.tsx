@@ -127,7 +127,7 @@ export function AdblockSettings(): ReactElement {
         ))}
         {state.subscriptions.lists.length > 0 ? (
           <div className="adblock-row">
-            <button type="button" className="adblock-button" onClick={refreshLists}>
+            <button type="button" className="ghost" onClick={refreshLists}>
               {t('adblock.refreshLists')}
             </button>
             <span className="adblock-status">
@@ -141,7 +141,7 @@ export function AdblockSettings(): ReactElement {
 
       <div className="adblock-row">
         <input
-          className="adblock-input"
+          className="field-control"
           value={draft}
           placeholder={t('adblock.sitePlaceholder')}
           onChange={(event) => setDraft(event.target.value)}
@@ -149,7 +149,7 @@ export function AdblockSettings(): ReactElement {
             if (event.key === 'Enter') addSite()
           }}
         />
-        <button type="button" className="adblock-button" onClick={addSite}>
+        <button type="button" className="ghost" onClick={addSite}>
           {t('adblock.addException')}
         </button>
       </div>
@@ -158,7 +158,7 @@ export function AdblockSettings(): ReactElement {
         {state.allowlist.map((site) => (
           <li key={site} className="adblock-item">
             <span>{site}</span>
-            <button type="button" className="adblock-remove" onClick={() => removeSite(site)}>
+            <button type="button" className="ghost" onClick={() => removeSite(site)}>
               {t('adblock.remove')}
             </button>
           </li>

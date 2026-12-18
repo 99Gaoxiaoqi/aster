@@ -125,7 +125,7 @@ export function ExtensionsSettings(): ReactElement {
     <section aria-label={t('extension.section')} className="extensions-settings">
       <div className="extensions-toolbar">
         <button
-          className="extensions-button"
+          className="ghost"
           data-disabled-reason={addUnavailableReason}
           disabled={!available || busy !== null}
           onClick={() => run(() => window.aster.extensions.loadUnpacked(), 'load')}
@@ -134,7 +134,7 @@ export function ExtensionsSettings(): ReactElement {
           {t('extension.loadUnpacked')}
         </button>
         <button
-          className="extensions-button"
+          className="ghost"
           data-disabled-reason={addUnavailableReason}
           disabled={!available || busy !== null}
           onClick={() => run(() => window.aster.extensions.installFile(), 'file')}
@@ -187,7 +187,7 @@ export function ExtensionsSettings(): ReactElement {
                 <span>{extension.enabled ? t('extension.on') : t('extension.disabled')}</span>
               </label>
               <button
-                className="extensions-button"
+                className="ghost"
                 disabled={busy !== null}
                 onClick={() =>
                   run(() => window.aster.extensions.setPinned(extension.id, !extension.pinned), extension.id)
@@ -198,7 +198,7 @@ export function ExtensionsSettings(): ReactElement {
               </button>
               {extension.hasOptions ? (
                 <button
-                  className="extensions-button"
+                  className="ghost"
                   onClick={() => void window.aster.extensions.openOptions(extension.id)}
                   type="button"
                 >
@@ -207,7 +207,7 @@ export function ExtensionsSettings(): ReactElement {
               ) : null}
               {extension.unpacked === undefined ? null : (
                 <button
-                  className="extensions-button"
+                  className="ghost"
                   disabled={busy !== null}
                   onClick={() => run(() => window.aster.extensions.reload(extension.id), extension.id)}
                   type="button"
@@ -220,7 +220,7 @@ export function ExtensionsSettings(): ReactElement {
                   {/* Removing an extension deletes the data it stored; the second press is the one
                       that does it, and the first only names what is about to go. */}
                   <button
-                    className="extensions-remove"
+                    className="ghost"
                     disabled={busy !== null}
                     onClick={() => run(() => window.aster.extensions.remove(extension.id), extension.id)}
                     type="button"
@@ -228,7 +228,7 @@ export function ExtensionsSettings(): ReactElement {
                     {t('extension.removeConfirm', { name: extension.name })}
                   </button>
                   <button
-                    className="extensions-button"
+                    className="ghost"
                     disabled={busy !== null}
                     onClick={() => setConfirmRemoveId(null)}
                     type="button"
@@ -238,7 +238,7 @@ export function ExtensionsSettings(): ReactElement {
                 </>
               ) : (
                 <button
-                  className="extensions-remove"
+                  className="ghost"
                   disabled={busy !== null}
                   onClick={() => setConfirmRemoveId(extension.id)}
                   type="button"

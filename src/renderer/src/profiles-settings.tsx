@@ -125,7 +125,7 @@ export function ProfilesSettings(): ReactElement {
                 }}
               >
                 <input
-                  className="profiles-input"
+                  className="field-control"
                   aria-label={t('profiles.renameNamed', { name: profile.name })}
                   autoFocus
                   value={editing.value}
@@ -139,7 +139,7 @@ export function ProfilesSettings(): ReactElement {
                     }
                   }}
                 />
-                <button type="submit" className="profiles-button" disabled={busy}>
+                <button type="submit" className="ghost" disabled={busy}>
                   {t('profiles.save')}
                 </button>
               </form>
@@ -152,7 +152,7 @@ export function ProfilesSettings(): ReactElement {
                 <span className="profiles-count">{t('profiles.spaceCount', { count: profile.spaceCount })}</span>
                 <button
                   type="button"
-                  className="profiles-button"
+                  className="ghost"
                   aria-label={t('profiles.renameNamed', { name: profile.name })}
                   disabled={busy}
                   onClick={() => setEditing({ id: profile.id, value: profile.name })}
@@ -163,21 +163,21 @@ export function ProfilesSettings(): ReactElement {
                   <>
                     <button
                       type="button"
-                      className="profiles-danger"
+                      className="ghost profiles-danger"
                       aria-label={t('profiles.deleteNamed', { name: profile.name })}
                       disabled={busy}
                       onClick={() => void remove(profile.id)}
                     >
                       {t('profiles.deleteConfirm', { count: profile.spaceCount })}
                     </button>
-                    <button type="button" className="profiles-button" disabled={busy} onClick={() => setConfirming(null)}>
+                    <button type="button" className="ghost" disabled={busy} onClick={() => setConfirming(null)}>
                       {t('profiles.cancel')}
                     </button>
                   </>
                 ) : (
                   <button
                     type="button"
-                    className="profiles-danger"
+                    className="ghost profiles-danger"
                     aria-label={t('profiles.deleteNamed', { name: profile.name })}
                     disabled={busy}
                     onClick={() => setConfirming(profile.id)}
@@ -199,13 +199,13 @@ export function ProfilesSettings(): ReactElement {
         }}
       >
         <input
-          className="profiles-input"
+          className="field-control"
           aria-label={t('profiles.create')}
           placeholder={t('profiles.newPlaceholder')}
           value={newName}
           onChange={(event) => setNewName(event.target.value)}
         />
-        <button type="submit" className="profiles-button" disabled={busy}>
+        <button type="submit" className="ghost" disabled={busy}>
           {t('profiles.create')}
         </button>
       </form>

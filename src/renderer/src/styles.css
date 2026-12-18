@@ -903,7 +903,6 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skills-row { display: flex; align-items: center; gap: var(--row-gap); }
 .skills-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .skills-empty { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
-.skills-input { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); outline: none; }
 .skills-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .skills-item { display: flex; align-items: center; justify-content: space-between; gap: var(--row-gap); width: 100%; padding: 8px; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
 .skills-item:hover { background: var(--wash); }
@@ -989,7 +988,6 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .permissions-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .permissions-item { display: flex; align-items: center; gap: var(--row-gap); padding: 8px; border-radius: var(--radius-sm); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
 .permissions-age { flex: 1; color: var(--ink-muted); }
-.permissions-revoke { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 
 /* Adblock settings block. Rules only where the element needs them: the lists and inputs reuse the
    page's existing rows, so a change there moves this too. No colour literals - the palette is the
@@ -997,11 +995,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .adblock-settings { display: flex; flex-direction: column; gap: var(--row-gap); padding: 16px 0; }
 .adblock-row { display: flex; align-items: center; gap: var(--row-gap); font-size: calc(13px * var(--font-scale)); }
 .adblock-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
-.adblock-input { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); outline: none; }
-.adblock-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .adblock-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .adblock-item { display: flex; align-items: center; justify-content: space-between; gap: var(--row-gap); padding: 8px; border-radius: var(--radius-sm); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
-.adblock-remove { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .adblock-empty { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 
 /* One 36px row, aligned with the list below: 12px inset, 12px between 28px buttons, 16px icons.
@@ -1430,7 +1425,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .grant-section .ghost { height: 28px; padding: 0 var(--pad-row); font-size: calc(12px * var(--font-scale)); }
 
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.ghost, .primary {
+.ghost, .primary, .field-control {
   height: 34px; padding: 0 12px;
   border-radius: var(--radius-md); font-size: calc(13px * var(--font-scale)); font-weight: 600;
 }
@@ -1439,6 +1434,24 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .primary { border: 0; color: var(--accent-ink); background: var(--accent); }
 /* The filled action had no pointer feedback of its own: every other control changes on hover. */
 .primary:hover:not(:disabled) { filter: brightness(1.06); }
+/* Standalone settings inputs carry the `.field` skin at the 34px button box they stand beside in a
+   row: profile name, site exception, remote key, skills filter. */
+.field-control {
+  flex: 1; min-width: 0;
+  border: 1px solid var(--separator);
+  background: var(--wash); color: var(--ink);
+  font-weight: 400; outline: 0;
+}
+.field-control:focus { border-color: var(--accent-line); }
+.field-textarea {
+  flex: 1; min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--separator); border-radius: var(--radius-md);
+  background: var(--wash); color: var(--ink); outline: 0;
+  font-size: calc(13px * var(--font-scale)); line-height: 1.5;
+  resize: vertical;
+}
+.field-textarea:focus { border-color: var(--accent-line); }
 /* Native checkboxes and radios take the app's accent rather than the platform blue, so the import and
    permission forms read as one surface. */
 input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margin: 0 4px 0 0; vertical-align: middle; }
@@ -1604,20 +1617,9 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
   font-size: calc(13px * var(--font-scale));
 }
 
-.key-value, .key-reset {
-  font-size: calc(12px * var(--font-scale));
-  color: var(--ink-muted);
-  background: var(--surface-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 4px 12px;
-}
-
-.key-reset {
-  color: var(--accent);
-  border: 0;
-  padding: 4px 8px;
-}
+/* The chord reads as a key, not as a sentence: monospace inside the 34px ghost button. */
+.key-capture { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 400; }
+.key-reset { color: var(--accent); border-color: transparent; }
 
 /* Clearing rows: one per kind, stacked, because each one carries a sentence about its cost. */
 .clear-list {
@@ -2017,14 +2019,13 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .profiles-count { color: var(--ink-muted); }
 .profiles-edit, .profiles-new { display: flex; align-items: center; gap: 8px; }
 .profiles-new { margin-top: 4px; }
-.profiles-input { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
-.profiles-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
-.profiles-danger { max-width: 70%; padding: 4px 8px; border: 1px solid var(--danger-surface); border-radius: var(--radius-sm); background: transparent; color: var(--danger-text); font-size: calc(12px * var(--font-scale)); cursor: pointer; text-align: left; white-space: normal; }
-.profiles-button:disabled, .profiles-danger:disabled { opacity: .55; cursor: default; }
+.ghost.profiles-danger { color: var(--danger-text); border-color: var(--danger-surface); max-width: 70%; text-align: left; white-space: normal; }
+.profiles-warning { max-width: 70%; padding: 4px 8px; border: 1px solid var(--danger-surface); border-radius: var(--radius-sm); background: transparent; color: var(--danger-text); font-size: calc(12px * var(--font-scale)); text-align: left; white-space: normal; }
+.profiles-settings > .primary { align-self: flex-start; }
 
 /* Remote access: the key row, its three actions, and the setup to paste. */
 .remote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.remote-key { flex: 1; min-width: 180px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: calc(12px * var(--font-scale)); }
+.remote-key { min-width: 180px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .remote-keys { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
 .remote-key-row { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); }
 .remote-key-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -2335,23 +2336,32 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .toolbar-icon { width: 16px; height: 16px; }
 
 /* A switch, not a pair of words: the state is the shape of the control, so there is no On/Off copy to
-   keep in step with the action. Same 24px control height as the buttons beside it. */
+   keep in step with the action. The track stays 36x20; the `.switch-hit` wrapper holds that slot in the
+   row while the button is inset to a 44x44 hit region, so neither the visual nor the row rhythm moves. */
+.switch-hit { position: relative; flex: none; display: inline-flex; width: 36px; height: 20px; }
 .switch {
-  flex: none;
-  position: relative;
-  width: 36px;
-  height: 20px;
+  position: absolute;
+  inset: -12px -4px;
   padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-lg);
+  transition: transform var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
+}
+.switch::before {
+  content: '';
+  position: absolute;
+  inset: 12px 4px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--control-track);
-  transition: transform var(--motion-hover) var(--motion-ease), background-color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
+  transition: background-color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease);
 }
-.switch.on { background: var(--accent); border-color: var(--accent); }
+.switch.on::before { background: var(--accent); border-color: var(--accent); }
 .switch-knob {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 14px;
+  left: 6px;
   width: 14px;
   height: 14px;
   border-radius: 50%;
@@ -2425,7 +2435,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-settings-default { color: var(--accent); font-size: calc(12px * var(--font-scale)); }
 .engine-settings-about { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.5; }
 .engine-settings-choose { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.engine-settings-model { flex: 1 1 auto; min-width: 0; max-width: 100%; padding: 4px 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--wash); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
+.engine-settings-model { flex: 1 1 auto; min-width: 0; max-width: 100%; }
 .engine-settings-model:focus { border-color: var(--accent-line); outline: 0; }
 .engine-settings-model option { color: var(--ink); background: var(--surface); }
 .engine-settings-use { flex: 0 0 auto; margin-left: auto; }
@@ -2517,10 +2527,6 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
    gap taken from the ladder rather than a new number. */
 .extensions-settings { display: flex; flex-direction: column; gap: var(--row-gap); padding: 16px 0; }
 .extensions-toolbar { display: flex; flex-wrap: wrap; gap: var(--row-gap); }
-.extensions-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
-.extensions-button:disabled { color: var(--ink-faint); cursor: default; }
-.extensions-remove { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
-.extensions-remove:disabled { color: var(--ink-faint); cursor: default; }
 .extensions-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .extensions-empty { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .extensions-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -3055,7 +3061,7 @@ a:focus-visible,
   resize: vertical;
 }
 .settings-pane .field > textarea:focus { border-color: var(--accent-line); }
-.settings-pane .field > .switch { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
+.settings-pane .field > .switch-hit { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
 /* The last row before the card's edge needs no extra padding from the card's own bottom. */
 .settings-card > :last-child { margin-bottom: 0; }
 
@@ -3110,7 +3116,9 @@ a:focus-visible,
    inputs and selects; without this the boolean rows in the clear-data list were 345px pale slabs.
    Checkbox rows keep their label text in the same block so the box and its sentence share a line. */
 .field input[type='checkbox'],
-.field input[type='radio'] {
+.field input[type='radio'],
+.settings-pane input[type='checkbox'],
+.settings-pane input[type='radio'] {
   width: 16px; height: 16px;
   margin: 0 4px 0 0;
   padding: 0;
@@ -3180,8 +3188,8 @@ a:focus-visible,
 .signins-who { color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .signins-meta { display: flex; gap: 12px; color: var(--ink-muted); }
 .signins-actions { display: flex; gap: 4px; flex: none; }
-.signins-button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
-.signins-remove { color: var(--danger-text); }
+.signins-view > .ghost { align-self: flex-start; }
+.signins-remove, .signins-remove:hover:not(:disabled) { color: var(--danger-text); }
 
 /* The opening beat.   A tab paints in one frame, so without this the page is already finished the instant it
    appears - the one moment somebody is looking is the one moment nothing happens. Two stroked rings expand
