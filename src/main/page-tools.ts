@@ -144,7 +144,7 @@ export class PageTools {
   async screenshotTab(id?: number): Promise<TabScreenshotResult> {
     const record = this.port.record(id)
     if (!record || !this.port.accessibleToAgent(record.id)) {
-      throw new Error('The agent may capture only its active tab or its own agent tabs.')
+      throw new Error('The agent may capture any non-private tab in this browser.')
     }
     const image = await record.webContents.capturePage()
     const dataUrl = image.toDataURL()

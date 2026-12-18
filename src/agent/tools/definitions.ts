@@ -52,7 +52,7 @@ export const TOOL_FUNCTIONS: ToolFunction[] = [
   },
   {
     name: 'list_tabs',
-    description: 'List the active browser tab and all Aster agent tabs.',
+    description: "List the browser tabs you can use: the user's open tabs across Profiles (each tagged with its Profile) and your own agent tabs.",
     parameters: { type: 'object', properties: {}, additionalProperties: false }
   },
   {

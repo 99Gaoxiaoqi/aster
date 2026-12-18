@@ -472,7 +472,7 @@ const DOOR_CALLERS: Array<{ door: string; sites: number }> = [
   { door: 'attachChat', sites: 9 },
   { door: 'patchChat', sites: 2 },
   { door: 'adoptTranscript', sites: 1 },
-  { door: 'appendMessage', sites: 3 },
+  { door: 'appendMessage', sites: 4 },
   { door: 'patchMessage', sites: 2 },
   { door: 'patchUnchecked', sites: 2 }
 ]

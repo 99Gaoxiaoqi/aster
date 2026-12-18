@@ -29,6 +29,7 @@ import type {
 import type { SearchConfig } from './search'
 import type { SelectionTaskRequest } from './selection-card'
 import type { SkillSchedule } from './skill-file'
+import type { BrowserNote } from './browser-note'
 
 export type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: string }
 
@@ -64,6 +65,7 @@ export type MainToAgent =
   | { type: 'call'; id: number; method: 'queueRemove'; params: { id: string } }
   | { type: 'call'; id: number; method: 'retry'; params: undefined }
   | { type: 'call'; id: number; method: 'state'; params: undefined }
+  | { type: 'call'; id: number; method: 'note'; params: { note: BrowserNote } }
   | { type: 'call'; id: number; method: 'chats'; params: undefined }
   | { type: 'call'; id: number; method: 'tabOwners'; params: undefined }
   | { type: 'call'; id: number; method: 'refreshEngines'; params: undefined }

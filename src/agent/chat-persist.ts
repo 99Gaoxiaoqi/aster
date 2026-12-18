@@ -5,12 +5,13 @@
  * appended directly (skill cards) are appended as standalone entries. A background chat has no shell
  * mirror, so it only updates its own record and never touches the foreground's.
  */
+import type { BrowserNote } from '../shared/browser-note'
 import type { AgentMessage } from '../shared/types'
 import type { EngineSelection } from '../shared/engines'
 import type { AsterPiEventMapper } from './pi/events'
 import { appendRowsToFileSync, standaloneRowData } from './pi/chat-files'
 import type { PiChatRecord } from './pi/chat-sessions'
-import { adoptTranscript } from './session-owner'
+import { adoptTranscript, appendMessage } from './session-owner'
 import type { ChatRuntime } from './chat-runtime'
 
 export interface ChatPersistHost {
@@ -81,5 +82,24 @@ export function createChatPersist(host: ChatPersistHost) {
     }
   }
 
-  return { persistChat, persistRuntimeChat }
+  const appendBrowserNote = (note: BrowserNote, emitState: () => void): void => {
+    const chat = host.shell().chat
+    if (chat === null || chat.readOnly === true) return
+    const at = Date.now()
+    const row: AgentMessage = {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      text: '',
+      kind: 'browser-note',
+      result: note,
+      status: 'done',
+      startedAt: at,
+      endedAt: at
+    }
+    appendMessage(row)
+    persistChat()
+    emitState()
+  }
+
+  return { persistChat, persistRuntimeChat, appendBrowserNote }
 }
