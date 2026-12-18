@@ -19,6 +19,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { InstalledExtension } from '../../shared/extensions'
+import { EMPTY_SET, isEmpty, type PermissionSet } from '../../shared/extension-permissions'
 import { readJsonFile, writeJsonFileAtomic } from '../store-file'
 
 import type { ManagedRow } from './management'
@@ -266,7 +267,7 @@ export class ExtensionManager {
    * finds it, with their edits.
    */
   async uninstall(id: string): Promise<void> {
-    const { disabled, unpacked, pinned } = this.saved()
+    const { disabled, unpacked, pinned, granted } = this.saved()
     const folder = unpacked[id]
     if (folder === undefined && this.options.removeStorePackage !== undefined) {
       // A store install: its folder is the library's to delete, which is why it is injected.
@@ -283,7 +284,8 @@ export class ExtensionManager {
     if (this.loaded(id) !== undefined) this.session.extensions.removeExtension(id)
     const { [id]: _off, ...withoutOff } = disabled
     const { [id]: _folder, ...withoutFolder } = unpacked
-    this.update({ disabled: withoutOff, unpacked: withoutFolder, pinned: pinned.filter((other) => other !== id) })
+    const { [id]: _granted, ...withoutGranted } = granted
+    this.update({ disabled: withoutOff, unpacked: withoutFolder, pinned: pinned.filter((other) => other !== id), granted: withoutGranted })
     this.options.removed?.(id)
   }
 
@@ -291,6 +293,25 @@ export class ExtensionManager {
   has(id: string): boolean {
     const { disabled, unpacked } = this.saved()
     return this.loaded(id) !== undefined || id in disabled || id in unpacked
+  }
+
+
+  /** Optional permissions the user allowed for one extension. */
+  granted(id: string): PermissionSet {
+    return this.saved().granted[id] ?? EMPTY_SET
+  }
+
+  /** Persist an extension's optional grants; empty removes the record. */
+  setGranted(id: string, granted: PermissionSet): void {
+    const next = { ...this.saved().granted }
+    if (isEmpty(granted)) delete next[id]
+    else next[id] = granted
+    this.update({ granted: next })
+  }
+
+  /** Where an extension's files are, loaded or remembered, for loading into another profile session. */
+  loadedPath(id: string): string | null {
+    return this.loaded(id)?.path ?? this.unpackedPath(id) ?? this.folderOf(id)
   }
 
   /** The folder it is loaded from, if the user loaded it unpacked. */

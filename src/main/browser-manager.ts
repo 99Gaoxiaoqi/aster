@@ -810,9 +810,9 @@ export class BrowserManager {
     // renderer, and a debugger on the surface the user is looking at is a new failure mode bought for
     // nothing. The agent's own tabs get their capture warmed in `openAgentTab` instead.
     if (!isPrivate && shellPage === null) this.networkLog?.watch(id, view.webContents)
-    // Chrome extension bookkeeping, for the Default profile only: extensions live in that profile's
-    // session and must not be able to name (or read) a page that is signed in somewhere else.
-    if (this.extensionVisible && !isPrivate && shellPage === null && profileId === DEFAULT_PROFILE_ID) extensionTabs?.addTab(view.webContents, this.win)
+    // Chrome extension bookkeeping: each profile's session has its own extension set, and the
+    // router sends a tab only to the library of the session that owns it. Private tabs stay out.
+    if (this.extensionVisible && !isPrivate && shellPage === null) extensionTabs?.addTab(view.webContents, this.win)
 
     // A page is about to exist, so the budget is asked *before* the renderer is asked for: the tab that
     // must make room is suspended here, not after a twenty-first process has already started. Agent tabs
@@ -1079,7 +1079,7 @@ export class BrowserManager {
     }
     this.tabs.setActive(id)
     record.lastActiveAt = Date.now()
-    if (this.extensionVisible && !record.private && record.shellPage === null && record.profileId === DEFAULT_PROFILE_ID) extensionTabs?.selectTab(record.view.webContents)
+    if (this.extensionVisible && !record.private && record.shellPage === null) extensionTabs?.selectTab(record.view.webContents)
     this.reviveSuspended(record)
     if (record.shellPage === null) {
       if (this.contentBounds) this.applyBounds(record.view)
@@ -1302,7 +1302,7 @@ export class BrowserManager {
     if (this.quickLookParentId === id) this.discardQuickLook()
     if (this.selection.parentTabId() === id) this.closeSelectionCard()
     this.rememberClosed(record)
-    if (this.extensionVisible && !record.private && record.profileId === DEFAULT_PROFILE_ID) {
+    if (this.extensionVisible && !record.private) {
       extensionTabs?.removeTab(record.view.webContents)
       extensionTabs?.tabClosed()
     }

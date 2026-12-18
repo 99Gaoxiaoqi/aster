@@ -3,9 +3,10 @@
  * Electron has no backend for - bookmarks, history, sessions, topSites, management - and routes their
  * calls to the main process, where Aster's own stores answer them.
  *
- * It must be registered *before* electron-chrome-extensions' preload: that one ends by freezing the
- * `chrome` object, and an API added to a frozen object does not exist. `setupExtensionSupport`
- * guarantees the order.
+ * It is registered *before* electron-chrome-extensions' preload so APIs Electron has no backend for
+ * exist before that preload freezes `chrome`. Electron's native permissions and sidePanel objects are
+ * amended in place once more after that preload, because it installs its own wrappers over them.
+ * `setupExtensionSupport` guarantees the order.
  *
  * `install` is deliberately self-contained. In an isolated context it is serialized into the main
  * world, so it may not close over anything from this file; the bridge arrives on
@@ -19,17 +20,27 @@ type Listener = (...args: unknown[]) => unknown
 
 const listeners = new Map<string, Set<Listener>>()
 
+
 // The frame registration runs in every tab subframe; only extension frames may see the bridge.
-const extensionContext = location.protocol === 'chrome-extension:'
+// A service worker preload has no window or Location global; its preload runs in the extension world.
+const isServiceWorker = typeof window === 'undefined'
+const extensionContext =
+  isServiceWorker || (typeof location !== 'undefined' && location.protocol === 'chrome-extension:')
 
 if (extensionContext) {
   ipcRenderer.on(CRX_EVENT, (_event, value: CrxEvent) => {
+    const results: unknown[] = []
     for (const listener of listeners.get(value.name) ?? []) {
       try {
-        listener(...value.args)
+        results.push(listener(...value.args))
       } catch (error) {
         console.error(error)
       }
+    }
+    if (value.ack !== undefined && value.ack !== '') {
+      void Promise.allSettled(results)
+        .then(() => ipcRenderer.invoke(CRX_INVOKE, 'events.ack', [value.ack]))
+        .catch(() => undefined)
     }
   })
 }
@@ -55,7 +66,7 @@ const bridge: Bridge = {
 }
 
 interface MinimalChrome {
-  runtime?: { id?: string; getManifest?: () => { permissions?: string[] } }
+  runtime?: { id?: string; getManifest?: () => { permissions?: string[]; optional_permissions?: string[] } }
   [api: string]: unknown
 }
 
@@ -74,7 +85,8 @@ function install(): void {
     // Non-configurable in some contexts; harmless, and the name is obscure on purpose.
   }
   if (chrome === undefined || chrome.runtime?.id === undefined || bridge === undefined) return
-  const permissions = chrome.runtime.getManifest?.().permissions ?? []
+  const manifest = chrome.runtime.getManifest?.() ?? {}
+  const permissions = [...(manifest.permissions ?? []), ...(manifest.optional_permissions ?? [])]
 
   // Chrome's `browser` namespace is `chrome` itself. Chromium's own `browser` here only has the APIs
   // Electron implements natively, so an extension that reads browser.bookmarks would find nothing.
@@ -114,7 +126,26 @@ function install(): void {
   })
 
   const define = (name: string, value: unknown): void => {
-    Object.defineProperty(chrome, name, { value, enumerable: true, configurable: true, writable: true })
+    // Electron 39 ships native permissions and sidePanel objects on a frozen chrome, and
+    // electron-chrome-extensions installs its own preload after ours. Amend the live objects in place so
+    // Aster's prompted grants and docked host win; a missing property on a frozen chrome is skipped.
+    const target = ((scope as { chrome?: MinimalChrome }).chrome ?? chrome) as Record<string, unknown>
+    const existing = target[name]
+    if (existing !== null && typeof existing === 'object' && value !== null && typeof value === 'object') {
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        try {
+          Object.defineProperty(existing, key, { value: item, enumerable: true, configurable: true, writable: true })
+        } catch {
+          try {
+            ;(existing as Record<string, unknown>)[key] = item
+          } catch {}
+        }
+      }
+      return
+    }
+    try {
+      Object.defineProperty(target, name, { value, enumerable: true, configurable: true, writable: true })
+    } catch {}
   }
 
   if (permissions.includes('bookmarks')) {
@@ -361,18 +392,60 @@ function install(): void {
     })
   }
 
+  // chrome.permissions: optional grants are persisted by main; request needs a user gesture.
+  let permissionsValue: Record<string, unknown> | undefined
+  {
+    const activation = (globalThis as { navigator?: { userActivation?: object } }).navigator?.userActivation
+    const isActive = activation
+      ? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(activation), 'isActive')?.get
+      : undefined
+    const gesture = (): boolean => {
+      try {
+        return !!(activation && isActive?.call(activation))
+      } catch {
+        return false
+      }
+    }
+    const request = call('permissions.request')
+    permissionsValue = {
+      getAll: call('permissions.getAll'),
+      contains: call('permissions.contains'),
+      remove: call('permissions.remove'),
+      request: (asked: unknown, callback?: (granted: unknown) => void) => {
+        const answer = request(asked, gesture())
+        if (typeof callback !== 'function') return answer
+        ;(answer as Promise<unknown>).then(callback, () => callback(undefined))
+        return undefined
+      },
+      addHostAccessRequest: async () => undefined,
+      removeHostAccessRequest: async () => undefined,
+      onAdded: event('permissions.onAdded'),
+      onRemoved: event('permissions.onRemoved')
+    }
+    define('permissions', permissionsValue)
+  }
+
+  let sidePanelValue: Record<string, unknown> | undefined
   if (permissions.includes('sidePanel')) {
-    // Present, and every call rejects with the reason: an extension checking `chrome.sidePanel` gets
-    // something it can await, and learns that this browser has no panel instead of timing out.
-    define('sidePanel', {
+    // Present when the manifest declares it; the host docks a WebContentsView on the right edge and
+    // answers per-tab options, while a session without a host rejects with a clear reason.
+    sidePanelValue = {
       setOptions: call('sidePanel.setOptions'),
       getOptions: call('sidePanel.getOptions'),
       setPanelBehavior: call('sidePanel.setPanelBehavior'),
       getPanelBehavior: call('sidePanel.getPanelBehavior'),
       open: call('sidePanel.open'),
       close: call('sidePanel.close')
-    })
+    }
+    define('sidePanel', sidePanelValue)
   }
+
+  // electron-chrome-extensions installs its own preload after ours and wraps native permissions;
+  // re-apply our answers on the live objects once all preloads have run.
+  setTimeout(() => {
+    if (permissionsValue !== undefined) define('permissions', permissionsValue)
+    if (sidePanelValue !== undefined) define('sidePanel', sidePanelValue)
+  }, 0)
 
   if (permissions.includes('debugger')) {
     define('debugger', {
@@ -423,16 +496,9 @@ function install(): void {
 }
 
 // Sandboxed preloads say so through process.contextIsolated; a service worker runs without isolation.
-const processFlags: { contextIsolated?: boolean } = process as unknown as { contextIsolated?: boolean }
 if (extensionContext) {
-  if (processFlags.contextIsolated === false) {
-    // A service worker has no isolated world: this preload already runs where the extension does.
-    // Isolation off means this preload and the extension share one global object; the name is ours.
-    const globals = globalThis as unknown as { __asterCrxBridge?: Bridge }
-    globals.__asterCrxBridge = bridge
-    install()
-  } else {
-    contextBridge.exposeInMainWorld('__asterCrxBridge', bridge)
-    contextBridge.executeInMainWorld({ func: install })
-  }
+  // Both frames and service-worker preloads are isolated in Electron 39; expose the bridge and run
+  // install() in the extension's own world.
+  contextBridge.exposeInMainWorld('__asterCrxBridge', bridge)
+  contextBridge.executeInMainWorld({ func: install })
 }

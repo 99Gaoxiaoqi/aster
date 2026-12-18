@@ -227,3 +227,5 @@ export function createExtensionServices(deps: ExtensionServiceDeps): ExtensionSe
     extensionInstallTarget
   }
 }
+
+export { ensureProfileExtensions } from './profile-extensions'
