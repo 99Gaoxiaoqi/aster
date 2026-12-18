@@ -131,6 +131,7 @@ export function RepeatableTasksView(): ReactElement {
 
   return (
     <section className="skills-view" aria-label={k.title}>
+      <h3>{k.title}</h3>
       <p className="skills-status">{k.hint}</p>
       <div className="skills-row">
         <input

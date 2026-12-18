@@ -2010,7 +2010,6 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 /* Settings › Profiles. Rows reuse the settings page's borders and type sizes; the deletion button is the
    only place the danger colour appears, because that is the only row that destroys anything. */
 .profiles-settings { display: flex; flex-direction: column; gap: var(--row-gap); padding: 16px 0; }
-.profiles-title { color: var(--ink); font-size: calc(13px * var(--font-scale)); font-weight: 600; }
 .profiles-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .profiles-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .profiles-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--row-gap); padding: 12px; border-radius: var(--radius-sm); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
@@ -2427,7 +2426,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-settings-group-head { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); font-weight: 600; letter-spacing: 0; text-transform: none; }
 .engine-settings-list { display: grid; gap: 12px; margin: 4px 0 0; padding: 0; list-style: none; }
 .engine-settings-row { display: grid; gap: 4px; }
-.engine-settings-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.engine-settings-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; font-size: calc(13px * var(--font-scale)); font-weight: 600; }
 .engine-settings-name { color: var(--ink); font-size: calc(13px * var(--font-scale)); }
 .engine-settings-state { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 .engine-settings-row[data-state='ready'] .engine-settings-state { color: var(--accent); }
@@ -3022,7 +3021,7 @@ a:focus-visible,
   font-size: calc(13px * var(--font-scale));
 }
 .settings-panes { min-height: 0; overflow-y: auto; padding: 32px; background: var(--surface-secondary); }
-.settings-pane { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 680px; margin-inline: auto; }
+.settings-pane { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 680px; margin-inline: auto; }
 /* The match count sits at the end of a result row: the row already says which pane, the number says
    how many rows inside it the word found. */
 .settings-nav .settings-nav-count {
@@ -3046,20 +3045,20 @@ a:focus-visible,
   to { background-color: transparent; outline-color: transparent; }
 }
 .settings-card {
-  padding: 16px 24px;
+  padding: 12px 16px;
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
 }
 .settings-card h3 {
-  margin: 16px 0 8px;
-  font-size: calc(13px * var(--font-scale)); letter-spacing: .01em;
+  margin: 0 0 8px;
+  font-size: calc(15px * var(--font-scale)); letter-spacing: .01em;
 }
 /* One row: the label and its explanation stay a label, not a heading over a full-width box. */
 .settings-pane .field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
   align-items: center; column-gap: 32px;
-  margin: 0; padding: 24px 0;
+  margin: 0; padding: 12px 0;
   min-height: 64px;
   box-sizing: border-box;
 }
@@ -3073,6 +3072,7 @@ a:focus-visible,
   grid-column: 2; grid-row: 1 / span 2;
   width: 100%; height: 36px;
 }
+.settings-pane .field > button { grid-column: 2; justify-self: end; }
 /* A field that holds two controls on one value - the provider's model list and its editable id - needs a
    row each: the rule above puts every `> input` / `> select` in one cell, which is right for a single
    control and an overlap for two. `row-gap: 8px` is the only space between them; neither control carries
@@ -3310,7 +3310,7 @@ a:focus-visible,
 .logs-settings h3 {
   margin: 0;
   color: var(--ink);
-  font-size: calc(13px * var(--font-scale));
+  font-size: calc(15px * var(--font-scale));
   font-weight: 600;
 }
 

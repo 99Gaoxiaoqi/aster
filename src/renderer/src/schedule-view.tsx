@@ -127,6 +127,7 @@ export function ScheduleView(): ReactElement {
 
   return (
     <section className="skills-view" aria-label={t('schedule.section')}>
+      <h3>{t('schedule.section')}</h3>
       <div className="skills-row">
         <input
           className="field-control"

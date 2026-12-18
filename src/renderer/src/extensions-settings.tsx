@@ -123,6 +123,7 @@ export function ExtensionsSettings(): ReactElement {
 
   return (
     <section aria-label={t('extension.section')} className="extensions-settings">
+      <h3>{t('extension.section')}</h3>
       <div className="extensions-toolbar">
         <button
           className="ghost"
