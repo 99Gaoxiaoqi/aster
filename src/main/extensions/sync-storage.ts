@@ -8,14 +8,18 @@
  * local area: without this, an extension that synced settings before the update reads an empty area.
  *
  * Once per profile, before extensions load:
- *   - If `Sync Extension Settings/<id>` is missing or provably empty, copy
+ *   - Run a census of the local extension ids once, when the marker is first written: the ids that
+ *     had a non-empty local database at that moment are the only ones that can ever be copied. An
+ *     extension installed afterwards (or a local database created after the marker) is never in the
+ *     census and its local data never reaches sync.
+ *   - For a census id: if `Sync Extension Settings/<id>` is missing or provably empty, copy
  *     `Local Extension Settings/<id>` there atomically (no `LOCK` file; a crash leaves either the old
  *     empty directory or the complete copy, never a half copy).
  *   - If sync already has data, leave it alone. Merging missing keys would need Electron's storage API
  *     and is deliberately out of scope; overwriting newer sync data would be worse than a missed copy.
- *   - Record every examined extension id in a marker file, so an id is considered once. An extension
- *     installed after the split already writes its local and sync areas separately and is never copied
- *     from local into sync.
+ *   - Record every examined extension id in a marker file, so an id is considered once.
+ *   - A version-1 marker (the build with a 1s birthtime grace window) has no census: it is read
+ *     conservatively and never triggers a new census, a copy, or a rewrite.
  *
  * Nothing here touches Electron, so the rules are tested with real temp directories.
  */
@@ -24,27 +28,45 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { join } from 'node:path'
 
 export const SYNC_SPLIT_MARKER = 'Aster Extension Sync Split'
-const MARKER_VERSION = 1
+const MARKER_VERSION = 2
 
-interface SplitMarker {
+interface SplitMarkerV1 {
   version: 1
   splitAt: number
   done: string[]
 }
 
+interface SplitMarker {
+  version: 2
+  splitAt: number
+  /** Local extension ids that had a non-empty database when the split census ran. */
+  census: string[]
+  done: string[]
+}
+
+type ParsedMarker = SplitMarker | SplitMarkerV1
+
 const isExtensionId = (value: string): boolean => /^[a-p]{32}$/.test(value)
 
-const parseMarker = (raw: string): SplitMarker | null => {
+const parseIdList = (value: unknown): string[] | null => {
+  if (!Array.isArray(value)) return null
+  const ids = value.filter((id): id is string => typeof id === 'string' && isExtensionId(id))
+  return [...new Set(ids)]
+}
+
+const parseMarker = (raw: string): ParsedMarker | null => {
   try {
-    const parsed = JSON.parse(raw) as Partial<SplitMarker>
-    if (parsed.version !== MARKER_VERSION) return null
+    const parsed = JSON.parse(raw) as { version?: unknown; splitAt?: unknown; census?: unknown; done?: unknown }
     if (typeof parsed.splitAt !== 'number' || !Number.isFinite(parsed.splitAt)) return null
-    if (!Array.isArray(parsed.done)) return null
-    return {
-      version: MARKER_VERSION,
-      splitAt: parsed.splitAt,
-      done: parsed.done.filter((id): id is string => typeof id === 'string' && isExtensionId(id))
+    const done = parseIdList(parsed.done)
+    if (done === null) return null
+    if (parsed.version === 1) {
+      return { version: 1, splitAt: parsed.splitAt, done }
     }
+    if (parsed.version !== MARKER_VERSION) return null
+    const census = parseIdList(parsed.census)
+    if (census === null) return null
+    return { version: MARKER_VERSION, splitAt: parsed.splitAt, census, done }
   } catch {
     return null
   }
@@ -83,14 +105,14 @@ export const isEmptyLevelDb = (dir: string): boolean => {
 }
 
 /**
- * Whether a local database predates the split. A filesystem that does not record birthtime is not
- * known to predate it, because copying local data into sync is the one mistake that cannot be undone.
+ * Conservative guard: a filesystem that does not record a birthtime (`birthtimeMs = 0`, or a stat
+ * that fails) cannot prove the database predates the split, and copying local data into sync is the
+ * one mistake that cannot be undone. Whether an id predates the split is decided by the census, not
+ * by timestamps.
  */
-const existedBeforeSplit = (localDir: string, splitAt: number): boolean => {
+const hasBirthtime = (localDir: string, birthtimeOf: (path: string) => number): boolean => {
   try {
-    const stats = statSync(localDir)
-    if (!(stats.birthtimeMs > 0)) return false
-    return stats.birthtimeMs <= splitAt + 1000
+    return birthtimeOf(localDir) > 0
   } catch {
     return false
   }
@@ -130,21 +152,29 @@ const copyLocalToSync = (localDir: string, syncRoot: string, target: string): vo
 
 /**
  * Run the one-time local-to-sync backfill for a profile's storage folder. Returns the extension ids
- * whose sync area was copied. Safe to call on every launch: the marker makes later calls a no-op for
- * ids already examined.
+ * whose sync area was copied. Safe to call on every launch: the marker's census decides which ids
+ * may be copied, and the marker makes later calls a no-op for ids already examined.
  */
-export const splitSyncStorage = (storagePath: string, now: () => number = Date.now): string[] => {
+export const splitSyncStorage = (
+  storagePath: string,
+  now: () => number = Date.now,
+  birthtimeOf: (path: string) => number = (path) => statSync(path).birthtimeMs
+): string[] => {
   if (storagePath === '') return []
   const markerPath = join(storagePath, SYNC_SPLIT_MARKER)
   const localRoot = join(storagePath, 'Local Extension Settings')
   const syncRoot = join(storagePath, 'Sync Extension Settings')
 
-  let marker: SplitMarker | null = null
+  let parsed: ParsedMarker | null = null
   if (existsSync(markerPath)) {
-    marker = parseMarker(readFileSync(markerPath, 'utf8'))
+    parsed = parseMarker(readFileSync(markerPath, 'utf8'))
   }
-  const splitAt = marker?.splitAt ?? now()
-  const done = new Set(marker?.done ?? [])
+  if (parsed !== null && parsed.version === 1) {
+    // No census: a v1 marker only lists the ids it already examined. Anything else cannot be shown
+    // to predate the split, so be conservative: no new census, no copy, and no rewrite.
+    return []
+  }
+  const marker: SplitMarker | null = parsed
 
   let ids: string[] = []
   try {
@@ -153,15 +183,22 @@ export const splitSyncStorage = (storagePath: string, now: () => number = Date.n
     // No extension has stored anything in this profile yet.
   }
 
+  const splitAt = marker?.splitAt ?? now()
+  const census = new Set(
+    marker?.census ?? ids.filter((id) => !isEmptyLevelDb(join(localRoot, id)))
+  )
+  const done = new Set(marker?.done ?? [])
+
   const copied: string[] = []
   for (const id of ids) {
     if (done.has(id)) continue
-    const from = join(localRoot, id)
-    if (isEmptyLevelDb(from)) {
+    if (!census.has(id)) {
+      // Created after the census: post-split local data that belongs to the local area only.
       done.add(id)
       continue
     }
-    if (!existedBeforeSplit(from, splitAt)) {
+    const from = join(localRoot, id)
+    if (isEmptyLevelDb(from) || !hasBirthtime(from, birthtimeOf)) {
       done.add(id)
       continue
     }
@@ -180,7 +217,12 @@ export const splitSyncStorage = (storagePath: string, now: () => number = Date.n
   }
 
   if (marker === null || done.size !== marker.done.length) {
-    writeMarker(storagePath, { version: MARKER_VERSION, splitAt, done: [...done].sort() })
+    writeMarker(storagePath, {
+      version: MARKER_VERSION,
+      splitAt,
+      census: [...census].sort(),
+      done: [...done].sort()
+    })
   }
   return copied
 }
