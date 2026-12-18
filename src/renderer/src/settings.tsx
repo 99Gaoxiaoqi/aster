@@ -601,7 +601,15 @@ export function SettingsPage(): ReactElement | null {
     <div
       className={`overlay${page.leaving ? ' leaving' : ''}`}
       onAnimationEnd={page.onAnimationEnd}
-      onMouseDown={(event) => event.target === event.currentTarget && close()}
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget) return
+        // The press must not run its default focus change: close() hands focus back to the opener, and
+        // the browser's own handling of a press on the non-focusable overlay moves it to <body> right
+        // after - the same dead end Esc used to leave. preventDefault stops that without cancelling
+        // the click, so the scrim still dismisses on the same press.
+        event.preventDefault()
+        close()
+      }}
       role="presentation"
     >
       <div

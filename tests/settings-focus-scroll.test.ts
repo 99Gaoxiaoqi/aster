@@ -103,6 +103,21 @@ test('the settings dialog traps Tab and hands focus back to the control that ope
     'the trap is not on the document in capture phase, so an inner control that stops propagation can let Tab escape'
   )
   assert.match(settings, /if \(!open\) return\n\s+const onKeyDown/, 'the trap is not scoped to the open dialog')
+
+  // The scrim's press is the one close path with a browser default between the handler and the next
+  // frame: pressing a non-focusable overlay moves focus to <body> unless the press is prevented, which
+  // undoes the focus close() just handed back. A synthetic mousedown never runs that default, so this
+  // is pinned at the source (the real-window reading is the tester's).
+  assert.match(
+    settings,
+    /onMouseDown=\{\(event\) => \{[\s\S]{0,420}event\.preventDefault\(\)\s+close\(\)/,
+    'the scrim press no longer prevents the default focus change before closing, so focus lands on <body>'
+  )
+  assert.match(
+    settings,
+    /onMouseDown=\{\(event\) => \{[\s\S]{0,120}event\.target !== event\.currentTarget/,
+    'the scrim handler no longer checks the press is on the overlay itself'
+  )
 })
 
 test('the document language follows the interface language', () => {
