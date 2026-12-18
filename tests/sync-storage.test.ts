@@ -136,3 +136,88 @@ test('a non-empty LevelDB table or WAL is not mistaken for empty', () => {
     rmSync(storage, { recursive: true, force: true })
   }
 })
+
+const readSplitMarker = (storage: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(join(storage, SYNC_SPLIT_MARKER), 'utf8')) as Record<string, unknown>
+
+test('a local database created right after the marker is written is never copied into sync', () => {
+  const storage = tempStorage()
+  try {
+    // The #243 probe created a local LevelDB 11.8ms after the marker's splitAt and it was copied.
+    const splitAt = Date.now() - 12
+    assert.deepEqual(splitSyncStorage(storage, () => splitAt), [])
+    assert.deepEqual(readSplitMarker(storage).census, [], 'no local database existed at the census')
+
+    writeDb(join(localRoot(storage), ID_A), { '000003.log': 'post-split-local' })
+    assert.deepEqual(splitSyncStorage(storage), [], 'a database outside the census is never copied')
+    assert.equal(existsSync(join(syncRoot(storage), ID_A)), false)
+    assert.equal(existsSync(syncRoot(storage)) ? readdirSync(syncRoot(storage)).length : 0, 0)
+
+    const marker = readSplitMarker(storage)
+    assert.equal(marker.splitAt, splitAt, 'the marker keeps the census moment')
+    assert.deepEqual(marker.census, [], 'later rounds read the recorded census and never rescan')
+    assert.deepEqual(marker.done, [ID_A], 'the post-split id is recorded so it is examined once')
+
+    writeDb(join(localRoot(storage), ID_B), { '000003.log': 'also-post-split' })
+    assert.deepEqual(splitSyncStorage(storage), [])
+    assert.equal(existsSync(join(syncRoot(storage), ID_B)), false)
+    assert.equal(existsSync(syncRoot(storage)) ? readdirSync(syncRoot(storage)).length : 0, 0)
+  } finally {
+    rmSync(storage, { recursive: true, force: true })
+  }
+})
+
+test('a local database created in real time right after the marker write is never copied', () => {
+  const storage = tempStorage()
+  try {
+    assert.deepEqual(splitSyncStorage(storage), [])
+    writeDb(join(localRoot(storage), ID_A), { '000003.log': 'post-split-local' })
+    assert.deepEqual(splitSyncStorage(storage), [])
+    assert.equal(existsSync(join(syncRoot(storage), ID_A)), false)
+  } finally {
+    rmSync(storage, { recursive: true, force: true })
+  }
+})
+
+test('a census database whose birthtime cannot be read is not copied', () => {
+  const storage = tempStorage()
+  try {
+    writeDb(join(localRoot(storage), ID_A), { '000003.log': 'pre-split' })
+    assert.deepEqual(splitSyncStorage(storage, Date.now, () => 0), [], 'birthtimeMs = 0 copies nothing')
+    assert.equal(existsSync(join(syncRoot(storage), ID_A)), false)
+
+    const storage2 = tempStorage()
+    try {
+      writeDb(join(localRoot(storage2), ID_A), { '000003.log': 'pre-split' })
+      assert.deepEqual(
+        splitSyncStorage(storage2, Date.now, () => {
+          throw new Error('no birthtime')
+        }),
+        [],
+        'a stat that fails copies nothing'
+      )
+      assert.equal(existsSync(join(syncRoot(storage2), ID_A)), false)
+    } finally {
+      rmSync(storage2, { recursive: true, force: true })
+    }
+  } finally {
+    rmSync(storage, { recursive: true, force: true })
+  }
+})
+
+test('a version-1 marker is honored conservatively: no recensus, no copy, no rewrite', () => {
+  const storage = tempStorage()
+  try {
+    const markerPath = join(storage, SYNC_SPLIT_MARKER)
+    const raw = `${JSON.stringify({ version: 1, splitAt: Date.now() - 60_000, done: [ID_B] })}\n`
+    writeFileSync(markerPath, raw, 'utf8')
+    writeDb(join(localRoot(storage), ID_A), { '000003.log': 'looks-pre-split' })
+    writeDb(join(localRoot(storage), ID_B), { '000003.log': 'already-examined' })
+
+    assert.deepEqual(splitSyncStorage(storage), [], 'a v1 marker never copies')
+    assert.equal(existsSync(syncRoot(storage)) ? readdirSync(syncRoot(storage)).length : 0, 0)
+    assert.equal(readFileSync(markerPath, 'utf8'), raw, 'the v1 marker is not rewritten even though done would change')
+  } finally {
+    rmSync(storage, { recursive: true, force: true })
+  }
+})
