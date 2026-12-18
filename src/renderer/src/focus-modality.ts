@@ -65,3 +65,18 @@ export const installFocusModality = (root: HTMLElement = document.documentElemen
     window.removeEventListener('keydown', key, true)
   }
 }
+
+/**
+ * Where Tab (or Shift+Tab) moves inside a modal: the next focusable element in document order, wrapping
+ * from the last back to the first and from the first back to the last.
+ *
+ * A current element that is not in the list (a pane swapped under focus, so focus fell to <body>) enters
+ * from the near end. Returns null for an empty list, so the caller can still keep the key from walking
+ * out into the page behind the modal.
+ */
+export const nextFocusable = <T>(items: readonly T[], current: unknown, backwards: boolean): T | null => {
+  if (items.length === 0) return null
+  const at = items.indexOf(current as T)
+  if (at === -1) return (backwards ? items[items.length - 1] : items[0]) ?? null
+  return items[(at + (backwards ? -1 : 1) + items.length) % items.length] ?? null
+}

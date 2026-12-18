@@ -19,6 +19,32 @@ import type { AppearanceSettings } from '../../shared/types'
 export const THEME_ATTR = 'data-theme'
 
 /**
+ * Set on `<html>`; assistive technology and `:lang()` read the language the window is drawn in.
+ *
+ * The attribute sits beside the theme because both answer "what does this window look like to the
+ * person using it" and both must be in force on startup, before the settings dialog has ever been
+ * opened - a stored Chinese interface that reloads with `lang="en"` is read aloud in the wrong voice.
+ */
+export const LANG_ATTR = 'lang'
+
+/**
+ * The BCP 47 tag written on `<html>` for the language the window is actually drawn in.
+ *
+ * The resolved interface language is already one of these tags, so the mapping is the identity today;
+ * it is written down once here so a later third language cannot land as a bare `zh` in one place and
+ * `zh-CN` in another.
+ */
+export const documentLanguage = (language: 'zh-CN' | 'en'): string => (language === 'zh-CN' ? 'zh-CN' : 'en')
+
+/** Writes the interface language onto the root element. */
+export const applyDocumentLanguage = (
+  language: 'zh-CN' | 'en',
+  root: Pick<AppearanceRoot, 'setAttribute'>
+): void => {
+  root.setAttribute(LANG_ATTR, documentLanguage(language))
+}
+
+/**
  * Set on `<html>` next to `data-theme`; the stylesheet keys the accent families off this one.
  *
  * Two attributes rather than one composite value (`light-lavender`): light/dark is a mode and the accent
@@ -164,5 +190,6 @@ export const clearAppearance = (root: AppearanceRoot): void => {
   root.removeAttribute(THEME_SWITCH_ATTR)
   root.removeAttribute(THEME_ATTR)
   root.removeAttribute(THEME_COLOR_ATTR)
+  root.removeAttribute(LANG_ATTR)
   root.style.removeProperty(FONT_SCALE_VAR)
 }
