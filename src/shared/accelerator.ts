@@ -48,8 +48,13 @@ export const acceleratorText = (
   if (accelerator === null || accelerator === undefined || accelerator === '') return null
   const style = PLATFORM_STYLE[platform]
   const words = MODIFIERS[platform]
-  return accelerator
-    .split('+')
-    .map((part) => words[part] ?? part)
-    .join(style.join)
+  const parts = accelerator.split('+')
+  if (platform === 'mac') {
+    // macOS writes modifiers in a fixed order: Control, Option, Shift, Command.
+    const order = ['Ctrl', 'Alt', 'Shift', 'CmdOrCtrl']
+    const modifiers = parts.filter((part) => order.includes(part)).sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    const rest = parts.filter((part) => !order.includes(part))
+    return [...modifiers, ...rest].map((part) => words[part] ?? part).join(style.join)
+  }
+  return parts.map((part) => words[part] ?? part).join(style.join)
 }

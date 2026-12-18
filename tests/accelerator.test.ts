@@ -20,7 +20,7 @@ test('a Windows reader sees Ctrl, and never the string the main process matches 
 })
 
 test('a macOS reader sees the symbols a Mac menu uses, without plus signs', () => {
-  assert.equal(acceleratorText('CmdOrCtrl+Shift+.', 'mac'), '⌘⇧.')
+  assert.equal(acceleratorText('CmdOrCtrl+Shift+.', 'mac'), '⇧⌘.')
   assert.equal(acceleratorText('CmdOrCtrl+W', 'mac'), '⌘W')
   assert.equal(acceleratorText('Ctrl+Tab', 'mac'), '⌃Tab')
 })

@@ -4,6 +4,7 @@ import type { ReactElement } from 'react'
 import type { Bilingual } from '../../shared/actions'
 import { useLanguage, useTranslate } from './use-i18n'
 import { keybindingRowLabel } from './keybinding-labels'
+import { keybindingDisplay } from './keybinding-display'
 import { SavedNotice } from './setting-controls'
 
 /**
@@ -151,7 +152,7 @@ export function KeybindingSettings(): ReactElement {
               onClick={() => setArmed(row.id)}
               type="button"
             >
-              {armed === row.id ? t('keys.armed') : (row.override ?? row.accelerator ?? t('keys.none'))}
+              {armed === row.id ? t('keys.armed') : (keybindingDisplay(row) ?? t('keys.none'))}
             </button>
             {row.override !== null && row.override !== row.accelerator ? (
               <button

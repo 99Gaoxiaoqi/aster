@@ -360,7 +360,7 @@ function SkillsPageLink(): ReactElement {
   }
   return (
     <section className="settings-section">
-      <h3>{headings.skills}</h3>
+      <h3>{headings.plan}</h3>
       <p className="settings-status">{t('settings.skillsOpenPageHint')}</p>
       <button className="ghost" onClick={open} type="button">
         {t('settings.skillsOpenPage')}

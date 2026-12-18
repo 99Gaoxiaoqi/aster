@@ -7,10 +7,10 @@ export type SettingsHeadingsLanguage = 'zh-CN' | 'en'
 
 export interface SettingsHeadingsCopy {
   appearance: string
-  skills: string
+  plan: string
 }
 
 export const settingsHeadings = (language: SettingsHeadingsLanguage): SettingsHeadingsCopy =>
   language === 'zh-CN'
-    ? { appearance: '外观', skills: '技能' }
-    : { appearance: 'Appearance', skills: 'Skills' }
+    ? { appearance: '外观', plan: '计划' }
+    : { appearance: 'Appearance', plan: 'Plans' }

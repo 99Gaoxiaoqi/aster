@@ -40,3 +40,53 @@ export const engineReasonSentence = (code: EngineReasonCode, language: CopyLangu
 const sourceLabel: Record<CopyLanguage, string> = { 'zh-CN': '引擎', en: 'Engine' }
 
 export const engineReasonSourceLabel = (language: CopyLanguage = 'zh-CN'): string => sourceLabel[language]
+
+/** Why an installed CLI could not answer its probe; mirrors the agent's own three facts. */
+export type EngineFailureKind = 'timeout' | 'exit' | 'no-version'
+
+export interface EngineFailureSummaryInput {
+  readonly id: string
+  readonly name: string
+  readonly failure?: EngineFailureKind | undefined
+  readonly reason?: string | undefined
+}
+
+/**
+ * The failure kind, from the fact when it survived IPC and from the agent's sentence otherwise.
+ * The sentence is only read to choose a human label; it is never shown in the default view.
+ */
+const failureKindOf = (input: EngineFailureSummaryInput): EngineFailureKind => {
+  if (input.failure !== undefined) return input.failure
+  const reason = input.reason ?? ''
+  if (/timed out/i.test(reason)) return 'timeout'
+  if (/printed no version/i.test(reason)) return 'no-version'
+  return 'exit'
+}
+
+const failureZh: Record<EngineFailureKind, (name: string) => string> = {
+  exit: (name) => `${name} 启动失败`,
+  timeout: (name) => `${name} 启动超时`,
+  'no-version': (name) => `${name} 没能报告版本号`
+}
+
+const failureEn: Record<EngineFailureKind, (name: string) => string> = {
+  exit: (name) => `${name} failed to start`,
+  timeout: (name) => `${name} timed out while starting`,
+  'no-version': (name) => `${name} did not report a version`
+}
+
+/**
+ * One plain sentence for a CLI that is installed but cannot start. The engine's own words stay in the
+ * expandable details untouched; this sentence is what the row shows by default, in the reader's language.
+ */
+export const engineFailureSummary = (
+  input: EngineFailureSummaryInput,
+  language: CopyLanguage = 'zh-CN'
+): string => {
+  const name = input.name.trim() === '' ? input.id : input.name
+  return (language === 'zh-CN' ? failureZh : failureEn)[failureKindOf(input)](name)
+}
+
+const detailLabel: Record<CopyLanguage, string> = { 'zh-CN': '查看详情', en: 'Details' }
+
+export const engineDetailLabel = (language: CopyLanguage = 'zh-CN'): string => detailLabel[language]

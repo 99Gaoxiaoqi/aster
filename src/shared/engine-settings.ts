@@ -40,6 +40,8 @@ export interface EngineSettingsRow {
   reasonCode?: EngineReasonCode
   /** The installed CLI's version, when the search reported one. */
   version?: string
+  /** Why a found CLI could not answer: kept so the row can name the failure in plain words. */
+  failure?: 'timeout' | 'exit' | 'no-version'
   /** How many models the engine offers. A ready engine offering none cannot start a turn. */
   models: number
 }
@@ -100,6 +102,7 @@ export const engineSettingsRows = (input: EngineSettingsInput): EngineSettingsRo
       name: entry.name,
       state: 'unusable',
       ...(entry.reason.trim() === '' ? {} : { reason: entry.reason }),
+      ...(entry.failure === undefined ? {} : { failure: entry.failure }),
       models: 0
     })
   }
