@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { ExtensionInstallCode } from '../../shared/extensions'
+import { isEmpty, permissionSet, type PermissionSet } from '../../shared/extension-permissions'
 
 import { extensionId } from './crx'
 
@@ -27,7 +28,9 @@ export interface LocalManifest {
   default_locale?: string | undefined
   icons?: Record<string, string> | undefined
   permissions?: string[] | undefined
+  optional_permissions?: string[] | undefined
   host_permissions?: string[] | undefined
+  optional_host_permissions?: string[] | undefined
   content_scripts?: Array<{ matches?: string[] | undefined }> | undefined
   options_ui?: { page?: string | undefined } | undefined
   options_page?: string | undefined
@@ -140,9 +143,11 @@ export interface SavedExtensions {
   unpacked: Record<string, UnpackedRecord>
   /** Keys made for packages that came without one, by extension name, so a reinstall keeps its id. */
   keys: Record<string, string>
+  /** Optional permissions the user allowed, by extension id. */
+  granted: Record<string, PermissionSet>
 }
 
-export const EMPTY_EXTENSIONS: SavedExtensions = { pinned: [], disabled: {}, unpacked: {}, keys: {} }
+export const EMPTY_EXTENSIONS: SavedExtensions = { pinned: [], disabled: {}, unpacked: {}, keys: {}, granted: {} }
 
 /**
  * A file as saved (possibly by a hand edit or an older version): what it lacks, or holds in the
@@ -175,12 +180,22 @@ export const savedExtensions = (parsed: unknown): SavedExtensions => {
       )
     )
   }
+  const granted = (value: unknown): Record<string, PermissionSet> => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+    const out: Record<string, PermissionSet> = {}
+    for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+      const set = permissionSet(entry)
+      if (!isEmpty(set)) out[id] = set
+    }
+    return out
+  }
   return {
     pinned: Array.isArray(source.pinned)
       ? source.pinned.filter((id): id is string => typeof id === 'string' && id !== '')
       : [],
     disabled: record(source.disabled),
     unpacked: record(source.unpacked),
-    keys: keys(source.keys)
+    keys: keys(source.keys),
+    granted: granted(source.granted)
   }
 }

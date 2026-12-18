@@ -11,13 +11,28 @@ import type { Bookmark } from '../bookmark-store'
 import type { DownloadRecord } from '../download-store'
 import type { Visit } from '../history-store'
 import type { ProxySettings, TabGroupInfo, TabInfo } from '../../shared/types'
-import type { ExtensionManager } from './manager'
+import type { ManagedRow } from './management'
+import type { PermissionSet } from '../../shared/extension-permissions'
 import type { ClosedTab } from './sessions'
 import type { LocalManifest } from './manifest'
 
+export interface ExtensionManagerLike {
+  managedRows(): ManagedRow[]
+  setEnabled(id: string, enabled: boolean): Promise<void>
+  uninstall(id: string): Promise<void>
+  granted(id: string): PermissionSet
+  setGranted(id: string, granted: PermissionSet): void
+}
+
 export interface ShimsHost {
   session: Session
-  manager: ExtensionManager
+  manager: ExtensionManagerLike
+  /** Ask the user for optional permissions; absent refuses. */
+  askPermission?: (caller: Caller, missing: PermissionSet) => Promise<boolean>
+  /** Where managed extension folders live, for writing optional grants into manifests. */
+  extensionsFolder?: string
+  /** chrome.sidePanel host; absent rejects as before. */
+  sidePanel?: { call: (extensionId: string, method: string, args: unknown[]) => Promise<unknown> }
   /** `chrome.declarativeNetRequest`, when the session has an engine (the browsing one does). */
   dnr?: { call: (extensionId: string, method: string, args: unknown[]) => Promise<unknown> }
   bookmarks: () => readonly Bookmark[]

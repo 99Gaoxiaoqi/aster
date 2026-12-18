@@ -31,6 +31,8 @@ import { bookmarkEvents } from './bookmarks'
 import { topSites } from './history'
 import type { LocalManifest } from './manifest'
 import { handleIpc } from '../ipc-handle'
+import { ChromePermissions } from './crx-permissions'
+import { EventAckTracker } from './event-ack'
 import { ManagementShim } from './shims-management'
 import type { Caller, ShimsHost } from './shims-host'
 
@@ -42,9 +44,18 @@ const belongsTo = (url: string, extensionId: string): boolean =>
   url.startsWith(`chrome-extension://${extensionId}/`)
 
 export class ExtensionShims extends ManagementShim {
+  private readonly permissions: ChromePermissions
+  private readonly eventAcks = new EventAckTracker()
 
   constructor(host: ShimsHost) {
     super(host)
+    this.permissions = new ChromePermissions({
+      session: host.session,
+      store: host.manager,
+      ask: host.askPermission ?? (() => Promise.resolve(false)),
+      notify: (extensionId, event) => this.sendToExtension(extensionId, event),
+      extensionsFolder: host.extensionsFolder ?? ''
+    })
   }
 
   /**
@@ -113,13 +124,15 @@ export class ExtensionShims extends ManagementShim {
     // runtime.getContexts is part of the runtime API, not a permission of its own: it reports the
     // offscreen documents this browser owns, which is exactly what an extension with offscreen needs.
     if (family === 'runtime') return this.runtime(caller, method, args)
+    if (family === 'events') return this.events(caller, method, args)
+    if (family === 'permissions') return this.permissionsApi(caller, method, args)
     const required = METHOD_PERMISSION[`${family}.`]
     if (required === undefined) throw new Error(`Unknown method ${method}`)
-    const declared = caller.manifest.permissions ?? []
+    const held = this.permissions.held(caller).permissions
     const allowed =
       typeof required === 'string'
-        ? declared.includes(required)
-        : required.some((permission) => declared.includes(permission))
+        ? held.includes(required)
+        : required.some((permission) => held.includes(permission))
     if (!allowed) {
       throw new Error(`${caller.extensionId} has no "${String(required)}" permission`)
     }
@@ -150,12 +163,43 @@ export class ExtensionShims extends ManagementShim {
       case 'offscreen':
         return this.offscreenApi(caller, method, args)
       case 'sidePanel':
-        throw new Error('chrome.sidePanel is not supported: Aster has no side panel')
+        if (this.host.sidePanel === undefined) throw new Error('chrome.sidePanel is not available in this session')
+        return this.host.sidePanel.call(caller.extensionId, method, args)
       case 'debugger':
         return this.debugger(caller, method, args)
       default:
         throw new Error(`Unknown method ${method}`)
     }
+  }
+
+  /** chrome.permissions for this session's extensions. */
+  private permissionsApi(caller: Caller, method: string, args: unknown[]): unknown {
+    switch (method) {
+      case 'permissions.getAll':
+        return this.permissions.getAll(caller)
+      case 'permissions.contains':
+        return this.permissions.contains(caller, args[0])
+      case 'permissions.request':
+        return this.permissions.request(caller, args[0], args[1] === true)
+      case 'permissions.remove':
+        return this.permissions.remove(caller, args[0])
+      default:
+        throw new Error(`Unknown method ${method}`)
+    }
+  }
+
+  /** Worker event acknowledgements; only a worker receives an ack token. */
+  private events(caller: Caller, method: string, args: unknown[]): unknown {
+    if (method !== 'events.ack') throw new Error(`Unknown method ${method}`)
+    const ack = String(args[0] ?? '')
+    this.eventAcks.ack(caller.extensionId, ack)
+    return undefined
+  }
+
+  /** Whether the caller may see closed tabs' addresses (Chrome: tabs permission or host access). */
+  protected override seesUrls(caller: Caller): boolean {
+    const held = this.permissions.held(caller)
+    return held.permissions.includes('tabs') || held.origins.length > 0
   }
 
   /** Bookmarks changed (the user, the bookmarks page, an extension): the difference, as events. */
@@ -195,9 +239,15 @@ export class ExtensionShims extends ManagementShim {
   broadcast(name: string, args: unknown[], permission: string): void {
     const event: CrxEvent = { name, args }
     for (const extension of this.host.session.extensions.getAllExtensions()) {
-      if (!(extension.manifest.permissions ?? []).includes(permission)) continue
+      const caller: Caller = { extensionId: extension.id, manifest: extension.manifest as LocalManifest }
+      if (!this.permissions.held(caller).permissions.includes(permission)) continue
       this.sendToExtension(extension.id, event)
     }
+  }
+
+  /** Deliver to a worker while keeping it alive until its listeners acknowledge or the hold expires. */
+  private deliverToWorker(extensionId: string, worker: { startTask?: () => { end(): void }; send: (channel: string, value: unknown) => void }, event: CrxEvent): void {
+    this.eventAcks.start(extensionId, worker, (value) => worker.send(CRX_EVENT, value), event)
   }
 
   protected sendToExtension(extensionId: string, event: CrxEvent): void {
@@ -224,16 +274,12 @@ export class ExtensionShims extends ManagementShim {
         ? undefined
         : this.host.session.serviceWorkers.getWorkerFromVersionID(Number(running[0]))
     if (worker !== undefined) {
-      try {
-        worker.send(CRX_EVENT, event)
-        return
-      } catch (error) {
-        console.warn(`[extensions] ${extensionId}: its worker did not take an event`, error)
-      }
+      this.deliverToWorker(extensionId, worker, event)
+      return
     }
     void this.host.session.serviceWorkers
       .startWorkerForScope(scope)
-      .then((started) => started.send(CRX_EVENT, event))
+      .then((started) => this.deliverToWorker(extensionId, started, event))
       .catch(() => undefined)
   }
 }

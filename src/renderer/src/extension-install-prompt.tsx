@@ -2,13 +2,17 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { PERMISSION_TEXT, summarizeSites, type ExtensionPrompt } from '../../shared/extensions'
+import { extensionPermissionName, extensionPermissionPromptCopy } from './copy/extension-prompt'
 import { useShell } from './store'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
+import type { Language } from './i18n'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
 /** Chrome permission id → the sentence a person reads; an id with no row is shown as itself. */
-const permissionLine = (permission: string, t: Translate): string => {
+const permissionLine = (permission: string, t: Translate, language: Language): string => {
+  const named = extensionPermissionName(language, permission)
+  if (named !== null) return named
   const key = PERMISSION_TEXT[permission]
   return key === undefined ? permission : t(key)
 }
@@ -31,6 +35,7 @@ const siteLine = (sites: readonly string[], t: Translate): string | null => {
  */
 export function ExtensionInstallPrompt(): ReactElement | null {
   const t = useTranslate()
+  const language = useLanguage()
   const [prompt, setPrompt] = useState<ExtensionPrompt | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -86,16 +91,18 @@ export function ExtensionInstallPrompt(): ReactElement | null {
 
   if (prompt === null) return null
 
-  const site = siteLine(prompt.sites, t)
-  const lines = prompt.permissions.map((permission) => permissionLine(permission, t))
+  const permissionPrompt = prompt.kind === 'permission' ? extensionPermissionPromptCopy(language, prompt.name) : null
+  const site = prompt.kind === 'permission' && prompt.sites.length === 0 ? null : siteLine(prompt.sites, t)
+  const lines = prompt.permissions.map((permission) => permissionLine(permission, t, language))
 
   return (
     <div className="overlay">
       <section aria-labelledby="extension-prompt-title" aria-modal="true" className="dialog" role="dialog">
-        <h2 id="extension-prompt-title">{t('extension.prompt.title', { name: prompt.name })}</h2>
+        <h2 id="extension-prompt-title">{permissionPrompt === null ? t('extension.prompt.title', { name: prompt.name }) : permissionPrompt.title}</h2>
         <p>
           {prompt.version === '' ? null : `${t('extension.prompt.version')} ${prompt.version}`}
           {prompt.description === '' ? null : ` · ${prompt.description}`}
+          {permissionPrompt === null ? null : ` · ${permissionPrompt.description}`}
         </p>
         {prompt.replaces === undefined ? null : (
           <p>{t('extension.prompt.replaces', { version: prompt.replaces })}</p>
@@ -122,7 +129,7 @@ export function ExtensionInstallPrompt(): ReactElement | null {
             {t('extension.prompt.cancel')}
           </button>
           <button className="primary" disabled={busy} onClick={() => answer(true)} type="button">
-            {t('extension.prompt.add')}
+            {permissionPrompt === null ? t('extension.prompt.add') : permissionPrompt.allow}
           </button>
         </div>
       </section>

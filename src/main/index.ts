@@ -164,7 +164,7 @@ import { readSiteJobs } from './site-jobs'
 import { ActivityRuntime } from './activity-runtime'
 import { createPageServices } from './page-services'
 import { createNetServices } from './net'
-import { createExtensionServices } from './extensions/services'
+import { createExtensionServices, ensureProfileExtensions } from './extensions/services'
 import { createInternalPages } from './internal-pages'
 import { ACTIVITY_WORLD } from './activity-recorder'
 import type { AgentState } from '../shared/types'
@@ -449,7 +449,7 @@ function activeProfileId(): string {
  *
  * A profile that is not there (removed, a stale file) browses in Default rather than in nothing. A new
  * profile's session is set up like the browsing session: the same identity headers, ad-blocking and
- * site-permission handler. Extensions are deliberately not loaded into it this phase.
+ * site-permission handler. Extensions are loaded into it as its own per-profile set.
  */
 function profileSessionFor(profileId: string): Electron.Session {
   if (profileId === DEFAULT_PROFILE_ID || profiles?.has(profileId) !== true) return pageSession()
@@ -460,7 +460,7 @@ function profileSessionFor(profileId: string): Electron.Session {
   installInternalProtocols(madeSession)
   applyBrowserIdentity(madeSession)
   installAdblock(nextProfileBucket++, madeSession, null)
-  sitePermissions.install(madeSession, profileId)
+  sitePermissions.install(madeSession, profileId); ensureProfileExtensions(profileId, madeSession)
   downloadRuntime.installListener(madeSession)
   mediaManager?.installSession(madeSession)
   const proxy = settings?.getProxy()
@@ -585,8 +585,8 @@ function importTargetFor(profileId: string, profileName: string, spaceId: string
     profileId,
     profileName,
     session: profileSessionFor(profileId),
-    // Extensions are loaded in the browsing session only (Default); another profile gets none, and its
-    // extension category is reported skipped rather than copied somewhere they would never run.
+    // Extensions are loaded into each profile's own session as that profile is created; this path
+    // stays the Default profile's managed folder for installs.
     storagePath: isDefault ? pageSession().storagePath : null,
     extensionsPath: isDefault ? join(app.getPath('userData'), 'Extensions') : null,
     historyFile: profileFile(profileId, 'history-imported.jsonl'),

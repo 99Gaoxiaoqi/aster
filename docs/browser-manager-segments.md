@@ -24,14 +24,14 @@ calling 10 module-level functions of the same file.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 264-271 | 6 | 2 | 0 / **0** | 1 | **4** | **0** | (none) | needs a port designed first |
 | 264-404 | 50 | 15 | 1 / **1** | 11 | **20** | **8** | electron profiles | write the shape down first |
-| 406-845 | 397 | 14 | 8 / **21** | 29 | **31** | **24** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-tabs agent-visuals browser-identity electron link-status-view node:path page-tools pages profiles selection-surface tab-owner tab-record types user-groups | write the shape down first |
+| 406-845 | 397 | 14 | 8 / **21** | 29 | **32** | **24** | agent-cursor agent-overlay-copy agent-overlay-view agent-presence agent-tabs agent-visuals browser-identity electron link-status-view node:path page-tools pages profiles selection-surface tab-owner tab-record types user-groups | write the shape down first |
 | 857-910 | 36 | 4 | 0 / **1** | 2 | **1** | **4** | profiles tab-sleep-view tab-wake | needs a port designed first |
 | 918-942 | 13 | 3 | 0 / **0** | 2 | **2** | **1** | (none) | needs a port designed first |
-| 965-1050 | 51 | 9 | 1 / **3** | 1 | **31** | **0** | (none) | needs a port designed first |
-| 1052-1206 | 129 | 6 | 2 / **17** | 10 | **9** | **9** | agent-presence electron profiles quick-look quick-look-view split-layout | write the shape down first |
-| 1208-1676 | 366 | 32 | 15 / **25** | 14 | **106** | **20** | clear-tabs node:path profiles site-search-probe tab-drag tab-ownership tab-reconcile tab-record types user-groups | write the shape down first |
-| 1710-2079 | 248 | 26 | 8 / **29** | 15 | **56** | **12** | agent-presence electron link-routes page-hang pages record-protocol record-script | write the shape down first |
-| 2081-2556 | 459 | 11 | 5 / **27** | 29 | **51** | **6** | activity-log agent-cursor agent-page-view agent-pointer confirm-tab context-menu electron node:crypto profiles quick-look tab-record tidy types window-open | write the shape down first |
+| 965-1050 | 51 | 9 | 1 / **3** | 1 | **36** | **0** | (none) | needs a port designed first |
+| 1052-1206 | 129 | 6 | 2 / **17** | 10 | **10** | **9** | agent-presence electron profiles quick-look quick-look-view split-layout | write the shape down first |
+| 1208-1676 | 366 | 32 | 15 / **25** | 14 | **109** | **20** | clear-tabs node:path profiles site-search-probe tab-drag tab-ownership tab-reconcile tab-record types user-groups | write the shape down first |
+| 1710-2079 | 248 | 26 | 8 / **29** | 15 | **58** | **12** | agent-presence electron link-routes page-hang pages record-protocol record-script | write the shape down first |
+| 2081-2556 | 459 | 11 | 5 / **27** | 29 | **57** | **6** | activity-log agent-cursor agent-page-view agent-pointer confirm-tab context-menu electron node:crypto profiles quick-look tab-record tidy types window-open | write the shape down first |
 | 2566-2705 | 110 | 10 | 1 / **4** | 14 | **4** | **63** | quick-look split-layout types zoom | write the shape down first |
 
 ## The seams

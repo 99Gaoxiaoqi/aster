@@ -45,7 +45,9 @@ export interface ExtensionPrompt {
   sites: string[]
   /** It replaces this version of an extension already installed. */
   replaces?: string
-  source: 'store' | 'folder' | 'file'
+  /** An install prompt by default; a permission prompt asks for optional permissions only. */
+  kind?: 'install' | 'permission'
+  source: 'store' | 'folder' | 'file' | 'permission'
   /** Data URL of its icon, when a listing or a folder has one. */
   icon?: string
 }
@@ -160,6 +162,8 @@ export const CRX_EVENT = 'aster:crx:event'
 export interface CrxEvent {
   name: string
   args: unknown[]
+  /** Worker events carry an acknowledgement token; the preload reports it once listeners settle. */
+  ack?: string
 }
 
 /**

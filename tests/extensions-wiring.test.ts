@@ -66,19 +66,19 @@ test('no preload is registered on the private session: extension support is not 
 })
 
 test('a private tab is never added to the extension library, switched in it, or removed from it', () => {
-  // Profiles widened the rule without weakening it: extensions live in Default's session, so a tab is
-  // handed to their library only when it is neither private nor browsing in another profile.
+  // Each profile session has its own extension set; the router sends a tab to the library of the
+  // session that owns it, and private tabs are still excluded.
   assert.match(
     manager,
-    /if \(this\.extensionVisible && !isPrivate && shellPage === null && profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/
+    /if \(this\.extensionVisible && !isPrivate && shellPage === null\) extensionTabs\?\.addTab\(view\.webContents, this\.win\)/
   )
   assert.match(
     manager,
-    /if \(this\.extensionVisible && !record\.private && record\.shellPage === null && record\.profileId === DEFAULT_PROFILE_ID\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/
+    /if \(this\.extensionVisible && !record\.private && record\.shellPage === null\) extensionTabs\?\.selectTab\(record\.view\.webContents\)/
   )
   assert.match(
     manager,
-    /if \(this\.extensionVisible && !record\.private && record\.profileId === DEFAULT_PROFILE_ID\) \{[^}]*extensionTabs\?\.removeTab/
+    /if \(this\.extensionVisible && !record\.private\) \{[^}]*extensionTabs\?\.removeTab/
   )
 })
 
@@ -87,7 +87,7 @@ test('a closed private tab is kept out of the list extensions read', () => {
   assert.match(stack, /private: record\.private/, 'the entry remembers what it was')
   assert.match(stack, /profileId: record\.profileId \?\? DEFAULT_PROFILE_ID/, 'the entry remembers its profile')
   const host = sectionOf(extensionSetup, 'closedTabs: () =>', 'restoreClosed:')
-  assert.match(host, /!entry\.private && entry\.profileId === DEFAULT_PROFILE_ID/)
+  assert.match(host, /!entry\.private && entry\.profileId === profileId/)
 })
 
 test('every shim call is checked against the caller’s manifest, not just the preload', () => {
@@ -100,17 +100,19 @@ test('every shim call is checked against the caller’s manifest, not just the p
   assert.match(shims, /const CALLER_PATTERN = \/\^chrome-extension/, 'only a chrome-extension:// context may call')
 })
 
-test('the preload exposes its bridge only in chrome-extension frames', () => {
-  const gateAt = preload.indexOf("const extensionContext = location.protocol === 'chrome-extension:'")
+test('the preload exposes its bridge only in chrome-extension frames and workers', () => {
+  assert.match(preload, /const isServiceWorker = typeof window === 'undefined'/, 'worker preloads are detected without Location')
+  const gateAt = preload.indexOf('const extensionContext =')
   assert.ok(gateAt >= 0, 'the extension protocol gate must exist')
+  assert.match(preload.slice(gateAt, gateAt + 220), /typeof location !== 'undefined' && location.protocol === 'chrome-extension:'/)
   const listenerAt = preload.indexOf('ipcRenderer.on(CRX_EVENT', gateAt)
   const listenerGuardAt = preload.indexOf('if (extensionContext) {', gateAt)
   assert.ok(listenerGuardAt >= 0 && listenerAt > listenerGuardAt, 'non-extension frames must not register the bridge listener')
-  const bottom = preload.slice(preload.indexOf('const processFlags'))
+  const bottom = preload.slice(gateAt)
   const guardAt = bottom.indexOf('if (extensionContext) {')
   const exposeAt = bottom.indexOf("contextBridge.exposeInMainWorld('__asterCrxBridge'")
   assert.ok(guardAt >= 0 && exposeAt > guardAt, 'non-extension frames must not receive the main-world bridge')
-  assert.equal(preload.match(/contextBridge\.exposeInMainWorld\('__asterCrxBridge'/g)?.length, 1)
+  assert.equal(preload.split("contextBridge.exposeInMainWorld('__asterCrxBridge'").length - 1, 1)
 })
 
 test('the preload defines each API only when its permission is declared', () => {
@@ -118,4 +120,21 @@ test('the preload defines each API only when its permission is declared', () => 
     assert.match(preload, new RegExp(`permissions\\.includes\\('${permission}'\\)`))
   }
   assert.match(preload, /executeInMainWorld\(\{ func: install \}\)/, 'isolated frames get the APIs in the main world')
+})
+
+test('extension permissions, side panel and per-profile runtimes are wired', () => {
+  const preload = source('src/preload/extension-shims.ts')
+  const sidePanels = source('src/main/extensions/side-panels.ts')
+  assert.match(preload, /optional_permissions/)
+  assert.match(preload, /permissions\.request/)
+  assert.match(preload, /events\.ack/)
+  assert.match(shims, /family === 'permissions'/)
+  assert.match(shims, /family === 'events'/)
+  assert.match(shims, /case 'sidePanel'/)
+  assert.match(extensionSetup, /ProfileExtensionManager/)
+  assert.match(extensionSetup, /registerExtensionRuntime/)
+  assert.match(extensionSetup, /installExtensionTabRouter/)
+  assert.match(main, /ensureProfileExtensions\(profileId, madeSession\)/)
+  assert.match(sidePanels, /new WebContentsView/)
+  assert.match(sidePanels, /sidePanel\.open/)
 })

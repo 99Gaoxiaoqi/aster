@@ -7,9 +7,11 @@
  * is reported as state rather than thrown, because extensions failing must not become a browser that
  * will not open.
  */
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import type { BrowserWindow, DownloadItem, Session } from 'electron'
+import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 
 import type { BookmarkStore } from '../bookmark-store'
 import type { BrowserManager } from '../browser-manager'
@@ -18,6 +20,10 @@ import type { DownloadStore } from '../download-store'
 import type { DnrManager } from './dnr/manager'
 import { ExtensionManager } from './manager'
 import { ExtensionShims } from './shims'
+import type { ExtensionManagerLike, ShimsHost } from './shims-host'
+import { ProfileExtensionManager, setProfileExtensionFactory } from './profile-extensions'
+import { installExtensionTabRouter, registerExtensionRuntime } from './runtime-registry'
+import { SidePanels } from './side-panels'
 import { removeStorePackage, setupExtensionSupport } from './host'
 import type { HistoryStore } from '../history-store'
 import type { SettingsStore } from '../settings-store'
@@ -50,26 +56,39 @@ export interface ExtensionSetupDeps {
   setExtensionTabs: typeof setExtensionTabs
 }
 
-export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
-  const browser = deps.browser()
-  if (browser === null) return
-  const target = deps.pageSession
-  const extensionsPath = join(deps.userDataDir, 'Extensions')
-  const manager = new ExtensionManager(
-    join(deps.userDataDir, 'extensions.json'),
-    { extensions: target.extensions },
-    {
-      changed: () => {
-        deps.extensionShims()?.extensionsChanged()
-        deps.broadcastExtensionState()
-      },
-      removed: () => deps.extensionShims()?.extensionsChanged(),
-      removeStorePackage: removeStorePackage(target, extensionsPath)
-    }
-  )
-  const shims = new ExtensionShims({
-    session: target,
+interface ProfileExtensionRuntime {
+  profileId: string
+  session: Session
+  manager: ProfileExtensionManager
+  shims: ExtensionShims
+  library: ElectronChromeExtensions
+}
+
+const createShimsHost = (input: {
+  deps: ExtensionSetupDeps
+  session: Session
+  manager: ExtensionManagerLike
+  profileId: string
+  extensionsFolder: string
+  sidePanel?: ShimsHost['sidePanel']
+}): ShimsHost => {
+  const { deps, session, manager, profileId, extensionsFolder, sidePanel } = input
+  return {
+    session,
     manager,
+    extensionsFolder,
+    ...(sidePanel === undefined ? {} : { sidePanel }),
+    askPermission: (caller, missing) =>
+      deps.askExtensionPrompt({
+        id: randomUUID(),
+        name: caller.manifest.name ?? caller.extensionId,
+        version: caller.manifest.version ?? '',
+        description: '',
+        permissions: missing.permissions,
+        sites: missing.origins,
+        source: 'permission',
+        kind: 'permission'
+      }),
     ...(deps.dnr === null ? {} : { dnr: { call: (id, method, args) => deps.dnr!.call(id, method, args) } }),
     bookmarks: () => deps.bookmarks?.list() ?? [],
     addBookmark: (url, title) => deps.bookmarks?.add(url, title) ?? null,
@@ -79,23 +98,22 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
     addVisit: (url) => deps.history?.append({ title: '', url }),
     removeVisits: (match) => deps.history?.removeWhere(match) ?? 0,
     clearHistory: () => deps.history?.clear(),
-    // A private page's url stays out of extension reach: the closed stack outlives the tab, and an
-    // extension listing recently closed tabs is exactly the reader that would otherwise publish it.
     closedTabs: () =>
       (deps.browser()?.closedStackSnapshot() ?? [])
-        .filter((entry) => !entry.private && entry.profileId === DEFAULT_PROFILE_ID)
+        .filter((entry) => !entry.private && entry.profileId === profileId)
         .map((entry) => ({ url: entry.url, title: entry.title, closedAt: entry.closedAt })),
     restoreClosed: (url) => {
-      deps.browser()?.createTab({ url, active: true })
+      deps.browser()?.createTab({ url, active: true }, profileId)
       deps.browser()?.forgetClosed(url)
     },
     tabs: {
-      forWebContents: (id) => deps.browser()?.tabForWebContents(id) ?? null,
-      // Extensions live in Default's session, so they see Default's tabs only. A page from another
-      // profile is not a tab an extension may name, list or observe - that isolation is the point.
+      forWebContents: (id) => {
+        const tab = deps.browser()?.tabForWebContents(id) ?? null
+        return tab !== null && (tab.profileId ?? DEFAULT_PROFILE_ID) === profileId ? tab : null
+      },
       list: () =>
         (deps.browser()?.listTabs() ?? []).filter(
-          (tab) => (tab.profileId ?? DEFAULT_PROFILE_ID) === DEFAULT_PROFILE_ID
+          (tab) => (tab.profileId ?? DEFAULT_PROFILE_ID) === profileId
         ),
       groups: () => deps.browser()?.listGroups() ?? [],
       visible: (id) => deps.browser()?.groupVisible(id) ?? false,
@@ -113,8 +131,6 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
             get: () => deps.settings!.getProxy(),
             set: (next) => {
               const saved = deps.settings!.setProxy(next)
-              // Applying on this path too: an extension's choice that only reached the file would
-              // look saved and change nothing until the next restart.
               deps.applyProxyToSessions(saved)
               return saved
             }
@@ -144,16 +160,52 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
       },
       remove: (id) => deps.downloads?.remove(id) ?? false
     }
+  }
+}
+
+export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
+  const browser = deps.browser()
+  if (browser === null) return
+  const target = deps.pageSession
+  const extensionsPath = join(deps.userDataDir, 'Extensions')
+  const profileRuntimes = new Map<string, ProfileExtensionRuntime>()
+  const manager = new ExtensionManager(
+    join(deps.userDataDir, 'extensions.json'),
+    { extensions: target.extensions },
+    {
+      changed: () => {
+        deps.extensionShims()?.extensionsChanged()
+        void syncProfileRuntimes()
+        deps.broadcastExtensionState()
+      },
+      removed: () => {
+        deps.extensionShims()?.extensionsChanged()
+        void syncProfileRuntimes()
+      },
+      removeStorePackage: removeStorePackage(target, extensionsPath)
+    }
+  )
+  const defaultSidePanels = new SidePanels({
+    session: target,
+    window: deps.mainWindow,
+    browser: deps.browser,
+    profileId: DEFAULT_PROFILE_ID
   })
+  const shims = new ExtensionShims(
+    createShimsHost({
+      deps,
+      session: target,
+      manager,
+      profileId: DEFAULT_PROFILE_ID,
+      extensionsFolder: extensionsPath,
+      sidePanel: { call: (extensionId, method, args) => defaultSidePanels.call(extensionId, method, args) }
+    })
+  )
   deps.setExtensions(manager)
   deps.setExtensionShims(shims)
-  // Snapshot before any extension loads, so the first real change is the first event they hear:
-  // groups and downloads that already existed are not news to an extension that just started.
   shims.groupsChanged(browser.listGroups(), true)
   shims.downloadsChanged(true)
   if (process.env.ASTER_TEST_HOOKS === '1') {
-    // A service worker's console is otherwise invisible in main. Off by default, like every other
-    // test hook in this build: it exists so a runtime check can read what an extension printed.
     target.serviceWorkers.on('console-message', (_event, details) => {
       console.log(`[extension-sw] ${details.message}`)
     })
@@ -199,32 +251,120 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
         return mainWindow !== null && window === mainWindow ? mainWindow : undefined
       }
     })
-    deps.setExtensionTabs({
-      addTab: (contents, window) => library.addTab(contents, window),
-      removeTab: (contents) => library.removeTab(contents),
-      selectTab: (contents) => library.selectTab(contents),
-      tabClosed: () => deps.extensionShims()?.closedChanged()
-    })
-    // The store library loads and unloads extensions by itself (an install from the page, an update):
-    // settings has to hear about those, and `chrome.management` listeners get onInstalled/onUninstalled.
+    registerExtensionRuntime(target, library, shims)
+    installExtensionTabRouter(deps.setExtensionTabs)
     target.extensions.on('extension-loaded', (_event, extension) => {
-      // The store library gives no completion callback, so the extension arriving is the completion.
       const installing = deps.installingExtension()
       if (installing !== null && installing.id === extension.id) {
         deps.setInstallingExtension(null)
         deps.reportExtensionResult({ code: 'added', name: installing.name })
       }
       deps.extensionShims()?.extensionsChanged()
+      void syncProfileRuntimes()
       deps.broadcastExtensionState()
     })
     target.extensions.on('extension-unloaded', () => {
       deps.extensionShims()?.extensionsChanged()
+      void syncProfileRuntimes()
       deps.broadcastExtensionState()
     })
+    setProfileExtensionFactory(createProfileRuntime)
   } catch (error) {
-    // Extensions failing to start must not be a browser that will not open; it is said in settings.
     deps.setExtensionError(error instanceof Error ? error.message : String(error))
     console.error('[extensions] support could not start', error)
   }
   deps.broadcastExtensionState()
+  async function syncProfileRuntime(runtime: ProfileExtensionRuntime): Promise<void> {
+    for (const row of manager.list()) {
+      const loaded = runtime.session.extensions.getExtension(row.id)
+      if (row.enabled) {
+        if (loaded !== null && loaded !== undefined) continue
+        const path = manager.loadedPath(row.id)
+        if (path === null) continue
+        try {
+          await runtime.session.extensions.loadExtension(path)
+        } catch (error) {
+          console.warn(`[extensions] ${row.id}: not loaded in profile`, error)
+        }
+      } else if (loaded !== null && loaded !== undefined) {
+        runtime.session.extensions.removeExtension(row.id)
+      }
+    }
+    runtime.shims.extensionsChanged()
+  }
+
+  async function syncProfileRuntimes(): Promise<void> {
+    for (const runtime of profileRuntimes.values()) await syncProfileRuntime(runtime)
+  }
+
+  function createProfileRuntime(profileId: string, session: Session): void {
+    if (profileRuntimes.has(profileId)) return
+    const profileManager = new ProfileExtensionManager(manager, session)
+    const sidePanels = new SidePanels({ session, window: deps.mainWindow, browser: deps.browser, profileId })
+    const profileShims = new ExtensionShims(
+      createShimsHost({
+        deps,
+        session,
+        manager: profileManager,
+        profileId,
+        extensionsFolder: extensionsPath,
+        sidePanel: { call: (extensionId, method, args) => sidePanels.call(extensionId, method, args) }
+      })
+    )
+    profileShims.install(deps.preloadShimPath)
+    const profileLibrary = new ElectronChromeExtensions({
+      license: 'GPL-3.0',
+      session,
+      async createTab(raw) {
+        if (raw.url !== undefined && /^file:/i.test(raw.url)) throw new Error('Extensions cannot open file URLs')
+        const tab = deps.browser()?.createTab(
+          {
+            ...(raw.url === undefined ? {} : { url: raw.url }),
+            ...(typeof raw.windowId === 'number' ? { windowId: raw.windowId } : {}),
+            ...(raw.active === undefined ? {} : { active: raw.active }),
+            ...(raw.index === undefined ? {} : { index: raw.index })
+          },
+          profileId
+        )
+        const contents = tab === undefined ? null : deps.browser()?.webContentsOf(tab.id) ?? null
+        const mainWindow = deps.mainWindow()
+        if (contents === null || contents === undefined || mainWindow === null) {
+          throw new Error('The tab could not be opened.')
+        }
+        return [contents, mainWindow]
+      },
+      selectTab(contents) {
+        const id = deps.browser()?.tabIdOfWebContents(contents.id)
+        if (id !== null && id !== undefined) deps.browser()?.activate(id)
+      },
+      removeTab(contents) {
+        const id = deps.browser()?.tabIdOfWebContents(contents.id)
+        if (id !== null && id !== undefined) deps.browser()?.closeTab(id)
+      },
+      async createWindow() {
+        throw new Error('Extensions cannot open new windows in Aster yet.')
+      },
+      removeWindow(window) {
+        if (deps.mainWindow() === window) deps.mainWindow()?.close()
+      }
+    })
+    ElectronChromeExtensions.handleCRXProtocol(session)
+    if (process.env.ASTER_TEST_HOOKS === '1') {
+      session.serviceWorkers.on('console-message', (_event, details) => {
+        console.log(`[extension-sw] ${details.message}`)
+      })
+    }
+    registerExtensionRuntime(session, profileLibrary, profileShims)
+    profileShims.groupsChanged(deps.browser()?.listGroups() ?? [], true)
+    profileShims.downloadsChanged(true)
+    const runtime: ProfileExtensionRuntime = {
+      profileId,
+      session,
+      manager: profileManager,
+      shims: profileShims,
+      library: profileLibrary
+    }
+    profileRuntimes.set(profileId, runtime)
+    void syncProfileRuntime(runtime)
+  }
 }
