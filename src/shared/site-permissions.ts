@@ -20,7 +20,19 @@
  */
 
 /** The kinds this browser asks about. Electron's `PermissionType` values, narrowed to what we show. */
-export const SITE_PERMISSIONS = ['media', 'geolocation', 'notifications', 'clipboard-read', 'midi', 'pointerLock'] as const
+export const SITE_PERMISSIONS = [
+  'media',
+  'geolocation',
+  'notifications',
+  'clipboard-read',
+  'midi',
+  'midiSysex',
+  'pointerLock',
+  'idle-detection',
+  'window-management',
+  'display-capture',
+  'openExternal'
+] as const
 
 export type SitePermission = (typeof SITE_PERMISSIONS)[number]
 
@@ -36,7 +48,12 @@ export const SITE_PERMISSION_COPY: Record<SitePermission, SitePermissionCopy> = 
   notifications: { title: '通知', cost: '这个网站能在你桌面上弹消息' },
   'clipboard-read': { title: '读取剪贴板', cost: '这个网站能读你复制过的内容' },
   midi: { title: 'MIDI 设备', cost: '这个网站能连你的乐器设备' },
-  pointerLock: { title: '锁定鼠标', cost: '这个网站能让鼠标消失并用它控制页面' }
+  midiSysex: { title: 'MIDI 系统独占', cost: '这个网站能完全控制你的 MIDI 设备' },
+  pointerLock: { title: '锁定鼠标', cost: '这个网站能让鼠标消失并用它控制页面' },
+  'idle-detection': { title: '空闲检测', cost: '这个网站能知道你是否在操作这台电脑' },
+  'window-management': { title: '窗口管理', cost: '这个网站能看到并排列你屏幕上的窗口' },
+  'display-capture': { title: '屏幕共享', cost: '这个网站能看到你的屏幕内容' },
+  openExternal: { title: '打开外部应用', cost: '这个网站能在你的电脑上打开其他应用' }
 }
 
 export interface SitePermissionDecision {
@@ -117,3 +134,34 @@ export const requestText = (origin: string, permission: SitePermission): string 
 /** The sentence the settings page shows for a stored decision. */
 export const decisionText = (decision: SitePermissionDecision): string =>
   `${decision.origin}｜${SITE_PERMISSION_COPY[decision.permission].title}｜${decision.allowed ? '允许' : '拒绝'}`
+
+/** Schemes a page is never allowed to hand to another app (Chrome's list). */
+const NEVER_OPENED = new Set([
+  'afp',
+  'data',
+  'disk',
+  'disks',
+  'file',
+  'hcp',
+  'ie.http',
+  'javascript',
+  'ms-help',
+  'nntp',
+  'res',
+  'shell',
+  'vbscript',
+  'view-source',
+  'vnd.ms.radio'
+])
+
+/** Schemes opened without asking, as Chrome does: composing a message is not a capability. */
+const ALWAYS_OPENED = new Set(['mailto', 'news', 'snews'])
+
+/** The lower-case scheme of an external URL, or null when it has none we can read. */
+export const externalScheme = (url: string): string | null => {
+  const match = /^([a-z][a-z0-9+.-]*):/i.exec(url.trim())
+  return match?.[1]?.toLowerCase() ?? null
+}
+
+export const neverOpenedScheme = (scheme: string): boolean => NEVER_OPENED.has(scheme)
+export const alwaysOpenedScheme = (scheme: string): boolean => ALWAYS_OPENED.has(scheme)

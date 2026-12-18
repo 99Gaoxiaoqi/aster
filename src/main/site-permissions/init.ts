@@ -17,8 +17,11 @@ import type { BrowserNote } from '../../shared/browser-note'
 import { getAgentPermissionBridge } from '../agent-permission-bridge'
 import { agentSitePolicy } from './agent-policy'
 import {
+  alwaysOpenedScheme,
   decisionFor,
+  externalScheme,
   mapPermission,
+  neverOpenedScheme,
   originOf,
   requestText,
   sanitizeDecisions,
@@ -26,6 +29,14 @@ import {
   type SitePermission,
   type SitePermissionDecision
 } from '../../shared/site-permissions'
+
+/** What an openExternal request gets before the site decision is consulted. */
+const externalAnswer = (details: { externalURL?: string } | undefined): 'allow' | 'deny' | 'ask' => {
+  const scheme = externalScheme(details?.externalURL ?? '')
+  if (scheme === null || neverOpenedScheme(scheme)) return 'deny'
+  if (alwaysOpenedScheme(scheme)) return 'allow'
+  return 'ask'
+}
 
 export interface SitePermissionDeps {
   /** A profile's file. Where profiles put their files stays a property of the composition root. */
@@ -159,9 +170,16 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
 
   function installSitePermissions(session: Session, profileId: string = defaultProfileId): void {
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
-      const mapped = mapPermission(permission)
       const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
       const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
+      if (permission === 'openExternal') {
+        const external = externalAnswer(details as { externalURL?: string } | undefined)
+        if (external !== 'ask') {
+          callback(external === 'allow')
+          return
+        }
+      }
+      const mapped = mapPermission(permission)
       // Unmapped and non-web: refused here rather than delegated, because Electron's default for a kind
       // nobody handles is not a decision.
       if (mapped === null || origin === null) {
@@ -195,9 +213,16 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
    */
   function installPrivateSitePermissions(session: Session): void {
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
-      const mapped = mapPermission(permission)
       const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
       const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
+      if (permission === 'openExternal') {
+        const external = externalAnswer(details as { externalURL?: string } | undefined)
+        if (external !== 'ask') {
+          callback(external === 'allow')
+          return
+        }
+      }
+      const mapped = mapPermission(permission)
       if (mapped === null || origin === null) {
         callback(false)
         return

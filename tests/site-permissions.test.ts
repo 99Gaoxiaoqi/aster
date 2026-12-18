@@ -13,9 +13,12 @@ import test from 'node:test'
 import {
   SITE_PERMISSION_COPY,
   SITE_PERMISSIONS,
+  alwaysOpenedScheme,
   decisionFor,
   decisionText,
+  externalScheme,
   mapPermission,
+  neverOpenedScheme,
   originOf,
   requestText,
   sanitizeDecisions,
@@ -41,8 +44,13 @@ test('only the kinds we can explain are asked about', () => {
   }
   // Electron knows more kinds than these; the rest are refused rather than waved through.
   assert.equal(mapPermission('media'), 'media')
+  for (const kind of ['midiSysex', 'idle-detection', 'window-management', 'display-capture', 'openExternal']) {
+    assert.equal(mapPermission(kind), kind, `${kind} is missing from the askable kinds`)
+  }
+  // Device kinds go through the chooser (device-chooser.ts), not a generic site-permission dialog.
   assert.equal(mapPermission('usb'), null)
-  assert.equal(mapPermission('openExternal'), null)
+  assert.equal(mapPermission('serial'), null)
+  assert.equal(mapPermission('hid'), null)
   assert.equal(mapPermission('unknown-thing'), null)
 })
 
@@ -94,4 +102,16 @@ test('the question names the origin and what yes means', () => {
   assert.match(text, /听到/)
   const denied = decisionText({ origin: 'https://a.test', permission: 'media', allowed: false, updatedAt: 0 })
   assert.match(denied, /拒绝/)
+})
+
+test('external protocol opens refuse dangerous schemes and pass mail links', () => {
+  assert.equal(externalScheme('https://a.test/x'), 'https')
+  assert.equal(externalScheme('ms-settings:defaultapps'), 'ms-settings')
+  assert.equal(externalScheme('msteams://teams.microsoft.com/l/chat'), 'msteams')
+  assert.equal(externalScheme('not a url'), null)
+  assert.equal(neverOpenedScheme('javascript'), true)
+  assert.equal(neverOpenedScheme('file'), true)
+  assert.equal(neverOpenedScheme('msteams'), false)
+  assert.equal(alwaysOpenedScheme('mailto'), true)
+  assert.equal(alwaysOpenedScheme('msteams'), false)
 })
