@@ -148,6 +148,49 @@ function install(): void {
     } catch {}
   }
 
+  if (
+    permissions.includes('webRequest') &&
+    (permissions.includes('webRequestAuthProvider') || permissions.includes('webRequestBlocking'))
+  ) {
+    const wrappers = new Map<Listener, Listener>()
+    const onAuthRequired = {
+      addListener: (listener: Listener) => {
+        const wrapped: Listener = (details) => {
+          const requestId = (details as { requestId?: unknown } | null)?.requestId
+          if (typeof requestId !== 'string') return
+          let answered = false
+          const respond = (response: unknown): void => {
+            if (answered) return
+            answered = true
+            void bridge.invoke('webRequest.authResponse', [requestId, response]).catch(() => undefined)
+          }
+          try {
+            if (listener.length >= 2) {
+              listener(details, respond)
+              return
+            }
+            const value = listener(details)
+            if (value !== null && typeof value === 'object' && typeof (value as Promise<unknown>).then === 'function') {
+              void (value as Promise<unknown>).then(respond, () => respond(undefined))
+            } else if (value !== undefined) respond(value)
+          } catch {
+            respond(undefined)
+          }
+        }
+        wrappers.set(listener, wrapped)
+        bridge.addListener('webRequest.onAuthRequired', wrapped)
+      },
+      removeListener: (listener: Listener) => {
+        const wrapped = wrappers.get(listener)
+        if (wrapped === undefined) return
+        wrappers.delete(listener)
+        bridge.removeListener('webRequest.onAuthRequired', wrapped)
+      },
+      hasListener: (listener: Listener) => wrappers.has(listener)
+    }
+    define('webRequest', { onAuthRequired })
+  }
+
   if (permissions.includes('bookmarks')) {
     const methods = ['get', 'getChildren', 'getRecent', 'getTree', 'getSubTree', 'search', 'create', 'update', 'remove', 'removeTree', 'move']
     const events = ['onCreated', 'onRemoved', 'onChanged', 'onMoved', 'onChildrenReordered', 'onImportBegan', 'onImportEnded']

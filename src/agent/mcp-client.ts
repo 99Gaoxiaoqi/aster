@@ -32,6 +32,7 @@ import {
   type McpServerConfig,
   type McpToolSpec
 } from './mcp'
+import { agentFetch } from './net'
 
 export type McpStatus = 'starting' | 'ready' | 'failed' | 'stopped'
 
@@ -353,7 +354,7 @@ export class McpHost {
     const timer = setTimeout(() => controller.abort(), timeoutMs)
 
     try {
-      const response = await fetch(config.url, {
+      const response = await agentFetch(config.url, {
         method: 'POST',
         signal: controller.signal,
         headers: {

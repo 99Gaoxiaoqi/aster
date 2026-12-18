@@ -24,6 +24,8 @@ import {
 } from 'electron'
 
 import { CRX_EVENT, CRX_INVOKE, METHOD_PERMISSION, type CrxEvent } from '../../shared/extensions'
+import type { AuthAnswer, AuthChallenge } from '../auth-broker'
+import { canAnswerAuth, chromeAuthDetails, mayProvideAuth, type AuthResponse } from './auth-provider'
 import type { Bookmark } from '../bookmark-store'
 import type { Visit } from '../history-store'
 
@@ -101,6 +103,15 @@ export class ExtensionShims extends ManagementShim {
   private static readonly bySession = new Map<Session, ExtensionShims>()
   private static handling = false
 
+  /** Ask the shims that own this session (default or a browsing profile). */
+  static askAuthForSession(session: Session | null | undefined, challenge: AuthChallenge): Promise<AuthAnswer> {
+    if (session === null || session === undefined) return Promise.resolve(undefined)
+    const shims = ExtensionShims.bySession.get(session)
+    return shims === undefined ? Promise.resolve(undefined) : shims.askAuth(challenge)
+  }
+  private readonly pendingAuth = new Map<string, { resolve: (answer: AuthAnswer) => void; timer: ReturnType<typeof setTimeout> }>()
+  private authSeq = 0
+
   /** The extension a request came from, or a throw. Every method below starts here. */
   private callerOf(event: IpcMainInvokeEvent): Caller {
     return this.callerOfUrl(event.senderFrame?.url ?? event.sender.getURL())
@@ -154,8 +165,10 @@ export class ExtensionShims extends ManagementShim {
         return this.tabs(caller, method, args)
       case 'tabGroups':
         return this.tabGroups(caller, method, args)
+      case 'webRequest':
+        return this.webRequest(caller, method, args)
       case 'proxy':
-        return this.proxy(method, args)
+        return this.proxy(caller, method, args)
       case 'downloads':
         return this.downloads(caller, method, args)
       case 'identity':
@@ -200,6 +213,47 @@ export class ExtensionShims extends ManagementShim {
   protected override seesUrls(caller: Caller): boolean {
     const held = this.permissions.held(caller)
     return held.permissions.includes('tabs') || held.origins.length > 0
+  }
+
+  /**
+   * Deliver a proxy/site auth challenge to eligible extensions and wait for the first answer.
+   * Electron never asks an extension's onAuthRequired directly; this is the bridge that does.
+   */
+  async askAuth(challenge: AuthChallenge): Promise<AuthAnswer> {
+    const eligible = this.host.session.extensions
+      .getAllExtensions()
+      .filter((extension) => canAnswerAuth(extension.manifest as LocalManifest, challenge.url))
+    if (eligible.length === 0) return undefined
+    const requestId = `wr-${++this.authSeq}`
+    const details = chromeAuthDetails(requestId, challenge, -1)
+    return new Promise<AuthAnswer>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingAuth.delete(requestId)
+        resolve(undefined)
+      }, 500)
+      this.pendingAuth.set(requestId, { resolve, timer })
+      for (const extension of eligible) {
+        this.sendToExtension(extension.id, { name: 'webRequest.onAuthRequired', args: [details] })
+      }
+    })
+  }
+
+  private webRequest(caller: Caller, method: string, args: unknown[]): unknown {
+    if (method !== 'webRequest.authResponse') throw new Error(`Unknown method ${method}`)
+    if (!mayProvideAuth(caller.manifest)) {
+      throw new Error(`${caller.extensionId} has no webRequest auth provider permission`)
+    }
+    const requestId = typeof args[0] === 'string' ? args[0] : ''
+    const response = args[1] as AuthResponse | undefined
+    const pending = this.pendingAuth.get(requestId)
+    if (pending === undefined) return false
+    clearTimeout(pending.timer)
+    this.pendingAuth.delete(requestId)
+    if (response?.cancel === true) pending.resolve('cancel')
+    else if (typeof response?.authCredentials?.username === 'string' && typeof response.authCredentials.password === 'string') {
+      pending.resolve({ username: response.authCredentials.username, password: response.authCredentials.password })
+    } else pending.resolve(undefined)
+    return true
   }
 
   /** Bookmarks changed (the user, the bookmarks page, an extension): the difference, as events. */

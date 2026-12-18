@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Extension support, once per process.
  *
  * The composition root owns the window, the stores and the two module-level pointers (`extensions`
@@ -20,6 +20,10 @@ import type { DownloadStore } from '../download-store'
 import type { DnrManager } from './dnr/manager'
 import { ExtensionManager } from './manager'
 import { ExtensionShims } from './shims'
+import { ExtensionProxy, createFileProxyStore, proxyScopeOf } from './extension-proxy'
+import { applyProxyRules, setExtensionProxyController } from '../proxy-bridge'
+import { setExtensionAuthProvider } from '../auth-runtime'
+import { PROXY_DEFAULTS } from '../proxy'
 import type { ExtensionManagerLike, ShimsHost } from './shims-host'
 import { ProfileExtensionManager, setProfileExtensionFactory } from './profile-extensions'
 import { installExtensionTabRouter, registerExtensionRuntime } from './runtime-registry'
@@ -71,8 +75,9 @@ const createShimsHost = (input: {
   profileId: string
   extensionsFolder: string
   sidePanel?: ShimsHost['sidePanel']
+  controller?: ExtensionProxy
 }): ShimsHost => {
-  const { deps, session, manager, profileId, extensionsFolder, sidePanel } = input
+  const { deps, session, manager, profileId, extensionsFolder, sidePanel, controller } = input
   return {
     session,
     manager,
@@ -124,15 +129,22 @@ const createShimsHost = (input: {
       setGroupCollapsed: (id, collapsed) => deps.browser()?.setGroupCollapsed(id, collapsed) ?? []
     },
     windowId: () => deps.mainWindow()?.id ?? 0,
-    ...(deps.settings === null
+    ...(controller === undefined
       ? {}
       : {
           proxy: {
-            get: () => deps.settings!.getProxy(),
-            set: (next) => {
-              const saved = deps.settings!.setProxy(next)
-              deps.applyProxyToSessions(saved)
-              return saved
+            get: (extensionId) => controller.get(extensionId),
+            set: (extensionId, next, scope) => {
+              const valid = proxyScopeOf(scope)
+              if (valid === null) throw new Error('Invalid proxy scope.')
+              controller.set(extensionId, next, valid)
+              return true
+            },
+            clear: (extensionId, scope) => {
+              const valid = proxyScopeOf(scope)
+              if (valid === null) throw new Error('Invalid proxy scope.')
+              controller.clear(extensionId, valid)
+              return true
             }
           }
         }),
@@ -169,6 +181,21 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
   const target = deps.pageSession
   const extensionsPath = join(deps.userDataDir, 'Extensions')
   const profileRuntimes = new Map<string, ProfileExtensionRuntime>()
+  const controller = new ExtensionProxy({
+    store: createFileProxyStore(join(deps.userDataDir, 'extension-proxy.json')),
+    isLoaded: (id) => {
+      const inDefault = target.extensions.getExtension(id)
+      if (inDefault !== null && inDefault !== undefined) return true
+      for (const runtime of profileRuntimes.values()) {
+        const loaded = runtime.session.extensions.getExtension(id)
+        if (loaded !== null && loaded !== undefined) return true
+      }
+      return false
+    },
+    apply: applyProxyRules,
+    baselineSettings: () => deps.settings?.getProxy() ?? PROXY_DEFAULTS
+  })
+  setExtensionProxyController(controller)
   const manager = new ExtensionManager(
     join(deps.userDataDir, 'extensions.json'),
     { extensions: target.extensions },
@@ -178,7 +205,8 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
         void syncProfileRuntimes()
         deps.broadcastExtensionState()
       },
-      removed: () => {
+      removed: (id) => {
+        controller.forget(id)
         deps.extensionShims()?.extensionsChanged()
         void syncProfileRuntimes()
       },
@@ -198,11 +226,13 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
       manager,
       profileId: DEFAULT_PROFILE_ID,
       extensionsFolder: extensionsPath,
-      sidePanel: { call: (extensionId, method, args) => defaultSidePanels.call(extensionId, method, args) }
+      sidePanel: { call: (extensionId, method, args) => defaultSidePanels.call(extensionId, method, args) },
+      controller
     })
   )
   deps.setExtensions(manager)
   deps.setExtensionShims(shims)
+  setExtensionAuthProvider((challenge, session) => ExtensionShims.askAuthForSession(session, challenge))
   shims.groupsChanged(browser.listGroups(), true)
   shims.downloadsChanged(true)
   if (process.env.ASTER_TEST_HOOKS === '1') {
@@ -259,17 +289,26 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
         deps.setInstallingExtension(null)
         deps.reportExtensionResult({ code: 'added', name: installing.name })
       }
+      controller.loaded(extension.id)
       deps.extensionShims()?.extensionsChanged()
       void syncProfileRuntimes()
       deps.broadcastExtensionState()
     })
-    target.extensions.on('extension-unloaded', () => {
+    target.extensions.on('extension-unloaded', (_event, extension) => {
+      // Electron emits this event while getExtension(id) still returns the extension, so sync()
+      // would see it as loaded and re-apply its proxy. Suspend the extension by the event's id
+      // immediately; extension-loaded clears the suspension when it is enabled again.
+      controller.unloaded(extension.id)
       deps.extensionShims()?.extensionsChanged()
       void syncProfileRuntimes()
       deps.broadcastExtensionState()
     })
+    controller.prune(new Set(manager.list().map((row) => row.id)))
+    controller.sync()
     setProfileExtensionFactory(createProfileRuntime)
   } catch (error) {
+    setExtensionAuthProvider(null)
+    setExtensionProxyController(null)
     deps.setExtensionError(error instanceof Error ? error.message : String(error))
     console.error('[extensions] support could not start', error)
   }
@@ -308,7 +347,8 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
         manager: profileManager,
         profileId,
         extensionsFolder: extensionsPath,
-        sidePanel: { call: (extensionId, method, args) => sidePanels.call(extensionId, method, args) }
+        sidePanel: { call: (extensionId, method, args) => sidePanels.call(extensionId, method, args) },
+        controller
       })
     )
     profileShims.install(deps.preloadShimPath)

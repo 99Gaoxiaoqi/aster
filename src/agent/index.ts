@@ -31,6 +31,7 @@ import { session } from './session-state'
 import { attachChat, beginStopWait, clearRunStopReasonAtRunStart, clearRunStopReasonForConversationSwitch, clearRunStopReasonWhenRemovalStopsNothing, endStopWait, patchChat, patchMessage, runStopReason, setStatus, withExclusive } from './session-owner'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
+import { installAgentFetch } from './net'
 import { planSkillRemoval, removalStopReason } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
@@ -180,6 +181,10 @@ port.on('message', (event) => {
 })
 
 async function receive(message: MainToAgent): Promise<void> {
+  if (message.type === 'fetchBridge') {
+    installAgentFetch()
+    return
+  }
   if (message.type === 'browserResult') {
     const entry = pendingBrowser.get(message.id)
     if (!entry) return
@@ -188,6 +193,7 @@ async function receive(message: MainToAgent): Promise<void> {
     else entry.reject(new Error(message.outcome.error))
     return
   }
+  if (message.type !== 'call') return
 
   try {
     // `tabOwners` is a startup read, not a model job: `configure` creates the chat store before its

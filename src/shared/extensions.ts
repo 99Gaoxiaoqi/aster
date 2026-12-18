@@ -179,6 +179,7 @@ export const METHOD_PERMISSION: Record<string, string | readonly string[]> = {
   'management.': 'management',
   'tabs.': 'tabGroups',
   'tabGroups.': 'tabGroups',
+  'webRequest.': 'webRequest',
   'proxy.': 'proxy',
   'downloads.': 'downloads',
   'identity.': 'identity',

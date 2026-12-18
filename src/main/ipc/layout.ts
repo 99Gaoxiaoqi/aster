@@ -21,5 +21,5 @@ export interface LayoutIpcDeps {
 
 export function registerLayoutIpc(deps: LayoutIpcDeps): void {
 handleIpc('aster:layout:setContentBounds', ['shell', 'little'], (event, bounds) => deps.browserFor(event)?.setContentBounds(bounds))
-handleIpc('aster:layout:setPageHidden', ['shell'], (event, hidden: boolean) => deps.browserFor(event)?.setPageHidden(hidden))
+handleIpc('aster:layout:setPageHidden', ['shell', 'little'], (event, hidden: boolean) => deps.browserFor(event)?.setPageHidden(hidden))
 }

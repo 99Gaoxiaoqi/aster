@@ -15,6 +15,7 @@
 import { handleIpc } from '../ipc-handle'
 
 import { siteTrust, type CertificateFacts } from '../site-trust'
+import { certificateTrustFailure } from '../certificate-runtime'
 import type { BrowserManager } from '../browser-manager'
 
 export interface SiteIpcDeps {
@@ -42,7 +43,9 @@ handleIpc('aster:site:trust', ['shell'], async (_event, tabId: number) => {
     const chain = typeof prober.getCertificateVerificationResult === 'function'
       ? await prober.getCertificateVerificationResult(info.url)
       : null
-    verification = chain?.verificationResult ?? null
+    // A recorded certificate failure remains a non-OK fact even when Chromium continued after the
+    // user's explicit one-time action. It can never become the secure verdict through that bypass.
+    verification = certificateTrustFailure(webContents?.session, info.url) ?? chain?.verificationResult ?? null
     certificate = chain?.certificate ?? null
   } catch {
     // A failure to ask is not a failure to verify: both leave `verification` null, and site-trust says

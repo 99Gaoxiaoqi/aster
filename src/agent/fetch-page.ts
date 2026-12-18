@@ -18,6 +18,7 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { chromeUserAgent } from '../main/browser-identity.js'
+import { agentFetch, wasAgentResponseTruncated } from './net'
 
 export interface FetchPageResult {
   title: string
@@ -227,24 +228,11 @@ export function htmlToText(html: string): { title: string; text: string } {
 }
 
 async function readCapped(response: Response, maxBytes: number): Promise<{ buffer: Buffer; truncated: boolean }> {
-  if (!response.body) return { buffer: Buffer.alloc(0), truncated: false }
-  const reader = response.body.getReader()
-  const chunks: Buffer[] = []
-  let total = 0
-  let truncated = false
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.byteLength
-    if (total > maxBytes) {
-      chunks.push(Buffer.from(value.slice(0, Math.max(0, maxBytes - (total - value.byteLength)))))
-      truncated = true
-      await reader.cancel().catch(() => undefined)
-      break
-    }
-    chunks.push(Buffer.from(value))
+  const bytes = Buffer.from(await response.arrayBuffer())
+  return {
+    buffer: bytes.length > maxBytes ? bytes.subarray(0, maxBytes) : bytes,
+    truncated: bytes.length > maxBytes || wasAgentResponseTruncated(response)
   }
-  return { buffer: Buffer.concat(chunks), truncated }
 }
 
 /**
@@ -263,7 +251,7 @@ export async function fetchPage(rawUrl: string, options: { maxChars?: number } =
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
     let response: Response
     try {
-      response = await fetch(current, {
+      response = await agentFetch(current, {
         redirect: 'manual',
         signal: controller.signal,
         headers: {

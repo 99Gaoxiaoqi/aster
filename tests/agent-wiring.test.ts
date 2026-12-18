@@ -203,3 +203,14 @@ test('the main-process draft read passes chatId and checks real paths', () => {
   assert.match(media, /realpathSync\(folder\)/, 'the folder is resolved through links')
   assert.match(media, /realpathSync\(path\)/, 'the file is resolved through links')
 })
+
+test('the fetch bridge is enabled by the host handshake before configure', () => {
+  const start = bodyCode(read('src/main/agent-host.ts'), 'start(): void {', 400)
+  const bridgeAt = start.indexOf("child.postMessage({ type: 'fetchBridge' }")
+  const configureAt = start.indexOf('void this.configure(')
+  assert.ok(bridgeAt >= 0, 'the host must announce the fetch bridge to the child')
+  assert.ok(configureAt > bridgeAt, 'the bridge must be enabled before the first configure call')
+  const agent = read('src/agent/index.ts')
+  assert.doesNotMatch(agent.slice(0, agent.indexOf("port.on('message'")), /installAgentFetch\(\)/, 'importing the agent must not replace fetch before the host opts in')
+  assert.match(agent, /if \(message\.type === 'fetchBridge'\) \{\s*installAgentFetch\(\)/, 'the agent installs fetch only on the host handshake')
+})

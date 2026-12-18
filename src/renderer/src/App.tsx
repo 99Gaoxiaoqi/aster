@@ -13,6 +13,7 @@ import { SessionMigrationBanner } from './session-migration-banner'
 import { PageHangPrompt } from './page-hang-prompt'
 import { CrashPage } from './crash-page'
 import { ExtensionInstallPrompt } from './extension-install-prompt'
+import { AuthPromptDialog } from './auth-prompt'
 import { applyAppearance, watchSystemTheme } from './apply-appearance'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { MODAL_FLAGS, useShell } from './store'
@@ -310,6 +311,7 @@ export default function App() {
         thing that should be. */}
       <FirstRunWizard />
       <ExtensionInstallPrompt />
+      <AuthPromptDialog />
       <SettingsPage />
       <CommandPalette onRun={runAction} />
       <Toast />

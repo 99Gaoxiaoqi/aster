@@ -22,7 +22,7 @@ export const proxyConfigOf = (settings: ProxySettings): Record<string, unknown> 
     return {
       mode: 'fixed_servers',
       rules: {
-        singleProxy: { scheme: 'http', host: settings.host, port: settings.port },
+        singleProxy: { scheme: settings.protocol, host: settings.host, port: settings.port },
         bypassList
       }
     }
@@ -36,26 +36,33 @@ export const proxyConfigOf = (settings: ProxySettings): Record<string, unknown> 
  */
 export const proxySettingsOf = (raw: unknown): ProxySettings | null => {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const record = raw as { mode?: unknown; rules?: Record<string, unknown> }
+  const record = raw as { mode?: unknown; rules?: Record<string, unknown>; pacScript?: unknown }
   if (record.mode === 'direct') return { ...PROXY_DEFAULTS, mode: 'direct' }
   if (record.mode === 'system') return { ...PROXY_DEFAULTS, mode: 'system' }
   if (record.mode === 'pac_script') {
-    const pac = record.rules?.['pacScript'] as { url?: unknown } | undefined
+    // Accept Chrome's standard top-level pacScript and the older nested form retained for saved values.
+    const pac = (record.pacScript ?? record.rules?.['pacScript']) as { url?: unknown } | undefined
     const url = typeof pac?.url === 'string' ? pac.url : ''
     return /^https?:\/\//i.test(url) ? { ...PROXY_DEFAULTS, mode: 'pac', pacUrl: url } : null
   }
   if (record.mode === 'fixed_servers') {
     const rules = record.rules ?? {}
     const single = (rules['singleProxy'] ?? rules['proxyForHttp']) as
-      | { host?: unknown; port?: unknown }
+      | { scheme?: unknown; host?: unknown; port?: unknown }
       | undefined
     const host = typeof single?.host === 'string' ? single.host : ''
     const port = typeof single?.port === 'number' ? single.port : 0
     if (host === '' || !Number.isInteger(port) || port < 1 || port > 65535) return null
+    const scheme = single?.scheme === 'https' || single?.scheme === 'socks4' || single?.scheme === 'socks5'
+      ? single.scheme
+      : single?.scheme === undefined || single.scheme === 'http'
+        ? 'http'
+        : null
+    if (scheme === null) return null
     const bypass = Array.isArray(rules['bypassList'])
       ? rules['bypassList'].filter((entry): entry is string => typeof entry === 'string').join(';')
       : ''
-    return { ...PROXY_DEFAULTS, mode: 'fixed', host, port, bypass }
+    return { ...PROXY_DEFAULTS, mode: 'fixed', protocol: scheme, host, port, bypass }
   }
   return null
 }

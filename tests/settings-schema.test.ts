@@ -58,6 +58,7 @@ const COMPLETE: Settings = {
   },
   proxy: {
     mode: 'fixed',
+    protocol: 'http',
     host: '127.0.0.1',
     port: 8080,
     pacUrl: '',

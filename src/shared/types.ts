@@ -1,4 +1,4 @@
-import type { EngineInfo, FallbackFrom } from './engines'
+﻿import type { EngineInfo, FallbackFrom } from './engines'
 import type { ExtensionResult, ExtensionState } from './extensions'
 import type { ShellPage } from './pages'
 import type { SkillSuggestionsView } from './skill-suggestions'
@@ -6,6 +6,7 @@ import type { MarketView } from './skill-market'
 import type { MediaToolsState } from './media'
 import type { RemoteTunnel } from './remote'
 import type { SignInRow } from './signins'
+import type { AuthPrompt } from './auth'
 
 import type { RunTabsOffer } from './agent-run-tabs'
 import type { WebRtcPolicy } from './webrtc-policy'
@@ -138,6 +139,8 @@ export interface AgentModelsSettings {
 
 export interface ProxySettings {
   mode: 'system' | 'direct' | 'fixed' | 'pac'
+  /** For fixed: the protocol Electron should speak to the proxy. */
+  protocol: 'http' | 'https' | 'socks4' | 'socks5'
   host: string
   port: number
   pacUrl: string
@@ -521,6 +524,7 @@ export type AsterEvent =
   | { type: 'agentShow' }
   | { type: 'runTabs'; offer: RunTabsOffer | null }
   | { type: 'permission'; card: PermissionCard | null }
+  | { type: 'authPrompt'; prompt: AuthPrompt | null }
   | { type: 'window'; maximized: boolean }
   | { type: 'quit'; warning: boolean }
   | {

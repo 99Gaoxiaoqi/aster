@@ -33,6 +33,28 @@ import type { BrowserNote } from './browser-note'
 
 export type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: string }
 
+/** One HTTP(S) request the agent utility process needs the main process's Chromium network stack to send. */
+export interface AgentFetchRequest {
+  url: string
+  method?: string
+  headers?: Record<string, string>
+  body?: string
+  timeoutMs?: number
+  redirect?: 'follow' | 'manual'
+}
+
+export type AgentFetchOutcome =
+  | {
+      ok: true
+      status: number
+      statusText: string
+      url: string
+      headers: Record<string, string>
+      bodyBase64: string
+      truncated: boolean
+    }
+  | { ok: false; error: string }
+
 /** The `configure` payload as it crosses the boundary; everything but the paths may be absent. */
 export interface AgentConfiguration {
   provider: ProviderConfig
@@ -96,10 +118,25 @@ export type MainToAgent =
   | { type: 'call'; id: number; method: 'mcpStates'; params: undefined }
   | { type: 'call'; id: number; method: 'mcpReload'; params: undefined }
   | { type: 'browserResult'; id: number; outcome: RpcOutcome }
+  | { type: 'fetchResult'; id: number; outcome: AgentFetchOutcome }
+  | {
+      type: 'fetchHeaders'
+      id: number
+      status: number
+      statusText: string
+      url: string
+      headers: Record<string, string>
+    }
+  | { type: 'fetchChunk'; id: number; chunkBase64: string }
+  | { type: 'fetchEnd'; id: number; truncated: boolean }
+  | { type: 'fetchError'; id: number; error: string }
+  | { type: 'fetchBridge' }
 
 export type AgentToMain =
   | { type: 'result'; id: number; outcome: RpcOutcome }
   | { type: 'browser'; id: number; method: string; params: unknown; owner?: string }
+  | { type: 'fetch'; id: number; request: AgentFetchRequest }
+  | { type: 'fetchAbort'; id: number }
   | { type: 'event'; event: { type: 'agent'; state: AgentState } }
 
 /** The method literals a `call` may carry, derived so a new one cannot be added in one place only. */

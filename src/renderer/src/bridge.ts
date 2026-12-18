@@ -50,6 +50,9 @@ export type { PublicSettings } from '../../shared/ipc'
 export type ShellEvent = AsterEvent
 
 export interface AsterApi {
+  auth: {
+    answer: (id: string, username?: string, password?: string) => Promise<boolean>
+  }
   window: {
     minimize: () => Promise<void>
     maximize: () => Promise<boolean>

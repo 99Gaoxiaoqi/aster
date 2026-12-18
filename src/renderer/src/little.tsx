@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { TabInfo } from '../../shared/types'
 import { setLanguageSetting, useTranslate } from './use-i18n'
+import { AuthPromptDialog } from './auth-prompt'
 import './styles.css'
 
 function LittleWindow(): React.ReactElement {
@@ -70,6 +71,9 @@ function LittleWindow(): React.ReactElement {
   const openInAster = useCallback((): void => {
     void window.aster.little.moveToAster()
   }, [])
+  const onAuthOpenChange = useCallback((open: boolean): void => {
+    void window.aster.layout.setPageHidden(open)
+  }, [])
 
   return (
     <div className="little">
@@ -92,6 +96,7 @@ function LittleWindow(): React.ReactElement {
         </div>
       </header>
       <div className="little-page" ref={pageRef} />
+      <AuthPromptDialog onOpenChange={onAuthOpenChange} />
     </div>
   )
 }

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @kind detection
  *
  * Proxy settings: what is valid, and what Electron is told.
@@ -27,7 +27,7 @@ test('the default is the system proxy, and it is always applicable', () => {
 
 test('direct is direct, and carries no leftovers', () => {
   const settings = sanitizeProxy({ mode: 'direct', host: 'proxy.example.com', port: 8080, pacUrl: 'http://x/p.pac' })
-  assert.deepEqual(settings, { mode: 'direct', host: '', port: 0, pacUrl: '', bypass: '', webRtcPolicy: 'default' })
+  assert.deepEqual(settings, { mode: 'direct', protocol: 'http', host: '', port: 0, pacUrl: '', bypass: '', webRtcPolicy: 'default' })
   assert.deepEqual(toElectronProxy(settings), { mode: 'direct' })
 })
 

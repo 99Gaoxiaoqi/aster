@@ -51,6 +51,11 @@ const MOUNTED_TWICE: Array<{ component: string; places: number; why: string }> =
     component: 'SkillSchedulePicker',
     places: 3,
     why: 'the same three-choice habit control beside each of the three places an offer appears (a reply, the skills page, the address bar); each offer carries its own choice, so these are three forms rather than three copies of one panel'
+  },
+  {
+    component: 'AuthPromptDialog',
+    places: 2,
+    why: 'the shell window and the separate Little Window are two independent React roots, and each must show proxy or site sign-in over its own page; the two dialogs never mount in the same window'
   }
 ];
 
