@@ -145,3 +145,18 @@ test('extension-unloaded suspends the proxy controller by event id before getExt
   assert.match(unloaded, /controller\.unloaded\(extension\.id\)/, 'Electron still reports the extension as loaded inside this callback; suspend it by id')
   assert.doesNotMatch(unloaded, /controller\.sync\(\)/, 'sync inside the unload callback sees getExtension(id) as true and reapplies its proxy')
 })
+
+test('chrome.privacy answers not_controllable in both callback and Promise forms and is re-applied after the library preload', () => {
+  const preload = source('src/preload/extension-shims.ts')
+  const privacyAt = preload.indexOf("permissions.includes('privacy')")
+  assert.ok(privacyAt >= 0, 'privacy is only exposed to an extension that declares the permission')
+  const privacy = sectionOf(preload, "if (permissions.includes('privacy'))", 'setTimeout(() => {')
+  assert.match(privacy, /levelOfControl: 'not_controllable'/, 'the setting reports not_controllable')
+  assert.match(privacy, /typeof cb === 'function'/, 'a callback form must be answered, not left hanging')
+  assert.match(privacy, /return Promise\.resolve\(result\)/, 'the MV3 Promise form must resolve')
+  assert.match(privacy, /networkPredictionEnabled/, 'the settings the library exposes stay present')
+  assert.match(privacy, /webRTCIPHandlingPolicy/)
+  assert.match(privacy, /autofillAddressEnabled/)
+  assert.match(privacy, /hyperlinkAuditingEnabled/)
+  assert.match(preload, /if \(privacyValue !== undefined\) define\('privacy', privacyValue\)/, 'the library overwrites privacy with its stub; ours must be re-applied')
+})
