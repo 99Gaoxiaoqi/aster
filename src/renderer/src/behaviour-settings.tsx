@@ -18,6 +18,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
 import { useLanguage, useTranslate } from './use-i18n'
+import { settingsB7Copy } from './copy/settings-b7'
 import { idleCleanupDefaultNote } from './copy/stability'
 import { Toggle, SavedNotice } from './setting-controls'
 
@@ -36,6 +37,7 @@ interface BehaviourState {
 export function BehaviourSettings(): ReactElement {
   const t = useTranslate()
   const language = useLanguage()
+  const copy = settingsB7Copy(language)
   const [values, setValues] = useState<BehaviourState | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -192,11 +194,13 @@ export function BehaviourSettings(): ReactElement {
           aria-label={t('behaviour.routes')}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={applyRoutes}
+          placeholder={copy.routesPlaceholder}
           rows={5}
           spellCheck={false}
           value={draft}
         />
       </label>
+      <p className="hint">{copy.routesFormat}</p>
 
       {error !== null ? <p className="settings-error" role="alert">{error}</p> : null}
       {error === null ? <SavedNotice at={savedAt} text={t('behaviour.saved')} /> : null}

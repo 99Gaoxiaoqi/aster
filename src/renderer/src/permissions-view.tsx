@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
+import { ShieldCheck } from 'lucide-react'
 
 import type { ConfirmAction } from '../../shared/types'
+import { settingsB7Copy } from './copy/settings-b7'
 import { describeAge } from './relative-time'
-import { useTranslate } from './use-i18n'
+import { SettingsEmptyState } from './settings-empty-state'
+import { useLanguage, useTranslate } from './use-i18n'
 import { ACTION_KEY } from './permission-actions'
 import { groupByOrigin } from './permissions-list'
 import type { PermissionRow } from './permissions-list'
@@ -19,6 +22,7 @@ import type { PermissionRow } from './permissions-list'
 /** Action id → catalog key. The words live in the catalogs, next to every other word a person reads. */
 export function PermissionsView(): ReactElement {
   const t = useTranslate()
+  const copy = settingsB7Copy(useLanguage())
   const [rows, setRows] = useState<PermissionRow[]>([])
   const [read, setRead] = useState(false)
   const [notice, setNotice] = useState('')
@@ -55,7 +59,11 @@ export function PermissionsView(): ReactElement {
       {!read ? <p className="permissions-status">{t('permission.reading')}</p> : null}
 
       {read && groups.length === 0 ? (
-        <p className="permissions-empty">{t('permission.empty')}</p>
+        <SettingsEmptyState
+          icon={<ShieldCheck size={24} strokeWidth={1.75} />}
+          title={copy.permissionsTitle}
+          body={t('permission.empty')}
+        />
       ) : null}
 
       {groups.map((group) => (

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
+import { Puzzle } from 'lucide-react'
 
 import type { ExtensionInstallCode, ExtensionResult, ExtensionState } from '../../shared/extensions'
-import { useTranslate } from './use-i18n'
+import { settingsB7Copy } from './copy/settings-b7'
+import { SettingsEmptyState } from './settings-empty-state'
+import { useLanguage, useTranslate } from './use-i18n'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -68,6 +71,7 @@ const resultLine = (result: ExtensionResult, t: Translate): string => {
  */
 export function ExtensionsSettings(): ReactElement {
   const t = useTranslate()
+  const copy = settingsB7Copy(useLanguage())
   const [state, setState] = useState<ExtensionState | null>(null)
   const [notice, setNotice] = useState('')
   const [resultError, setResultError] = useState(false)
@@ -125,15 +129,17 @@ export function ExtensionsSettings(): ReactElement {
     <section aria-label={t('extension.section')} className="extensions-settings">
       <h3>{t('extension.section')}</h3>
       <div className="extensions-toolbar">
-        <button
-          className="ghost"
-          data-disabled-reason={addUnavailableReason}
-          disabled={!available || busy !== null}
-          onClick={() => run(() => window.aster.extensions.loadUnpacked(), 'load')}
-          type="button"
-        >
-          {t('extension.loadUnpacked')}
-        </button>
+        {available && list.length === 0 ? null : (
+          <button
+            className="ghost"
+            data-disabled-reason={addUnavailableReason}
+            disabled={!available || busy !== null}
+            onClick={() => run(() => window.aster.extensions.loadUnpacked(), 'load')}
+            type="button"
+          >
+            {t('extension.loadUnpacked')}
+          </button>
+        )}
         <button
           className="ghost"
           data-disabled-reason={addUnavailableReason}
@@ -157,7 +163,18 @@ export function ExtensionsSettings(): ReactElement {
         </p>
       )}
 
-      {available && list.length === 0 ? <p className="extensions-empty">{t('extension.empty')}</p> : null}
+      {available && list.length === 0 ? (
+        <SettingsEmptyState
+          icon={<Puzzle size={24} strokeWidth={1.75} />}
+          title={copy.extensionsTitle}
+          body={t('extension.empty')}
+          action={{
+            label: t('extension.loadUnpacked'),
+            onClick: () => run(() => window.aster.extensions.loadUnpacked(), 'load'),
+            disabled: !available || busy !== null
+          }}
+        />
+      ) : null}
 
       <ul className="extensions-list">
         {list.map((extension) => (
