@@ -27,6 +27,7 @@ import { ProfilesSettings } from './profiles-settings'
 import { RemoteSettings } from './remote-settings'
 import { ProviderSettings } from './provider-settings'
 import { ScheduleView } from './schedule-view'
+import { RepeatableTasksView } from './repeatable-tasks-view'
 import { openSkillsPage } from './open-skills-page'
 import { SignInsSettings } from './signins-settings'
 import { Toggle, SavedNotice } from './setting-controls'
@@ -461,6 +462,7 @@ const PANES: ReadonlyArray<{
     Pane: () => (
       <>
         <SettingsCard><ScheduleView /></SettingsCard>
+        <SettingsCard><RepeatableTasksView /></SettingsCard>
         <SettingsCard><SkillsPageLink /></SettingsCard>
       </>
     )

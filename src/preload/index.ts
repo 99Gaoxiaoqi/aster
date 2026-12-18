@@ -5,7 +5,7 @@ import type { AdblockReport } from '../main/adblock-store'
 import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
-import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../shared/ipc'
+import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, PublicSettings, RepeatableTaskInput, RepeatableTaskRow, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../shared/ipc'
 import type { SearchProviderId, SearchState } from '../shared/search'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../shared/media'
 import type { ExtensionState } from '../shared/extensions'
@@ -299,6 +299,17 @@ const api = {
     remove: (id: string) => ipcRenderer.invoke('aster:scheduled:remove', id) as Promise<boolean>,
     set: (request: { id: string; enabled: boolean }) =>
       ipcRenderer.invoke('aster:scheduled:set', request) as Promise<boolean>
+  },
+  /** Repeatable tasks: a saved prompt with an optional schedule. */
+  repeatable: {
+    list: () => ipcRenderer.invoke('aster:repeatable:list') as Promise<RepeatableTaskRow[]>,
+    save: (request: RepeatableTaskInput) =>
+      ipcRenderer.invoke('aster:repeatable:save', request) as Promise<RepeatableTaskRow | null>,
+    remove: (id: string) => ipcRenderer.invoke('aster:repeatable:remove', id) as Promise<boolean>,
+    set: (request: { id: string; enabled: boolean }) =>
+      ipcRenderer.invoke('aster:repeatable:set', request) as Promise<boolean>,
+    run: (id: string) =>
+      ipcRenderer.invoke('aster:repeatable:run', id) as Promise<{ accepted: boolean } | null>
   },
   /** The one write the language picker needs; `markFirstRunDone` has the same shape for the same reason. */
   language: {
