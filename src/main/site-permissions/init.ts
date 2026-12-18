@@ -11,10 +11,12 @@
  * does not forward it.
  */
 
-import { dialog, type BrowserWindow, type Session } from 'electron'
+import { app, dialog, webContents as allContents, type BrowserWindow, type Session } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
 import type { BrowserNote } from '../../shared/browser-note'
+import { isDeviceKind, type DeviceKind } from '../../shared/devices'
 import { getAgentPermissionBridge } from '../agent-permission-bridge'
+import { createDeviceChooser } from '../device-chooser'
 import { agentSitePolicy } from './agent-policy'
 import {
   alwaysOpenedScheme,
@@ -109,6 +111,61 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
     }
   }
 
+  const DEVICE_LABEL: Record<DeviceKind, string> = {
+    serial: '串口设备',
+    hid: 'HID 设备',
+    usb: 'USB 设备',
+    bluetooth: '蓝牙设备'
+  }
+
+  /** The minimal chooser: a native dialog listing the devices present when the request arrived. */
+  async function pickDevice(kind: DeviceKind, origin: string, devices: readonly { id: string; name: string; detail?: string }[]): Promise<string | null> {
+    const candidate = parentWindow()
+    const parent = candidate === null || candidate.isDestroyed() ? undefined : candidate
+    const label = DEVICE_LABEL[kind]
+    if (devices.length === 0) {
+      const options: Electron.MessageBoxOptions = {
+        type: 'info',
+        buttons: ['好'],
+        defaultId: 0,
+        cancelId: 0,
+        message: `${origin} 想使用${label}，但没有找到设备。`
+      }
+      if (parent === undefined) await dialog.showMessageBox(options)
+      else await dialog.showMessageBox(parent, options)
+      return null
+    }
+    const buttons = [
+      ...devices.map((device) => (device.detail ? `${device.name}（${device.detail}）` : device.name)),
+      '取消'
+    ]
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      buttons,
+      defaultId: 0,
+      cancelId: devices.length,
+      noLink: true,
+      message: `${origin} 想使用${label}：`
+    }
+    const answer = parent === undefined ? await dialog.showMessageBox(options) : await dialog.showMessageBox(parent, options)
+    if (answer.response >= devices.length) return null
+    return devices[answer.response]?.id ?? null
+  }
+
+  const deviceChooser = createDeviceChooser({
+    pick: pickDevice,
+    contentsOf: (frame) => {
+      try {
+        return allContents.fromFrame(frame as Electron.WebFrameMain) ?? null
+      } catch {
+        return null
+      }
+    },
+    log: (line) => console.log(`[devices] ${line}`)
+  })
+  // Bluetooth's chooser is a webContents event, not a session one; attach it as pages are made.
+  app.on('web-contents-created', (_event, contents) => deviceChooser.installContents(contents))
+
   async function askSitePermission(
     profileId: string | null,
     origin: string,
@@ -169,9 +226,16 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
   }
 
   function installSitePermissions(session: Session, profileId: string = defaultProfileId): void {
+    deviceChooser.installSession(session)
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
       const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
+      // A device request is answered by the chooser (select-* events) and the device permission handler;
+      // the site-level question is only whether this is a web page that may ask.
+      if (isDeviceKind(permission)) {
+        callback(origin !== null)
+        return
+      }
       if (permission === 'openExternal') {
         const external = externalAnswer(details as { externalURL?: string } | undefined)
         if (external !== 'ask') {
@@ -197,8 +261,9 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
     // The synchronous form too: a page can ask without a request being shown (a feature check), and the
     // answer has to come from the same decisions rather than a second, disagreeing source.
     session.setPermissionCheckHandler((_contents, permission, requestingOrigin) => {
-      const mapped = mapPermission(permission)
       const origin = originOf(requestingOrigin)
+      if (isDeviceKind(permission)) return origin !== null
+      const mapped = mapPermission(permission)
       if (mapped === null || origin === null) return false
       return decisionFor(siteDecisionsFor(profileId), origin, mapped) === true
     })
@@ -212,9 +277,14 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
    * granted to a page somebody opened privately, and a private grant must not outlive the window.
    */
   function installPrivateSitePermissions(session: Session): void {
+    deviceChooser.installSession(session)
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const requestDetails = details as { requestingUrl?: string; requestingOrigin?: string } | undefined
       const origin = originOf(requestDetails?.requestingUrl ?? requestDetails?.requestingOrigin ?? '')
+      if (isDeviceKind(permission)) {
+        callback(origin !== null)
+        return
+      }
       if (permission === 'openExternal') {
         const external = externalAnswer(details as { externalURL?: string } | undefined)
         if (external !== 'ask') {
@@ -234,7 +304,9 @@ export function initSitePermissions(deps: SitePermissionDeps): SitePermissions {
       }
       void askSitePermission(null, origin, mapped).then((allowed) => callback(allowed), () => callback(false))
     })
-    session.setPermissionCheckHandler(() => false)
+    session.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
+      isDeviceKind(permission) && originOf(requestingOrigin) !== null
+    )
   }
 
   return {
