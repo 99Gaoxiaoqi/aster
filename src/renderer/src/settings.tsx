@@ -1,11 +1,12 @@
 import { flushSync } from 'react-dom'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { Compass, Clock, Keyboard, Puzzle, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
 import { setLanguageSetting, useTranslate } from './use-i18n'
 import { applyAppearance, withViewTransition, THEME_ENABLED } from './apply-appearance'
 import { useMotionLive } from './motion-live'
+import { nextFocusable } from './focus-modality'
 import { useExitWhenClosed } from './use-exit-presence'
 import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
@@ -57,6 +58,16 @@ import type { AppearanceSettings, ThemeColor } from '../../shared/types'
 
 /** Whether the operating system is in dark mode right now. */
 const prefersDark = (): boolean => window.matchMedia('(prefers-color-scheme: dark)').matches
+
+/** The controls a Tab press can land on inside the settings dialog. */
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** The focusable controls currently painted in the dialog: the hidden half of the wide/narrow nav pair is skipped. */
+const focusableIn = (dialog: HTMLElement): HTMLElement[] =>
+  Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) => element.getClientRects().length > 0 && window.getComputedStyle(element).visibility !== 'hidden'
+  )
 
 /** Percentages within the range the store accepts; picking one cannot produce an out-of-range value. */
 const SCALE_OPTIONS = [80, 90, 100, 110, 120, 130, 140]
@@ -498,6 +509,10 @@ export function SettingsPage(): ReactElement | null {
   // new one rises. Scoped to the panes box by its view-transition-name, so the nav list holds still.
   // flushSync is what makes the DOM swap land inside the transition's callback, as the API requires.
   const choosePane = (id: string): void => {
+    // A pane is read from its top. The scroll position belongs to the panes box, which outlives the
+    // swap, so without this the new section opened at the old pane's offset - a page whose heading was
+    // above the fold.
+    if (panesRef.current !== null) panesRef.current.scrollTop = 0
     const doc = document as Document & { startViewTransition?: (update: () => void) => unknown }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (typeof doc.startViewTransition !== 'function' || reduced) {
@@ -509,11 +524,58 @@ export function SettingsPage(): ReactElement | null {
     })
   }
   const [query, setQuery] = useState('')
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const panesRef = useRef<HTMLDivElement>(null)
+  /** The control that had focus when settings opened; every close path hands focus back to it. */
+  const openerRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
+  // Captured during the render that opens the dialog, before the search field's autoFocus takes focus
+  // in the commit: afterwards document.activeElement is the search field, not the button behind it.
+  if (open !== wasOpenRef.current) {
+    wasOpenRef.current = open
+    if (open) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== document.body) openerRef.current = active
+    }
+  }
+
+  // A click names its control even where the browser does not move focus to it (a programmatic click, or
+  // a platform where a button does not take focus on click): remember the clicked control so closing
+  // still has somewhere to hand focus back to. Only while closed - clicks inside the dialog are not openers.
+  useEffect(() => {
+    if (open) return
+    const remember = (event: MouseEvent): void => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      const control = target.closest<HTMLElement>('button, a[href], input, select, textarea, [role="button"]')
+      if (control !== null) openerRef.current = control
+    }
+    document.addEventListener('click', remember, true)
+    return () => document.removeEventListener('click', remember, true)
+  }, [open])
 
   // A search belongs to the visit that typed it: reopening the surface starts from the whole list,
   // not from a filter that would look like a missing section.
   useEffect(() => {
     if (open) setQuery('')
+  }, [open])
+
+  // Focus stays inside the dialog while it is open: Tab and Shift+Tab wrap between the first and the
+  // last focusable control instead of walking out into the page behind the overlay, which is still in
+  // the DOM and would otherwise take focus at the dialog's end. Capture phase, so an inner control that
+  // stops propagation cannot let the key escape; the same handler pulls focus back in if a pane swap
+  // dropped it to <body>.
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Tab') return
+      const dialog = dialogRef.current
+      if (dialog === null) return
+      event.preventDefault()
+      nextFocusable(focusableIn(dialog), document.activeElement, event.shiftKey)?.focus()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [open])
 
   // Done, Escape and the scrim all clear the owner flag immediately, then keep the DOM for the 80ms
@@ -523,6 +585,10 @@ export function SettingsPage(): ReactElement | null {
   const close = (): void => {
     setSettingsOpen(false)
     page.requestExit()
+    // Hand focus back to the control that opened settings (the sidebar's settings button, usually):
+    // without it Esc leaves the keyboard user on <body> with no ring to continue from.
+    openerRef.current?.focus()
+    openerRef.current = null
   }
 
   if (!page.mounted) return null
@@ -535,13 +601,22 @@ export function SettingsPage(): ReactElement | null {
     <div
       className={`overlay${page.leaving ? ' leaving' : ''}`}
       onAnimationEnd={page.onAnimationEnd}
-      onMouseDown={(event) => event.target === event.currentTarget && close()}
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget) return
+        // The press must not run its default focus change: close() hands focus back to the opener, and
+        // the browser's own handling of a press on the non-focusable overlay moves it to <body> right
+        // after - the same dead end Esc used to leave. preventDefault stops that without cancelling
+        // the click, so the scrim still dismisses on the same press.
+        event.preventDefault()
+        close()
+      }}
       role="presentation"
     >
       <div
         aria-label={t('settings.title')}
         aria-modal="true"
         className={`dialog settings-dialog${motionLive ? ' motion-live' : ''}${page.leaving ? ' leaving' : ''}`}
+        ref={dialogRef}
         onKeyDown={(event) => {
           // Every other dialog in the window closes on Esc; a modal that cannot be dismissed from the
           // keyboard is the one place that rule was missing. Inner editors stop the event, so Esc
@@ -600,6 +675,7 @@ export function SettingsPage(): ReactElement | null {
           <div
             aria-label={currentPane === undefined ? undefined : t(currentPane.label)}
             className="settings-panes"
+            ref={panesRef}
             role={currentPane === undefined ? undefined : 'region'}
           >
             {currentPane === undefined ? (

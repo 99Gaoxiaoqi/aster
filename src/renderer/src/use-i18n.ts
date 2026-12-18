@@ -14,6 +14,7 @@
  */
 import { useCallback, useSyncExternalStore } from 'react'
 
+import { applyDocumentLanguage } from './apply-appearance'
 import { catalogs } from './messages'
 import { resolveLanguage, translatorFor, type Language, type LanguageSetting } from './i18n'
 
@@ -22,8 +23,14 @@ const listeners = new Set<() => void>()
 
 /** Called once at startup, and again whenever the settings page changes the language. */
 export const setLanguageSetting = (next: LanguageSetting): void => {
-  if (next === setting) return
+  const changed = next !== setting
   setting = next
+  // `<html lang>` follows the language actually drawn, not just the setting: assistive technology and
+  // `:lang()` read it, and it has to be right after a reload too. Both paths (startup read and a live
+  // change) arrive here, while the settings dialog may never have been opened - which is why the write
+  // lives here rather than in the appearance pane. Guarded for tests that import this module in Node.
+  if (typeof document !== 'undefined') applyDocumentLanguage(languageSnapshot(), document.documentElement)
+  if (!changed) return
   for (const listener of listeners) listener()
 }
 
