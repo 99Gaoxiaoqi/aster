@@ -3027,13 +3027,11 @@ a:focus-visible,
    how many rows inside it the word found. */
 .settings-nav .settings-nav-count {
   margin-left: auto;
-  min-width: 20px; height: 20px; padding: 0 4px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-lg);
-  background: var(--wash); color: var(--ink-muted);
+  display: inline-flex; align-items: center;
+  color: var(--ink-muted);
   font-size: calc(12px * var(--font-scale)); font-weight: 500; font-variant-numeric: tabular-nums;
 }
-.settings-nav .settings-nav-item[aria-current='page'] .settings-nav-count { background: var(--surface); color: var(--accent); }
+.settings-nav .settings-nav-item[aria-current='page'] .settings-nav-count { color: var(--accent); }
 /* The one empty state lives on the right, where the pane would have been; the nav simply empties. */
 .settings-empty { margin: 0; padding: 32px 0; text-align: center; }
 /* The row a search found is washed with the accent so the eye lands on it, not on the pane heading

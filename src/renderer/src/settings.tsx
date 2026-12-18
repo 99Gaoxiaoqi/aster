@@ -772,6 +772,7 @@ export function SettingsPage(): ReactElement | null {
     if (root === null) return
     let cancelled = false
     let retry = 0
+    let observer: ResizeObserver | null = null
     const started = performance.now()
     const run = (): void => {
       if (cancelled) return
@@ -786,19 +787,31 @@ export function SettingsPage(): ReactElement | null {
       target.classList.add(HIGHLIGHT_CLASS)
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
       const behavior: ScrollBehavior = reduced ? 'auto' : 'smooth'
-      const place = (): void => {
+      const place = (instant = false): void => {
         if (cancelled || !target.isConnected) return
         const box = root.getBoundingClientRect()
         const rect = target.getBoundingClientRect()
         // Rows above the target can arrive from the main process after the first frame and push it
         // out of view; re-centre it whenever it has slipped out while the wash is still on.
         if (rect.top >= box.top && rect.bottom <= box.bottom) return
-        target.scrollIntoView({ block: 'center', inline: 'nearest', behavior })
+        // A layout shift is corrected in the same frame it happens: an animated correction would
+        // leave the row half out of view while it chases the growing card.
+        target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: instant ? 'auto' : behavior })
       }
       place()
-      const settle = [160, 400, 800, 1200].map((ms) => window.setTimeout(place, ms))
+      const settle = [160, 400, 800, 1200].map((ms) => window.setTimeout(() => place(), ms))
+      // A card that grows after the settle passes (the import list lands around 1.3s) can push the
+      // target past the fold; follow the target and its pane for as long as the wash is on.
+      if (typeof ResizeObserver === 'function') {
+        observer = new ResizeObserver(() => place(true))
+        observer.observe(target)
+        const pane = target.closest<HTMLElement>('.settings-pane') ?? root
+        if (pane !== target) observer.observe(pane)
+      }
       highlightTimerRef.current = window.setTimeout(() => {
         for (const timer of settle) window.clearTimeout(timer)
+        observer?.disconnect()
+        observer = null
         target.classList.remove(HIGHLIGHT_CLASS)
         if (highlightRef.current === target) highlightRef.current = null
         highlightTimerRef.current = null
@@ -808,6 +821,8 @@ export function SettingsPage(): ReactElement | null {
     return () => {
       cancelled = true
       window.clearTimeout(retry)
+      observer?.disconnect()
+      observer = null
     }
   }, [open, current, needle, jumpTick, topLabel, language])
 
