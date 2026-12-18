@@ -315,7 +315,8 @@ const GRANDFATHERED = new Map([
   // 1201 -> 1213 in #237: the durable CLI native-session adapter is wired into the CLI host and the two
   // forget paths without adding a field to ChatRuntime or changing the agent protocol.
   // 1213 -> 1216 in #238: install the agent Chromium fetch bridge and ignore its RPC frames.
-  ['agent/index.ts', 1216],
+  // 1216 -> 1219 in #238: the host handshake enables the bridge only in the real utility process.
+  ['agent/index.ts', 1219],
   // 1965 -> 1983 in #238: proxy/site authentication prompt copy in both catalogs.
   ['renderer/src/messages.ts', 1983],
   ['renderer/src/agent-panel.tsx', 1001]

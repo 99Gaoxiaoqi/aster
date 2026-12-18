@@ -135,6 +135,7 @@ export class AgentHost {
       env: { ...process.env, ASTER_BROWSER_UA: app.userAgentFallback }
     })
     this.child = child
+    child.postMessage({ type: 'fetchBridge' } as MainToAgent)
     child.on('message', (raw: unknown) => this.receive(raw))
     child.on('exit', (code) => this.childExited(child, code))
     void this.configure(this.settings.get().provider).catch(() => undefined)

@@ -175,13 +175,16 @@ const pendingBrowser = new Map<number, { resolve: (value: unknown) => void; reje
 
 const port = (process as typeof process & { parentPort?: UtilityPort }).parentPort
 if (!port) throw new Error('Aster agent must run in an Electron utility process.')
-installAgentFetch()
 
 port.on('message', (event) => {
   void receive(event.data as MainToAgent)
 })
 
 async function receive(message: MainToAgent): Promise<void> {
+  if (message.type === 'fetchBridge') {
+    installAgentFetch()
+    return
+  }
   if (message.type === 'browserResult') {
     const entry = pendingBrowser.get(message.id)
     if (!entry) return

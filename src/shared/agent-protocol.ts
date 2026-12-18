@@ -130,6 +130,7 @@ export type MainToAgent =
   | { type: 'fetchChunk'; id: number; chunkBase64: string }
   | { type: 'fetchEnd'; id: number; truncated: boolean }
   | { type: 'fetchError'; id: number; error: string }
+  | { type: 'fetchBridge' }
 
 export type AgentToMain =
   | { type: 'result'; id: number; outcome: RpcOutcome }
