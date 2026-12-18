@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { Compass, Clock, Keyboard, Puzzle, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
-import { setLanguageSetting, useTranslate } from './use-i18n'
+import { setLanguageSetting, useLanguage, useTranslate } from './use-i18n'
 import { applyAppearance, withViewTransition, THEME_ENABLED } from './apply-appearance'
 import { useMotionLive } from './motion-live'
 import { nextFocusable } from './focus-modality'
@@ -32,7 +32,7 @@ import { RepeatableTasksView } from './repeatable-tasks-view'
 import { openSkillsPage } from './open-skills-page'
 import { SignInsSettings } from './signins-settings'
 import { Toggle, SavedNotice } from './setting-controls'
-import { matchSettingsSections, resolveSettingsSection } from './settings-sections'
+import { resolveBestSettingsSection, searchSettingsSections, SETTINGS_ROWS } from './settings-sections'
 import { readableError } from './surface-error'
 import type { AppearanceSettings, ThemeColor } from '../../shared/types'
 
@@ -489,13 +489,111 @@ const PANES: ReadonlyArray<{
   }
 ]
 
+/** The class the search adds to the row it found; the stylesheet draws the wash and the timer removes it. */
+const HIGHLIGHT_CLASS = 'settings-row-hit'
+/** Longer than the wash animation so the class outlives it instead of cutting the last frames off. */
+const HIGHLIGHT_MS = 1800
+
+/** Row-shaped elements inside a pane: the units the search reads and highlights. */
+const ROW_SELECTOR =
+  '.field, .profiles-row, .adblock-row, .skills-row, .engine-settings-row, .signins-item, .extensions-item, .permissions-item, .adblock-item, .remote-key-row'
+
+const normalizeText = (text: string): string => text.replace(/\s+/g, ' ').trim().toLocaleLowerCase()
+
+/** What a control currently shows: its option text for a select, its value for a text field, its label when checked. */
+const controlText = (control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): string => {
+  if (control instanceof HTMLSelectElement) return control.selectedOptions[0]?.textContent ?? ''
+  if (control instanceof HTMLInputElement) {
+    if (control.type === 'checkbox' || control.type === 'radio') {
+      return control.checked ? (control.getAttribute('aria-label') ?? '') : ''
+    }
+    return control.value
+  }
+  return control.value
+}
+
+/** A row's visible text plus the current value of every control inside it. */
+const rowSearchText = (row: HTMLElement): string => {
+  const parts: string[] = [row.textContent ?? '']
+  row.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea').forEach((control) => {
+    parts.push(controlText(control))
+  })
+  return normalizeText(parts.join(' '))
+}
+
+/** Every row of the pane on screen, with its current control values, for the live half of the index. */
+const collectLiveRows = (root: HTMLElement): string[] => {
+  const rows: HTMLElement[] = []
+  root.querySelectorAll<HTMLElement>(ROW_SELECTOR).forEach((row) => rows.push(row))
+  root.querySelectorAll<HTMLElement>('h3, h4, .profiles-title').forEach((row) => rows.push(row))
+  return rows.map(rowSearchText)
+}
+
+/**
+ * The row a search hit names: a field by its label, a heading's card, an aria-labelled section, or a row
+ * by its text. Returns null while the pane has not drawn its rows yet, so the caller can wait for the
+ * main process's answer instead of settling on whatever happened to be in the first frame.
+ */
+const findSettingsRow = (root: HTMLElement, label: string | null, query: string): HTMLElement | null => {
+  const wantLabel = label === null ? '' : normalizeText(label)
+  const wantQuery = normalizeText(query)
+  if (wantLabel !== '') {
+    const fields = Array.from(root.querySelectorAll<HTMLElement>('.field'))
+    const exactField = fields.find((field) => {
+      const span = field.querySelector<HTMLElement>(':scope > span')
+      const aria = field.querySelector<HTMLElement>('[aria-label]')?.getAttribute('aria-label') ?? ''
+      return normalizeText(span?.textContent ?? '') === wantLabel || normalizeText(aria) === wantLabel
+    })
+    if (exactField !== undefined) return exactField
+    const headings = Array.from(root.querySelectorAll<HTMLElement>('h3, h4, .profiles-title'))
+    const heading = headings.find((candidate) => normalizeText(candidate.textContent ?? '') === wantLabel)
+    if (heading !== undefined) {
+      const box = heading.closest<HTMLElement>('.settings-card, section, .field-block, .logs-settings') ?? heading
+      // A card can hold a whole list (the shortcuts table is one card two thousand pixels tall):
+      // centring that would put its heading above the fold. Fall back to the heading when the box is
+      // taller than the pane can show.
+      const limit = root.clientHeight > 0 ? root.clientHeight * 0.9 : 400
+      return box.getBoundingClientRect().height <= limit ? box : heading
+    }
+    const labelled = Array.from(root.querySelectorAll<HTMLElement>('[aria-label]')).find(
+      (candidate) => normalizeText(candidate.getAttribute('aria-label') ?? '') === wantLabel
+    )
+    if (labelled !== undefined) return labelled.closest<HTMLElement>('section, .settings-card') ?? labelled
+    const rows = Array.from(root.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}, li`))
+    const byLabel = rows.find((row) => normalizeText(row.textContent ?? '').includes(wantLabel))
+    if (byLabel !== undefined) return byLabel
+    const button = Array.from(root.querySelectorAll<HTMLElement>('button, a, label')).find(
+      (candidate) => normalizeText(candidate.textContent ?? '') === wantLabel
+    )
+    if (button !== undefined) return button.closest<HTMLElement>(`${ROW_SELECTOR}, .settings-card, section`) ?? button
+  }
+  if (wantQuery !== '') {
+    const rows = Array.from(root.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}, li`))
+    const byQuery = rows.find((row) => rowSearchText(row).includes(wantQuery))
+    if (byQuery !== undefined) return byQuery
+    const control = Array.from(root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')).find(
+      (candidate) => normalizeText(controlText(candidate)).includes(wantQuery)
+    )
+    if (control !== undefined) return control.closest<HTMLElement>(`${ROW_SELECTOR}, .settings-card, section`) ?? control
+  }
+  return null
+}
+
 export function SettingsPage(): ReactElement | null {
   const t = useTranslate()
+  const language = useLanguage()
   const open = useShell((state) => state.settingsOpen)
   /** Lists in this dialog animate rows added after it opened, not the rows it opened with. */
   const motionLive = useMotionLive()
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   const [pane, setPane] = useState<string>('general')
+  const [query, setQuery] = useState('')
+  /** A result the person clicked while a search is standing; it outranks the score until the query changes. */
+  const [picked, setPicked] = useState<string | null>(null)
+  /** Bumped on every result click so clicking the pane that is already open re-runs the jump. */
+  const [jumpTick, setJumpTick] = useState(0)
+  /** Rows read from the mounted pane, so dynamic rows and current control values are searchable too. */
+  const [liveRows, setLiveRows] = useState<ReadonlyMap<string, readonly string[]>>(new Map())
   // Another surface (the composer's 「管理引擎…」) can ask for a section. Applied in a layout effect so
   // the dialog's first painted frame is already on that pane, not the one it last showed.
   const consumeSettingsSection = useShell((state) => state.consumeSettingsSection)
@@ -504,6 +602,17 @@ export function SettingsPage(): ReactElement | null {
     const section = consumeSettingsSection()
     if (section !== null) setPane(section)
   }, [open, consumeSettingsSection])
+  const needle = query.trim()
+  const results = searchSettingsSections(
+    PANES,
+    query,
+    (candidate) => `${t(candidate.label)} ${t(candidate.words)}`,
+    SETTINGS_ROWS,
+    (candidate) => liveRows.get(candidate.id) ?? []
+  )
+  const current = resolveBestSettingsSection(results, pane, needle === '' ? null : picked)
+  const currentHit = results.find((hit) => hit.section.id === current)
+  const currentPane = currentHit?.section
   // A pane switch cross-dissolves through the View Transitions API: the old pane's snapshot fades
   // into the new one in place (Apple System Settings' move), instead of the old vanishing while the
   // new one rises. Scoped to the panes box by its view-transition-name, so the nav list holds still.
@@ -513,6 +622,14 @@ export function SettingsPage(): ReactElement | null {
     // swap, so without this the new section opened at the old pane's offset - a page whose heading was
     // above the fold.
     if (panesRef.current !== null) panesRef.current.scrollTop = 0
+    if (needle !== '') {
+      // A clicked result is the person's answer to the search: pin it for as long as the query stands,
+      // and bump the tick so clicking the pane already open still scrolls back to its row.
+      setPicked(id)
+      setJumpTick((tick) => tick + 1)
+    } else {
+      setPicked(null)
+    }
     const doc = document as Document & { startViewTransition?: (update: () => void) => unknown }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (typeof doc.startViewTransition !== 'function' || reduced) {
@@ -523,7 +640,6 @@ export function SettingsPage(): ReactElement | null {
       flushSync(() => setPane(id))
     })
   }
-  const [query, setQuery] = useState('')
   const dialogRef = useRef<HTMLDivElement>(null)
   const panesRef = useRef<HTMLDivElement>(null)
   /** The control that had focus when settings opened; every close path hands focus back to it. */
@@ -557,7 +673,10 @@ export function SettingsPage(): ReactElement | null {
   // A search belongs to the visit that typed it: reopening the surface starts from the whole list,
   // not from a filter that would look like a missing section.
   useEffect(() => {
-    if (open) setQuery('')
+    if (!open) return
+    setQuery('')
+    setPicked(null)
+    setLiveRows(new Map())
   }, [open])
 
   // Focus stays inside the dialog while it is open: Tab and Shift+Tab wrap between the first and the
@@ -591,11 +710,108 @@ export function SettingsPage(): ReactElement | null {
     openerRef.current = null
   }
 
-  if (!page.mounted) return null
+  // Rows of the pane on screen, including the values its controls hold now. Read after paint and
+  // again as async data lands (a pane's IPC read fills its rows after the first frame), so a
+  // profile's name, an extension's title or a typed URL is searchable like any indexed row.
+  useEffect(() => {
+    if (!open || current === null) return
+    let cancelled = false
+    const paneId = current
+    const collect = (): void => {
+      if (cancelled) return
+      const root = panesRef.current
+      if (root === null) return
+      const texts = collectLiveRows(root)
+      setLiveRows((previous) => {
+        const before = previous.get(paneId)
+        if (
+          before !== undefined &&
+          before.length === texts.length &&
+          before.every((text, index) => text === texts[index])
+        ) {
+          return previous
+        }
+        const next = new Map(previous)
+        next.set(paneId, texts)
+        return next
+      })
+    }
+    const timers = [0, 150, 400, 900, 1600].map((ms) => window.setTimeout(collect, ms))
+    return () => {
+      cancelled = true
+      for (const timer of timers) window.clearTimeout(timer)
+    }
+  }, [open, current])
 
-  const shown = matchSettingsSections(PANES, query, (candidate) => `${t(candidate.label)} ${t(candidate.words)}`)
-  const current = resolveSettingsSection(shown, pane)
-  const currentPane = shown.find((candidate) => candidate.id === current)
+  const topRow = currentHit?.hits[0]?.row
+  const topLabel = topRow === undefined ? null : language === 'en' ? topRow.en : topRow.zh
+  const highlightRef = useRef<HTMLElement | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+
+  // Leaving the dialog must not leave a wash or its timer running behind it.
+  useEffect(() => {
+    if (open) return
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = null
+    highlightRef.current?.classList.remove(HIGHLIGHT_CLASS)
+    highlightRef.current = null
+  }, [open])
+
+  // Jump to the row a search found: wait briefly for a pane whose rows arrive from the main process,
+  // scroll the row into the middle of the panes box and wash it with the accent for a moment. The
+  // class draws the wash; the timer removes it, so the highlight cannot outlive the search.
+  useEffect(() => {
+    if (!open || needle === '' || current === null) {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = null
+      highlightRef.current?.classList.remove(HIGHLIGHT_CLASS)
+      highlightRef.current = null
+      return
+    }
+    const root = panesRef.current
+    if (root === null) return
+    let cancelled = false
+    let retry = 0
+    const started = performance.now()
+    const run = (): void => {
+      if (cancelled) return
+      const target = findSettingsRow(root, topLabel, needle)
+      if (target === null) {
+        if (performance.now() - started < 1600) retry = window.setTimeout(run, 80)
+        return
+      }
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
+      highlightRef.current?.classList.remove(HIGHLIGHT_CLASS)
+      highlightRef.current = target
+      target.classList.add(HIGHLIGHT_CLASS)
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const behavior: ScrollBehavior = reduced ? 'auto' : 'smooth'
+      const place = (): void => {
+        if (cancelled || !target.isConnected) return
+        const box = root.getBoundingClientRect()
+        const rect = target.getBoundingClientRect()
+        // Rows above the target can arrive from the main process after the first frame and push it
+        // out of view; re-centre it whenever it has slipped out while the wash is still on.
+        if (rect.top >= box.top && rect.bottom <= box.bottom) return
+        target.scrollIntoView({ block: 'center', inline: 'nearest', behavior })
+      }
+      place()
+      const settle = [160, 400, 800, 1200].map((ms) => window.setTimeout(place, ms))
+      highlightTimerRef.current = window.setTimeout(() => {
+        for (const timer of settle) window.clearTimeout(timer)
+        target.classList.remove(HIGHLIGHT_CLASS)
+        if (highlightRef.current === target) highlightRef.current = null
+        highlightTimerRef.current = null
+      }, HIGHLIGHT_MS)
+    }
+    run()
+    return () => {
+      cancelled = true
+      window.clearTimeout(retry)
+    }
+  }, [open, current, needle, jumpTick, topLabel, language])
+
+  if (!page.mounted) return null
 
   return (
     <div
@@ -639,24 +855,37 @@ export function SettingsPage(): ReactElement | null {
               aria-label={t('settings.search')}
               autoFocus
               className="settings-search"
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setPicked(null)
+              }}
               placeholder={t('settings.search')}
               type="search"
               value={query}
             />
             <div className="settings-nav-list">
-              {shown.map(({ id, label, Icon }) => (
-                <button
-                  aria-current={id === current ? 'page' : undefined}
-                  className="settings-nav-item"
-                  key={id}
-                  onClick={() => choosePane(id)}
-                  type="button"
-                >
-                  <Icon aria-hidden size={16} />
-                  <span>{t(label)}</span>
-                </button>
-              ))}
+              {results.map((hit) => {
+                const { id, label, Icon } = hit.section
+                const count = Math.max(hit.hits.length, hit.liveHits)
+                const firstRow = hit.hits[0]?.row
+                const firstLabel = firstRow === undefined ? undefined : language === 'en' ? firstRow.en : firstRow.zh
+                return (
+                  <button
+                    aria-current={id === current ? 'page' : undefined}
+                    className="settings-nav-item"
+                    key={id}
+                    onClick={() => choosePane(id)}
+                    title={needle !== '' ? firstLabel : undefined}
+                    type="button"
+                  >
+                    <Icon aria-hidden size={16} />
+                    <span className="settings-nav-label">{t(label)}</span>
+                    {needle !== '' && count > 0 ? (
+                      <span className="settings-nav-count">{count}</span>
+                    ) : null}
+                  </button>
+                )
+              })}
             </div>
             {/* Narrow: the same list as one compact control, so the pane keeps the page's width. */}
             <select
@@ -665,11 +894,10 @@ export function SettingsPage(): ReactElement | null {
               onChange={(event) => choosePane(event.target.value)}
               value={current ?? ''}
             >
-              {shown.map(({ id, label }) => (
+              {results.map(({ section: { id, label } }) => (
                 <option key={id} value={id}>{t(label)}</option>
               ))}
             </select>
-            {shown.length === 0 ? <p className="hint">{t('settings.noMatches')}</p> : null}
           </nav>
 
           <div
@@ -679,7 +907,7 @@ export function SettingsPage(): ReactElement | null {
             role={currentPane === undefined ? undefined : 'region'}
           >
             {currentPane === undefined ? (
-              <p className="hint">{t('settings.noMatches')}</p>
+              <p className="hint settings-empty">{t('settings.noMatches')}</p>
             ) : (
               // Keyed: each pane mounts afresh as it is chosen, so its data is read now rather than
               // whenever the surface was first opened.
