@@ -171,3 +171,13 @@ test('downloads.removeFile only deletes a finished file inside Downloads and mar
   assert.match(block, /rmSync\(row\.path, \{ force: true \}\)/)
   assert.match(block, /downloads\.markRemoved\(rowId\)/, 'the row stays in history with exists false')
 })
+
+test('storage.sync repair runs before extensions load in the default and profile sessions', () => {
+  const setup = source('src/main/extensions/setup.ts')
+  const defaultCall = setup.indexOf('splitSyncStorage(target.storagePath')
+  const support = setup.indexOf('await setupExtensionSupport(')
+  assert.ok(defaultCall >= 0, 'the default session runs the repair')
+  assert.ok(support > defaultCall, 'the repair must run before the library loads extensions')
+  const profile = sectionOf(setup, 'function createProfileRuntime', 'const profileManager = new ProfileExtensionManager')
+  assert.match(profile, /splitSyncStorage\(session\.storagePath/, 'each profile session runs the repair before its library is created')
+})

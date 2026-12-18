@@ -28,6 +28,7 @@ import type { ExtensionManagerLike, ShimsHost } from './shims-host'
 import { ProfileExtensionManager, setProfileExtensionFactory } from './profile-extensions'
 import { installExtensionTabRouter, registerExtensionRuntime } from './runtime-registry'
 import { SidePanels } from './side-panels'
+import { splitSyncStorage } from './sync-storage'
 import { removeStorePackage, setupExtensionSupport } from './host'
 import type { HistoryStore } from '../history-store'
 import type { SettingsStore } from '../settings-store'
@@ -180,6 +181,12 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
   const browser = deps.browser()
   if (browser === null) return
   const target = deps.pageSession
+  // Before the store library loads any extension: pre-split sync data still lives in the local area.
+  try {
+    splitSyncStorage(target.storagePath ?? '')
+  } catch (error) {
+    console.warn('[extensions] sync storage repair failed', error)
+  }
   const extensionsPath = join(deps.userDataDir, 'Extensions')
   const profileRuntimes = new Map<string, ProfileExtensionRuntime>()
   const controller = new ExtensionProxy({
@@ -339,6 +346,11 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
 
   function createProfileRuntime(profileId: string, session: Session): void {
     if (profileRuntimes.has(profileId)) return
+    try {
+      splitSyncStorage(session.storagePath ?? '')
+    } catch (error) {
+      console.warn(`[extensions] sync storage repair failed for profile ${profileId}`, error)
+    }
     const profileManager = new ProfileExtensionManager(manager, session)
     const sidePanels = new SidePanels({ session, window: deps.mainWindow, browser: deps.browser, profileId })
     const profileShims = new ExtensionShims(
