@@ -35,7 +35,7 @@ import type {
   ImportSourceInfo
 } from '../../shared/import'
 import type { SearchProviderId, SearchState } from '../../shared/search'
-import type { RemoteState } from '../../shared/remote'
+import type { NewRemoteKey, RemoteState } from '../../shared/remote'
 import type { SignInRow } from '../../shared/signins'
 
 /**
@@ -273,6 +273,11 @@ export interface AsterApi {
   remote: {
     state: () => Promise<RemoteState | null>
     token: () => Promise<string | null>
+    keyToken: (id: string) => Promise<string | null>
+    addKey: (name: string) => Promise<NewRemoteKey | null>
+    revokeKey: (id: string) => Promise<RemoteState | null>
+    renameKey: (id: string, name: string) => Promise<RemoteState | null>
+    dismissNewIp: (id: string) => Promise<RemoteState | null>
     turnOn: (profileId: string) => Promise<RemoteState | null>
     turnOff: () => Promise<RemoteState | null>
     setProfile: (profileId: string) => Promise<RemoteState | null>

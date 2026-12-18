@@ -11,19 +11,27 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 
 import {
+  MAX_KEY_NAME,
+  MAX_KNOWN_IPS,
   NEW_REMOTE_PROFILE,
   REMOTE_AUTO_OFF,
   REMOTE_TOOL_NAMES,
   cleanHostname,
+  cleanKeyName,
+  defaultKeyName,
+  keyInfo,
+  keysFrom,
+  makeKey,
   mcpEndpoint,
   needsSignInWarning,
+  noteKeyUse,
   remoteRefusal,
   remoteSnippets,
   tunnelTokenFrom
@@ -80,6 +88,127 @@ test('a keychain that cannot open the sealed file yields no key rather than a cr
       }
     })
     assert.equal(reader.token(), null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('key names are one clean line, and a default name skips the ones already taken', () => {
+  assert.equal(cleanKeyName('  MacBook\r\n 家里的 '), 'MacBook 家里的')
+  assert.equal(cleanKeyName(42), '')
+  assert.equal(cleanKeyName('x'.repeat(MAX_KEY_NAME + 20)).length, MAX_KEY_NAME)
+  assert.equal(defaultKeyName([], (n) => `密钥 ${n}`), '密钥 1')
+  assert.equal(defaultKeyName([{ name: '密钥 1' }, { name: '家里的' }, { name: '密钥 2' }], (n) => `密钥 ${n}`), '密钥 3')
+})
+
+test('keys come from a per-device list or from the old single token, and malformed entries are dropped', () => {
+  const migrated = { id: 'legacy-id', name: '密钥 1', now: 100 }
+  const fromLegacy = keysFrom({ token: 'old-token' }, migrated)
+  assert.deepEqual(fromLegacy, [
+    { id: 'legacy-id', name: '密钥 1', token: 'old-token', createdAt: 100, lastUsedAt: null, lastIp: null, knownIps: [] }
+  ])
+  assert.deepEqual(keysFrom({}, migrated), [])
+  assert.deepEqual(keysFrom({ token: '' }, migrated), [])
+  const listed = keysFrom(
+    {
+      keys: [
+        { id: 'a', name: '  MacBook ', token: 't-a', createdAt: 5, lastUsedAt: 7, lastIp: '1.1.1.1', knownIps: ['1.1.1.1', 9] },
+        { id: 'b', token: 't-b' },
+        { id: '', token: 't-c' },
+        { id: 'c', token: '' },
+        null,
+        'nonsense'
+      ]
+    },
+    migrated
+  )
+  assert.equal(listed.length, 2)
+  assert.equal(listed[0]?.name, 'MacBook')
+  assert.deepEqual(listed[0]?.knownIps, ['1.1.1.1'])
+  assert.equal(listed[1]?.name, '密钥 1')
+  assert.equal(listed[1]?.createdAt, 100)
+})
+
+test('a key remembers where it was used; a new address is flagged once, not every time', () => {
+  let key = makeKey({ id: 'k1', name: 'Laptop', token: 'secret', now: 1_000 })
+  assert.equal(key.lastUsedAt, null)
+  assert.equal(key.lastIp, null)
+
+  const first = noteKeyUse(key, '203.0.113.7', 2_000)
+  key = first.key
+  assert.equal(first.isNew, true)
+  assert.equal(key.lastUsedAt, 2_000)
+  assert.equal(key.lastIp, '203.0.113.7')
+  assert.deepEqual(key.knownIps, ['203.0.113.7'])
+
+  const again = noteKeyUse(key, '203.0.113.7', 3_000)
+  assert.equal(again.isNew, false)
+  assert.equal(again.key.lastUsedAt, 3_000)
+  assert.deepEqual(again.key.knownIps, ['203.0.113.7'])
+
+  const second = noteKeyUse(again.key, '198.51.100.2', 4_000)
+  assert.equal(second.isNew, true)
+  assert.deepEqual(second.key.knownIps, ['203.0.113.7', '198.51.100.2'])
+
+  let crowded = second.key
+  for (let n = 0; n < MAX_KNOWN_IPS + 5; n++) crowded = noteKeyUse(crowded, `10.0.0.${n}`, 5_000 + n).key
+  assert.equal(crowded.knownIps.length, MAX_KNOWN_IPS)
+  assert.equal(crowded.knownIps[0], '10.0.0.5')
+  assert.equal(crowded.knownIps.at(-1), `10.0.0.${MAX_KNOWN_IPS + 4}`)
+
+  const info = keyInfo(crowded, '198.51.100.9')
+  assert.equal('token' in info, false, 'the key info handed to Settings carries the secret')
+  assert.equal(info.newIp, '198.51.100.9')
+})
+
+test('per-device keys: add, rename, revoke one, and the old single token becomes the first key', () => {
+  const dir = scratch('aster-remote-keys-')
+  try {
+    const file = join(dir, 'secrets')
+    // An old file: one sealed `token`, before keys were per device.
+    writeFileSync(file, codec.seal(JSON.stringify({ token: 'legacy-token' })), 'utf8')
+    const store = new RemoteSecretStore(file, codec)
+    assert.equal(store.token(), 'legacy-token')
+    assert.equal(store.keys().length, 1)
+    assert.equal(store.keys()[0]?.name, '密钥 1')
+    const rewritten = JSON.parse(codec.unseal(readFileSync(file))) as { keys?: unknown; token?: unknown }
+    assert.equal(Array.isArray(rewritten.keys), true, 'the old shape was not rewritten as per-device keys')
+    assert.equal(rewritten.token, undefined)
+
+    const added = store.createKey(' 家里的 MacBook ', 5_000)
+    assert.equal(added.name, '家里的 MacBook')
+    assert.match(added.token, /^[A-Za-z0-9_-]{43}$/)
+    assert.notEqual(added.token, 'legacy-token')
+    assert.equal(store.keys().length, 2)
+    assert.equal(store.keyToken(added.id), added.token)
+    assert.equal(store.token(), 'legacy-token', 'the first key stays the default one')
+
+    // A key without a name gets the next free default name.
+    const unnamed = store.createKey('', 6_000)
+    assert.equal(unnamed.name, '密钥 2')
+    assert.equal(store.keys().length, 3)
+
+    assert.equal(store.renameKey(added.id, '  书房 PC ')?.name, '书房 PC')
+    assert.equal(store.renameKey(added.id, '   '), null, 'an empty name changed the key')
+    assert.equal(store.keys().find((key) => key.id === added.id)?.name, '书房 PC')
+    assert.equal(store.renameKey('missing', 'x'), null)
+
+    // Revoking one key leaves the others on disk and readable after a fresh load.
+    const removed = store.revokeKey(added.id)
+    assert.equal(removed?.id, added.id)
+    assert.equal(store.keys().length, 2)
+    const reloaded = new RemoteSecretStore(file, codec)
+    assert.equal(reloaded.keys().length, 2)
+    assert.equal(reloaded.keyToken(added.id), null)
+    assert.equal(reloaded.token(), 'legacy-token')
+    assert.equal(reloaded.revokeKey('missing'), null)
+
+    // Revoking every key leaves only the tunnel token (or removes the file when that is gone too).
+    reloaded.revokeKey(reloaded.keys()[0]?.id ?? '')
+    reloaded.revokeKey(reloaded.keys()[0]?.id ?? '')
+    assert.deepEqual(reloaded.keys(), [])
+    assert.equal(reloaded.token(), null)
+    assert.equal(existsSync(file), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

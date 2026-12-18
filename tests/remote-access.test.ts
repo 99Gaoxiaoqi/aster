@@ -349,3 +349,84 @@ test('24 hours without a request turns it off, on a moved clock', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('per-device keys: each works, and revoking one ends only its own sessions', async () => {
+  const harness = makeHarness()
+  try {
+    await harness.remote.turnOn('new')
+    const firstToken = harness.remote.token() ?? ''
+    assert.equal(harness.remote.state().keys.length, 1)
+    assert.equal(harness.remote.state().keys[0]?.name, '密钥 1')
+
+    const added = await harness.remote.addKey('家里的 MacBook')
+    assert.equal(added.state.keys.length, 2)
+    assert.equal(added.state.keys.find((key) => key.id === added.id)?.name, '家里的 MacBook')
+    assert.match(added.token, /^[A-Za-z0-9_-]{43}$/)
+    assert.notEqual(added.token, firstToken)
+    assert.equal(harness.remote.keyToken(added.id), added.token)
+    assert.equal(harness.remote.token(), firstToken, 'the first key stays the default one')
+
+    const firstClient = new RemoteMcpClient(endpoint(harness.remote), firstToken)
+    const secondClient = new RemoteMcpClient(endpoint(harness.remote), added.token)
+    assert.equal((await firstClient.initialize()).status, 200)
+    assert.equal((await secondClient.initialize()).status, 200)
+    assert.equal(harness.remote.state().sessions, 2)
+
+    const after = await harness.remote.revokeKey(added.id)
+    assert.equal(after.sessions, 1, 'revoking one key ended a session of another key')
+    assert.equal(after.keys.some((key) => key.id === added.id), false)
+    assert.equal((await new RemoteMcpClient(endpoint(harness.remote), added.token).initialize()).status, 401)
+    assert.equal((await firstClient.request('tools/list')).status, 200, 'the other key stopped working')
+    assert.ok(harness.audit.list().some((entry) => entry.event === 'key-revoked'))
+
+    const renamed = await harness.remote.renameKey(after.keys[0]?.id, '家用电脑')
+    assert.equal(renamed.keys[0]?.name, '家用电脑')
+    assert.equal((await harness.remote.revokeKey('missing')).keys.length, 1)
+    // The renamed key still authenticates.
+    assert.equal((await firstClient.request('tools/list')).status, 200)
+  } finally {
+    await harness.remote.close()
+    rmSync(harness.dir, { recursive: true, force: true })
+  }
+})
+
+test('a key used from a new address is flagged once and acknowledged in Settings', async () => {
+  const harness = makeHarness({ now: 50_000 })
+  try {
+    await harness.remote.turnOn('new')
+    const keyId = harness.remote.state().keys[0]?.id ?? ''
+    const token = harness.remote.token() ?? ''
+    const client = new RemoteMcpClient(endpoint(harness.remote), token)
+    assert.equal((await client.initialize()).status, 200)
+
+    const first = harness.remote.state().keys.find((key) => key.id === keyId)
+    assert.ok(first !== undefined)
+    assert.ok(first.lastIp !== null)
+    assert.equal(first.newIp, first.lastIp, 'the first address was not flagged as new')
+    assert.ok(first.lastUsedAt !== null)
+    const flagged = harness.audit.list().filter((entry) => entry.event === 'new-ip')
+    assert.equal(flagged.length, 1)
+    assert.match(flagged[0]?.detail ?? '', /from /)
+
+    const dismissed = harness.remote.dismissNewIp(keyId)
+    assert.equal(dismissed.keys.find((key) => key.id === keyId)?.newIp, null)
+
+    // Another request from the same address does not flag it again.
+    assert.equal((await client.request('tools/list')).status, 200)
+    assert.equal(harness.remote.state().keys.find((key) => key.id === keyId)?.newIp, null)
+    assert.equal(harness.audit.list().filter((entry) => entry.event === 'new-ip').length, 1)
+  } finally {
+    await harness.remote.close()
+    rmSync(harness.dir, { recursive: true, force: true })
+  }
+})
+
+test('a computer that cannot encrypt refuses to add a key', async () => {
+  const harness = makeHarness({ available: false })
+  try {
+    await assert.rejects(harness.remote.addKey('x'), /无法安全保存密钥/)
+  } finally {
+    await harness.remote.close()
+    rmSync(harness.dir, { recursive: true, force: true })
+  }
+})
