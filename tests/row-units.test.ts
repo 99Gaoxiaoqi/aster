@@ -186,7 +186,9 @@ const INLINE_UNJUDGED_RULES = 1;
 // card icons are 28px squares by `aspect-ratio`, so they add no height declaration of their own.
 // 80 since the crash page: `.crash-page` fills the same page rectangle (`height: 100%`) while it stands
 // in for a crashed native view; its button belongs to the ordinary control row table.
-const UNJUDGED_HEIGHT_RULES = 80;
+// 82 since #238: the proxy/site auth prompt's input and action buttons are 36px controls inside a modal
+// prompt, not members of the settings or composer row units.
+const UNJUDGED_HEIGHT_RULES = 82;
 
 const judgedSelectors = (): Set<string> => {
   const judged = new Set<string>();

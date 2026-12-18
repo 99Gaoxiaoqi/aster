@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import type { ProxySettings as ProxyConfig } from '../../shared/types'
 import { useLanguage } from './use-i18n'
+import { readableError } from './surface-error'
 
 const MODES = ['system', 'direct', 'fixed', 'pac'] as const
 const PROTOCOLS = ['http', 'https', 'socks4', 'socks5'] as const
@@ -43,7 +44,7 @@ export function ProxySettings(): ReactElement {
       setDraft(saved)
       setError(null)
     } catch (failure) {
-      setError(text(zh, '保存失败：', 'Could not save: ') + (failure instanceof Error ? failure.message : String(failure)))
+      setError(text(zh, '保存失败：', 'Could not save: ') + readableError(failure))
     } finally {
       setBusy(false)
     }

@@ -6,8 +6,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import type { AuthPrompt } from '../../shared/auth'
 import { useTranslate } from './use-i18n'
+import { useCoversPage } from './covering-page'
 
-export function AuthPromptDialog(): ReactElement | null {
+export function AuthPromptDialog({ onOpenChange }: { onOpenChange?: (open: boolean) => void } = {}): ReactElement | null {
   const t = useTranslate()
   const [prompt, setPrompt] = useState<AuthPrompt | null>(null)
   const [username, setUsername] = useState('')
@@ -27,6 +28,11 @@ export function AuthPromptDialog(): ReactElement | null {
       }),
     []
   )
+
+  useEffect(() => {
+    onOpenChange?.(prompt !== null)
+  }, [onOpenChange, prompt])
+  useCoversPage(prompt !== null)
 
   if (prompt === null) return null
   const submit = async (): Promise<void> => {

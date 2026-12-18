@@ -64,6 +64,13 @@ export const PAGE_LAYERS: readonly PageLayer[] = [
     why: '对话框本身就是那个时刻的全部内容，页面在它后面本来也不该可读'
   },
   {
+    selector: '.auth-backdrop',
+    disposition: 'hide',
+    where: 'src/renderer/src/auth-prompt.tsx',
+    mechanism: 'useCoversPage(prompt !== null)',
+    why: '代理或站点认证提示接管当前窗口时页面必须让位；Little Window 同样把原生页面隐藏到提示关闭'
+  },
+  {
     selector: '.palette-scrim',
     disposition: 'hide',
     where: 'src/renderer/src/store.ts',

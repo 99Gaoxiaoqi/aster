@@ -221,7 +221,8 @@ test('every shim method family names the permission it needs, and every warnable
     'sidePanel.',
     'tabGroups.',
     'tabs.',
-    'topSites.'
+    'topSites.',
+    'webRequest.'
   ])
   assert.deepEqual(METHOD_PERMISSION['dnr.'], ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess'])
   for (const key of ['bookmarks', 'history', 'topSites', 'sessions', 'management']) {

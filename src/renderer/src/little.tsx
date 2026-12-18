@@ -71,6 +71,9 @@ function LittleWindow(): React.ReactElement {
   const openInAster = useCallback((): void => {
     void window.aster.little.moveToAster()
   }, [])
+  const onAuthOpenChange = useCallback((open: boolean): void => {
+    void window.aster.layout.setPageHidden(open)
+  }, [])
 
   return (
     <div className="little">
@@ -93,7 +96,7 @@ function LittleWindow(): React.ReactElement {
         </div>
       </header>
       <div className="little-page" ref={pageRef} />
-      <AuthPromptDialog />
+      <AuthPromptDialog onOpenChange={onAuthOpenChange} />
     </div>
   )
 }

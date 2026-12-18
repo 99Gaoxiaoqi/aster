@@ -122,7 +122,10 @@ port?.on('message', (event) => {
 
 export async function agentFetch(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const activePort = port
-  if (activePort === undefined) return localFetch(input, init)
+  if (activePort === undefined) {
+    const current = globalThis.fetch
+    return (current === agentFetch ? localFetch : current)(input, init)
+  }
   const requestInput = typeof Request !== 'undefined' && input instanceof Request ? input : null
   const url =
     typeof input === 'string'
