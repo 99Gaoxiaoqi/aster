@@ -51,6 +51,7 @@ export function PermissionsView(): ReactElement {
 
   return (
     <section className="permissions-view" aria-label={t('permission.section')}>
+      <h3>{t('permission.section')}</h3>
       {!read ? <p className="permissions-status">{t('permission.reading')}</p> : null}
 
       {read && groups.length === 0 ? (

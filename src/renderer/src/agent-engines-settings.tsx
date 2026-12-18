@@ -185,7 +185,7 @@ export function AgentEnginesSettingsView(): ReactElement {
     const model = modelFor(row.id, choices)
     return (
       <li className="engine-settings-row" data-state={row.state} key={row.id}>
-        <div className="engine-settings-head">
+        <h4 className="engine-settings-head">
           <EngineMark engineId={row.id} />
           <span className="engine-settings-name">{engineLabel(row.id, row.name, t)}</span>
           <span className="engine-settings-state">{t(`settings.enginesState.${row.state}`)}</span>
@@ -195,7 +195,7 @@ export function AgentEnginesSettingsView(): ReactElement {
               {t('settings.enginesDefault')}
             </span>
           ) : null}
-        </div>
+        </h4>
         {about === null ? null : <p className="engine-settings-about">{about}</p>}
         {row.state === 'ready' ? (
           <div className="engine-settings-choose">

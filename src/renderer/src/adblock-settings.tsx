@@ -105,6 +105,7 @@ export function AdblockSettings(): ReactElement {
 
   return (
     <section className="adblock-settings" aria-label={t('adblock.section')}>
+      <h3>{t('adblock.section')}</h3>
       <label className="adblock-row">
         <input type="checkbox" checked={state.enabled} onChange={(event) => toggle(event.target.checked)} />
         <span>{t('adblock.enable')}</span>

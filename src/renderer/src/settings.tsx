@@ -30,6 +30,7 @@ import { ProviderSettings } from './provider-settings'
 import { ScheduleView } from './schedule-view'
 import { RepeatableTasksView } from './repeatable-tasks-view'
 import { openSkillsPage } from './open-skills-page'
+import { settingsHeadings } from './copy/settings-headings'
 import { SignInsSettings } from './signins-settings'
 import { Toggle, SavedNotice } from './setting-controls'
 import { resolveBestSettingsSection, searchSettingsSections, SETTINGS_ROWS } from './settings-sections'
@@ -133,6 +134,8 @@ function SettingsCard(props: { children: ReactNode }): ReactElement {
  */
 function AppearancePane(): ReactElement {
   const t = useTranslate()
+  const uiLanguage = useLanguage()
+  const headings = settingsHeadings(uiLanguage)
   const [values, setValues] = useState<AppearanceSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
@@ -233,6 +236,7 @@ function AppearancePane(): ReactElement {
 
   return (
     <SettingsCard>
+      <h3>{headings.appearance}</h3>
       {/*
         The theme row is absent, not disabled, while THEME_ENABLED is false: there is no
         [data-theme=...] rule in the stylesheet yet, so a control here would save a value and
@@ -346,6 +350,7 @@ function AppearancePane(): ReactElement {
  */
 function SkillsPageLink(): ReactElement {
   const t = useTranslate()
+  const headings = settingsHeadings(useLanguage())
   const setSettingsOpen = useShell((state) => state.setSettingsOpen)
   // Close first, then open: the tab does change either way, but a dialog left standing in front of it
   // reads as "the button did nothing" - which is what sent somebody looking for this fix.
@@ -355,6 +360,7 @@ function SkillsPageLink(): ReactElement {
   }
   return (
     <section className="settings-section">
+      <h3>{headings.skills}</h3>
       <p className="settings-status">{t('settings.skillsOpenPageHint')}</p>
       <button className="ghost" onClick={open} type="button">
         {t('settings.skillsOpenPage')}
