@@ -70,6 +70,13 @@ export interface EngineSet {
   facts: EngineFacts
 }
 
+/** Durable mapping from a chat and engine to that CLI's native session id. */
+export interface CliNativeSessionStore {
+  read(engineId: string, conversationId: string): string | undefined
+  write(engineId: string, conversationId: string, sessionId: string): void
+  forget(engineId: string, conversationId: string): void
+}
+
 /** What the CLI runners need from the agent process to expose its tools over MCP. */
 export interface CliHost {
   tools: readonly ToolFunctionSpec[]
@@ -82,4 +89,6 @@ export interface CliHost {
   bridgePath: string
   execPath: string
   platform: NodeJS.Platform
+  /** Optional durable storage for CLI-native conversation ids. */
+  nativeSessions?: CliNativeSessionStore
 }

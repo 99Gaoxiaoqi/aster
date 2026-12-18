@@ -49,6 +49,7 @@ import {
 } from './engine'
 import { forgetCliEngines, probeCliEngines, unusableEngines, type CliLaunch } from './cli-detect'
 import { forgetChatCliSessions } from './engines/cli'
+import type { CliNativeSessionStore } from './engines/contract'
 import { forgetDiscoveredModels } from './model-discovery'
 import { planSkillUndo } from './skill-undo'
 import { createSkillWrite, type SkillSavedCard } from './skill-write'
@@ -87,6 +88,16 @@ let configuring: Promise<void> | null = null
 let skillsDirectory = ''
 /** Real chat storage; `session.chats` is the synchronous facade skill-write.ts still calls. */
 let chatStore: ChatSessionStore | null = null
+/** Durable CLI-native ids live beside the chat records, never on ChatRuntime or the protocol. */
+const nativeCliSessions: CliNativeSessionStore = {
+  read: (engineId, conversationId) => chatStore?.nativeSession(conversationId, engineId),
+  write: (engineId, conversationId, sessionId) => {
+    chatStore?.rememberNativeSession(conversationId, engineId, sessionId)
+  },
+  forget: (engineId, conversationId) => {
+    chatStore?.forgetNativeSession(conversationId, engineId)
+  }
+}
 
 /** One runtime per conversation, so a reply in one chat cannot touch another. */
 const runtimes = new Map<string, ChatRuntime>()
@@ -351,7 +362,8 @@ const chatActions = createChatActions({
   markStopped,
   disposeLive,
   forgetCliSessions: (id) => {
-    forgetChatCliSessions(session.engines.keys(), id)
+    chatStore?.forgetChatNativeSessions(id)
+    forgetChatCliSessions(session.engines.keys(), id, nativeCliSessions)
   },
   emitState,
   currentState
@@ -499,7 +511,8 @@ async function configure(input: AgentConfiguration): Promise<void> {
           runtimeDirectory: input.cliRuntimeDirectory,
           bridgePath: input.cliBridgePath,
           execPath: input.cliExecPath,
-          platform: process.platform
+          platform: process.platform,
+          nativeSessions: nativeCliSessions
         }
       : null
 
@@ -1010,7 +1023,7 @@ async function switchEngine(input: { engineId: string; model: string; effort?: s
     // session for this chat goes too: it is an implementation detail of this conversation and must
     // not outlive the engine that produced it.
     if (plan.changed && previousEngineId !== undefined && previousEngineId !== next.engineId) {
-      forgetChatCliSessions([previousEngineId], session.chat.id)
+      forgetChatCliSessions([previousEngineId], session.chat.id, nativeCliSessions)
     }
     await applySelectionToLive(live, next)
     patchRuntimeChat(rt, {
