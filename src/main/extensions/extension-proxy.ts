@@ -79,6 +79,7 @@ export interface ExtensionProxyOptions {
 
 export class ExtensionProxy {
   private baseline: ElectronProxyConfig = { mode: 'system' }
+  private readonly suspended = new Set<string>()
   private readonly changeListeners = new Set<(controller: string | null) => void>()
 
   constructor(private readonly options: ExtensionProxyOptions) {
@@ -115,6 +116,7 @@ export class ExtensionProxy {
 
   set(extensionId: string, settings: ProxySettings, scope: ProxyScope = 'regular'): void {
     this.checkScope(scope)
+    this.suspended.delete(extensionId)
     const clean = sanitizeProxy(settings)
     const entries = this.options.store.get().entries
     const order = entries.reduce((max, entry) => Math.max(max, entry.order), 0) + 1
@@ -131,6 +133,7 @@ export class ExtensionProxy {
   }
 
   forget(extensionId: string): void {
+    this.suspended.delete(extensionId)
     const entries = this.options.store.get().entries
     if (!entries.some((entry) => entry.extensionId === extensionId)) return
     this.options.store.set({ entries: entries.filter((entry) => entry.extensionId !== extensionId) })
@@ -138,11 +141,28 @@ export class ExtensionProxy {
   }
 
   prune(installed: ReadonlySet<string>): void {
+    for (const id of [...this.suspended]) if (!installed.has(id)) this.suspended.delete(id)
     const entries = this.options.store.get().entries
     const kept = entries.filter((entry) => installed.has(entry.extensionId))
     if (kept.length === entries.length) return
     this.options.store.set({ entries: kept })
     this.apply()
+  }
+
+  /**
+   * Electron emits extension-unloaded while getExtension(id) still returns the extension. Hide its
+   * saved choice now, without erasing it, so a later enable can restore the preference.
+   */
+  unloaded(extensionId: string): void {
+    this.suspended.add(extensionId)
+    this.apply()
+  }
+
+  /** An extension was loaded: let its saved choice take part in controller selection again. */
+  loaded(extensionId: string): void {
+    this.suspended.delete(extensionId)
+    this.apply()
+    if (!this.options.isLoaded(extensionId)) queueMicrotask(() => this.apply())
   }
 
   /** Re-evaluate after extension load/unload events (called by setup). */
@@ -173,6 +193,7 @@ export class ExtensionProxy {
     for (let index = entries.length - 1; index >= 0; index -= 1) {
       const entry = entries[index]!
       if (forPrivate && entry.regularOnly) continue
+      if (this.suspended.has(entry.extensionId)) continue
       if (this.options.isLoaded(entry.extensionId)) return entry
     }
     return null

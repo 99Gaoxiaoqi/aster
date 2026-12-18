@@ -53,9 +53,10 @@ test('last loaded extension owns the proxy and regular_only does not cover priva
 
 test('an unload event releases the controller while getExtension still reports the extension loaded', () => {
   let loaded = new Set(['ext-a'])
+  const store = memoryStore()
   const applied: Array<{ mode: string; privateOnly: boolean }> = []
   const controller = new ExtensionProxy({
-    store: memoryStore(),
+    store,
     isLoaded: (id) => loaded.has(id),
     apply: (config, privateOnly) => applied.push({ mode: config.mode, privateOnly }),
     baselineSettings: () => PROXY_DEFAULTS
@@ -66,10 +67,14 @@ test('an unload event releases the controller while getExtension still reports t
   assert.equal(loaded.has('ext-a'), true)
   controller.sync()
   assert.equal(controller.controllerId(), 'ext-a')
-  controller.forget('ext-a')
+  controller.unloaded('ext-a')
   assert.equal(controller.controllerId(), null)
   assert.deepEqual(controller.configFor(false), { mode: 'system' })
   assert.equal(applied[applied.length - 1]?.mode, 'system')
+  assert.equal(store.get().entries.length, 1, 'the extension\'s saved choice is kept for the next enable')
+  controller.loaded('ext-a')
+  assert.equal(controller.controllerId(), 'ext-a')
+  assert.equal(controller.configFor(false).proxyRules, 'socks5://proxy.example:1080')
   loaded = new Set()
 })
 

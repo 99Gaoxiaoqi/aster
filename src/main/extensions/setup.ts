@@ -289,15 +289,16 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
         deps.setInstallingExtension(null)
         deps.reportExtensionResult({ code: 'added', name: installing.name })
       }
-      controller.sync()
+      controller.loaded(extension.id)
       deps.extensionShims()?.extensionsChanged()
       void syncProfileRuntimes()
       deps.broadcastExtensionState()
     })
     target.extensions.on('extension-unloaded', (_event, extension) => {
       // Electron emits this event while getExtension(id) still returns the extension, so sync()
-      // would see it as loaded and re-apply its proxy. Drop the saved choice by the event's id now.
-      controller.forget(extension.id)
+      // would see it as loaded and re-apply its proxy. Suspend the extension by the event's id
+      // immediately; extension-loaded clears the suspension when it is enabled again.
+      controller.unloaded(extension.id)
       deps.extensionShims()?.extensionsChanged()
       void syncProfileRuntimes()
       deps.broadcastExtensionState()

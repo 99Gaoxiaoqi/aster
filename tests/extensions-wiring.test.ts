@@ -139,9 +139,9 @@ test('extension permissions, side panel and per-profile runtimes are wired', () 
   assert.match(sidePanels, /sidePanel\.open/)
 })
 
-test('extension-unloaded forgets the proxy controller by event id before getExtension catches up', () => {
+test('extension-unloaded suspends the proxy controller by event id before getExtension catches up', () => {
   const unloaded = sectionOf(extensionSetup, "target.extensions.on('extension-unloaded'", 'controller.prune(')
   assert.match(unloaded, /\(_event, extension\) =>/, 'the handler must use the extension carried by the unload event')
-  assert.match(unloaded, /controller\.forget\(extension\.id\)/, 'Electron still reports the extension as loaded inside this callback; forget it by id')
+  assert.match(unloaded, /controller\.unloaded\(extension\.id\)/, 'Electron still reports the extension as loaded inside this callback; suspend it by id')
   assert.doesNotMatch(unloaded, /controller\.sync\(\)/, 'sync inside the unload callback sees getExtension(id) as true and reapplies its proxy')
 })
