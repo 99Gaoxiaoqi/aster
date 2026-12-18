@@ -35,6 +35,7 @@ import { registerAgentOfferIpc } from '../agent-offer'
 import { registerAgentPresenceIpc } from '../agent-presence'
 import { registerDraftIpc } from '../draft'
 import { registerMcpIpc } from '../mcp'
+import { registerRepeatableTasksIpc } from '../repeatable'
 import { registerScheduledIpc } from '../scheduled'
 import { registerSettingsAgentIpc } from '../settings-agent'
 import { registerSkillsIpc } from '../skills'
@@ -115,4 +116,5 @@ export function assembleAgent(root: RootServices, deps: AgentDeps): void {
   })
   registerSettingsAgentIpc({ settings: deps.settings, agent: deps.agent, activityRuntime: deps.activityRuntime })
   registerScheduledIpc({ scheduled: deps.scheduled })
+  registerRepeatableTasksIpc({ agent: deps.agent, userDataDir: deps.userDataDir })
 }

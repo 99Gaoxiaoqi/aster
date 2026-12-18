@@ -51,6 +51,8 @@ export interface DownloadRecord {
   readonly state: DownloadState
   /** Where it was saved. Empty until the download knows. */
   readonly path: string
+  /** Set when an extension removed the finished file with `downloads.removeFile`; the row stays. */
+  readonly removed?: boolean
   readonly startedAt: number
 }
 
@@ -142,6 +144,14 @@ export const safeDownloadName = (input: string): string => {
   return name === '' || name === '.' || name === '..' ? 'download' : name
 }
 
+/** Whether `filePath` names an entry strictly inside `folder` (never the folder itself or a sibling). */
+export const isInFolder = (filePath: string, folder: string): boolean => {
+  const base = resolve(folder)
+  const target = resolve(filePath)
+  const prefix = base.endsWith(sep) ? base : base + sep
+  return target !== base && target.startsWith(prefix)
+}
+
 /**
  * Where to put a download, given its actual name.
  *
@@ -204,6 +214,7 @@ export const sanitizeDownloads = (raw: unknown): DownloadRecord[] => {
       totalBytes: Math.max(0, row.totalBytes),
       state: row.state as DownloadState,
       path: typeof row.path === 'string' ? row.path : '',
+      ...(row.removed === true ? { removed: true } : {}),
       startedAt: row.startedAt
     })
   }
@@ -316,12 +327,13 @@ export class DownloadStore {
       totalBytes: patch.totalBytes ?? current.totalBytes,
       state: patch.state ?? current.state,
       path: patch.path ?? current.path,
+      ...((patch.removed ?? current.removed) === true ? { removed: true } : {}),
       startedAt: patch.startedAt ?? current.startedAt
     }
     this.rows[index] = next
-    // Only a state change is worth a write: progress updates arrive many times a second, and a file
-    // write per chunk would make the store the slowest part of a download.
-    if (next.state !== current.state) this.write()
+    // Only a state or removed change is worth a write: progress updates arrive many times a second, and
+    // a file write per chunk would make the store the slowest part of a download.
+    if (next.state !== current.state || next.removed !== current.removed) this.write()
     return { ...next }
   }
 

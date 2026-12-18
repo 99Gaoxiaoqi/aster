@@ -70,6 +70,8 @@ export interface ShimsHost {
     resume: (id: string) => boolean
     cancel: (id: string) => boolean
     remove: (id: string) => boolean
+    /** Mark a finished row's file as deleted after `downloads.removeFile`; the row stays in history. */
+    markRemoved: (id: string) => boolean
   }
   /** The browser window's id, for chrome.windows references in query results. */
   windowId?: () => number

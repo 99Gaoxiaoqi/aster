@@ -388,6 +388,7 @@ function install(): void {
       pause: call('downloads.pause'),
       resume: call('downloads.resume'),
       cancel: call('downloads.cancel'),
+      removeFile: call('downloads.removeFile'),
       erase: call('downloads.erase'),
       open: call('downloads.open'),
       show: call('downloads.show'),
@@ -483,11 +484,71 @@ function install(): void {
     define('sidePanel', sidePanelValue)
   }
 
+  // chrome.privacy: this build does not let extensions change its privacy settings, so every setting
+  // reports Chrome's `not_controllable` with a default value instead of the library's no-op stub (whose
+  // callbacks never fired). Both the callback and the Promise forms resolve, as Chrome's do.
+  let privacyValue: Record<string, unknown> | undefined
+  if (permissions.includes('privacy')) {
+    const setting = (defaultValue: boolean | string): Record<string, unknown> => {
+      let value = defaultValue
+      return {
+        get(details?: unknown, callback?: (result: unknown) => void): unknown {
+          const cb = typeof details === 'function' ? (details as (result: unknown) => void) : callback
+          const result = { value, levelOfControl: 'not_controllable' }
+          if (typeof cb === 'function') {
+            cb(result)
+            return undefined
+          }
+          return Promise.resolve(result)
+        },
+        set(details?: unknown, callback?: () => void): unknown {
+          const cb = typeof details === 'function' ? (details as () => void) : callback
+          if (typeof cb === 'function') {
+            cb()
+            return undefined
+          }
+          return Promise.resolve()
+        },
+        clear(details?: unknown, callback?: () => void): unknown {
+          const cb = typeof details === 'function' ? (details as () => void) : callback
+          value = defaultValue
+          if (typeof cb === 'function') {
+            cb()
+            return undefined
+          }
+          return Promise.resolve()
+        },
+        onChange: {
+          addListener: () => undefined,
+          removeListener: () => undefined,
+          hasListener: () => false,
+          hasListeners: () => false
+        }
+      }
+    }
+    privacyValue = {
+      network: {
+        networkPredictionEnabled: setting(true),
+        webRTCIPHandlingPolicy: setting('default')
+      },
+      services: {
+        autofillAddressEnabled: setting(true),
+        autofillCreditCardEnabled: setting(true),
+        passwordSavingEnabled: setting(true)
+      },
+      websites: {
+        hyperlinkAuditingEnabled: setting(true)
+      }
+    }
+    define('privacy', privacyValue)
+  }
+
   // electron-chrome-extensions installs its own preload after ours and wraps native permissions;
   // re-apply our answers on the live objects once all preloads have run.
   setTimeout(() => {
     if (permissionsValue !== undefined) define('permissions', permissionsValue)
     if (sidePanelValue !== undefined) define('sidePanel', sidePanelValue)
+    if (privacyValue !== undefined) define('privacy', privacyValue)
   }, 0)
 
   if (permissions.includes('debugger')) {

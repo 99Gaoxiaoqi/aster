@@ -16,7 +16,7 @@ import type {
   AppearanceSettings
 } from '../../shared/types'
 import type { ActionId, AppAction, Bilingual } from '../../shared/actions'
-import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
+import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, RepeatableTaskInput, RepeatableTaskRow, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../../shared/media'
 import type { MarketView } from '../../shared/skill-market'
 import type { OrganizeApplied, OrganizeResult } from '../../shared/tab-organize'
@@ -451,6 +451,14 @@ export interface AsterApi {
     add: (request: { spec: ScheduledSpec }) => Promise<{ id: string; nextAt: number | null } | null>
     remove: (id: string) => Promise<boolean>
     set: (request: { id: string; enabled: boolean }) => Promise<boolean>
+  }
+  /** Repeatable tasks: saved prompts that can run on a schedule or by hand. */
+  repeatable: {
+    list: () => Promise<RepeatableTaskRow[]>
+    save: (request: RepeatableTaskInput) => Promise<RepeatableTaskRow | null>
+    remove: (id: string) => Promise<boolean>
+    set: (request: { id: string; enabled: boolean }) => Promise<boolean>
+    run: (id: string) => Promise<{ accepted: boolean } | null>
   }
   skills: {
     list: () => Promise<SkillListRow[]>

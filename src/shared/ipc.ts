@@ -19,6 +19,8 @@
  * all 111 channels - a contract half-filled with guesses would be worse than none.
  */
 import type { SiteTrust } from './site-info'
+import type { RepeatableTaskInput, RepeatableTaskRow } from './repeatable-tasks'
+export type { RepeatableScheduleSpec, RepeatableTaskInput, RepeatableTaskRow } from './repeatable-tasks'
 import type { MarketView } from './skill-market'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { SkillOfferRequest, SkillOfferResult } from './skill-offer'
@@ -241,6 +243,11 @@ export interface IpcContract {
   'aster:scheduled:add': (request: { spec: ScheduledSpec }) => Promise<{ id: string; nextAt: number | null } | null>
   'aster:scheduled:remove': (id: string) => Promise<boolean>
   'aster:scheduled:set': (request: { id: string; enabled: boolean }) => Promise<boolean>
+  'aster:repeatable:list': () => Promise<RepeatableTaskRow[]>
+  'aster:repeatable:save': (request: RepeatableTaskInput) => Promise<RepeatableTaskRow | null>
+  'aster:repeatable:remove': (id: string) => Promise<boolean>
+  'aster:repeatable:set': (request: { id: string; enabled: boolean }) => Promise<boolean>
+  'aster:repeatable:run': (id: string) => Promise<{ accepted: boolean } | null>
   'aster:skill:record': (request: { op: 'start' | 'stop' | 'cancel' | 'state' }) => Promise<{
     recording: boolean
     steps: unknown[]
