@@ -166,7 +166,7 @@ export const ACTIONS: readonly AppAction[] = [
   { id: 'tabs:moveToGroup', label: { zh: '移动到分组', en: 'Move to group' }, accelerator: null, scope: 'tab', keywords: ['group', 'move', '分组', '移动'] },
   { id: 'tabs:groupNew', label: { zh: '新建标签分组', en: 'New tab group' }, accelerator: null, scope: 'app', keywords: ['group', 'new', '分组', '新建'] },
   { id: 'groups:rename', label: { zh: '重命名分组', en: 'Rename group' }, accelerator: null, scope: 'group', keywords: ['rename', 'group', '重命名'] },
-  { id: 'groups:recolor', label: { zh: '更改分组颜色', en: 'Change group colour' }, accelerator: null, scope: 'group', keywords: ['color', 'colour', 'group', '颜色'] },
+  { id: 'groups:recolor', label: { zh: '更改分组颜色', en: 'Change group color' }, accelerator: null, scope: 'group', keywords: ['color', 'colour', 'group', '颜色'] },
   { id: 'groups:dissolve', label: { zh: '解散分组', en: 'Ungroup' }, accelerator: null, scope: 'group', keywords: ['dissolve', 'group', '解散'] },
 
   // --- places -------------------------------------------------------------------------------

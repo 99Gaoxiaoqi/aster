@@ -354,8 +354,8 @@ export const SETTINGS_ROWS: readonly SettingsRowSpec[] = [
   rowRaw('schedule', 'schedule.repeatable.save', '保存任务', 'Save task', undefined, undefined,
     '保存任务 重复任务', 'save task repeatable'),
   rowKey('schedule', 'schedule.skills', 'settings.skillsOpenPage', 'settings.skillsOpenPageHint',
-    '技能 技能页 打开技能页 录制 编辑 市场',
-    'skills skills page open skills page recording editing marketplace'),
+    '计划 计划页 打开计划页 录制 编辑 市场',
+    'plans plan page open plan page recording editing marketplace'),
 
   // ---- keys (快捷键) -------------------------------------------------------------------------
   rowKey('keys', 'keys.title', 'keys.title', 'keys.hint',

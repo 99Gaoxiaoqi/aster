@@ -68,7 +68,7 @@ test('B1: profiles has two h3 card titles and no div.profiles-title', () => {
 test('B1: every formerly untitled settings card now has an h3', () => {
   const cases: Array<[string, RegExp]> = [
     ['src/renderer/src/settings.tsx', /<h3>\{headings\.appearance\}<\/h3>/],
-    ['src/renderer/src/settings.tsx', /<h3>\{headings\.skills\}<\/h3>/],
+    ['src/renderer/src/settings.tsx', /<h3>\{headings\.plan\}<\/h3>/],
     ['src/renderer/src/signins-settings.tsx', /<h3>\{t\('signins\.section'\)\}<\/h3>/],
     ['src/renderer/src/extensions-settings.tsx', /<h3>\{t\('extension\.section'\)\}<\/h3>/],
     ['src/renderer/src/schedule-view.tsx', /<h3>\{t\('schedule\.section'\)\}<\/h3>/],

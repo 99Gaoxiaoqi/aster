@@ -47,7 +47,7 @@ import {
   engineModelPickLabel,
   engineNeedsConfigNext
 } from './copy/engine-settings'
-import { engineReasonSentence, engineReasonSourceLabel } from './copy/engine-status'
+import { engineDetailLabel, engineFailureSummary, engineReasonSentence, engineReasonSourceLabel } from './copy/engine-status'
 
 /**
  * How long a re-check may stay silent before the section says so.
@@ -71,6 +71,8 @@ export function AgentEnginesSettingsView(): ReactElement {
   // a CLI carries its own words and they are printed untouched (milliseconds and all).
   const reasonOf = (row: { reason?: string; reasonCode?: Parameters<typeof engineReasonSentence>[0] }): string =>
     row.reasonCode !== undefined ? engineReasonSentence(row.reasonCode, language) : (row.reason ?? '')
+  const failureSummaryOf = (row: EngineSettingsRow): string =>
+    engineFailureSummary({ id: row.id, name: engineLabel(row.id, row.name, t), failure: row.failure, reason: row.reason }, language)
   const engines = useShell((state) => state.agent.engines)
   const unavailable = useShell((state) => state.agent.unavailableEngines)
   const running = useShell((state) => state.agent.status === 'running' || state.agent.status === 'starting')
@@ -228,12 +230,22 @@ export function AgentEnginesSettingsView(): ReactElement {
           </div>
         ) : null}
         {reasonOf(row) !== '' ? (
-          <p className="engine-settings-reason" data-source={row.reasonCode !== undefined ? 'app' : 'engine'}>
-            {row.reasonCode === undefined ? (
-              <span className="engine-settings-reason-source">{engineReasonSourceLabel(language)}</span>
-            ) : null}
-            {reasonOf(row)}
-          </p>
+          row.reasonCode !== undefined ? (
+            <p className="engine-settings-reason" data-source="app">
+              {reasonOf(row)}
+            </p>
+          ) : (
+            <div className="engine-settings-failure">
+              <p className="engine-settings-about">{failureSummaryOf(row)}</p>
+              <details className="engine-settings-details">
+                <summary>{engineDetailLabel(language)}</summary>
+                <p className="engine-settings-reason" data-source={row.reasonCode !== undefined ? 'app' : 'engine'}>
+                  <span className="engine-settings-reason-source">{engineReasonSourceLabel(language)}</span>
+                  {reasonOf(row)}
+                </p>
+              </details>
+            </div>
+          )
         ) : null}
         {row.state === 'needs-config' ? (
           <p className="engine-settings-next">{engineNeedsConfigNext(language)}</p>
