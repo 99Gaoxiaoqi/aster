@@ -76,6 +76,11 @@ export abstract class BookmarksAndHistoryShim {
         const details = (args[0] ?? {}) as { parentId?: string; title?: string; url?: string }
         const input = createBookmarkInput(details)
         if ('problem' in input) throw new Error(input.problem)
+        // Chrome's create does not replace an existing bookmark for the same address: the existing
+        // node stays where it is, keeps its title and dateAdded, and no onCreated fires. The store is
+        // keyed by the exact url, so that is the identity checked here.
+        const existing = all.find((bookmark) => bookmark.url === input.url)
+        if (existing !== undefined) return chromeNode(all, bookmarkId(existing.url), false)
         const saved = this.host.addBookmark(input.url, input.title)
         if (saved === null) throw new Error('The bookmark could not be saved.')
         this.bookmarksChanged(all)
