@@ -58,8 +58,9 @@ export interface ShimsHost {
     setGroupCollapsed: (id: string, collapsed: boolean) => TabGroupInfo[]
   }
   proxy?: {
-    get: () => ProxySettings
-    set: (next: ProxySettings) => ProxySettings | null
+    get: (extensionId: string) => { value: Record<string, unknown>; levelOfControl: string }
+    set: (extensionId: string, next: ProxySettings, scope: unknown) => boolean
+    clear: (extensionId: string, scope: unknown) => boolean
   }
   downloads?: {
     list: () => readonly DownloadRecord[]

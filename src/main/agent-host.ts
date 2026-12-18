@@ -1,4 +1,4 @@
-import { app, utilityProcess, type UtilityProcess, type WebContents } from 'electron'
+import { app, session as electronSession, utilityProcess, type UtilityProcess, type WebContents } from 'electron'
 import { join } from 'node:path'
 import type { AgentBrowser } from './browser-router'
 import type { AgentEvent } from '../shared/agent-presence'
@@ -13,7 +13,7 @@ import { assertCallerAllowed, isToolTargetRefusal, resolveToolTarget } from './t
 import { ownerForAgent } from './tab-owner'
 import type { SettingsStore } from './settings-store'
 import type { AgentState, AgentModelsSettings, ChatSummary, EngineModelMap, PromptRequest, ProviderConfig } from '../shared/types'
-import type { AgentCallMethod, AgentToMain, MainToAgent } from '../shared/agent-protocol'
+import type { AgentCallMethod, AgentFetchRequest, AgentToMain, MainToAgent } from '../shared/agent-protocol'
 import type { SearchConfig } from '../shared/search'
 import type { SelectionTaskRequest } from '../shared/selection-card'
 import type { MediaQuality } from '../shared/media'
@@ -49,6 +49,7 @@ export class AgentHost {
   private child: UtilityProcess | null = null
   private nextId = 1
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+  private readonly activeFetches = new Map<number, AbortController>()
   private restartTimer: NodeJS.Timeout | undefined
   private restartCount = 0
   /** A browser call with no chat still gets an identity unique to this process. */
@@ -148,6 +149,8 @@ export class AgentHost {
     this.child = null
     for (const entry of this.pending.values()) entry.reject(new Error('The Aster agent process exited.'))
     this.pending.clear()
+    for (const controller of this.activeFetches.values()) controller.abort()
+    this.activeFetches.clear()
     this.activeUserText = null
     this.activeUserRevision = -1
     this.pendingUserTexts.length = 0
@@ -383,6 +386,8 @@ export class AgentHost {
     clearTimeout(this.restartTimer)
     this.child?.kill()
     this.child = null
+    for (const controller of this.activeFetches.values()) controller.abort()
+    this.activeFetches.clear()
   }
 
   private stoppedIntentionally = false
@@ -416,6 +421,16 @@ export class AgentHost {
 
     if (message?.type === 'browser') {
       void this.runBrowserMethod(message.id, message.method, message.params, message.owner ?? this.fallbackOwner)
+      return
+    }
+
+    if (message?.type === 'fetch') {
+      void this.fetchForAgent(message.id, message.request)
+      return
+    }
+
+    if (message?.type === 'fetchAbort') {
+      this.activeFetches.get(message.id)?.abort()
       return
     }
 
@@ -498,6 +513,89 @@ export class AgentHost {
     if (tabId === null || tabId === undefined) return {}
     const tab = this.browser.listTabs().find((entry) => entry.id === tabId)
     return tab?.profileId === undefined ? {} : { profile: tab.profileId }
+  }
+
+  /** Send one agent HTTP(S) request through Chromium's network stack (and therefore the proxy). */
+  private async fetchForAgent(
+    id: number,
+    request: AgentFetchRequest,
+    fetchImpl: (input: string, init: RequestInit) => Promise<Response> = (input, init) =>
+      electronSession.defaultSession.fetch(input, init) as Promise<Response>
+  ): Promise<void> {
+    const post = (message: MainToAgent): void => {
+      this.child?.postMessage(message)
+    }
+    const controller = new AbortController()
+    this.activeFetches.set(id, controller)
+    try {
+      const url = new URL(request.url)
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Only http(s) URLs are allowed')
+      const method = (request.method ?? 'GET').toUpperCase()
+      if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method)) {
+        throw new Error(`Unsupported HTTP method ${method}`)
+      }
+      if (request.body !== undefined && (method === 'GET' || method === 'HEAD')) {
+        throw new Error(`HTTP ${method} cannot carry a body`)
+      }
+      if (request.body !== undefined && request.body.length > 2_000_000) throw new Error('Request body is too large')
+      const headers: Record<string, string> = {}
+      for (const [name, value] of Object.entries(request.headers ?? {})) {
+        if (/[\r\n]/.test(name) || /[\r\n]/.test(value)) throw new Error('Invalid request header')
+        headers[name] = value
+      }
+      const timeout = Math.max(1_000, Math.min(request.timeoutMs ?? 30_000, 600_000))
+      const timer = setTimeout(() => controller.abort(), timeout)
+      try {
+        const response = await fetchImpl(url.href, {
+          method,
+          headers,
+          ...(request.body === undefined ? {} : { body: request.body }),
+          redirect: request.redirect ?? 'follow',
+          signal: controller.signal
+        })
+        const responseHeaders: Record<string, string> = {}
+        response.headers.forEach((value, name) => {
+          if (name.toLowerCase() === 'set-cookie') return
+          responseHeaders[name] = value
+        })
+        post({
+          type: 'fetchHeaders',
+          id,
+          status: response.status,
+          statusText: response.statusText,
+          url: response.url || url.href,
+          headers: responseHeaders
+        })
+        const maxBytes = 5 * 1024 * 1024
+        let total = 0
+        let truncated = false
+        if (response.body !== null) {
+          const reader = response.body.getReader()
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            total += value.byteLength
+            if (total > maxBytes) {
+              const keep = Math.max(0, maxBytes - (total - value.byteLength))
+              if (keep > 0) post({ type: 'fetchChunk', id, chunkBase64: Buffer.from(value.slice(0, keep)).toString('base64') })
+              truncated = true
+              await reader.cancel().catch(() => undefined)
+              break
+            }
+            if (value.byteLength > 0) {
+              post({ type: 'fetchChunk', id, chunkBase64: Buffer.from(value).toString('base64') })
+            }
+          }
+        }
+        post({ type: 'fetchEnd', id, truncated })
+      } finally {
+        clearTimeout(timer)
+      }
+    } catch (error) {
+      post({ type: 'fetchError', id, error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      this.activeFetches.delete(id)
+    }
   }
 
   private async runBrowserMethod(id: number, method: string, params: unknown, owner: string): Promise<void> {

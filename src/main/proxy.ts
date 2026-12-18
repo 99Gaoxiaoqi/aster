@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Proxy configuration, as data and as the config Electron wants.
  *
  * Two jobs, kept apart from the window on purpose:
@@ -17,9 +17,12 @@
 import { DEFAULT_WEBRTC_POLICY, sanitizeWebRtcPolicy, type WebRtcPolicy } from '../shared/webrtc-policy'
 
 export type ProxyMode = 'system' | 'direct' | 'fixed' | 'pac'
+export type ProxyProtocol = 'http' | 'https' | 'socks4' | 'socks5'
 
 export interface ProxySettings {
   readonly mode: ProxyMode
+  /** For `fixed`: the protocol Electron should speak to the proxy. */
+  readonly protocol: ProxyProtocol
   /** For `fixed`: host or host:port. Empty means "use `port`". */
   readonly host: string
   /** For `fixed`. 1–65535, or 0 when the host already carries its port. */
@@ -34,6 +37,7 @@ export interface ProxySettings {
 
 export const PROXY_DEFAULTS: ProxySettings = {
   mode: 'system',
+  protocol: 'http',
   host: '',
   port: 0,
   pacUrl: '',
@@ -85,6 +89,10 @@ export const sanitizeProxy = (raw: unknown): ProxySettings => {
   const source = raw as Record<string, unknown>
   const mode: ProxyMode =
     source.mode === 'direct' || source.mode === 'fixed' || source.mode === 'pac' ? source.mode : 'system'
+  const protocol: ProxyProtocol =
+    source.protocol === 'https' || source.protocol === 'socks4' || source.protocol === 'socks5'
+      ? source.protocol
+      : 'http'
 
   const bypass = typeof source.bypass === 'string' ? cleanBypass(source.bypass) : ''
   const webRtcPolicy = sanitizeWebRtcPolicy(source.webRtcPolicy)
@@ -94,16 +102,16 @@ export const sanitizeProxy = (raw: unknown): ProxySettings => {
     const fallbackPort = typeof source.port === 'number' && Number.isFinite(source.port) ? Math.round(source.port) : 0
     const host = typed?.host ?? ''
     const port = typed !== null && typed.port !== 0 ? typed.port : fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : 0
-    return { mode, host, port, pacUrl: '', bypass, webRtcPolicy }
+    return { mode, protocol, host, port, pacUrl: '', bypass, webRtcPolicy }
   }
 
   if (mode === 'pac') {
     const url = typeof source.pacUrl === 'string' ? source.pacUrl.trim().slice(0, MAX_PAC) : ''
     const usable = /^https?:\/\/\S+$/i.test(url)
-    return { mode, host: '', port: 0, pacUrl: usable ? url : '', bypass, webRtcPolicy }
+    return { mode, protocol, host: '', port: 0, pacUrl: usable ? url : '', bypass, webRtcPolicy }
   }
 
-  return { mode, host: '', port: 0, pacUrl: '', bypass, webRtcPolicy }
+  return { mode, protocol, host: '', port: 0, pacUrl: '', bypass, webRtcPolicy }
 }
 
 /**
@@ -126,8 +134,11 @@ export const proxyProblem = (settings: ProxySettings): string | null => {
 
 /** What Electron calls each mode. */
 export const proxyRules = (settings: ProxySettings): string => {
-  if (settings.mode === 'fixed') return `http=${settings.host}:${settings.port};https=${settings.host}:${settings.port}`
-  return ''
+  if (settings.mode !== 'fixed') return ''
+  // Chromium's single-proxy form carries the proxy scheme in the URL. The plain HTTP form keeps
+  // the historical explicit all-web-schemes spelling used by this app.
+  if (settings.protocol !== 'http') return `${settings.protocol}://${settings.host}:${settings.port}`
+  return `http=${settings.host}:${settings.port};https=${settings.host}:${settings.port}`
 }
 
 export interface ElectronProxyConfig {

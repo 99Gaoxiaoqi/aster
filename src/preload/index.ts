@@ -52,6 +52,15 @@ injectBrowserAction()
 type EventMessage = AsterEvent
 
 const api = {
+  auth: {
+    answer: (id: string, username?: string, password?: string) =>
+      ipcRenderer.invoke(
+        'aster:auth:answer',
+        typeof username === 'string' && typeof password === 'string'
+          ? { id, username, password }
+          : { id, cancel: true }
+      ) as Promise<boolean>
+  },
   window: {
     minimize: () => ipcRenderer.invoke('aster:window:minimize'),
     maximize: () => ipcRenderer.invoke('aster:window:maximize') as Promise<boolean>,

@@ -19,6 +19,8 @@ interface ErrorCopy {
   readonly body: Record<PageErrorKind, string>
   readonly address: string
   readonly retry: string
+  /** Explicit, click-only continuation after a certificate warning. */
+  readonly continueAnyway: string
   readonly newTab: string
   readonly code: string
 }
@@ -226,6 +228,7 @@ const zh: PageCopy = {
     },
     address: '地址',
     retry: '重试',
+    continueAnyway: '仍然继续访问（仅本次运行）',
     newTab: '打开新标签页',
     code: '错误代码'
   },
@@ -426,6 +429,7 @@ const en: PageCopy = {
     },
     address: 'Address',
     retry: 'Try again',
+    continueAnyway: 'Continue anyway (this run only)',
     newTab: 'Open a new tab',
     code: 'Error code'
   },

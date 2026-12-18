@@ -16,6 +16,7 @@ import {
   type SearchConfig,
   type SearchResult
 } from '../shared/search'
+import { agentFetch } from './net'
 
 const SEARCH_TIMEOUT_MS = 15_000
 
@@ -33,7 +34,7 @@ export async function webSearch(
   const trimmed = clampSearchQuery(config.provider, query)
   if (trimmed === '') throw new Error('A non-empty search query is required.')
   const endpoint = searchEndpoint(config.provider)
-  const response = await fetch(endpoint, {
+  const response = await agentFetch(endpoint, {
     method: 'POST',
     headers: { authorization: `Bearer ${config.key}`, 'content-type': 'application/json' },
     body: JSON.stringify(searchRequestBody(config.provider, trimmed, count)),

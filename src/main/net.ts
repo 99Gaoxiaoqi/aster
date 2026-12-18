@@ -31,7 +31,10 @@ import {
 import type { DnrManager } from './extensions/dnr/manager'
 import { protectedFromExtensions } from './extensions/protected-pages'
 import { installPageIdentityPreload } from './page-identity-preload'
-import { toElectronProxy } from './proxy'
+import { toElectronProxy, type ElectronProxyConfig } from './proxy'
+import { registerProxyRuleApplier, routeProxyRules } from './proxy-bridge'
+import { installAuthRuntime } from './auth-runtime'
+import { ensureCertificateVerifier, installCertificateRuntime } from './certificate-runtime'
 import { applyWebRtcPolicy, DEFAULT_WEBRTC_POLICY, type WebRtcPolicy } from '../shared/webrtc-policy'
 import type { SettingsStore } from './settings-store'
 
@@ -58,6 +61,8 @@ export interface NetServices {
 
 export function createNetServices(deps: NetServiceDeps): NetServices {
   const { getProxy, privateWindowSessions, profileSessions, getAdblock, getSubscriptions } = deps
+  installAuthRuntime()
+  installCertificateRuntime()
 
   /**
    * Apply the proxy to every session, not just the default one.
@@ -66,20 +71,35 @@ export function createNetServices(deps: NetServiceDeps): NetServices {
    * default session alone is a proxy that the private tab walks around. That is worse than no proxy:
    * the person set it precisely so that the traffic they would not want seen goes through it.
    */
+  function applyProxyRulesToNetwork(rules: ElectronProxyConfig, privateOnly = false): void {
+    const targets = new Set(
+      privateOnly
+        ? [privateSessionFor(), ...privateWindowSessions.values()]
+        : [electronSession.defaultSession, ...profileSessions.values()]
+    )
+    for (const target of targets) {
+      ensureCertificateVerifier(target)
+      // Pooled sockets can keep using the old proxy after setProxy; Chromium asks callers to close
+      // them explicitly so a change is effective for the next request, not the next launch.
+      void target
+        .setProxy(rules)
+        .then(() => target.closeAllConnections())
+        .catch(() => undefined)
+    }
+    if (!privateOnly && app.isReady()) void app.setProxy(rules).catch(() => undefined)
+  }
+
+  registerProxyRuleApplier(applyProxyRulesToNetwork)
+
   function applyProxyToSessions(proxy = getProxy()): void {
     // The WebRTC policy is a per-webContents setting; apply it alongside every proxy update so a
     // settings change takes effect on already-open tabs and not only on the next launch.
     applyWebRtcPolicy(webContents.getAllWebContents(), proxy?.webRtcPolicy ?? DEFAULT_WEBRTC_POLICY)
     if (proxy === undefined) return
     const rules = toElectronProxy(proxy)
-    for (const target of [
-      electronSession.defaultSession,
-      privateSessionFor(),
-      ...privateWindowSessions.values(),
-      ...profileSessions.values()
-    ]) {
-      void target.setProxy(rules).catch(() => undefined)
-    }
+    if (routeProxyRules(rules)) return
+    applyProxyRulesToNetwork(rules, false)
+    applyProxyRulesToNetwork(rules, true)
   }
 
   /**

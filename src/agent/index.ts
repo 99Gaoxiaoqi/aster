@@ -31,6 +31,7 @@ import { session } from './session-state'
 import { attachChat, beginStopWait, clearRunStopReasonAtRunStart, clearRunStopReasonForConversationSwitch, clearRunStopReasonWhenRemovalStopsNothing, endStopWait, patchChat, patchMessage, runStopReason, setStatus, withExclusive } from './session-owner'
 import { describeStop, stopRuntimeError, stopWithin, type PendingWork, type StopOutcome } from './stop-timeout'
 import { fetchPage } from './fetch-page'
+import { installAgentFetch } from './net'
 import { planSkillRemoval, removalStopReason } from './skill-run-removal'
 import { webSearch } from './web-search'
 import type { SearchConfig } from '../shared/search'
@@ -174,6 +175,7 @@ const pendingBrowser = new Map<number, { resolve: (value: unknown) => void; reje
 
 const port = (process as typeof process & { parentPort?: UtilityPort }).parentPort
 if (!port) throw new Error('Aster agent must run in an Electron utility process.')
+installAgentFetch()
 
 port.on('message', (event) => {
   void receive(event.data as MainToAgent)
@@ -188,6 +190,7 @@ async function receive(message: MainToAgent): Promise<void> {
     else entry.reject(new Error(message.outcome.error))
     return
   }
+  if (message.type !== 'call') return
 
   try {
     // `tabOwners` is a startup read, not a model job: `configure` creates the chat store before its

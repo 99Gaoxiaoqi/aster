@@ -17,8 +17,7 @@
  */
 import type { TabGroupInfo } from '../../shared/types'
 import { DEFAULT_GROUP_COLOR } from '../../shared/user-groups'
-import { PROXY_DEFAULTS } from '../proxy'
-import { proxyConfigOf, proxySettingsOf } from './chrome-proxy'
+import { proxySettingsOf } from './chrome-proxy'
 import { BookmarksAndHistoryShim } from './shims-bookmarks'
 import type { Caller, ShimsHost } from './shims-host'
 
@@ -222,26 +221,28 @@ export abstract class TabsGroupsProxyShim extends BookmarksAndHistoryShim {
 
   // --- proxy ---------------------------------------------------------------
 
-  protected proxy(method: string, args: unknown[]): unknown {
+  protected proxy(caller: Caller, method: string, args: unknown[]): unknown {
     const proxy = this.host.proxy
     if (proxy === undefined) throw new Error('Proxy settings are not available in this session')
     switch (method) {
-      case 'proxy.settings.get':
-        return {
-          value: proxyConfigOf(proxy.get()),
-          levelOfControl: 'controlled_by_this_extension',
-          incognitoSpecific: false
-        }
+      case 'proxy.settings.get': {
+        const current = proxy.get(caller.extensionId)
+        return { ...current, incognitoSpecific: false }
+      }
       case 'proxy.settings.set': {
-        const value = (args[0] as { value?: unknown } | undefined)?.value
-        const next = proxySettingsOf(value)
+        const input = args[0] as { value?: unknown; scope?: unknown } | undefined
+        const next = proxySettingsOf(input?.value)
         if (next === null) throw new Error('Invalid proxy configuration.')
-        if (proxy.set(next) === null) throw new Error('The proxy configuration was refused.')
+        if (!proxy.set(caller.extensionId, next, input?.scope)) {
+          throw new Error('The proxy configuration was refused.')
+        }
         return undefined
       }
-      case 'proxy.settings.clear':
-        proxy.set(PROXY_DEFAULTS)
+      case 'proxy.settings.clear': {
+        const input = args[0] as { scope?: unknown } | undefined
+        if (!proxy.clear(caller.extensionId, input?.scope)) throw new Error('The proxy configuration was refused.')
         return undefined
+      }
       default:
         throw new Error(`Unknown method ${method}`)
     }

@@ -12,8 +12,9 @@
  *   fix what they cannot see. It goes into the page escaped and into the retry link raw - two readers,
  *   two encodings, the same split the bookmarks page documents.
  *
- *   The certificate case does not offer "continue anyway". A page that looks like the browser but is
- *   not the site is the one case where a button is the attack, so the page says what is wrong and stops.
+ *   A certificate warning normally stops. If the user explicitly clicks "continue anyway", the link is a
+ *   one-time main-process token; only that click records a per-session bypass, and the page itself
+ *   still carries no script.
  *
  * No script: the page renders user-influenced text (the url), and a page with no script has nothing to
  * inject into.
@@ -85,9 +86,11 @@ export interface ErrorPageOptions {
   style: string
   /** The language the app is set to; generated pages must not speak a different one. */
   lang?: PageLanguage
+  /** One-time continuation link, only supplied for a confirmed certificate failure. */
+  continueHref?: string | null
 }
 
-export const renderErrorPage = ({ url, code, description, escape, style, lang = 'zh-CN' }: ErrorPageOptions): string => {
+export const renderErrorPage = ({ url, code, description, escape, style, lang = 'zh-CN', continueHref = null }: ErrorPageOptions): string => {
   const kind = classifyLoadError(code)
   const copy = pageCopy(lang).error
   const body = fill(copy.body[kind as PageErrorKind], { host: escape(hostOf(url)) })
@@ -110,6 +113,7 @@ export const renderErrorPage = ({ url, code, description, escape, style, lang = 
     <p class="target"><span>${escape(copy.address)}</span><code>${escape(url)}</code></p>
     <p class="actions">
       ${retryable ? `<a class="retry" href="${escape(url)}">${escape(copy.retry)}</a>` : ''}
+      ${continueHref === null ? '' : `<a class="continue" href="${escape(continueHref)}">${escape(copy.continueAnyway)}</a>`}
       <a class="home" href="aster://newtab">${escape(copy.newTab)}</a>
     </p>
     <details class="code">

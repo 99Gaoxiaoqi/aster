@@ -11,6 +11,7 @@ import { AdblockSettings } from './adblock-settings'
 import { ExtensionsSettings } from './extensions-settings'
 import { BehaviourSettings } from './behaviour-settings'
 import { LogsSettings } from './logs-settings'
+import { ProxySettings } from './proxy-settings'
 import { SelectionSettings } from './selection-settings'
 import { ClearDataSettings } from './clear-data-settings'
 import { ImportSettings } from './import-settings'
@@ -388,6 +389,7 @@ const PANES: ReadonlyArray<{
       <>
         <SettingsCard><BehaviourSettings /></SettingsCard>
         <SettingsCard><LogsSettings /></SettingsCard>
+        <SettingsCard><ProxySettings /></SettingsCard>
         <SettingsCard><SelectionSettings /></SettingsCard>
       </>
     )

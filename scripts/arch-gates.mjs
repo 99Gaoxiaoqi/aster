@@ -314,8 +314,10 @@ const GRANDFATHERED = new Map([
   // 1165 -> 1201 in #235: the per-chat queue port, in-place retry, and queue-removal wiring.
   // 1201 -> 1213 in #237: the durable CLI native-session adapter is wired into the CLI host and the two
   // forget paths without adding a field to ChatRuntime or changing the agent protocol.
-  ['agent/index.ts', 1213],
-  ['renderer/src/messages.ts', 1965],
+  // 1213 -> 1216 in #238: install the agent Chromium fetch bridge and ignore its RPC frames.
+  ['agent/index.ts', 1216],
+  // 1965 -> 1983 in #238: proxy/site authentication prompt copy in both catalogs.
+  ['renderer/src/messages.ts', 1983],
   ['renderer/src/agent-panel.tsx', 1001]
 ])
 const overCeiling = []

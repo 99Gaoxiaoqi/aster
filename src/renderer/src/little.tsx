@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { TabInfo } from '../../shared/types'
 import { setLanguageSetting, useTranslate } from './use-i18n'
+import { AuthPromptDialog } from './auth-prompt'
 import './styles.css'
 
 function LittleWindow(): React.ReactElement {
@@ -92,6 +93,7 @@ function LittleWindow(): React.ReactElement {
         </div>
       </header>
       <div className="little-page" ref={pageRef} />
+      <AuthPromptDialog />
     </div>
   )
 }
