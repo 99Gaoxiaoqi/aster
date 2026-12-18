@@ -201,7 +201,7 @@ export function AgentEnginesSettingsView(): ReactElement {
           <div className="engine-settings-choose">
             <select
               aria-label={`${name} · ${engineModelPickLabel(language)}`}
-              className="engine-settings-model"
+              className="field-control engine-settings-model"
               onChange={(event) => {
                 const next = event.target.value
                 setPickedModels((current) => ({ ...current, [row.id]: next }))

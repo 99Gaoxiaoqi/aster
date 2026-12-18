@@ -59,7 +59,7 @@ export function SignInsSettings(): ReactElement {
   return (
     <section aria-label={t('signins.section')} className="signins-view">
       <button
-        className="signins-button"
+        className="ghost"
         disabled={busy === '*'}
         onClick={() => act('*', () => window.aster.signins.check())}
         type="button"
@@ -97,18 +97,18 @@ export function SignInsSettings(): ReactElement {
             </div>
             <div className="signins-actions">
               <button
-                className="signins-button"
+                className="ghost"
                 disabled={busy === row.site}
                 onClick={() => act(row.site, () => window.aster.signins.renew(row.site))}
                 type="button"
               >
                 {busy === row.site ? t('signins.renewing') : t('signins.renew')}
               </button>
-              <button className="signins-button" onClick={() => void window.aster.signins.open(row.site)} type="button">
+              <button className="ghost" onClick={() => void window.aster.signins.open(row.site)} type="button">
                 {t('signins.open')}
               </button>
               <button
-                className="signins-button signins-remove"
+                className="ghost signins-remove"
                 onClick={() => act(row.site, () => window.aster.signins.remove(row.site))}
                 type="button"
               >

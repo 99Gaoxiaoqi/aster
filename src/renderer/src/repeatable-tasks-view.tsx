@@ -134,7 +134,7 @@ export function RepeatableTasksView(): ReactElement {
       <p className="skills-status">{k.hint}</p>
       <div className="skills-row">
         <input
-          className="skills-input"
+          className="field-control"
           value={name}
           placeholder={k.namePlaceholder}
           aria-label={k.namePlaceholder}
@@ -143,7 +143,7 @@ export function RepeatableTasksView(): ReactElement {
       </div>
       <div className="skills-row">
         <textarea
-          className="skills-input"
+          className="field-textarea"
           rows={3}
           value={prompt}
           placeholder={k.promptPlaceholder}
@@ -153,7 +153,7 @@ export function RepeatableTasksView(): ReactElement {
       </div>
       <div className="skills-row">
         <input
-          className="skills-input"
+          className="field-control"
           value={scheduleText}
           placeholder={k.schedulePlaceholder}
           aria-label={k.schedulePlaceholder}
@@ -162,7 +162,7 @@ export function RepeatableTasksView(): ReactElement {
             if (event.key === 'Enter') void submit()
           }}
         />
-        <button type="button" className="skills-input" onClick={() => void submit()}>
+        <button type="button" className="ghost" onClick={() => void submit()}>
           {k.save}
         </button>
       </div>
@@ -189,20 +189,22 @@ export function RepeatableTasksView(): ReactElement {
                 <span className="skills-age">
                   {scheduleLabel} · {nextLabel}
                 </span>
-                <button type="button" className="skills-input" onClick={() => void run(task)}>
+                <button type="button" className="ghost" onClick={() => void run(task)}>
                   {k.run}
                 </button>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={task.enabled}
-                  aria-label={fillRepeatableCopy(k.toggleNamed, { name: task.name })}
-                  className={`switch${task.enabled ? ' on' : ''}`}
-                  onClick={() => void toggle(task)}
-                >
-                  <span className="switch-knob" />
-                </button>
-                <button type="button" className="skills-input" onClick={() => void remove(task)}>
+                <span className="switch-hit">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={task.enabled}
+                    aria-label={fillRepeatableCopy(k.toggleNamed, { name: task.name })}
+                    className={`switch${task.enabled ? ' on' : ''}`}
+                    onClick={() => void toggle(task)}
+                  >
+                    <span className="switch-knob" />
+                  </button>
+                </span>
+                <button type="button" className="ghost" onClick={() => void remove(task)}>
                   {k.remove}
                 </button>
               </li>

@@ -129,7 +129,7 @@ export function ScheduleView(): ReactElement {
     <section className="skills-view" aria-label={t('schedule.section')}>
       <div className="skills-row">
         <input
-          className="skills-input"
+          className="field-control"
           value={text}
           placeholder={t('schedule.hint')}
           onChange={(event) => setText(event.target.value)}
@@ -137,7 +137,7 @@ export function ScheduleView(): ReactElement {
             if (event.key === 'Enter') void submit()
           }}
         />
-        <button type="button" className="skills-input" onClick={() => void submit()}>
+        <button type="button" className="ghost" onClick={() => void submit()}>
           {t('schedule.add')}
         </button>
       </div>
@@ -161,17 +161,19 @@ export function ScheduleView(): ReactElement {
               <li key={task.id} className="skills-item">
                 <span className="skills-name">{label}</span>
                 <span className="skills-age">{scheduleSentence(t, next)}</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={task.enabled}
-                  aria-label={t('schedule.toggleNamed', { label })}
-                  className={`switch${task.enabled ? ' on' : ''}`}
-                  onClick={() => void toggle(task)}
-                >
-                  <span className="switch-knob" />
-                </button>
-                <button type="button" className="skills-input" onClick={() => void remove(task)}>
+                <span className="switch-hit">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={task.enabled}
+                    aria-label={t('schedule.toggleNamed', { label })}
+                    className={`switch${task.enabled ? ' on' : ''}`}
+                    onClick={() => void toggle(task)}
+                  >
+                    <span className="switch-knob" />
+                  </button>
+                </span>
+                <button type="button" className="ghost" onClick={() => void remove(task)}>
                   {t('schedule.remove')}
                 </button>
               </li>

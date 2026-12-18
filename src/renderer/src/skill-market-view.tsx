@@ -128,7 +128,7 @@ export function SkillMarketView({ onLocalChange }: { onLocalChange: () => void }
         <label className="skills-market-field">
           <span>{t('skills.market.urlLabel')}</span>
           <input
-            className="skills-input"
+            className="field-control"
             onChange={(event) => setUrl(event.target.value)}
             placeholder={t('skills.market.urlPlaceholder')}
             spellCheck={false}
@@ -150,7 +150,7 @@ export function SkillMarketView({ onLocalChange }: { onLocalChange: () => void }
         <>
           <div className="skills-row">
             <input
-              className="skills-input"
+              className="field-control"
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t('skills.market.filter')}
               value={query}

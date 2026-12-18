@@ -45,7 +45,7 @@ export function SelectionSettings(): ReactElement | null {
             <div className="skills-row">
               <span className="skills-name">{site}</span>
               <button
-                className="skills-button"
+                className="ghost"
                 onClick={() => {
                   void window.aster.settings
                     .writeSkills({ hiddenSelectionSites: sites.filter((entry) => entry !== site) })

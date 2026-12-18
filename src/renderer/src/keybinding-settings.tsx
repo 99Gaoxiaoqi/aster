@@ -128,7 +128,7 @@ export function KeybindingSettings(): ReactElement {
           <li key={row.id}>
             <span className="key-label">{keybindingRowLabel(row, language)}</span>
             <button
-              className="key-value"
+              className="ghost key-capture"
               onBlur={() => setArmed(null)}
               onKeyDown={(event) => {
                 if (armed !== row.id) return
@@ -155,7 +155,7 @@ export function KeybindingSettings(): ReactElement {
             </button>
             {row.override !== null && row.override !== row.accelerator ? (
               <button
-                className="key-reset"
+                className="ghost key-reset"
                 onClick={() => void save(state.table.map((entry) => (entry.id === row.id ? { ...entry, override: null } : entry)))}
                 type="button"
               >

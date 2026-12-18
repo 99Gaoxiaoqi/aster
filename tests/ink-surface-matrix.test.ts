@@ -462,7 +462,12 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // 99 since Settings › Agent's engine model picker: `.engine-settings-model` is a second select on the
 // same `--wash` / `--ink` pair the provider fields already use, but it stands in the engines card rather
 // than in a `.field`, so it paints its own background. Same pair, same counted-not-judged shape.
-const TRANSLUCENT_PAIRS = 99;
+// 97 since settings control unification (#246): the six old class rules and the helpers folded into
+// `.ghost` / `.primary` were removed (their colour+background pairs went with them) while the new
+// `.field-control`, `.field-textarea` and `.profiles-warning` rules each add one counted pair.
+// 96 since the engine model picker joined `.field-control` (#246): it now shares the shared select
+// rule's wash/ink pair instead of painting a second one, so one counted pair left with its own rule.
+const TRANSLUCENT_PAIRS = 96;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

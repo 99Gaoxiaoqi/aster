@@ -65,7 +65,7 @@ export function PermissionsView(): ReactElement {
               <li key={row.action} className="permissions-item">
                 <span>{t(ACTION_KEY[row.action])}</span>
                 <span className="permissions-age">{describeAge(row.updatedAt, now, t)}</span>
-                <button type="button" className="permissions-revoke" onClick={() => forget(row.origin, row.action)}>
+                <button type="button" className="ghost" onClick={() => forget(row.origin, row.action)}>
                   {t('permission.revoke')}
                 </button>
               </li>
