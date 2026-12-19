@@ -3287,8 +3287,11 @@ a:focus-visible,
   flex: 1 1 auto; min-height: 0;
 }
 .settings-panes-shell > .settings-panes { flex: 1 1 auto; }
+/* The fade follows the scroller as a positioned sibling, so it paints above the pane's content
+   without a z-index: the settings dialog already hides the page, and staying z-index-free keeps it
+   out of the page-layers table the gate reads. */
 .settings-scroll-fade {
-  position: absolute; left: 0; right: 14px; z-index: 1;
+  position: absolute; left: 0; right: 14px;
   padding-top: 24px;
   pointer-events: none;
   opacity: 0;

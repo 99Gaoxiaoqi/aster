@@ -164,7 +164,10 @@ test('C2: the fades paint the pane colour above the cards without taking pointer
   assert.match(fade, /transition:\s*opacity var\(--motion-fast\) var\(--motion-ease\)/)
   assert.match(fade, /padding-top:\s*24px/)
   assert.ok(!hasHeightDeclaration(fade), 'the fade must not add a height declaration outside row-units')
-  assert.match(fade, /z-index:\s*1/)
+  assert.ok(
+    !/(?:^|[;\s])z-index\s*:/.test(fade),
+    'the fade paints above the scroller as the following positioned sibling; a z-index would make it a page-layers entry'
+  )
   assert.match(fade, /right:\s*14px/, 'the fade must stop at the widest scrollbar track, not wash the thumb')
 
   const top = ruleBody(css, '.settings-scroll-fade-top')
