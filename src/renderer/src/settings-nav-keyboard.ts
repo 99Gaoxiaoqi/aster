@@ -8,11 +8,37 @@
  * shortcut table already places on the same combination (an override included), so a person who
  * rebound something to Ctrl+1 keeps that key.
  */
+import { useEffect, useState } from 'react'
+import type { CSSProperties } from 'react'
 
 export type NavPlatform = 'mac' | 'other'
 
 /** The narrow settings breakpoint, matching the stylesheet's max-width: 860px layout swap. */
 export const SETTINGS_NARROW_QUERY = '(max-width: 860px)'
+
+/** True while the narrow layout swaps the wide list (and its hint) for the native select. */
+export function useNarrowSettingsNav(): boolean {
+  const [narrow, setNarrow] = useState(
+    () => typeof window.matchMedia === 'function' && window.matchMedia(SETTINGS_NARROW_QUERY).matches
+  )
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia(SETTINGS_NARROW_QUERY)
+    const update = (): void => setNarrow(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  return narrow
+}
+
+/** Inline so the hint beats `.dialog p` without adding a stylesheet rule. */
+export const navHintStyle: CSSProperties = {
+  margin: 'auto 0 0',
+  padding: '0 12px',
+  color: 'var(--ink-faint)',
+  fontSize: 'calc(12px * var(--font-scale))'
+}
 
 export interface NavKeyEvent {
   readonly key: string

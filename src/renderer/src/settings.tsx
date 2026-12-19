@@ -39,11 +39,12 @@ import {
   isEditableTarget,
   isNestedSurface,
   navDigitFromEvent,
+  navHintStyle,
   navMove,
   navPlatform,
   reservedNavDigits,
   searchMove,
-  SETTINGS_NARROW_QUERY
+  useNarrowSettingsNav
 } from './settings-nav-keyboard'
 import { readableError } from './surface-error'
 import { pageIsDeviated, resetDefaultsOf } from './settings-reset-model'
@@ -677,10 +678,7 @@ export function SettingsPage(): ReactElement | null {
   const [headerResetFocused, setHeaderResetFocused] = useState(false)
   /** Digits Ctrl+1..9 already claimed by an action in the shortcut table; the local jump yields them. */
   const [reservedDigits, setReservedDigits] = useState<ReadonlySet<number>>(new Set())
-  /** The narrow layout swaps the list for a native select, so the wide-only hint leaves with it. */
-  const [narrowNav, setNarrowNav] = useState(
-    () => typeof window.matchMedia === 'function' && window.matchMedia(SETTINGS_NARROW_QUERY).matches
-  )
+  const narrowNav = useNarrowSettingsNav()
   const navListRef = useRef<HTMLDivElement>(null)
   const navItemRefs = useRef(new Map<string, HTMLButtonElement>())
   const searchRef = useRef<HTMLInputElement>(null)
@@ -760,14 +758,6 @@ export function SettingsPage(): ReactElement | null {
       cancelled = true
     }
   }, [open, current])
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-    const media = window.matchMedia(SETTINGS_NARROW_QUERY)
-    const update = (): void => setNarrowNav(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
   const isKeysPane = current === 'keys'
   const pageDeviated = current === null || isKeysPane ? false : pageIsDeviated(resetSnapshot, resetTable, current)
   const headerResetDisabled =
@@ -1174,15 +1164,7 @@ export function SettingsPage(): ReactElement | null {
             {/* K4: one quiet line under the wide list; the narrow layout swaps the list for the
                 native select, where the arrows already work and this line is hidden. */}
             {narrowNav ? null : (
-              <p
-                className="settings-nav-hint"
-                style={{
-                  margin: 'auto 0 0',
-                  padding: '0 12px',
-                  color: 'var(--ink-faint)',
-                  fontSize: 'calc(12px * var(--font-scale))'
-                }}
-              >
+              <p className="settings-nav-hint" style={navHintStyle}>
                 {navCopy.hint}
               </p>
             )}

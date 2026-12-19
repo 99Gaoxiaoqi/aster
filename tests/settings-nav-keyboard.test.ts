@@ -31,6 +31,7 @@ const ROOT = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
 const read = (relative: string): string => readFileSync(join(ROOT, relative), 'utf8').replace(/\r\n/g, '\n')
 
 const SETTINGS = codeOnly(read('src/renderer/src/settings.tsx'))
+const NAV_HELPER = codeOnly(read('src/renderer/src/settings-nav-keyboard.ts'))
 
 test('K1: nav movement wraps downward, stays inside in the middle, and ArrowUp on the first item leaves for search', () => {
   assert.equal(navStep(0, 1, 9), 1)
@@ -195,15 +196,16 @@ test('K4: the hint copy exists in both languages and the hint is faint, small, a
   assert.match(zh, /Ctrl\+1–9/)
   assert.match(en, /Ctrl\+1–9/)
 
-  const hintAt = SETTINGS.indexOf('className="settings-nav-hint"')
-  assert.ok(hintAt >= 0, 'missing the wide-only hint line')
-  const hintStyle = SETTINGS.slice(hintAt, hintAt + 360)
+  assert.match(SETTINGS, /<p className="settings-nav-hint" style=\{navHintStyle\}>/, 'missing the wide-only hint line')
+  const styleAt = NAV_HELPER.indexOf('navHintStyle')
+  assert.ok(styleAt >= 0, 'missing the hint style')
+  const hintStyle = NAV_HELPER.slice(styleAt, styleAt + 240)
   assert.match(hintStyle, /color: 'var\(--ink-faint\)'/, 'the hint must use the faint ink token, not a literal colour')
   assert.match(hintStyle, /fontSize: 'calc\(12px \* var\(--font-scale\)\)'/)
   assert.match(hintStyle, /margin: 'auto 0 0'/)
   assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(hintStyle), 'the hint must not carry a literal colour')
 
   assert.equal(SETTINGS_NARROW_QUERY, '(max-width: 860px)')
-  assert.match(SETTINGS, /window\.matchMedia\(SETTINGS_NARROW_QUERY\)/, 'the hint must follow the narrow layout breakpoint')
-  assert.match(SETTINGS, /\{narrowNav \? null : \(\s*<p\s+className="settings-nav-hint"/, 'the narrow layout must not render the hint')
+  assert.match(NAV_HELPER, /window\.matchMedia\(SETTINGS_NARROW_QUERY\)/, 'the hint must follow the narrow layout breakpoint')
+  assert.match(SETTINGS, /\{narrowNav \? null : \(\s*<p className="settings-nav-hint"/, 'the narrow layout must not render the hint')
 })
