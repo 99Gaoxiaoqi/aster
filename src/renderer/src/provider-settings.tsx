@@ -139,7 +139,7 @@ export function ProviderSettings(): ReactElement {
     <section aria-label={t('settings.agentSection')} className="provider-section">
       <h3>{t('settings.agentSection')}</h3>
 
-      <div className="field field-wide">
+      <div data-settings-anchor="agent.baseUrl" className="field field-wide">
         <span>{t('provider.baseUrl')}</span>
         <input onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" value={baseUrl} />
         {!isDefault('provider.baseUrl', baseUrl) ? (
@@ -214,7 +214,7 @@ export function ProviderSettings(): ReactElement {
           <ResetDefaultButton disabled={saving} onReset={() => resetKey('provider.supportsImages')} />
         ) : null}
       </div>
-      <label className="field">
+      <label data-settings-anchor="agent.apiKey" className="field">
         <span title={t('provider.keyHint')}>{t('provider.apiKey')}</span>
         <input
           onChange={(event) => setApiKey(event.target.value)}

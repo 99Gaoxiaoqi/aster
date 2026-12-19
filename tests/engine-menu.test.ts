@@ -84,7 +84,7 @@ test('the first page has 换个引擎 and the menu has a way into Settings › A
   assert.match(panel, /t\('agent\.engineSwitchTo'\)/)
   assert.match(panel, /t\('agent\.engineMenuBack'\)/)
   assert.match(panel, /t\('agent\.engineManage'\)/)
-  assert.match(panel, /openSettings\('agent'\)/)
+  assert.match(panel, /openSettings\('agent', 'agent\.engine'\)/)
   // The dialog must land on the requested section, not whichever pane it showed last.
   const settings = readFileSync(join(root, 'src/renderer/src/settings.tsx'), 'utf8').replace(/\r\n/g, '\n')
   assert.match(settings, /consumeSettingsSection\(\)/)

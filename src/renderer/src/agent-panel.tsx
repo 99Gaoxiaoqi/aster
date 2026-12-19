@@ -34,6 +34,7 @@ import { welcomeModel } from '../../shared/skill-suggestions'
 import type { SkillListRow } from '../../shared/ipc'
 import { SkillRunCard } from './skill-run-card'
 import { readOnlyNotice, readOnlyPlaceholder } from './copy/agent-readonly'
+import { settingsAnchorCopy } from './copy/settings-anchors'
 import { arrivalsFor, type ArrivalState } from './message-arrival'
 import {
   emptyDraft,
@@ -433,10 +434,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
     setModelMenuOpen(true)
   }
 
-  const openEngineSettings = (): void => {
-    engineMenu.requestExit()
-    openSettings('agent')
-  }
+  const openEngineSettings = (): void => { engineMenu.requestExit(); document.querySelector<HTMLButtonElement>('.model-pill')?.focus(); openSettings('agent', 'agent.engine') }
 
   const branchFrom = (messageId: string): void => {
     void window.aster.agent
@@ -971,6 +969,8 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
               <svg aria-hidden="true" className="skill-caret" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
             </span>
             <SkillRecorderPanel available={!readOnly && agent.messages.length > 0} />
+            {readOnly || canRun || failedCli !== undefined ? null : <button
+              className="tool-button" onClick={() => openSettings('agent', 'agent.apiKey')} type="button">{settingsAnchorCopy(language).openSettings}</button>}
             <input
               accept="image/*"
               hidden

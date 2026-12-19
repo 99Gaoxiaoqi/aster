@@ -274,7 +274,7 @@ export function AgentEnginesSettingsView(): ReactElement {
   }
 
   return (
-    <section aria-label={t('settings.enginesTitle')} className="provider-section">
+    <section aria-label={t('settings.enginesTitle')} data-settings-anchor="agent.engine" className="provider-section">
       <h3>{t('settings.enginesTitle')}</h3>
       <p className="settings-hint">{t('settings.enginesIntro')}</p>
       {groups.map((group) => (

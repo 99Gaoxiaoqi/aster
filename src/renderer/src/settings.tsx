@@ -35,6 +35,7 @@ import { settingsNavCopy } from './copy/settings-nav'
 import { SignInsSettings } from './signins-settings'
 import { Toggle, SavedNotice } from './setting-controls'
 import { resolveBestSettingsSection, searchSettingsSections, SETTINGS_ROWS } from './settings-sections'
+import { focusRowControl, resolveAnchor, revealSettingsAnchor } from './settings-anchors'
 import {
   isEditableTarget,
   isNestedSurface,
@@ -692,11 +693,14 @@ export function SettingsPage(): ReactElement | null {
   // Another surface (the composer's 「管理引擎…」) can ask for a section. Applied in a layout effect so
   // the dialog's first painted frame is already on that pane, not the one it last showed.
   const consumeSettingsSection = useShell((state) => state.consumeSettingsSection)
+  const settingsAnchor = useShell((state) => state.settingsAnchor)
+  const clearSettingsAnchor = useShell((state) => state.clearSettingsAnchor)
   useLayoutEffect(() => {
     if (!open) return
     const section = consumeSettingsSection()
-    if (section !== null) setPane(section)
-  }, [open, consumeSettingsSection])
+    const target = resolveAnchor(settingsAnchor)?.pane ?? section
+    if (target !== null) setPane(target)
+  }, [open, consumeSettingsSection, settingsAnchor])
   const needle = query.trim()
   const results = searchSettingsSections(
     PANES,
@@ -791,6 +795,7 @@ export function SettingsPage(): ReactElement | null {
   // new one rises. Scoped to the panes box by its view-transition-name, so the nav list holds still.
   // flushSync is what makes the DOM swap land inside the transition's callback, as the API requires.
   const choosePane = (id: string): void => {
+    clearSettingsAnchor()
     // A pane is read from its top. The scroll position belongs to the panes box, which outlives the
     // swap, so without this the new section opened at the old pane's offset - a page whose heading was
     // above the fold.
@@ -893,7 +898,7 @@ export function SettingsPage(): ReactElement | null {
       const dialog = dialogRef.current
       if (dialog === null) return
       event.preventDefault()
-      nextFocusable(focusableIn(dialog), document.activeElement, event.shiftKey)?.focus()
+      if (!focusRowControl(document.activeElement, event.shiftKey)) nextFocusable(focusableIn(dialog), document.activeElement, event.shiftKey)?.focus()
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
@@ -976,6 +981,7 @@ export function SettingsPage(): ReactElement | null {
   const topLabel = topRow === undefined ? null : language === 'en' ? topRow.en : topRow.zh
   const highlightRef = useRef<HTMLElement | null>(null)
   const highlightTimerRef = useRef<number | null>(null)
+  useEffect(() => revealSettingsAnchor(open, panesRef.current, current, settingsAnchor, setPane, clearSettingsAnchor, HIGHLIGHT_CLASS, HIGHLIGHT_MS), [open, current, settingsAnchor, clearSettingsAnchor])
 
   // Leaving the dialog must not leave a wash or its timer running behind it.
   useEffect(() => {
@@ -1123,6 +1129,7 @@ export function SettingsPage(): ReactElement | null {
               onChange={(event) => {
                 setQuery(event.target.value)
                 setPicked(null)
+                clearSettingsAnchor()
               }}
               onKeyDown={onSearchKeyDown}
               placeholder={t('settings.search')}
