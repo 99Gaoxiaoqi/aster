@@ -31,6 +31,7 @@ import { registerPinsIpc } from '../pins'
 import { registerProfilesIpc } from '../profiles'
 import { registerRoutesIpc } from '../routes'
 import { registerSettingsIpc } from '../settings'
+import { registerSettingsResetIpc } from '../settings-reset'
 import { registerSpacesIpc } from '../spaces'
 import { registerToolbarIpc } from '../toolbar'
 import { registerZoomIpc } from '../zoom'
@@ -86,6 +87,17 @@ export function assembleSettingsProfiles(root: RootServices, deps: SettingsProfi
     applyProxyToSessions: deps.applyProxyToSessions,
     windows: root.windows,
     app: deps.app
+  })
+  registerSettingsResetIpc({
+    settings: deps.settings,
+    agent: () => root.agent,
+    activityRuntime: () => root.activityRuntime,
+    applyProxyToSessions: deps.applyProxyToSessions,
+    refreshLinkMode: () => {
+      for (const entry of root.windows.all()) entry.value.browser.refreshLinkMode()
+    },
+    broadcast: root.broadcast,
+    appMenu: deps.appMenu
   })
   registerImportIpc({ importSourceRoot: deps.importSourceRoot, importHost: deps.importHost })
   registerRoutesIpc({ settings: deps.settings, browser: () => root.browser })

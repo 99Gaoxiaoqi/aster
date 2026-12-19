@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { Compass, Clock, Keyboard, Puzzle, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
@@ -35,7 +35,12 @@ import { SignInsSettings } from './signins-settings'
 import { Toggle, SavedNotice } from './setting-controls'
 import { resolveBestSettingsSection, searchSettingsSections, SETTINGS_ROWS } from './settings-sections'
 import { readableError } from './surface-error'
+import { pageIsDeviated, resetDefaultsOf } from './settings-reset-model'
+import { ResetDefaultButton, SettingsResetProvider, useResetDefaults } from './settings-reset'
+import type { KeyResetAction } from './settings-reset'
 import type { AppearanceSettings, ThemeColor } from '../../shared/types'
+import type { SettingsResetTable } from '../../shared/ipc'
+import type { PublicSettings } from './bridge'
 
 /**
  * The settings surface, arranged the way a settings surface is read: a list of sections on the left,
@@ -136,6 +141,7 @@ function AppearancePane(): ReactElement {
   const t = useTranslate()
   const uiLanguage = useLanguage()
   const headings = settingsHeadings(uiLanguage)
+  const { isDefault, refresh, announce } = useResetDefaults()
   const [values, setValues] = useState<AppearanceSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
@@ -202,6 +208,7 @@ function AppearancePane(): ReactElement {
       setDraft({ newTabUrl: stored.newTabUrl, homepageUrl: stored.homepageUrl })
       setError(null)
       setSavedAt(Date.now())
+      refresh()
     } catch (failure) {
       setError(t('settings.saveFailed', { detail: readableError(failure) }))
       try {
@@ -229,6 +236,27 @@ function AppearancePane(): ReactElement {
       setLanguageSetting(applied)
       setError(null)
       setSavedAt(Date.now())
+      refresh()
+    } catch (failure) {
+      setError(t('settings.saveFailed', { detail: readableError(failure) }))
+    }
+  }
+
+  /** Resets one appearance/language key through main and adopts every value it returns. */
+  const resetKey = async (key: string) => {
+    try {
+      const result = await window.aster.settings.resetKey(key)
+      if (result === null) return
+      withViewTransition(() => applyAppearance(result.appearance, document.documentElement, prefersDark()))
+      setValues(result.appearance)
+      setDraft({ newTabUrl: result.appearance.newTabUrl, homepageUrl: result.appearance.homepageUrl })
+      const applied = resolveLanguageOption(result.settings.language)
+      setLanguageValue(applied)
+      setLanguageSetting(applied)
+      setError(null)
+      setSavedAt(Date.now())
+      announce('settings.resetItemDone')
+      refresh()
     } catch (failure) {
       setError(t('settings.saveFailed', { detail: readableError(failure) }))
     }
@@ -244,17 +272,20 @@ function AppearancePane(): ReactElement {
         of "not built yet" is that it is not on the page.
       */}
       {THEME_ENABLED ? (
-      <label className="field">
+      <div className="field">
         <span title={t('settings.themeHint')}>{t('settings.theme')}</span>
-        <select value={values.theme} onChange={(event) => void write({ theme: event.target.value as AppearanceSettings['theme'] })}>
+        <select aria-label={t('settings.theme')} value={values.theme} onChange={(event) => void write({ theme: event.target.value as AppearanceSettings['theme'] })}>
           {THEME_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>{t(option.label)}</option>
           ))}
         </select>
-      </label>
+        {!isDefault('appearance.theme', values.theme) ? (
+          <ResetDefaultButton onReset={() => resetKey('appearance.theme')} />
+        ) : null}
+      </div>
       ) : null}
 
-      <label className="field">
+      <div className="field">
         <span title={t('settings.themeColorHint')}>{t('settings.themeColor')}</span>
         <select
           aria-label={t('settings.themeColor')}
@@ -265,9 +296,12 @@ function AppearancePane(): ReactElement {
             <option key={option.value} value={option.value}>{t(option.label)}</option>
           ))}
         </select>
-      </label>
+        {!isDefault('appearance.themeColor', values.themeColor) ? (
+          <ResetDefaultButton onReset={() => resetKey('appearance.themeColor')} />
+        ) : null}
+      </div>
 
-      <label className="field">
+      <div className="field">
         <span title={t('settings.languageHint')}>{t('settings.language')}</span>
         <select
           aria-label={t('settings.language')}
@@ -280,9 +314,12 @@ function AppearancePane(): ReactElement {
             </option>
           ))}
         </select>
-      </label>
+        {!isDefault('language', language) ? (
+          <ResetDefaultButton onReset={() => resetKey('language')} />
+        ) : null}
+      </div>
 
-      <label className="field">
+      <div className="field">
         <span title={t('settings.fontScaleHint')}>{t('settings.fontScale')}</span>
         <select
           aria-label={t('settings.fontScale')}
@@ -293,9 +330,12 @@ function AppearancePane(): ReactElement {
             <option key={percent} value={String(percent)}>{percent}%</option>
           ))}
         </select>
-      </label>
+        {!isDefault('appearance.fontScale', values.fontScale) ? (
+          <ResetDefaultButton onReset={() => resetKey('appearance.fontScale')} />
+        ) : null}
+      </div>
 
-      <label className="field field-wide">
+      <div className="field field-wide">
         <span title={t('settings.newTabHint')}>{t('settings.newTab')}</span>
         <input
           aria-label={t('settings.newTab')}
@@ -309,9 +349,12 @@ function AppearancePane(): ReactElement {
           type="text"
           value={draft?.newTabUrl ?? values.newTabUrl}
         />
-      </label>
+        {!isDefault('appearance.newTabUrl', values.newTabUrl) ? (
+          <ResetDefaultButton onReset={() => resetKey('appearance.newTabUrl')} />
+        ) : null}
+      </div>
 
-      <label className="field field-wide">
+      <div className="field field-wide">
         <span>{t('settings.homepage')}</span>
         <input
           aria-label={t('settings.homepage')}
@@ -325,7 +368,10 @@ function AppearancePane(): ReactElement {
           type="text"
           value={draft?.homepageUrl ?? values.homepageUrl}
         />
-      </label>
+        {!isDefault('appearance.homepageUrl', values.homepageUrl) ? (
+          <ResetDefaultButton onReset={() => resetKey('appearance.homepageUrl')} />
+        ) : null}
+      </div>
 
       <div className="field">
         <span title={t('settings.agentPanelHint')}>{t('settings.agentPanel')}</span>
@@ -334,6 +380,9 @@ function AppearancePane(): ReactElement {
           label={t('settings.agentPanelLabel')}
           onChange={(open) => void write({ agentPanelOpen: open })}
         />
+        {!isDefault('appearance.agentPanelOpen', values.agentPanelOpen) ? (
+          <ResetDefaultButton onReset={() => resetKey('appearance.agentPanelOpen')} />
+        ) : null}
       </div>
 
       {error ? <p className="settings-error" role="alert">{error}</p> : null}
@@ -602,6 +651,20 @@ export function SettingsPage(): ReactElement | null {
   const [liveRows, setLiveRows] = useState<ReadonlyMap<string, readonly string[]>>(new Map())
   /** Which edges of the panes box still hide content: drives the top/bottom scroll fades (C2). */
   const [scrollEdges, setScrollEdges] = useState({ top: false, bottom: false })
+  /** Reset-to-defaults: the table from main, a fresh store snapshot for deviation, and the header action. */
+  const [resetTable, setResetTable] = useState<SettingsResetTable | null>(null)
+  const [resetSnapshot, setResetSnapshot] = useState<PublicSettings | null>(null)
+  const [resetVersion, setResetVersion] = useState(0)
+  const [resetTick, setResetTick] = useState(0)
+  const [keyResetAction, setKeyResetAction] = useState<KeyResetAction | null>(null)
+  const [announcement, setAnnouncement] = useState<{ seq: number; key: string }>({ seq: 0, key: '' })
+  const [headerResetFocused, setHeaderResetFocused] = useState(false)
+  const shellSettings = useShell((state) => state.settings)
+  const refreshReset = useCallback(() => setResetVersion((version) => version + 1), [])
+  const announce = useCallback(
+    (key: string) => setAnnouncement((previous) => ({ seq: previous.seq + 1, key })),
+    []
+  )
   // Another surface (the composer's 「管理引擎…」) can ask for a section. Applied in a layout effect so
   // the dialog's first painted frame is already on that pane, not the one it last showed.
   const consumeSettingsSection = useShell((state) => state.consumeSettingsSection)
@@ -621,6 +684,67 @@ export function SettingsPage(): ReactElement | null {
   const current = resolveBestSettingsSection(results, pane, needle === '' ? null : picked)
   const currentHit = results.find((hit) => hit.section.id === current)
   const currentPane = currentHit?.section
+  const resetDefaults = useMemo(() => resetDefaultsOf(resetTable), [resetTable])
+  const resetContext = useMemo(
+    () => ({ defaults: resetDefaults, refresh: refreshReset, registerKeyReset: setKeyResetAction, announce }),
+    [resetDefaults, refreshReset, announce]
+  )
+  // The table and a fresh store snapshot are read when the dialog opens and again after any write
+  // that could change a deviation (pane writes bump `resetVersion`, broadcasts replace shellSettings).
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void window.aster.settings
+      .resetTable()
+      .then((table) => {
+        if (!cancelled) setResetTable(table)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void window.aster.settings
+      .get()
+      .then((snapshot) => {
+        if (!cancelled) setResetSnapshot(snapshot)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [open, current, resetVersion, shellSettings])
+  const isKeysPane = current === 'keys'
+  const pageDeviated = current === null || isKeysPane ? false : pageIsDeviated(resetSnapshot, resetTable, current)
+  const headerResetDisabled =
+    currentPane === undefined || (isKeysPane ? !(keyResetAction?.enabled ?? false) : !pageDeviated)
+  // Native `disabled` removes focus, and C1 asks focus to stay on the button after a page reset.
+  // While the focused button is logically disabled it keeps focus with aria-disabled (clicks and
+  // keys are ignored, visuals match :disabled); as soon as focus leaves it becomes natively disabled
+  // so it drops out of the tab order. Pages with nothing to reset start natively disabled.
+  const headerResetNativeDisabled = headerResetDisabled && !headerResetFocused
+  const headerResetLabel = isKeysPane ? t('keys.resetAll') : t('settings.resetPage')
+  const runHeaderReset = async (): Promise<void> => {
+    if (currentPane === undefined || current === null || headerResetDisabled) return
+    if (isKeysPane) {
+      await keyResetAction?.run()
+      return
+    }
+    try {
+      const result = await window.aster.settings.resetPage(current)
+      if (result === null) return
+      setResetSnapshot(result.settings)
+      // Remount the pane so every child re-reads the values main just wrote.
+      setResetTick((tick) => tick + 1)
+      announce('settings.resetPageDone')
+      refreshReset()
+    } catch {
+      // Nothing was written; the previous snapshot and button state stay truthful.
+    }
+  }
   // A pane switch cross-dissolves through the View Transitions API: the old pane's snapshot fades
   // into the new one in place (Apple System Settings' move), instead of the old vanishing while the
   // new one rises. Scoped to the panes box by its view-transition-name, so the nav list holds still.
@@ -864,6 +988,7 @@ export function SettingsPage(): ReactElement | null {
   if (!page.mounted) return null
 
   return (
+    <SettingsResetProvider value={resetContext}>
     <div
       className={`overlay${page.leaving ? ' leaving' : ''}`}
       onAnimationEnd={page.onAnimationEnd}
@@ -897,6 +1022,9 @@ export function SettingsPage(): ReactElement | null {
         <header className="settings-head">
           <h2>{t('settings.title')}</h2>
           <button className="primary" onClick={close} type="button">{t('settings.done')}</button>
+          <p aria-atomic="true" aria-live="polite" className="settings-live" role="status">
+            <span key={announcement.seq}>{announcement.key === '' ? '' : t(announcement.key)}</span>
+          </p>
         </header>
 
         <div className="settings-body">
@@ -955,7 +1083,20 @@ export function SettingsPage(): ReactElement | null {
                 h3 - the card headings own that tier and their per-pane counts are pinned (#249). */}
             {currentPane === undefined ? null : (
               <div className="settings-pane-head">
-                <h2 className="settings-pane-title">{t(currentPane.label)}</h2>
+                <div className="settings-pane-head-row">
+                  <h2 className="settings-pane-title">{t(currentPane.label)}</h2>
+                  <button
+                    aria-disabled={headerResetDisabled ? 'true' : undefined}
+                    className="ghost settings-reset-page"
+                    disabled={headerResetNativeDisabled}
+                    onBlur={() => setHeaderResetFocused(false)}
+                    onClick={() => void runHeaderReset()}
+                    onFocus={() => setHeaderResetFocused(true)}
+                    type="button"
+                  >
+                    {headerResetLabel}
+                  </button>
+                </div>
               </div>
             )}
             <div className="settings-panes-shell">
@@ -969,8 +1110,9 @@ export function SettingsPage(): ReactElement | null {
                   <p className="hint settings-empty">{t('settings.noMatches')}</p>
                 ) : (
                   // Keyed: each pane mounts afresh as it is chosen, so its data is read now rather than
-                  // whenever the surface was first opened.
-                  <div className="settings-pane" key={currentPane.id}>
+                  // whenever the surface was first opened. A page reset bumps the key so every child
+                  // re-reads the values main just wrote.
+                  <div className="settings-pane" key={`${currentPane.id}:${resetTick}`}>
                     <currentPane.Pane />
                   </div>
                 )}
@@ -991,5 +1133,6 @@ export function SettingsPage(): ReactElement | null {
         </div>
       </div>
     </div>
+    </SettingsResetProvider>
   )
 }

@@ -467,7 +467,10 @@ test('the cell count is stated, so a new tier or a new surface cannot be added q
 // `.field-control`, `.field-textarea` and `.profiles-warning` rules each add one counted pair.
 // 96 since the engine model picker joined `.field-control` (#246): it now shares the shared select
 // rule's wash/ink pair instead of painting a second one, so one counted pair left with its own rule.
-const TRANSLUCENT_PAIRS = 96;
+// 99 since reset-to-defaults (#257): `.field-reset` paints transparent at rest and `--hover` on hover
+// (text over an unknown parent either way), and `.key-collision` paints `--danger-wash` behind
+// `--danger-text` - the same counted-not-judged wash shape as `.settings-error`.
+const TRANSLUCENT_PAIRS = 99;
 
 /**
  * Rules whose element holds an icon and no text, so WCAG 1.4.11 applies (3:1 for a non-text UI

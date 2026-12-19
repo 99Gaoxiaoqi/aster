@@ -5,7 +5,7 @@ import type { AdblockReport } from '../main/adblock-store'
 import type { RankedVisit } from '../main/history-rank'
 import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
-import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, PublicSettings, RepeatableTaskInput, RepeatableTaskRow, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../shared/ipc'
+import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, PublicSettings, RepeatableTaskInput, RepeatableTaskRow, ScheduledSpec, ScheduledTaskRow, SettingsResetResult, SettingsResetTable, SkillListRow, SkillSettings } from '../shared/ipc'
 import type { SearchProviderId, SearchState } from '../shared/search'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../shared/media'
 import type { ExtensionState } from '../shared/extensions'
@@ -335,7 +335,11 @@ const api = {
     /** The market URL and the sites whose selection bar is off. */
     skills: () => ipcRenderer.invoke('aster:settings:skills') as Promise<SkillSettings>,
     writeSkills: (patch: Partial<SkillSettings>) =>
-      ipcRenderer.invoke('aster:settings:skillsWrite', patch) as Promise<SkillSettings>
+      ipcRenderer.invoke('aster:settings:skillsWrite', patch) as Promise<SkillSettings>,
+    /** Reset-to-defaults: the table of resettable keys/defaults, and the one-key / one-page writes. */
+    resetTable: () => ipcRenderer.invoke('aster:settings:resetTable') as Promise<SettingsResetTable>,
+    resetKey: (key: string) => ipcRenderer.invoke('aster:settings:resetKey', key) as Promise<SettingsResetResult | null>,
+    resetPage: (page: string) => ipcRenderer.invoke('aster:settings:resetPage', page) as Promise<SettingsResetResult | null>
   },
   /** Settings › Agent › Web search. Keys are write-only: the state says whether one is stored. */
   search: {

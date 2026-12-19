@@ -16,6 +16,7 @@ import { readableError } from './surface-error'
 import { useShell } from './store'
 import { useTranslate } from './use-i18n'
 import { SavedNotice, Toggle } from './setting-controls'
+import { ResetDefaultButton, useResetDefaults } from './settings-reset'
 
 type Job = keyof AgentModelsSettings
 
@@ -28,6 +29,7 @@ export function AgentModelsSettingsView(): ReactElement {
   const setSettings = useShell((state) => state.setSettings)
   const [savedAt, setSavedAt] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const { isDefault, refresh, announce } = useResetDefaults()
 
   const value = settings?.agentModels
   if (value === undefined) {
@@ -60,6 +62,7 @@ export function AgentModelsSettingsView(): ReactElement {
         // The public settings are the shape every other section reads; re-read instead of patching
         // a second copy of the same fact in the renderer.
         setSettings(await window.aster.settings.get())
+        refresh()
       }
     } catch (caught) {
       setSavedAt(0)
@@ -80,6 +83,22 @@ export function AgentModelsSettingsView(): ReactElement {
       setError(null)
       // Re-read: the store is the one place that decides what was kept.
       setSettings(await window.aster.settings.get())
+      refresh()
+    } catch (caught) {
+      setSavedAt(0)
+      setError(readableError(caught))
+    }
+  }
+
+  const resetKey = async (key: string): Promise<void> => {
+    try {
+      const result = await window.aster.settings.resetKey(key)
+      if (result === null) return
+      setSettings(result.settings)
+      setSavedAt(Date.now())
+      setError(null)
+      announce('settings.resetItemDone')
+      refresh()
     } catch (caught) {
       setSavedAt(0)
       setError(readableError(caught))
@@ -92,7 +111,7 @@ export function AgentModelsSettingsView(): ReactElement {
       {rows.map(({ job, label }) => {
         const choice = value[job]
         return (
-          <label className="field" key={job}>
+          <div className="field" key={job}>
             <span>{label}</span>
             <select
               aria-label={label}
@@ -106,7 +125,10 @@ export function AgentModelsSettingsView(): ReactElement {
                 </option>
               ))}
             </select>
-          </label>
+            {!isDefault(`agentModels.${job}`, choice) ? (
+              <ResetDefaultButton onReset={() => resetKey(`agentModels.${job}`)} />
+            ) : null}
+          </div>
         )
       })}
       <div className="field">
@@ -116,6 +138,9 @@ export function AgentModelsSettingsView(): ReactElement {
           label={t('settings.siteLearning')}
           onChange={() => void toggleSiteLearning()}
         />
+        {!isDefault('siteLearning', settings?.siteLearning !== false) ? (
+          <ResetDefaultButton onReset={() => resetKey('siteLearning')} />
+        ) : null}
       </div>
       {error !== null ? <p className="settings-error" role="alert">{error}</p> : null}
       {error === null ? <SavedNotice at={savedAt} text={t('settings.agentModelsSaved')} /> : null}

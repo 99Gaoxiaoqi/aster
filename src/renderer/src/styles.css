@@ -1621,6 +1621,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 
 .key-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 12px 0;
@@ -1638,6 +1639,21 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
    sitting later in the file, keeps the wash while the pointer is still over the button. */
 .ghost.key-capture[data-armed='true'] { background: var(--accent-wash); border-color: var(--accent); }
 .key-reset { color: var(--accent); border-color: transparent; }
+/* C3 (#257): the always-on explanation and the per-row conflict note. The note takes a full row
+   under the shortcut so the row keeps its label/key/reset order; text carries the conflict, the
+   danger wash only reinforces it. */
+.key-collision-hint { margin: 0 0 12px; }
+.key-collision {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-wash);
+  color: var(--danger-text);
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 
 /* Clearing rows: one per kind, stacked, because each one carries a sentence about its cost. */
 .clear-list {
@@ -3047,6 +3063,28 @@ a:focus-visible,
 .settings-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-secondary); }
 .settings-pane-head { flex: 0 0 auto; padding: 16px 32px 0; }
 .settings-pane-title { width: 100%; max-width: 680px; margin: 0 auto; font-size: calc(15px * var(--font-scale)); font-weight: 600; }
+/* C1 (#257): the pane title shares its row with the page reset action; the heading keeps its h2
+   tier and the action sits at the right end of the same 680px column. */
+.settings-pane-head-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  width: 100%; max-width: 680px; margin: 0 auto;
+}
+.settings-pane-head-row .settings-pane-title {
+  flex: 1 1 auto; width: auto; max-width: none; min-width: 0; margin: 0;
+}
+.settings-reset-page { flex: none; }
+/* A focused page-reset button that just became a no-op keeps focus with aria-disabled (native
+   disabled would drop focus to body); it looks and behaves disabled until focus leaves. */
+.settings-reset-page[aria-disabled='true'] { cursor: not-allowed; opacity: var(--control-disabled); }
+.settings-reset-page[aria-disabled='true']:hover { color: var(--ink-muted); }
+.settings-reset-page[aria-disabled='true']:hover,
+.settings-reset-page[aria-disabled='true']:active { background: transparent; }
+/* The one polite live region for reset announcements; clipped without display:none so screen
+   readers still receive it. No height declaration: the box stays out of the row-unit table. */
+.settings-live {
+  position: absolute; width: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; pointer-events: none;
+}
 .settings-panes { min-height: 0; overflow-y: auto; padding: 24px 32px 32px; background: var(--surface-secondary); }
 .settings-pane { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 680px; margin-inline: auto; }
 /* The match count sits at the end of a result row: the row already says which pane, the number says
@@ -3265,6 +3303,32 @@ a:focus-visible,
   min-height: calc(16px * var(--ui-scale)); min-width: calc(16px * var(--ui-scale));
 }
 .settings-dialog .settings-pane .field > textarea { min-height: calc(88px * var(--ui-scale)); }
+/* C2 (#257): the small per-row reset button appears only on a deviated row. It is a 28px icon
+   button (fixed, so a 200% forced run keeps room for the label) in its own third grid track;
+   rows without a button keep the two-track layout untouched. */
+.field-reset {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none;
+  width: 28px; min-height: 28px;
+  padding: 0;
+  border: 1px solid transparent; border-radius: var(--radius-md);
+  background: transparent; color: var(--ink-muted);
+  cursor: pointer;
+}
+.field-reset:hover:not(:disabled) {
+  color: var(--ink); background: var(--hover); border-color: var(--separator);
+}
+.settings-pane .field > .field-reset {
+  grid-column: 3; grid-row: 1 / span 2;
+  justify-self: end; align-self: center;
+}
+.settings-dialog .settings-pane .field:has(> .field-reset) { column-gap: 16px; }
+.settings-dialog .settings-pane .field:not(.field-wide):has(> .field-reset) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(calc(264px * var(--ui-scale)), calc(100% - 100px))) auto;
+}
+.settings-dialog .settings-pane .field.field-wide:has(> .field-reset) {
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 2fr) auto;
+}
 .settings-dialog .key-list li { min-height: calc(58px * var(--ui-scale)); }
 /* The switch's geometry is written in px around a 36x20 track; every offset scales with the same
    factor so the knob stays inside the track and the "on" position keeps its 16px travel. */
@@ -3335,8 +3399,19 @@ a:focus-visible,
   /* Narrow URL/path rows put the control on its own line, full width, so no host or placeholder clips. */
   .settings-pane .field.field-wide { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .settings-pane .field.field-wide > input { grid-column: 1; grid-row: 2; min-width: 0; }
-  /* Narrow: the select already names the current pane, so the wide heading would repeat it. */
-  .settings-pane-head { display: none; }
+  /* Narrow: the select already names the current pane, so the wide heading is hidden; the header
+     row stays as the action line for the page reset button. */
+  .settings-pane-head { display: flex; justify-content: flex-end; padding: 12px 24px 0; }
+  .settings-pane-head-row { justify-content: flex-end; }
+  .settings-pane-title { display: none; }
+  /* Deviated rows keep the 264px control column and give the reset icon its own 28px track: 8px
+     gaps leave 124px for the label at 140% and 150px at 130% (700px window). */
+  .settings-dialog .settings-pane .field:not(.field-wide):has(> .field-reset) {
+    grid-template-columns: minmax(0, 1fr) minmax(min(calc(264px * var(--ui-scale)), calc(100% - 70px)), 1fr) auto;
+    column-gap: 8px;
+  }
+  .settings-pane .field.field-wide:has(> .field-reset) { grid-template-columns: minmax(0, 1fr) auto; }
+  .settings-pane .field.field-wide:has(> .field-reset) > .field-reset { grid-column: 2; grid-row: 1; }
 }
 
 /* The media control: a count on the address row and the finds under it. */

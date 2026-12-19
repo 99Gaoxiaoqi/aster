@@ -318,7 +318,9 @@ const GRANDFATHERED = new Map([
   // 1216 -> 1219 in #238: the host handshake enables the bridge only in the real utility process.
   ['agent/index.ts', 1219],
   // 1965 -> 1983 in #238: proxy/site authentication prompt copy in both catalogs.
-  ['renderer/src/messages.ts', 1983],
+  // 1983 -> 1997 in #257: reset-to-defaults copy (page/item done, shortcuts reset-all and collisions),
+  // seven keys in each catalog.
+  ['renderer/src/messages.ts', 1997],
   ['renderer/src/agent-panel.tsx', 1001]
 ])
 const overCeiling = []
