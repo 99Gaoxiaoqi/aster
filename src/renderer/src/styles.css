@@ -1242,7 +1242,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border: 1px solid var(--separator); border-radius: var(--radius-md);
   background: var(--wash); outline: 0; color: inherit;
 }
-.rename-form input:focus { border-color: var(--accent-line); }
+.rename-form input:focus { border-color: var(--accent); }
 .rename-form .primary, .rename-form .ghost { height: 30px; padding: 0 var(--pad-row); font-size: calc(12px * var(--font-scale)); }
 .chat-error { margin: 12px 0 0; color: var(--danger); font-size: calc(12px * var(--font-scale)); overflow-wrap: anywhere; animation: motion-fade var(--motion-fast) var(--motion-ease); }
 
@@ -1401,7 +1401,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   background: var(--wash); outline: 0; font-size: calc(13px * var(--font-scale));
 }
 .field input:focus,
-.field select:focus { border-color: var(--accent-line); }
+.field select:focus { border-color: var(--accent); }
 .field select option { color: var(--ink); background: var(--surface); }
 .field small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); }
 .grant-section {
@@ -1434,6 +1434,15 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .primary { border: 0; color: var(--accent-ink); background: var(--accent); }
 /* The filled action had no pointer feedback of its own: every other control changes on hover. */
 .primary:hover:not(:disabled) { filter: brightness(1.06); }
+/* A disabled filled action keeps its label readable: dropping the whole button to 40% opacity left the
+   label at 1.84:1 on the light surface (#245 B8). It steps down to the quiet surface and the faint ink
+   instead, at full opacity, with the border the ghost beside it already wears. */
+.primary:disabled {
+  background: var(--surface-secondary);
+  color: var(--ink-faint);
+  border: 1px solid var(--separator);
+  opacity: 1;
+}
 /* Standalone settings inputs carry the `.field` skin at the 34px button box they stand beside in a
    row: profile name, site exception, remote key, skills filter. */
 .field-control {
@@ -1442,7 +1451,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   background: var(--wash); color: var(--ink);
   font-weight: 400; outline: 0;
 }
-.field-control:focus { border-color: var(--accent-line); }
+.field-control:focus { border-color: var(--accent); }
 .field-textarea {
   flex: 1; min-width: 0;
   padding: 8px 12px;
@@ -1451,7 +1460,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   font-size: calc(13px * var(--font-scale)); line-height: 1.5;
   resize: vertical;
 }
-.field-textarea:focus { border-color: var(--accent-line); }
+.field-textarea:focus { border-color: var(--accent); }
 /* Native checkboxes and radios take the app's accent rather than the platform blue, so the import and
    permission forms read as one surface. */
 input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margin: 0 4px 0 0; vertical-align: middle; }
@@ -1619,6 +1628,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 
 /* The chord reads as a key, not as a sentence: monospace inside the 34px ghost button. */
 .key-capture { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 400; }
+/* Recording a shortcut is a state, not a sentence: the armed key wears the action wash and edge. */
+.key-capture[data-armed='true'] { background: var(--accent-wash); border-color: var(--accent); }
 .key-reset { color: var(--accent); border-color: transparent; }
 
 /* Clearing rows: one per kind, stacked, because each one carries a sentence about its cost. */
@@ -2435,7 +2446,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .engine-settings-about { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.5; }
 .engine-settings-choose { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .engine-settings-model { flex: 1 1 auto; min-width: 0; max-width: 100%; }
-.engine-settings-model:focus { border-color: var(--accent-line); outline: 0; }
+.engine-settings-model:focus { border-color: var(--accent); outline: 0; }
 .engine-settings-model option { color: var(--ink); background: var(--surface); }
 .engine-settings-use { flex: 0 0 auto; margin-left: auto; }
 .engine-settings-reason { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; }
@@ -3007,7 +3018,7 @@ a:focus-visible,
   background: var(--wash); outline: 0;
   font-size: calc(12px * var(--font-scale));
 }
-.settings-nav .settings-search:focus { border-color: var(--accent-line); }
+.settings-nav .settings-search:focus { border-color: var(--accent); }
 .settings-nav-list { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; }
 .settings-nav .settings-nav-item {
   display: flex; align-items: center; gap: 8px;
@@ -3026,7 +3037,10 @@ a:focus-visible,
   background: var(--wash);
   font-size: calc(13px * var(--font-scale));
 }
-.settings-panes { min-height: 0; overflow-y: auto; padding: 32px; background: var(--surface-secondary); }
+.settings-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-secondary); }
+.settings-pane-head { flex: 0 0 auto; padding: 16px 32px 0; }
+.settings-pane-title { width: 100%; max-width: 680px; margin: 0 auto; font-size: calc(15px * var(--font-scale)); font-weight: 600; }
+.settings-panes { min-height: 0; overflow-y: auto; padding: 24px 32px 32px; background: var(--surface-secondary); }
 .settings-pane { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 680px; margin-inline: auto; }
 /* The match count sits at the end of a result row: the row already says which pane, the number says
    how many rows inside it the word found. */
@@ -3127,7 +3141,7 @@ a:focus-visible,
   font-size: calc(13px * var(--font-scale)); line-height: 1.5;
   resize: vertical;
 }
-.settings-pane .field > textarea:focus { border-color: var(--accent-line); }
+.settings-pane .field > textarea:focus { border-color: var(--accent); }
 .settings-pane .field > .switch-hit { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
 /* The last row before the card's edge needs no extra padding from the card's own bottom. */
 .settings-card > :last-child { margin-bottom: 0; }
@@ -3209,6 +3223,8 @@ a:focus-visible,
   .settings-nav .settings-nav-select { display: block; width: auto; flex: 1; }
   .settings-nav .settings-search { flex: 1; width: auto; }
   .settings-pane .field { grid-template-columns: minmax(0, 1fr) minmax(0, 180px); column-gap: 16px; }
+  /* Narrow: the select already names the current pane, so the wide heading would repeat it. */
+  .settings-pane-head { display: none; }
 }
 
 /* The media control: a count on the address row and the finds under it. */
