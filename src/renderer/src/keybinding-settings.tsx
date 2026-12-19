@@ -7,6 +7,7 @@ import { keybindingRowLabel } from './keybinding-labels'
 import { keybindingDisplay } from './keybinding-display'
 import { keyCaptureAriaLabel } from './copy/settings-a11y'
 import { SavedNotice } from './setting-controls'
+import { useKeyResetRegistration, useSettingsReset } from './settings-reset'
 
 /**
  * Rebinding, on the settings page.
@@ -75,11 +76,15 @@ export function KeybindingSettings(): ReactElement {
   const [armed, setArmed] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
+  const { announce } = useSettingsReset()
 
   const adopt = useCallback((next: unknown) => {
     if (next === null || typeof next !== 'object') return
     const typed = next as KeybindingState
-    setState({ table: Array.isArray(typed.table) ? typed.table : [], collisions: [] })
+    setState({
+      table: Array.isArray(typed.table) ? typed.table : [],
+      collisions: Array.isArray(typed.collisions) ? typed.collisions : []
+    })
   }, [])
 
   useEffect(() => {
@@ -97,7 +102,7 @@ export function KeybindingSettings(): ReactElement {
     }
   }, [adopt])
 
-  const save = async (rows: Row[]) => {
+  const save = useCallback(async (rows: Row[]): Promise<boolean> => {
     // Only rows whose current key differs from the table's own are written; everything else is "no
     // opinion", which is what keeps a later change to the table's defaults visible to this user.
     const overrides: Record<string, string | null> = {}
@@ -109,27 +114,58 @@ export function KeybindingSettings(): ReactElement {
       const result = await window.aster.keybindings.save(overrides)
       if (!result.saved) {
         setError(result.reason ?? t('keys.saveFailed'))
-        return
+        return false
       }
       setError(null)
       setSavedAt(Date.now())
       adopt(await window.aster.keybindings.get())
+      return true
     } catch {
       setError(t('keys.saveFailed'))
+      return false
     }
-  }
+  }, [adopt, t])
+
+  const resetAll = useCallback(async (): Promise<void> => {
+    if (state === null) return
+    const saved = await save(state.table.map((entry) => ({ ...entry, override: null })))
+    if (saved) announce('keys.resetAllDone')
+  }, [announce, save, state, t])
+  const hasOverrides = state !== null && state.table.some((row) => row.override !== null)
+  useKeyResetRegistration(hasOverrides, resetAll)
 
   if (state === null) return <p className="settings-status">{error ?? t('keys.reading')}</p>
+
+  const labelOf = (id: string): string => {
+    const other = state.table.find((entry) => entry.id === id)
+    return other === undefined ? id : keybindingRowLabel(other, language)
+  }
 
   return (
     <div>
       <h3 title={t('keys.hint')}>{t('keys.title')}</h3>
+      <p className="hint key-collision-hint">{t('keys.collisionHint')}</p>
 
       <ul className="key-list">
-        {state.table.map((row) => (
-          <li key={row.id}>
+        {state.table.map((row) => {
+          const clash = state.collisions.find((collision) => collision.ids.includes(row.id))
+          const clashKey =
+            clash === undefined
+              ? null
+              : (keybindingDisplay({ accelerator: clash.accelerator, override: null }) ?? clash.accelerator)
+          const others =
+            clash === undefined
+              ? ''
+              : clash.ids
+                  .filter((id) => id !== row.id)
+                  .map((id) => labelOf(id))
+                  .join(language === 'en' ? ', ' : '、')
+          const collisionId = `key-collision-${row.id}`
+          return (
+          <li data-conflict={clash !== undefined ? 'true' : undefined} key={row.id}>
             <span className="key-label">{keybindingRowLabel(row, language)}</span>
             <button
+              aria-describedby={clash !== undefined ? collisionId : undefined}
               aria-label={keyCaptureAriaLabel(
                 language,
                 keybindingRowLabel(row, language),
@@ -170,8 +206,14 @@ export function KeybindingSettings(): ReactElement {
                 {t('keys.reset')}
               </button>
             ) : null}
+            {clash !== undefined && clashKey !== null ? (
+              <p className="key-collision" id={collisionId} role="note">
+                {t('keys.collisionRow', { key: clashKey, other: others })}
+              </p>
+            ) : null}
           </li>
-        ))}
+          )
+        })}
       </ul>
 
       {error !== null ? (

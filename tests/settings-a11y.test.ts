@@ -127,5 +127,8 @@ test('B12: the wide right column names the current pane in an h2, and narrow hid
   assert.ok(!/(?:^|[;\s])height\s*:/.test(title), 'the pane title must not add a height rule')
   const narrow = /@media \(max-width: 860px\)\s*\{([\s\S]*?)\n\}/.exec(css)
   assert.ok(narrow, 'missing the narrow settings media query')
-  assert.match(narrow[1], /\.settings-pane-head\s*\{\s*display:\s*none;\s*\}/)
+  // Narrow: the wide heading is hidden (the nav select already names the pane), while the header
+  // row stays visible as the action line carrying the page reset button (#257).
+  assert.match(narrow[1], /\.settings-pane-title\s*\{\s*display:\s*none;\s*\}/)
+  assert.match(narrow[1], /\.settings-pane-head\s*\{[^}]*display:\s*flex/)
 })

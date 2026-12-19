@@ -21,6 +21,7 @@ import { useLanguage, useTranslate } from './use-i18n'
 import { settingsB7Copy } from './copy/settings-b7'
 import { idleCleanupDefaultNote } from './copy/stability'
 import { Toggle, SavedNotice } from './setting-controls'
+import { ResetDefaultButton, useResetDefaults } from './settings-reset'
 
 import { formatRouteLine, parseRouteLine, type RouteLineError, type RouteRule } from './route-lines'
 
@@ -38,6 +39,7 @@ export function BehaviourSettings(): ReactElement {
   const t = useTranslate()
   const language = useLanguage()
   const copy = settingsB7Copy(language)
+  const { isDefault, refresh, announce } = useResetDefaults()
   const [values, setValues] = useState<BehaviourState | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -79,6 +81,21 @@ export function BehaviourSettings(): ReactElement {
       adopt(next)
       setError(null)
       setSavedAt(Date.now())
+      refresh()
+    } catch {
+      setError(t('behaviour.saveFailed'))
+    }
+  }
+
+  const resetKey = async (key: string) => {
+    try {
+      const result = await window.aster.settings.resetKey(key)
+      if (result === null) return
+      adopt(result.behaviour)
+      setError(null)
+      setSavedAt(Date.now())
+      announce('settings.resetItemDone')
+      refresh()
     } catch {
       setError(t('behaviour.saveFailed'))
     }
@@ -123,43 +140,55 @@ export function BehaviourSettings(): ReactElement {
     <div>
       <h3>{t('behaviour.title')}</h3>
 
-      <label className="field">
+      <div className="field">
         <span title={t('behaviour.quickLookLinksHint')}>{t('behaviour.quickLookLinks')}</span>
         <Toggle
           checked={values.openLinksInQuickLook}
           label={t('behaviour.quickLookLinks')}
           onChange={(on) => void write({ openLinksInQuickLook: on })}
         />
-      </label>
+        {!isDefault('behaviour.openLinksInQuickLook', values.openLinksInQuickLook) ? (
+          <ResetDefaultButton onReset={() => resetKey('behaviour.openLinksInQuickLook')} />
+        ) : null}
+      </div>
 
-      <label className="field">
+      <div className="field">
         <span title={t('behaviour.tidyTitlesHint')}>{t('behaviour.tidyTitles')}</span>
         <Toggle
           checked={values.tidyTabTitles}
           label={t('behaviour.tidyTitles')}
           onChange={(on) => void write({ tidyTabTitles: on })}
         />
-      </label>
+        {!isDefault('behaviour.tidyTabTitles', values.tidyTabTitles) ? (
+          <ResetDefaultButton onReset={() => resetKey('behaviour.tidyTabTitles')} />
+        ) : null}
+      </div>
 
-      <label className="field">
+      <div className="field">
         <span title={t('behaviour.tidyDownloadsHint')}>{t('behaviour.tidyDownloads')}</span>
         <Toggle
           checked={values.tidyDownloadNames}
           label={t('behaviour.tidyDownloads')}
           onChange={(on) => void write({ tidyDownloadNames: on })}
         />
-      </label>
+        {!isDefault('behaviour.tidyDownloadNames', values.tidyDownloadNames) ? (
+          <ResetDefaultButton onReset={() => resetKey('behaviour.tidyDownloadNames')} />
+        ) : null}
+      </div>
 
-      <label className="field">
+      <div className="field">
         <span title={t('behaviour.warnQuitHint')}>{t('behaviour.warnQuit')}</span>
         <Toggle
           checked={values.warnBeforeQuit}
           label={t('behaviour.warnQuit')}
           onChange={(on) => void write({ warnBeforeQuit: on })}
         />
-      </label>
+        {!isDefault('behaviour.warnBeforeQuit', values.warnBeforeQuit) ? (
+          <ResetDefaultButton onReset={() => resetKey('behaviour.warnBeforeQuit')} />
+        ) : null}
+      </div>
 
-      <label className="field">
+      <div className="field">
         <span title={t('behaviour.idleCleanupHint')}>{t('behaviour.idleCleanup')}</span>
         <select
           aria-label={t('behaviour.idleCleanup')}
@@ -171,10 +200,13 @@ export function BehaviourSettings(): ReactElement {
           <option value="60">{t('behaviour.hours', { count: 1 })}</option>
           <option value="180">{t('behaviour.hours', { count: 3 })}</option>
         </select>
-      </label>
+        {!isDefault('behaviour.cleanAfterMinutes', values.cleanAfterMinutes) ? (
+          <ResetDefaultButton onReset={() => resetKey('behaviour.cleanAfterMinutes')} />
+        ) : null}
+      </div>
       <p className="hint">{idleCleanupDefaultNote(language)}</p>
 
-      <label className="field">
+      <div className="field">
         <span title={t('behaviour.newWindowTargetHint')}>{t('behaviour.newWindowTarget')}</span>
         <select
           aria-label={t('behaviour.newWindowTarget')}
@@ -186,7 +218,10 @@ export function BehaviourSettings(): ReactElement {
           <option value="little">{t('behaviour.newWindowLittle')}</option>
           <option value="tab">{t('behaviour.newWindowTab')}</option>
         </select>
-      </label>
+        {!isDefault('behaviour.newWindowTarget', values.newWindowTarget) ? (
+          <ResetDefaultButton onReset={() => resetKey('behaviour.newWindowTarget')} />
+        ) : null}
+      </div>
 
       <label className="field">
         <span title={t('behaviour.routesHint')}>{t('behaviour.routes')}</span>

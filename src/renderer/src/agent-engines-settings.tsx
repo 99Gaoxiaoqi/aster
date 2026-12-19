@@ -48,6 +48,7 @@ import {
   engineNeedsConfigNext
 } from './copy/engine-settings'
 import { engineDetailLabel, engineFailureSummary, engineReasonSentence, engineReasonSourceLabel } from './copy/engine-status'
+import { ResetDefaultButton, useResetDefaults } from './settings-reset'
 
 /**
  * How long a re-check may stay silent before the section says so.
@@ -78,6 +79,8 @@ export function AgentEnginesSettingsView(): ReactElement {
   const running = useShell((state) => state.agent.status === 'running' || state.agent.status === 'starting')
   const settings = useShell((state) => state.settings)
   const setAgent = useShell((state) => state.setAgent)
+  const setSettings = useShell((state) => state.setSettings)
+  const { refresh, announce } = useResetDefaults()
   const engineModels = settings?.engineModels ?? {}
   const defaultEngine = settings?.defaultEngine ?? ''
   const rows = engineSettingsRows({ engines, unavailableEngines: unavailable })
@@ -171,6 +174,7 @@ export function AgentEnginesSettingsView(): ReactElement {
       .switchEngine({ engineId, model })
       .then((state) => {
         if (state) setAgent(state)
+        refresh()
       })
       .catch((caught: unknown) => {
         if (mounted.current) setUseError(caught instanceof Error ? caught.message : String(caught))
@@ -178,6 +182,18 @@ export function AgentEnginesSettingsView(): ReactElement {
       .finally(() => {
         if (mounted.current) setUsing(null)
       })
+  }
+
+  const resetDefaultEngine = async (): Promise<void> => {
+    try {
+      const result = await window.aster.settings.resetKey('defaultEngine')
+      if (result === null) return
+      setSettings(result.settings)
+      announce('settings.resetItemDone')
+      refresh()
+    } catch (caught: unknown) {
+      if (mounted.current) setUseError(caught instanceof Error ? caught.message : String(caught))
+    }
   }
 
   const renderRow = (row: EngineSettingsRow): ReactElement => {
@@ -193,9 +209,12 @@ export function AgentEnginesSettingsView(): ReactElement {
           <span className="engine-settings-state">{t(`settings.enginesState.${row.state}`)}</span>
           {row.version !== undefined ? <span className="engine-settings-meta">{row.version}</span> : null}
           {defaultEngine === row.id ? (
-            <span className="engine-settings-default" title={t('settings.enginesDefaultHint')}>
-              {t('settings.enginesDefault')}
-            </span>
+            <>
+              <span className="engine-settings-default" title={t('settings.enginesDefaultHint')}>
+                {t('settings.enginesDefault')}
+              </span>
+              <ResetDefaultButton disabled={running || using !== null} onReset={resetDefaultEngine} />
+            </>
           ) : null}
         </h4>
         {about === null ? null : <p className="engine-settings-about">{about}</p>}

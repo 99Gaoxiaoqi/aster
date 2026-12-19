@@ -48,6 +48,11 @@ const MOUNTED_TWICE: Array<{ component: string; places: number; why: string }> =
     why: 'one save confirmation line, rendered once in each pane that writes a setting; five panes share the same notice, which is not five copies of one surface'
   },
   {
+    component: 'ResetDefaultButton',
+    places: 26,
+    why: 'one small reset icon beside each resettable setting row that is off its default; the 26 row sites across the six panes share the same control and each resets only its own key, so these are per-row controls rather than one panel mounted twice'
+  },
+  {
     component: 'SkillSchedulePicker',
     places: 3,
     why: 'the same three-choice habit control beside each of the three places an offer appears (a reply, the skills page, the address bar); each offer carries its own choice, so these are three forms rather than three copies of one panel'

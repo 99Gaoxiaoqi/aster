@@ -32,10 +32,12 @@ import type { WindowKind } from './window-model'
 import type {
   AgentState,
   AppearanceSettings,
+  BehaviourSettings,
   ChatSummary,
   CreateTabOptions,
   McpState,
   ProviderConfig,
+  ProxySettings,
   Rect,
   Settings,
   TabGroupInfo,
@@ -51,6 +53,30 @@ import type {
  */
 export type PublicSettings = Omit<Settings, 'provider'> & {
   provider: Omit<ProviderConfig, 'apiKey'> & { hasKey: boolean }
+}
+
+/** One row of the resettable table: a schema-backed preference key, its page, its default. */
+export interface SettingsResetEntry {
+  key: string
+  page: string
+  /** Whether the settings dialog draws a row for this key; false keys reset with the page only. */
+  row: boolean
+  value: unknown
+}
+
+/** The table the renderer reads: entries plus each page's keys, in table order. */
+export interface SettingsResetTable {
+  entries: SettingsResetEntry[]
+  pages: Record<string, string[]>
+}
+
+/** What a reset wrote and the sanitised values the panes should now draw. */
+export interface SettingsResetResult {
+  reset: string[]
+  settings: PublicSettings
+  appearance: AppearanceSettings
+  behaviour: BehaviourSettings
+  proxy: ProxySettings
 }
 
 /** Which idle tabs may give their memory back. All optional: the main process owns the defaults. */
@@ -263,6 +289,9 @@ export interface IpcContract {
   'aster:preview:get': (tabId: number) => Promise<PagePreview | null>
   'aster:cpu:watch': (thresholds?: CpuThresholds) => Promise<void>
   'aster:settings:get': () => Promise<PublicSettings>
+  'aster:settings:resetTable': () => Promise<SettingsResetTable>
+  'aster:settings:resetKey': (key: string) => Promise<SettingsResetResult | null>
+  'aster:settings:resetPage': (page: string) => Promise<SettingsResetResult | null>
   'aster:logs:recent': () => Promise<{ path: string; lines: string[] }>
   'aster:settings:saveProvider': (provider: ProviderConfig) => Promise<PublicSettings>
   // The sidebar toolbar: which actions are pinned, in display order. Main drops ids this build no

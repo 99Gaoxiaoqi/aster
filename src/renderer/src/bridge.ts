@@ -16,7 +16,7 @@ import type {
   AppearanceSettings
 } from '../../shared/types'
 import type { ActionId, AppAction, Bilingual } from '../../shared/actions'
-import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, RepeatableTaskInput, RepeatableTaskRow, ScheduledSpec, ScheduledTaskRow, SkillListRow, SkillSettings } from '../../shared/ipc'
+import type { BookmarkEntry, DownloadRow, MarketMutation, PublicSettings, RepeatableTaskInput, RepeatableTaskRow, ScheduledSpec, ScheduledTaskRow, SettingsResetResult, SettingsResetTable, SkillListRow, SkillSettings } from '../../shared/ipc'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../../shared/media'
 import type { MarketView } from '../../shared/skill-market'
 import type { OrganizeApplied, OrganizeResult } from '../../shared/tab-organize'
@@ -214,6 +214,10 @@ export interface AsterApi {
     write: (patch: Partial<AppearanceSettings>) => Promise<AppearanceSettings>
     skills: () => Promise<SkillSettings>
     writeSkills: (patch: Partial<SkillSettings>) => Promise<SkillSettings>
+    /** Reset-to-defaults: the resettable table, and the one-key / one-page writes. */
+    resetTable: () => Promise<SettingsResetTable>
+    resetKey: (key: string) => Promise<SettingsResetResult | null>
+    resetPage: (page: string) => Promise<SettingsResetResult | null>
   }
   /** Settings › Agent › Web search. Keys are write-only: the state says whether one is stored. */
   search: {

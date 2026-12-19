@@ -455,7 +455,7 @@ export function createWindow(deps: WindowCreateDeps, options: CreateWindowOption
     // A window that loses the keyboard cannot hear the key come up; treating that as a release is what
     // stops the warning outliving the gesture and the timer quitting after the user looked away.
     win.on('blur', () => quitHold.release())
-    context.shortcuts = deps.registerShortcuts(win, deps.actions, deps.keyOverrides(), (id: ActionId, phase) => {
+    const onActionKey = (id: ActionId, phase: 'down' | 'up'): boolean => {
       if (id !== 'app:quit') return false
       // The menu's Quit and the palette's row quit at once; this branch is only the key. With the warning
       // switched off, the key is that same deliberate choice.
@@ -466,7 +466,15 @@ export function createWindow(deps: WindowCreateDeps, options: CreateWindowOption
       if (phase === 'down') quitHold.press()
       else quitHold.release()
       return true
-    })
+    }
+    try {
+      context.shortcuts = deps.registerShortcuts(win, deps.actions, deps.keyOverrides(), onActionKey)
+    } catch {
+      // A hand-edited keybindings.json can hold two actions on one key; registerShortcuts refuses
+      // that map. The window must still open with the table's own keys, and Settings still reads the
+      // stored overrides so the conflicting rows can be shown and fixed or reset (#257 C3).
+      context.shortcuts = deps.registerShortcuts(win, deps.actions, {}, onActionKey)
+    }
     // Tabs are WebContentsViews, and a view sees keys only through this window's binder.
     manager.setShortcutBinder(context.shortcuts)
   }

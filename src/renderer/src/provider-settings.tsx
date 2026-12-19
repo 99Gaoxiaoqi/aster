@@ -17,6 +17,7 @@ import {
   providerModelHint
 } from './copy/engine-settings'
 import { SavedNotice, Toggle } from './setting-controls'
+import { ResetDefaultButton, useResetDefaults } from './settings-reset'
 
 /**
  * The model connection, as a settings section rather than a modal.
@@ -57,6 +58,7 @@ export function ProviderSettings(): ReactElement {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState(0)
+  const { isDefault, refresh, announce } = useResetDefaults()
 
   // What the catalog offers, configured id first: `/models` answers arrive after this card is on
   // screen, so the list is read on every render rather than captured once.
@@ -102,6 +104,30 @@ export function ProviderSettings(): ReactElement {
       setSettings(stored)
       setApiKey('')
       setSavedAt(Date.now())
+      refresh()
+    } catch (caught) {
+      setError(readableError(caught))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const resetKey = async (key: string): Promise<void> => {
+    setSaving(true)
+    setError(null)
+    setSavedAt(0)
+    try {
+      const result = await window.aster.settings.resetKey(key)
+      if (result === null) return
+      setSettings(result.settings)
+      const provider = result.settings.provider
+      if (key === 'provider.baseUrl') setBaseUrl(provider.baseUrl)
+      else if (key === 'provider.model') setModel(provider.model)
+      else if (key === 'provider.protocol') setProtocol(provider.protocol)
+      else if (key === 'provider.supportsImages') setSupportsImages(provider.supportsImages)
+      setSavedAt(Date.now())
+      announce('settings.resetItemDone')
+      refresh()
     } catch (caught) {
       setError(readableError(caught))
     } finally {
@@ -113,10 +139,13 @@ export function ProviderSettings(): ReactElement {
     <section aria-label={t('settings.agentSection')} className="provider-section">
       <h3>{t('settings.agentSection')}</h3>
 
-      <label className="field field-wide">
+      <div className="field field-wide">
         <span>{t('provider.baseUrl')}</span>
         <input onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" value={baseUrl} />
-      </label>
+        {!isDefault('provider.baseUrl', baseUrl) ? (
+          <ResetDefaultButton disabled={saving} onReset={() => resetKey('provider.baseUrl')} />
+        ) : null}
+      </div>
       {/* One line, because the convention is the fix: the address ends at the version segment, and an
           address that stops earlier is normalized on save. Two examples cover both shipped providers. */}
       <p className="hint">{t('provider.baseUrlHint')}</p>
@@ -128,7 +157,7 @@ export function ProviderSettings(): ReactElement {
             : ''}
         </p>
       )}
-      <label className="field">
+      <div className="field">
         <span>{t('provider.protocol')}</span>
         <select
           aria-label={t('provider.protocol')}
@@ -138,7 +167,10 @@ export function ProviderSettings(): ReactElement {
           <option value="openai-chat">OpenAI Chat Completions</option>
           <option value="anthropic-messages">Anthropic Messages</option>
         </select>
-      </label>
+        {!isDefault('provider.protocol', protocol) ? (
+          <ResetDefaultButton disabled={saving} onReset={() => resetKey('provider.protocol')} />
+        ) : null}
+      </div>
       <div className="field field-stack">
         <span>{t('provider.model')}</span>
         {offerList ? (
@@ -167,6 +199,9 @@ export function ProviderSettings(): ReactElement {
           value={model}
         />
         {offerList ? <small>{providerModelHint(language)}</small> : null}
+        {!isDefault('provider.model', model) ? (
+          <ResetDefaultButton disabled={saving} onReset={() => resetKey('provider.model')} />
+        ) : null}
       </div>
       <div className="field">
         <span title={t('provider.supportsImagesHint')}>{t('provider.supportsImages')}</span>
@@ -175,6 +210,9 @@ export function ProviderSettings(): ReactElement {
           label={t('provider.supportsImages')}
           onChange={(next) => setSupportsImages(next)}
         />
+        {!isDefault('provider.supportsImages', supportsImages) ? (
+          <ResetDefaultButton disabled={saving} onReset={() => resetKey('provider.supportsImages')} />
+        ) : null}
       </div>
       <label className="field">
         <span title={t('provider.keyHint')}>{t('provider.apiKey')}</span>
