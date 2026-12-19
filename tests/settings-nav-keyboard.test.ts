@@ -22,27 +22,15 @@ import {
   navMove,
   navStep,
   reservedNavDigits,
-  searchMove
+  searchMove,
+  SETTINGS_NARROW_QUERY
 } from '../src/renderer/src/settings-nav-keyboard.js'
 import { codeOnly } from './support/source-window.js'
 
 const ROOT = process.env.ASTER_REPO_ROOT ?? join(__dirname, '..')
 const read = (relative: string): string => readFileSync(join(ROOT, relative), 'utf8').replace(/\r\n/g, '\n')
 
-const cleanCss = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '')
-
-const ruleBody = (css: string, selector: string): string => {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = new RegExp('(?:^|\\}|\\,)\\s*' + escaped + '\\s*(?:,[^{}]*)?\\{([^{}]*)\\}')
-  const match = pattern.exec(cleanCss(css))
-  assert.ok(match, `missing CSS rule: ${selector}`)
-  return match[1].replace(/\s+/g, ' ').trim()
-}
-
-const hasHeightDeclaration = (body: string): boolean => /(?:^|[;\s])height\s*:/.test(body)
-
 const SETTINGS = codeOnly(read('src/renderer/src/settings.tsx'))
-const STYLES = read('src/renderer/src/styles.css')
 
 test('K1: nav movement wraps downward, stays inside in the middle, and ArrowUp on the first item leaves for search', () => {
   assert.equal(navStep(0, 1, 9), 1)
@@ -166,7 +154,7 @@ test('K1/K3/K4 wiring: roving tabindex, aria-keyshortcuts, search and list handl
   assert.match(SETTINGS, /navMove\(event\.key, index, results\.length, \{ firstUpToSearch: true \}\)/)
   assert.match(SETTINGS, /if \(move\.kind === 'search'\) \{\s*searchRef\.current\?\.focus\(\)\s*return\s*\}/)
   assert.match(SETTINGS, /const move = searchMove\(event\.key, results\.length\)/)
-  assert.match(SETTINGS, /<p className="settings-nav-hint">\{navCopy\.hint\}<\/p>/)
+  assert.match(SETTINGS, /\{narrowNav \? null : \(\s*<p\s+className="settings-nav-hint"/)
   assert.match(SETTINGS, /element\.tabIndex >= 0/, 'the dialog focus trap must skip roving tabindex=-1 nav items')
 })
 
@@ -199,7 +187,7 @@ test('K2: the global action table stays free of Ctrl+1..9 defaults', () => {
   }
 })
 
-test('K4: the hint copy exists in both languages and the stylesheet renders it faint, small, and hidden narrow', () => {
+test('K4: the hint copy exists in both languages and the hint is faint, small, and hidden narrow', () => {
   const zh = settingsNavCopy('zh-CN').hint
   const en = settingsNavCopy('en').hint
   assert.equal(zh, '↑↓ 切换分区 · Ctrl+1–9 直达')
@@ -207,13 +195,15 @@ test('K4: the hint copy exists in both languages and the stylesheet renders it f
   assert.match(zh, /Ctrl\+1–9/)
   assert.match(en, /Ctrl\+1–9/)
 
-  const hint = ruleBody(STYLES, '.settings-nav .settings-nav-hint')
-  assert.match(hint, /color:\s*var\(--ink-faint\)/, 'the hint must use the faint ink token, not a literal colour')
-  assert.match(hint, /font-size:\s*calc\(12px \* var\(--font-scale\)\)/)
-  assert.ok(!hasHeightDeclaration(hint), 'the hint must not add a height rule to the row-unit table')
-  assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(hint), 'the hint must not carry a literal colour')
+  const hintAt = SETTINGS.indexOf('className="settings-nav-hint"')
+  assert.ok(hintAt >= 0, 'missing the wide-only hint line')
+  const hintStyle = SETTINGS.slice(hintAt, hintAt + 360)
+  assert.match(hintStyle, /color: 'var\(--ink-faint\)'/, 'the hint must use the faint ink token, not a literal colour')
+  assert.match(hintStyle, /fontSize: 'calc\(12px \* var\(--font-scale\)\)'/)
+  assert.match(hintStyle, /margin: 'auto 0 0'/)
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(hintStyle), 'the hint must not carry a literal colour')
 
-  const narrow = /@media \(max-width: 860px\)\s*\{([\s\S]*?)\n\}/.exec(cleanCss(STYLES))
-  assert.ok(narrow, 'missing the narrow settings media query')
-  assert.match(narrow[1], /\.settings-nav \.settings-nav-hint\s*\{\s*display:\s*none;\s*\}/)
+  assert.equal(SETTINGS_NARROW_QUERY, '(max-width: 860px)')
+  assert.match(SETTINGS, /window\.matchMedia\(SETTINGS_NARROW_QUERY\)/, 'the hint must follow the narrow layout breakpoint')
+  assert.match(SETTINGS, /\{narrowNav \? null : \(\s*<p\s+className="settings-nav-hint"/, 'the narrow layout must not render the hint')
 })

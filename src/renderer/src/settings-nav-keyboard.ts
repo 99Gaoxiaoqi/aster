@@ -11,6 +11,9 @@
 
 export type NavPlatform = 'mac' | 'other'
 
+/** The narrow settings breakpoint, matching the stylesheet's max-width: 860px layout swap. */
+export const SETTINGS_NARROW_QUERY = '(max-width: 860px)'
+
 export interface NavKeyEvent {
   readonly key: string
   readonly ctrlKey: boolean
