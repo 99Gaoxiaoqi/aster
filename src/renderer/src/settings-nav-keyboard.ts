@@ -72,13 +72,16 @@ export const navDigitFromEvent = (event: NavKeyEvent): number | null => {
 /** Whether a focus target is a text/choice control whose keys belong to it. */
 export const isEditableTarget = (target: unknown): boolean => {
   if (target === null || typeof target !== 'object') return false
-  const element = target as { tagName?: unknown; isContentEditable?: unknown; closest?: unknown }
+  const element = target as {
+    tagName?: unknown
+    isContentEditable?: unknown
+    closest?: (selector: string) => unknown
+  }
   const tag = typeof element.tagName === 'string' ? element.tagName.toUpperCase() : ''
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
   if (element.isContentEditable === true) return true
   if (typeof element.closest === 'function') {
-    const closest = element.closest as (selector: string) => unknown
-    return closest('[contenteditable=""], [contenteditable="true"]') !== null
+    return element.closest('[contenteditable=""], [contenteditable="true"]') !== null
   }
   return false
 }
@@ -89,9 +92,9 @@ export const isEditableTarget = (target: unknown): boolean => {
  */
 export const isNestedSurface = (target: unknown, settingsDialog: unknown): boolean => {
   if (target === null || typeof target !== 'object') return false
-  const closest = (target as { closest?: unknown }).closest
-  if (typeof closest !== 'function') return false
-  const nested = (closest as (selector: string) => unknown)('[role="dialog"], dialog[open]')
+  const element = target as { closest?: (selector: string) => unknown }
+  if (typeof element.closest !== 'function') return false
+  const nested = element.closest('[role="dialog"], dialog[open]')
   return nested !== null && nested !== undefined && nested !== settingsDialog
 }
 

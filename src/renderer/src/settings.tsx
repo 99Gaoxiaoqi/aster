@@ -82,7 +82,12 @@ const FOCUSABLE_SELECTOR =
 /** The focusable controls currently painted in the dialog: the hidden half of the wide/narrow nav pair is skipped. */
 const focusableIn = (dialog: HTMLElement): HTMLElement[] =>
   Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (element) => element.getClientRects().length > 0 && window.getComputedStyle(element).visibility !== 'hidden'
+    (element) =>
+      // A roving list keeps its non-current items out of the Tab order with tabindex="-1"; the
+      // selector above matches them through `button:not([disabled])`, so the trap has to read it too.
+      element.tabIndex >= 0 &&
+      element.getClientRects().length > 0 &&
+      window.getComputedStyle(element).visibility !== 'hidden'
   )
 
 /** Percentages within the range the store accepts; picking one cannot produce an out-of-range value. */

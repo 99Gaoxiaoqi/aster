@@ -90,15 +90,48 @@ test('K2: text fields, contenteditable and nested dialogs are exempt; a plain bu
   assert.equal(isEditableTarget({ tagName: 'textarea' }), true)
   assert.equal(isEditableTarget({ tagName: 'select' }), true)
   assert.equal(isEditableTarget({ tagName: 'DIV', isContentEditable: true }), true)
-  assert.equal(isEditableTarget({ tagName: 'SPAN', closest: (selector: string) => (selector.includes('contenteditable') ? {} : null) }), true)
-  assert.equal(isEditableTarget({ tagName: 'BUTTON', isContentEditable: false, closest: () => null }), false)
+  const contentEditableTarget = {
+    tagName: 'SPAN',
+    closest(this: unknown, selector: string) {
+      assert.equal(this, contentEditableTarget, 'closest must be invoked on the target element')
+      return selector.includes('contenteditable') ? {} : null
+    }
+  }
+  assert.equal(isEditableTarget(contentEditableTarget), true)
+  const plainButton = {
+    tagName: 'BUTTON',
+    isContentEditable: false,
+    closest(this: unknown) {
+      assert.equal(this, plainButton, 'closest must be invoked on the target element')
+      return null
+    }
+  }
+  assert.equal(isEditableTarget(plainButton), false)
   assert.equal(isEditableTarget(null), false)
 
   const settingsDialog = { id: 'settings' }
   const nestedDialog = { id: 'nested' }
-  assert.equal(isNestedSurface({ closest: () => nestedDialog }, settingsDialog), true)
-  assert.equal(isNestedSurface({ closest: () => settingsDialog }, settingsDialog), false)
-  assert.equal(isNestedSurface({ closest: () => null }, settingsDialog), false)
+  const nestedTarget = {
+    closest(this: unknown, _selector: string) {
+      assert.equal(this, nestedTarget, 'closest must be invoked on the target element')
+      return nestedDialog
+    }
+  }
+  const settingsTarget = {
+    closest(this: unknown, _selector: string) {
+      assert.equal(this, settingsTarget, 'closest must be invoked on the target element')
+      return settingsDialog
+    }
+  }
+  const plainTarget = {
+    closest(this: unknown, _selector: string) {
+      assert.equal(this, plainTarget, 'closest must be invoked on the target element')
+      return null
+    }
+  }
+  assert.equal(isNestedSurface(nestedTarget, settingsDialog), true)
+  assert.equal(isNestedSurface(settingsTarget, settingsDialog), false)
+  assert.equal(isNestedSurface(plainTarget, settingsDialog), false)
   assert.equal(isNestedSurface(null, settingsDialog), false)
 })
 
@@ -134,6 +167,7 @@ test('K1/K3/K4 wiring: roving tabindex, aria-keyshortcuts, search and list handl
   assert.match(SETTINGS, /if \(move\.kind === 'search'\) \{\s*searchRef\.current\?\.focus\(\)\s*return\s*\}/)
   assert.match(SETTINGS, /const move = searchMove\(event\.key, results\.length\)/)
   assert.match(SETTINGS, /<p className="settings-nav-hint">\{navCopy\.hint\}<\/p>/)
+  assert.match(SETTINGS, /element\.tabIndex >= 0/, 'the dialog focus trap must skip roving tabindex=-1 nav items')
 })
 
 test('K2 wiring: the dialog-local Ctrl+1..9 handler lives in the settings dialog and announces through settings-live', () => {
