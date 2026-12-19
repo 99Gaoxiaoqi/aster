@@ -85,13 +85,13 @@ export function ProxySettings(): ReactElement {
         </>
       ) : null}
       {pac ? (
-        <label className="field">
+        <label className="field field-wide">
           <span>{text(zh, 'PAC 地址', 'PAC URL')}</span>
           <input aria-label={text(zh, 'PAC 地址', 'PAC URL')} disabled={busy} value={draft.pacUrl} onChange={(event) => update({ pacUrl: event.target.value })} />
         </label>
       ) : null}
       {fixed ? (
-        <label className="field">
+        <label className="field field-wide">
           <span>{text(zh, '跳过以下主机', 'Bypass hosts')}</span>
           <input aria-label={text(zh, '代理跳过列表', 'Proxy bypass')} disabled={busy} value={draft.bypass} onChange={(event) => update({ bypass: event.target.value })} />
         </label>

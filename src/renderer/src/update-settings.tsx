@@ -56,7 +56,7 @@ export function UpdateSettings(): ReactElement {
         <span className="settings-value">{version === '' ? t('update.reading') : version}</span>
       </div>
 
-      <label className="field">
+      <label className="field field-wide">
         <span title={t('update.feedHint')}>{t('update.feed')}</span>
         <input onChange={(event) => setFeed(event.target.value)} spellCheck={false} type="url" value={feed} />
       </label>

@@ -85,14 +85,16 @@
   --control-hover:    #0000001f;
   --control-press:    #00000029;
   --control-disabled: 0.4;
-  /* Two shadows, one layer each: --shadow-soft is the edge of a card that sits on the page,
-     --shadow-deep the edge of a layer that floats over it (menus, popovers, dialogs). A rule
-     names one of these tokens rather than typing a blur radius of its own. */
+  /* Two shadows: --shadow-soft is the edge of a card that sits on the page, --shadow-deep the lift of
+     a layer that floats over it (menus, popovers, dialogs). A rule names one of these tokens rather
+     than typing a blur radius of its own. The floating lift is two layers - a tight contact edge and
+     a wide soft falloff - so a white dialog still reads as raised over a white page. */
   --shadow-ink: #000000;
   --shadow-soft:
     0 1px 2px color-mix(in oklab, var(--shadow-ink) 6%, transparent);
   --shadow-deep:
-    0 2px 8px color-mix(in oklab, var(--shadow-ink) 12%, transparent);
+    0 1px 3px color-mix(in oklab, var(--shadow-ink) 8%, transparent),
+    0 8px 24px color-mix(in oklab, var(--shadow-ink) 14%, transparent);
   --scrim:        #000000a6;
   --scrim-top:    #ffffffd9;
 
@@ -177,7 +179,9 @@
    works in both themes and neither theme has its own copy of the
    layout. Contrast was measured for every ink/surface pair before the
    numbers were chosen; the lowest is --ink-faint on --surface-raised at
-   4.75:1, above AA for body text.
+   4.66:1, above AA for body text. The elevated surface sits a clear step
+   above the pane ground (1.35:1) and the border ladder mirrors the light
+   card's steps (separator 1.32, border 1.50, border-strong 1.75 on it).
    ------------------------------------------------------------------ */
 [data-theme='dark'] {
   color-scheme: dark;
@@ -189,19 +193,19 @@
 
   --surface:           #16202e;
   --surface-secondary: #1b2431;
-  --surface-raised:    #24303f;
+  --surface-raised:    #2b3a4b;
   --plate:             #0d1626;
   --header-surface:    #131d2c;
   --control-track:     #334155;
   --status-online:     #60a5fa;
 
-  --border:        #33404f;
-  --border-strong: #41505f;
-  --separator:     #2b3646;
+  --border:        #445466;
+  --border-strong: #4e5e72;
+  --separator:     #3d4c5e;
 
   --ink:       #ededed;
-  --ink-muted: #b4b4b4;   /* 6.45:1 on --surface-raised and 13.35:1 on --surface; neutral grey, no hue. */
-  --ink-faint: #9a9a9a;   /* 4.75:1 on --surface-raised and 5.83:1 on --surface; a placeholder, not body text. */
+  --ink-muted: #b4b4b4;   /* 5.60:1 on --surface-raised, 7.54:1 on --surface-secondary and 7.91:1 on --surface; neutral grey, no hue. */
+  --ink-faint: #a4a4a4;   /* 4.66:1 on --surface-raised and 6.58:1 on --surface; a placeholder, not body text. */
 
   --accent:      #4ba3ff;
   --accent-ink:  #08131f;   /* 7.11:1 on the accent - the light theme's 3.68:1 white is not repeated here. */
@@ -232,13 +236,14 @@
   --control-rest:     #ffffff14;
   --control-hover:    #ffffff1f;
   --control-press:    #ffffff29;
-  /* The same two shadows, a step deeper: black on a dark page loses its edge, so the
-     single layer carries a little more weight. */
+  /* The same two shadows, a step deeper: black on a dark page loses its edge, so each layer
+     carries a little more weight - still the contact edge plus the wide falloff. */
   --shadow-ink: #000000;
   --shadow-soft:
     0 1px 2px color-mix(in oklab, var(--shadow-ink) 30%, transparent);
   --shadow-deep:
-    0 4px 12px color-mix(in oklab, var(--shadow-ink) 35%, transparent);
+    0 1px 3px color-mix(in oklab, var(--shadow-ink) 30%, transparent),
+    0 8px 24px color-mix(in oklab, var(--shadow-ink) 40%, transparent);
   --scrim:        #000000b3;
   --scrim-top:    #161e2ad9;
 
@@ -1319,8 +1324,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .agent-readonly-note { margin: 0 0 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.4; }
 .composer {
   display: grid;
-  /* One track that can fall below the widest child's min-content: a nowrap hint or a long model
-     name must make its own row shrink, not widen the card and push the send button out. */
+  /* One track that can fall below the widest child's min-content: a long model name must make its
+     own row shrink, not widen the card and push the send button out. */
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 16px;
@@ -1354,7 +1359,7 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .composer-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .composer-submit { display: flex; align-items: center; gap: 8px; flex: none; }
-.hint { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.hint { color: var(--ink-faint); font-size: calc(12px * var(--font-scale)); flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 /* One height for both: the round send and the stop pill sit on the same baseline as the model pill. */
 .send, .stop {
   height: 28px; padding: 0 12px;
@@ -1628,8 +1633,10 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 
 /* The chord reads as a key, not as a sentence: monospace inside the 34px ghost button. */
 .key-capture { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 400; }
-/* Recording a shortcut is a state, not a sentence: the armed key wears the action wash and edge. */
-.key-capture[data-armed='true'] { background: var(--accent-wash); border-color: var(--accent); }
+/* Recording a shortcut is a state, not a sentence: the armed key wears the action wash and edge.
+   The selector names both classes so it ties with `.ghost:hover:not(:disabled)` on specificity and,
+   sitting later in the file, keeps the wash while the pointer is still over the button. */
+.ghost.key-capture[data-armed='true'] { background: var(--accent-wash); border-color: var(--accent); }
 .key-reset { color: var(--accent); border-color: transparent; }
 
 /* Clearing rows: one per kind, stacked, because each one carries a sentence about its cost. */
@@ -2982,8 +2989,8 @@ a:focus-visible,
 
    Rows follow the shape a settings row reads in: the sentence on the left, the control at the right
    end, whitespace between rows. The card is the unit a section's controls belong to - a surface step
-   on the pane, with no border and no shadow; "which control belongs to which sentence" is answered by
-   position and spacing, not by a frame.
+   on the pane with a 1px separator edge, and no shadow; the edge is what keeps a white card on a
+   near-white pane (1.10:1) and a dark card on its pane (1.35:1) legible as one shape.
 
    Tokens are the existing ones - surface, separator, wash, accent-wash, radius - not a new palette. */
 .settings-dialog {
@@ -3097,6 +3104,7 @@ a:focus-visible,
 }
 .settings-card {
   padding: 12px 16px;
+  border: 1px solid var(--separator);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
 }
@@ -3124,6 +3132,10 @@ a:focus-visible,
   width: 100%; height: 36px;
 }
 .settings-pane .field > button { grid-column: 2; justify-self: end; }
+/* URL and path rows: a 240px control column clips a host or a feed address, so the control takes the
+   wider share of the row and never drops under 360px. Narrow screens stack it full width below. */
+.settings-pane .field.field-wide { grid-template-columns: minmax(0, 1fr) minmax(360px, 2fr); }
+.settings-pane .field.field-wide > input { min-width: 360px; }
 /* A field that holds two controls on one value - the provider's model list and its editable id - needs a
    row each: the rule above puts every `> input` / `> select` in one cell, which is right for a single
    control and an overlap for two. `row-gap: 8px` is the only space between them; neither control carries
@@ -3147,8 +3159,8 @@ a:focus-visible,
 .settings-card > :last-child { margin-bottom: 0; }
 
 /* A status line is data ("not the default browser"), not a sentence explaining the page. It sits at
-   the same 12px tier as a hint but is allowed to wrap: the one-line ellipsis on `.hint` exists for
-   toolbar chrome and would cut a refusal in half. */
+   the same 12px tier as a hint but keeps its own 1.5 line-height: a hint wraps mid-sentence, a
+   refusal reads as a block and is never cut in half. */
 .settings-dialog .settings-status {
   margin: 8px 0 0;
   color: var(--ink-muted);
@@ -3222,7 +3234,10 @@ a:focus-visible,
   .settings-nav-list { display: none; }
   .settings-nav .settings-nav-select { display: block; width: auto; flex: 1; }
   .settings-nav .settings-search { flex: 1; width: auto; }
-  .settings-pane .field { grid-template-columns: minmax(0, 1fr) minmax(0, 180px); column-gap: 16px; }
+  .settings-pane .field { grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr); column-gap: 16px; }
+  /* Narrow URL/path rows put the control on its own line, full width, so no host or placeholder clips. */
+  .settings-pane .field.field-wide { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  .settings-pane .field.field-wide > input { grid-column: 1; grid-row: 2; min-width: 0; }
   /* Narrow: the select already names the current pane, so the wide heading would repeat it. */
   .settings-pane-head { display: none; }
 }

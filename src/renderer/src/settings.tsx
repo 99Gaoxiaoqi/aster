@@ -295,7 +295,7 @@ function AppearancePane(): ReactElement {
         </select>
       </label>
 
-      <label className="field">
+      <label className="field field-wide">
         <span title={t('settings.newTabHint')}>{t('settings.newTab')}</span>
         <input
           aria-label={t('settings.newTab')}
@@ -311,7 +311,7 @@ function AppearancePane(): ReactElement {
         />
       </label>
 
-      <label className="field">
+      <label className="field field-wide">
         <span>{t('settings.homepage')}</span>
         <input
           aria-label={t('settings.homepage')}

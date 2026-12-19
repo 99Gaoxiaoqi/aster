@@ -113,7 +113,7 @@ export function ProviderSettings(): ReactElement {
     <section aria-label={t('settings.agentSection')} className="provider-section">
       <h3>{t('settings.agentSection')}</h3>
 
-      <label className="field">
+      <label className="field field-wide">
         <span>{t('provider.baseUrl')}</span>
         <input onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" value={baseUrl} />
       </label>

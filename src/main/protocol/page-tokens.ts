@@ -65,13 +65,13 @@ export const PAGE_TOKENS = `
       --backboard: #0d1420;
       --surface: #16202e;
       --surface-secondary: #1b2431;
-      --surface-raised: #24303f;
-      --border: #33404f;
-      --border-strong: #41505f;
-      --separator: #2b3646;
+      --surface-raised: #2b3a4b;
+      --border: #445466;
+      --border-strong: #4e5e72;
+      --separator: #3d4c5e;
       --ink: #ededed;
       --ink-muted: #b4b4b4;
-      --ink-faint: #9a9a9a;
+      --ink-faint: #a4a4a4;
       --accent: #4ba3ff;
       --accent-ink: #08131f;
       --accent-wash: #4ba3ff1f;
