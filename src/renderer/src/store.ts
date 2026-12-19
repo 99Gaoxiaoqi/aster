@@ -66,9 +66,12 @@ interface ShellStore {
   settingsOpen: boolean
   /** The Settings section another surface asked for; consumed by the page when it opens. */
   settingsSection: string | null
-  /** Opens Settings on one section in the same update, so it cannot paint the old pane first. */
-  openSettings: (section?: string) => void
+  /** The settings row another surface asked for; cleared when applied, dismissed, or overridden. */
+  settingsAnchor: string | null
+  /** Opens Settings on one section (and optional row) in the same update, so it cannot paint the old pane first. */
+  openSettings: (section?: string, anchor?: string) => void
   consumeSettingsSection: () => string | null
+  clearSettingsAnchor: () => void
   /**
    * How many overlays that are not store flags are covering the page right now.
    *
@@ -244,6 +247,7 @@ export const useShell = create<ShellStore>((set, get) => ({
   splitId: null,
   settingsOpen: false,
   settingsSection: null,
+  settingsAnchor: null,
   coveringPage: 0,
   coverPage: (add) => set((state) => ({ coveringPage: Math.max(0, state.coveringPage + (add ? 1 : -1)) })),
   firstRunOpen: false,
@@ -324,13 +328,20 @@ export const useShell = create<ShellStore>((set, get) => ({
   },
   clearSkillRunRequest: (id) =>
     set((state) => (state.skillRunRequest?.id === id ? { skillRunRequest: null } : {})),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-  openSettings: (section) => set({ settingsOpen: true, settingsSection: section ?? null }),
+  setSettingsOpen: (settingsOpen) =>
+    set(settingsOpen ? { settingsOpen: true } : { settingsOpen: false, settingsAnchor: null }),
+  openSettings: (section, anchor) =>
+    set({
+      settingsOpen: true,
+      settingsSection: section ?? null,
+      settingsAnchor: anchor ?? null
+    }),
   consumeSettingsSection: () => {
     const section = get().settingsSection
     if (section !== null) set({ settingsSection: null })
     return section
   },
+  clearSettingsAnchor: () => set((state) => (state.settingsAnchor === null ? {} : { settingsAnchor: null })),
   setFirstRunOpen: (firstRunOpen) => set({ firstRunOpen }),
   setExtensionPromptOpen: (extensionPromptOpen) => set({ extensionPromptOpen }),
   setFindOpen: (findOpen) => set({ findOpen }),

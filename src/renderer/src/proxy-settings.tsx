@@ -72,7 +72,7 @@ export function ProxySettings(): ReactElement {
   const fixed = draft.mode === 'fixed'
   const pac = draft.mode === 'pac'
   return (
-    <section aria-label={text(zh, '代理', 'Proxy')} className="provider-section">
+    <section aria-label={text(zh, '代理', 'Proxy')} data-settings-anchor="browsing.proxy" className="provider-section">
       <h3>{text(zh, '代理', 'Proxy')}</h3>
       <p className="settings-status">{text(zh, '代理适用于浏览器、网页和 agent 的网络请求。', 'Applies to browser pages and the agent network requests.')}</p>
       <div className="field">
