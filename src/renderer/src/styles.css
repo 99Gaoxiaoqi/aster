@@ -1324,8 +1324,8 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .agent-readonly-note { margin: 0 0 8px; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); line-height: 1.4; }
 .composer {
   display: grid;
-  /* One track that can fall below the widest child's min-content: a nowrap hint or a long model
-     name must make its own row shrink, not widen the card and push the send button out. */
+  /* One track that can fall below the widest child's min-content: a long model name must make its
+     own row shrink, not widen the card and push the send button out. */
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 16px;
@@ -3159,8 +3159,8 @@ a:focus-visible,
 .settings-card > :last-child { margin-bottom: 0; }
 
 /* A status line is data ("not the default browser"), not a sentence explaining the page. It sits at
-   the same 12px tier as a hint but is allowed to wrap: the one-line ellipsis on `.hint` exists for
-   toolbar chrome and would cut a refusal in half. */
+   the same 12px tier as a hint but keeps its own 1.5 line-height: a hint wraps mid-sentence, a
+   refusal reads as a block and is never cut in half. */
 .settings-dialog .settings-status {
   margin: 8px 0 0;
   color: var(--ink-muted);
