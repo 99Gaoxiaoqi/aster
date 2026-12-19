@@ -195,7 +195,12 @@ export function ImportPanel({ onImported, finish }: ImportPanelProps): ReactElem
 
   return (
     <div style={{ display: 'grid', gap: 8 }}>
-      {busy === 'sources' ? <p style={small}>{t('import.readingSources')}</p> : null}
+      {busy === 'sources' ? (
+        <p className="settings-loading" role="status">
+          <span className="settings-spinner" aria-hidden="true" />
+          <span>{t('import.readingSources')}</span>
+        </p>
+      ) : null}
       {busy === 'idle' && sources.length === 0 ? <p style={small}>{t('import.sourcesEmpty')}</p> : null}
 
       {sources.length > 0 ? (

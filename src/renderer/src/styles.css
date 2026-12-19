@@ -2880,6 +2880,8 @@ a:focus-visible,
     background-color: var(--accent-wash) !important;
     outline-color: var(--accent-line) !important;
   }
+  /* B7 loading progress: a still, visible ring instead of a spinning one. */
+  .settings-spinner { animation: none !important; }
   .quit-warning-fill {
     animation: none !important;
     transform: scaleX(1);
@@ -3037,6 +3039,37 @@ a:focus-visible,
 .settings-nav .settings-nav-item[aria-current='page'] .settings-nav-count { color: var(--accent); }
 /* The one empty state lives on the right, where the pane would have been; the nav simply empties. */
 .settings-empty { margin: 0; padding: 32px 0; text-align: center; }
+/* B7: every settings card's empty state shares this skeleton: icon, title, one sentence, optional
+   single primary action. Width + aspect-ratio keeps the spinner off the height-rule gate. */
+.settings-empty-state {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 24px 16px;
+  text-align: center;
+}
+.settings-empty-state-icon { display: inline-flex; color: var(--ink-muted); }
+.settings-empty-state .settings-empty-state-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: calc(15px * var(--font-scale)); font-weight: 600;
+}
+.settings-empty-state .settings-empty-state-body {
+  margin: 0; max-width: 360px;
+  color: var(--ink-muted);
+  font-size: calc(13px * var(--font-scale)); line-height: 1.6;
+}
+.settings-empty-state-action { margin-top: 8px; }
+.settings-loading {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: calc(12px * var(--font-scale));
+}
+.settings-spinner {
+  flex: none; width: 16px; aspect-ratio: 1;
+  border: 2px solid var(--separator); border-top-color: var(--accent); border-radius: 50%;
+  animation: settings-spin var(--motion-hold) linear infinite;
+}
+@keyframes settings-spin { to { transform: rotate(360deg); } }
 /* The row a search found is washed with the accent so the eye lands on it, not on the pane heading
    above it. Paint-only properties; the class is removed by the jump's timer. */
 .settings-row-hit {

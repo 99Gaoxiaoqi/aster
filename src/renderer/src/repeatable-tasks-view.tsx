@@ -9,10 +9,13 @@
  */
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
+import { Repeat } from 'lucide-react'
 
 import type { RepeatableScheduleSpec, RepeatableTaskRow } from '../../shared/ipc'
 import { fillRepeatableCopy, repeatableTasksCopy } from './copy/repeatable-tasks'
+import { settingsB7Copy } from './copy/settings-b7'
 import { describeNext, describeSpec, parseScheduleText, type NextLabel } from './schedule-text'
+import { SettingsEmptyState } from './settings-empty-state'
 import { useShell } from './store'
 import { useLanguage, useTranslate } from './use-i18n'
 
@@ -28,7 +31,9 @@ const scheduleSentence = (
 
 export function RepeatableTasksView(): ReactElement {
   const t = useTranslate()
-  const k = repeatableTasksCopy(useLanguage())
+  const language = useLanguage()
+  const k = repeatableTasksCopy(language)
+  const copy = settingsB7Copy(language)
   const [tasks, setTasks] = useState<RepeatableTaskRow[]>([])
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
@@ -173,7 +178,13 @@ export function RepeatableTasksView(): ReactElement {
       {reason ? <p className="skills-status">{reason}</p> : null}
       {notice ? <p className="chat-error" role="alert">{notice}</p> : null}
       {!read ? <p className="skills-status">{k.reading}</p> : null}
-      {read && tasks.length === 0 ? <p className="skills-empty">{k.empty}</p> : null}
+      {read && tasks.length === 0 ? (
+        <SettingsEmptyState
+          icon={<Repeat size={24} strokeWidth={1.75} />}
+          title={k.empty}
+          body={copy.repeatableBody}
+        />
+      ) : null}
 
       {tasks.length > 0 ? (
         <ul className="skills-list">

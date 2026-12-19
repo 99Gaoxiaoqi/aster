@@ -7,10 +7,13 @@
  */
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
+import { LogIn } from 'lucide-react'
 
 import type { SignInRow } from '../../shared/signins'
+import { settingsB7Copy } from './copy/settings-b7'
 import { describeAge } from './relative-time'
-import { useTranslate } from './use-i18n'
+import { SettingsEmptyState } from './settings-empty-state'
+import { useLanguage, useTranslate } from './use-i18n'
 
 const STATE_KEY = {
   signedIn: 'signins.state.signedIn',
@@ -21,6 +24,7 @@ const STATE_KEY = {
 
 export function SignInsSettings(): ReactElement {
   const t = useTranslate()
+  const copy = settingsB7Copy(useLanguage())
   const [rows, setRows] = useState<SignInRow[]>([])
   const [read, setRead] = useState(false)
   const [notice, setNotice] = useState('')
@@ -59,17 +63,30 @@ export function SignInsSettings(): ReactElement {
   return (
     <section aria-label={t('signins.section')} className="signins-view">
       <h3>{t('signins.section')}</h3>
-      <button
-        className="ghost"
-        disabled={busy === '*'}
-        onClick={() => act('*', () => window.aster.signins.check())}
-        type="button"
-      >
-        {busy === '*' ? t('signins.checking') : t('signins.checkAll')}
-      </button>
+      {read && rows.length === 0 ? null : (
+        <button
+          className="ghost"
+          disabled={busy === '*'}
+          onClick={() => act('*', () => window.aster.signins.check())}
+          type="button"
+        >
+          {busy === '*' ? t('signins.checking') : t('signins.checkAll')}
+        </button>
+      )}
 
       {!read ? <p className="signins-status">{t('signins.reading')}</p> : null}
-      {read && rows.length === 0 ? <p className="signins-empty">{t('signins.empty')}</p> : null}
+      {read && rows.length === 0 ? (
+        <SettingsEmptyState
+          icon={<LogIn size={24} strokeWidth={1.75} />}
+          title={copy.signinsTitle}
+          body={t('signins.empty')}
+          action={{
+            label: busy === '*' ? t('signins.checking') : t('signins.checkAll'),
+            onClick: () => act('*', () => window.aster.signins.check()),
+            disabled: busy === '*'
+          }}
+        />
+      ) : null}
 
       <ul className="signins-list">
         {rows.map((row) => (

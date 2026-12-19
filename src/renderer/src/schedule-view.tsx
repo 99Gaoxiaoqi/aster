@@ -19,12 +19,15 @@
  */
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
+import { Clock } from 'lucide-react'
 
 import type { ScheduledTaskRow } from '../../shared/ipc'
+import { settingsB7Copy } from './copy/settings-b7'
+import { SettingsEmptyState } from './settings-empty-state'
 import { useShell } from './store'
 import { describeNext, describeSpec, parseScheduleText, type NextLabel } from './schedule-text'
 import { undoOrReport } from './undo'
-import { useTranslate } from './use-i18n'
+import { useLanguage, useTranslate } from './use-i18n'
 
 /** A spec sentence with its numeric weekday replaced by this language's day name. */
 const scheduleSentence = (t: (key: string, params?: Record<string, string | number>) => string, label: NextLabel): string => {
@@ -35,6 +38,7 @@ const scheduleSentence = (t: (key: string, params?: Record<string, string | numb
 
 export function ScheduleView(): ReactElement {
   const t = useTranslate()
+  const copy = settingsB7Copy(useLanguage())
   const [tasks, setTasks] = useState<ScheduledTaskRow[]>([])
   const [text, setText] = useState('')
   const [reason, setReason] = useState('')
@@ -150,7 +154,13 @@ export function ScheduleView(): ReactElement {
       {reason ? <p className="skills-status">{reason}</p> : null}
       {notice ? <p className="chat-error" role="alert">{notice}</p> : null}
       {!read ? <p className="skills-status">{t('schedule.reading')}</p> : null}
-      {read && tasks.length === 0 ? <p className="skills-empty">{t('schedule.empty')}</p> : null}
+      {read && tasks.length === 0 ? (
+        <SettingsEmptyState
+          icon={<Clock size={24} strokeWidth={1.75} />}
+          title={t('schedule.empty')}
+          body={copy.scheduleBody}
+        />
+      ) : null}
 
       {tasks.length > 0 ? (
         <ul className="skills-list">
