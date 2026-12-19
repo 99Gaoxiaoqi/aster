@@ -3225,6 +3225,97 @@ a:focus-visible,
   justify-self: end;
 }
 
+/* C1 (#254): controls grow with the text-size setting. `--ui-scale` floors at 1, so the 80% and 90%
+   choices keep the 100% box instead of shrinking a control below its label. The rules set
+   `min-height`/`min-width` rather than `height`: the 100% sizes above stay the single height
+   declaration the row-unit table reads, and min-height takes over only when the scale is above 1.
+   Every base is the size the control already has at 100%, so nothing moves at rest. */
+.settings-dialog { --ui-scale: max(1, var(--font-scale)); }
+.settings-dialog .ghost,
+.settings-dialog .primary,
+.settings-dialog .field-control { min-height: calc(34px * var(--ui-scale)); }
+.settings-dialog .settings-nav .settings-search,
+.settings-dialog .settings-nav .settings-nav-item,
+.settings-dialog .settings-nav .settings-nav-select { min-height: calc(36px * var(--ui-scale)); }
+.settings-dialog .settings-pane .field { min-height: calc(64px * var(--ui-scale)); }
+/* The control column is sized for the longest select option in either language: en "A new, empty
+   Profile (recommended)" is 213px at 100% plus 24px padding and a 20px arrow, so 264px leaves ~5px.
+   It grows with the same factor as the text (130% -> 343.2, 140% -> 369.6). The clamp keeps the
+   label column at least 40px on a forced 200% run (528px would otherwise overflow the narrow row);
+   field-wide keeps its own 1fr/2fr split. */
+.settings-dialog .settings-pane .field:not(.field-wide) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(calc(264px * var(--ui-scale)), calc(100% - 72px)));
+}
+/* Once the control column has grown, a label or hint word can be wider than what is left of the row;
+   breaking it keeps the text in its own column instead of running under the control. */
+.settings-dialog .settings-pane .field > span,
+.settings-dialog .settings-pane .field > small { overflow-wrap: anywhere; }
+/* Button labels stay on one line so a flex row lets the path beside them take the shrink instead of
+   wrapping a two-character label into a box too short for it. profiles-danger keeps its own wrap. */
+.settings-dialog .ghost:not(.profiles-danger),
+.settings-dialog .primary,
+.settings-dialog .field-control { white-space: nowrap; }
+.settings-dialog .settings-pane .field > input,
+.settings-dialog .settings-pane .field > select { min-height: calc(36px * var(--ui-scale)); }
+/* After the field rule, which also matches a checkbox that is a direct child of a row. */
+.settings-dialog .settings-pane .field > input[type='checkbox'],
+.settings-dialog .settings-pane .field > input[type='radio'],
+.settings-dialog .settings-pane input[type='checkbox'],
+.settings-dialog .settings-pane input[type='radio'] {
+  min-height: calc(16px * var(--ui-scale)); min-width: calc(16px * var(--ui-scale));
+}
+.settings-dialog .settings-pane .field > textarea { min-height: calc(88px * var(--ui-scale)); }
+.settings-dialog .key-list li { min-height: calc(58px * var(--ui-scale)); }
+/* The switch's geometry is written in px around a 36x20 track; every offset scales with the same
+   factor so the knob stays inside the track and the "on" position keeps its 16px travel. */
+.settings-dialog .switch-hit { width: calc(36px * var(--ui-scale)); min-height: calc(20px * var(--ui-scale)); }
+.settings-dialog .switch { inset: calc(-12px * var(--ui-scale)) calc(-4px * var(--ui-scale)); }
+.settings-dialog .switch::before { inset: calc(12px * var(--ui-scale)) calc(4px * var(--ui-scale)); }
+.settings-dialog .switch-knob {
+  top: calc(14px * var(--ui-scale)); left: calc(6px * var(--ui-scale));
+  width: calc(14px * var(--ui-scale)); min-height: calc(14px * var(--ui-scale));
+}
+.settings-dialog .switch.on .switch-knob { transform: translateX(calc(16px * var(--ui-scale))); }
+
+/* C2 (#254): the right pane keeps a scroll-edge cue and a wider scrollbar target. The shell holds
+   the scroll box and the two fades as siblings, so the fades sit above the scrolling cards without
+   being scrolled by them; the top/bottom rules fade the page colour over the content and stop 14px
+   short of the right edge, the widest the scrollbar's track gets on hover. Visibility is the data attribute on each
+   overlay: shown only while more content hides past that edge. The opacity change is a composited
+   transition on the motion vocabulary, and the one reduced-motion block collapses it to 1ms. */
+.settings-panes-shell {
+  position: relative;
+  display: flex; flex-direction: column;
+  flex: 1 1 auto; min-height: 0;
+}
+.settings-panes-shell > .settings-panes { flex: 1 1 auto; }
+/* The fade follows the scroller as a positioned sibling, so it paints above the pane's content
+   without a z-index: the settings dialog already hides the page, and staying z-index-free keeps it
+   out of the page-layers table the gate reads. */
+.settings-scroll-fade {
+  position: absolute; left: 0; right: 14px;
+  padding-top: 24px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.settings-scroll-fade-top { top: 0; background: linear-gradient(to bottom, var(--surface-secondary), transparent); }
+.settings-scroll-fade-bottom { bottom: 0; background: linear-gradient(to top, var(--surface-secondary), transparent); }
+.settings-scroll-fade[data-visible='true'] { opacity: 1; }
+/* The pane's scrollbar: a 10px track whose thumb is a 4px bar at rest (3px transparent border,
+   content-box clip). While the pointer is over the pane the track grows to 14px and the same 3px
+   inset leaves an 8px thumb - 4px at rest, 8px on hover - and the thumb steps up to the stronger
+   border token. Chromium recomputes the track width on the container's :hover; the thumb border
+   itself is fixed, which is why the widening is carried by the track. */
+.settings-panes::-webkit-scrollbar { width: 10px; }
+.settings-panes::-webkit-scrollbar-thumb {
+  background: var(--hover-strong); border: 3px solid transparent;
+  border-radius: var(--radius-lg); background-clip: content-box;
+}
+.settings-panes:hover::-webkit-scrollbar { width: 14px; }
+.settings-panes:hover::-webkit-scrollbar-thumb,
+.settings-panes::-webkit-scrollbar-thumb:hover { background-color: var(--border-strong); }
+
 @media (max-width: 860px) {
   .settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-nav {
@@ -3235,6 +3326,12 @@ a:focus-visible,
   .settings-nav .settings-nav-select { display: block; width: auto; flex: 1; }
   .settings-nav .settings-search { flex: 1; width: auto; }
   .settings-pane .field { grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr); column-gap: 16px; }
+  /* Same column as the wide layout, with the label column taking the rest (16px gap, so the clamp
+     leaves at least 40px for the label); at 100% the row is 258/264, and the clamp only bites on the
+     forced 200% run (528px would overflow the 538px row by 6px). */
+  .settings-dialog .settings-pane .field:not(.field-wide) {
+    grid-template-columns: minmax(0, 1fr) minmax(min(calc(264px * var(--ui-scale)), calc(100% - 56px)), 1fr);
+  }
   /* Narrow URL/path rows put the control on its own line, full width, so no host or placeholder clips. */
   .settings-pane .field.field-wide { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .settings-pane .field.field-wide > input { grid-column: 1; grid-row: 2; min-width: 0; }

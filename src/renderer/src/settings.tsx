@@ -600,6 +600,8 @@ export function SettingsPage(): ReactElement | null {
   const [jumpTick, setJumpTick] = useState(0)
   /** Rows read from the mounted pane, so dynamic rows and current control values are searchable too. */
   const [liveRows, setLiveRows] = useState<ReadonlyMap<string, readonly string[]>>(new Map())
+  /** Which edges of the panes box still hide content: drives the top/bottom scroll fades (C2). */
+  const [scrollEdges, setScrollEdges] = useState({ top: false, bottom: false })
   // Another surface (the composer's 「管理引擎…」) can ask for a section. Applied in a layout effect so
   // the dialog's first painted frame is already on that pane, not the one it last showed.
   const consumeSettingsSection = useShell((state) => state.consumeSettingsSection)
@@ -746,6 +748,33 @@ export function SettingsPage(): ReactElement | null {
     return () => {
       cancelled = true
       for (const timer of timers) window.clearTimeout(timer)
+    }
+  }, [open, current])
+
+  // C2 (#254): the panes box shows a fade at each edge that still hides content. Both flags are read
+  // from the box itself - on scroll, when the box resizes, and when the mounted pane's height changes
+  // (rows arrive from the main process after the first frame) - so a short pane shows neither edge
+  // and a scrolled pane shows only the edge it is moving away from. The 1px slack keeps fractional
+  // scroll offsets at 130/140% text size from lighting an edge that is already at rest.
+  useEffect(() => {
+    if (!open) return
+    const root = panesRef.current
+    if (root === null) return
+    const measure = (): void => {
+      const room = root.scrollHeight - root.clientHeight
+      const top = root.scrollTop > 1
+      const bottom = room - root.scrollTop > 1
+      setScrollEdges((previous) => (previous.top === top && previous.bottom === bottom ? previous : { top, bottom }))
+    }
+    measure()
+    root.addEventListener('scroll', measure, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    const content = root.firstElementChild
+    if (content !== null) observer.observe(content)
+    return () => {
+      root.removeEventListener('scroll', measure)
+      observer.disconnect()
     }
   }, [open, current])
 
@@ -929,21 +958,34 @@ export function SettingsPage(): ReactElement | null {
                 <h2 className="settings-pane-title">{t(currentPane.label)}</h2>
               </div>
             )}
-            <div
-              aria-label={currentPane === undefined ? undefined : t(currentPane.label)}
-              className="settings-panes"
-              ref={panesRef}
-              role={currentPane === undefined ? undefined : 'region'}
-            >
-              {currentPane === undefined ? (
-                <p className="hint settings-empty">{t('settings.noMatches')}</p>
-              ) : (
-                // Keyed: each pane mounts afresh as it is chosen, so its data is read now rather than
-                // whenever the surface was first opened.
-                <div className="settings-pane" key={currentPane.id}>
-                  <currentPane.Pane />
-                </div>
-              )}
+            <div className="settings-panes-shell">
+              <div
+                aria-label={currentPane === undefined ? undefined : t(currentPane.label)}
+                className="settings-panes"
+                ref={panesRef}
+                role={currentPane === undefined ? undefined : 'region'}
+              >
+                {currentPane === undefined ? (
+                  <p className="hint settings-empty">{t('settings.noMatches')}</p>
+                ) : (
+                  // Keyed: each pane mounts afresh as it is chosen, so its data is read now rather than
+                  // whenever the surface was first opened.
+                  <div className="settings-pane" key={currentPane.id}>
+                    <currentPane.Pane />
+                  </div>
+                )}
+              </div>
+              {/* The two scroll-edge fades. aria-hidden: decoration, the scroll position carries the state. */}
+              <div
+                aria-hidden="true"
+                className="settings-scroll-fade settings-scroll-fade-top"
+                data-visible={scrollEdges.top ? 'true' : 'false'}
+              />
+              <div
+                aria-hidden="true"
+                className="settings-scroll-fade settings-scroll-fade-bottom"
+                data-visible={scrollEdges.bottom ? 'true' : 'false'}
+              />
             </div>
           </div>
         </div>
