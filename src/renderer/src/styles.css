@@ -999,6 +999,14 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
    only source of colour here. */
 .adblock-settings { display: flex; flex-direction: column; gap: var(--row-gap); padding: 16px 0; }
 .adblock-row { display: flex; align-items: center; gap: var(--row-gap); font-size: calc(13px * var(--font-scale)); }
+.adblock-lists { display: flex; flex-direction: column; gap: var(--row-gap); }
+.adblock-sub-row { flex-wrap: wrap; }
+.adblock-sub-label { display: flex; align-items: center; gap: var(--row-gap); min-width: 0; }
+.adblock-sub-label[data-disabled='true'] { color: var(--ink-muted); }
+.adblock-list-status { overflow-wrap: anywhere; }
+.adblock-failure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--row-gap); color: var(--danger-text); font-size: calc(12px * var(--font-scale)); }
+.adblock-refresh { display: flex; align-items: center; }
+.adblock-summary { overflow-wrap: anywhere; }
 .adblock-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .adblock-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .adblock-item { display: flex; align-items: center; justify-content: space-between; gap: var(--row-gap); padding: 8px; border-radius: var(--radius-sm); color: var(--ink); font-size: calc(12px * var(--font-scale)); }
