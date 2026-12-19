@@ -255,11 +255,11 @@ export function RemoteSettings(): ReactElement {
 
           {state.enabled ? (
             <>
-              <label className="field">
+              <label className="field field-wide">
                 <span>{t('remote.publicUrl')}</span>
                 <input readOnly value={state.publicUrl ?? t('remote.publicUrlWaiting')} />
               </label>
-              <label className="field">
+              <label className="field field-wide">
                 <span>{t('remote.localUrl')}</span>
                 <input readOnly value={state.localUrl ?? t('remote.notRunning')} />
               </label>
@@ -395,7 +395,7 @@ export function RemoteSettings(): ReactElement {
 
           {tunnel === 'named' ? (
             <>
-              <label className="field">
+              <label className="field field-wide">
                 <span>{t('remote.hostname')}</span>
                 <input
                   disabled={state.enabled || busy}

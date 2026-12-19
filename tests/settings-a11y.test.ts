@@ -98,9 +98,16 @@ test('B10: shortcut buttons name their action and current key, and armed is a vi
   assert.match(source, /if \(event\.key === 'Escape'\) \{\n\s+setArmed\(null\)/)
 
   const css = read('src/renderer/src/styles.css')
-  const armed = rule(css, ".key-capture[data-armed='true']")
+  const armed = rule(css, ".ghost.key-capture[data-armed='true']")
   assert.match(armed, /background:\s*var\(--accent-wash\)/)
   assert.match(armed, /border-color:\s*var\(--accent\)/)
+  // The armed wash has to survive a pointer that is still resting on the button: the hover rule is
+  // (0,3,0), so the armed selector names both classes to tie it and must sit after it in the file.
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const hoverAt = clean.indexOf('.ghost:hover:not(:disabled)')
+  const armedAt = clean.indexOf(".ghost.key-capture[data-armed='true']")
+  assert.ok(hoverAt >= 0, 'the ghost hover rule is gone')
+  assert.ok(armedAt > hoverAt, 'the armed rule sits before the ghost hover rule and loses the wash on hover')
 })
 
 test('B12: the wide right column names the current pane in an h2, and narrow hides it', () => {
