@@ -110,7 +110,7 @@ test('B10: shortcut buttons name their action and current key, and armed is a vi
   assert.ok(armedAt > hoverAt, 'the armed rule sits before the ghost hover rule and loses the wash on hover')
 })
 
-test('B12: the wide right column names the current pane in an h2, and narrow hides it', () => {
+test('B12: the right column names the current pane in an h2 on both wide and narrow layouts', () => {
   const settings = read('src/renderer/src/settings.tsx')
   assert.match(settings, /className="settings-main"/)
   assert.match(settings, /<h2 className="settings-pane-title">\{t\(currentPane\.label\)\}<\/h2>/)
@@ -127,8 +127,9 @@ test('B12: the wide right column names the current pane in an h2, and narrow hid
   assert.ok(!/(?:^|[;\s])height\s*:/.test(title), 'the pane title must not add a height rule')
   const narrow = /@media \(max-width: 860px\)\s*\{([\s\S]*?)\n\}/.exec(css)
   assert.ok(narrow, 'missing the narrow settings media query')
-  // Narrow: the wide heading is hidden (the nav select already names the pane), while the header
-  // row stays visible as the action line carrying the page reset button (#257).
-  assert.match(narrow[1], /\.settings-pane-title\s*\{\s*display:\s*none;\s*\}/)
+  // Narrow: the heading stays as one compact visible line beside the page reset action (#260).
+  assert.match(narrow[1], /\.settings-pane-title\s*\{\s*display:\s*block;/)
+  assert.ok(!/\.settings-pane-title\s*\{[^}]*display:\s*none/.test(narrow[1]), 'narrow must not hide the pane name')
   assert.match(narrow[1], /\.settings-pane-head\s*\{[^}]*display:\s*flex/)
+  assert.match(narrow[1], /\.settings-pane-head-row\s*\{[^}]*justify-content:\s*space-between/)
 })

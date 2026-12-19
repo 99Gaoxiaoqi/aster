@@ -10,12 +10,94 @@ import {
   type RemoteTunnel
 } from '../../shared/remote'
 import { useLanguage, useTranslate } from './use-i18n'
-import { fillRemoteCopy, remoteKeysCopy } from './copy/remote-keys'
+import { fillRemoteCopy, remoteKeysCopy, type RemoteKeysCopy } from './copy/remote-keys'
 import { readableError } from './surface-error'
 
 interface ProfileRow {
   id: string
   name: string
+}
+
+type Translate = (key: string, params?: Record<string, string | number>) => string
+
+export interface RemoteTunnelGroupProps {
+  enabled: boolean
+  busy: boolean
+  tunnel: RemoteTunnel
+  hostname: string
+  tunnelToken: string
+  hasTunnelToken: boolean
+  copy: RemoteKeysCopy
+  t: Translate
+  onTunnel: (value: RemoteTunnel) => void
+  onHostname: (value: string) => void
+  onToken: (value: string) => void
+  onSave: () => void
+}
+
+/**
+ * The tunnel settings under the remote-access switch. They are configured before the switch is
+ * turned on and locked while it runs, so the hint above them says which state the group is in and
+ * is wired to the whole group with aria-describedby.
+ */
+export function RemoteTunnelGroup({
+  enabled,
+  busy,
+  tunnel,
+  hostname,
+  tunnelToken,
+  hasTunnelToken,
+  copy,
+  t,
+  onTunnel,
+  onHostname,
+  onToken,
+  onSave
+}: RemoteTunnelGroupProps): ReactElement {
+  return (
+    <div className="remote-tunnel-group" role="group" aria-describedby="remote-tunnel-hint">
+      <p id="remote-tunnel-hint" className="profiles-status remote-tunnel-hint">
+        {enabled ? copy.tunnelHintOn : copy.tunnelHintOff}
+      </p>
+      <label className="field">
+        <span>{t('remote.tunnel')}</span>
+        <select disabled={enabled || busy} onChange={(event) => onTunnel(event.target.value === 'named' ? 'named' : 'quick')} value={tunnel}>
+          <option value="quick">{t('remote.tunnelQuick')}</option>
+          <option value="named">{t('remote.tunnelNamed')}</option>
+        </select>
+      </label>
+
+      {tunnel === 'named' ? (
+        <>
+          <label className="field field-wide">
+            <span>{t('remote.hostname')}</span>
+            <input
+              disabled={enabled || busy}
+              onChange={(event) => onHostname(event.target.value)}
+              placeholder="aster.example.com"
+              value={hostname}
+            />
+          </label>
+          <label className="field">
+            <span>{t('remote.token')}</span>
+            <input
+              disabled={enabled || busy}
+              onChange={(event) => onToken(event.target.value)}
+              placeholder={hasTunnelToken ? t('remote.tokenSaved') : ''}
+              type="password"
+              value={tunnelToken}
+            />
+          </label>
+        </>
+      ) : null}
+
+      {!enabled ? (
+        <button className="primary" disabled={busy} onClick={onSave} type="button">
+          {t('remote.save')}
+        </button>
+      ) : null}
+    </div>
+  )
 }
 
 /**
@@ -381,47 +463,20 @@ export function RemoteSettings(): ReactElement {
             </>
           ) : null}
 
-          <label className="field">
-            <span>{t('remote.tunnel')}</span>
-            <select
-              disabled={state.enabled || busy}
-              onChange={(event) => setTunnel(event.target.value === 'named' ? 'named' : 'quick')}
-              value={tunnel}
-            >
-              <option value="quick">{t('remote.tunnelQuick')}</option>
-              <option value="named">{t('remote.tunnelNamed')}</option>
-            </select>
-          </label>
-
-          {tunnel === 'named' ? (
-            <>
-              <label className="field field-wide">
-                <span>{t('remote.hostname')}</span>
-                <input
-                  disabled={state.enabled || busy}
-                  onChange={(event) => setHostname(event.target.value)}
-                  placeholder="aster.example.com"
-                  value={hostname}
-                />
-              </label>
-              <label className="field">
-                <span>{t('remote.token')}</span>
-                <input
-                  disabled={state.enabled || busy}
-                  onChange={(event) => setTunnelToken(event.target.value)}
-                  placeholder={state.hasTunnelToken ? t('remote.tokenSaved') : ''}
-                  type="password"
-                  value={tunnelToken}
-                />
-              </label>
-            </>
-          ) : null}
-
-          {!state.enabled ? (
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => void run(async () => {
+          <RemoteTunnelGroup
+            enabled={state.enabled}
+            busy={busy}
+            tunnel={tunnel}
+            hostname={hostname}
+            tunnelToken={tunnelToken}
+            hasTunnelToken={state.hasTunnelToken}
+            copy={k}
+            t={t}
+            onTunnel={setTunnel}
+            onHostname={setHostname}
+            onToken={setTunnelToken}
+            onSave={() =>
+              void run(async () => {
                 const next = await window.aster.remote.setTunnel({
                   tunnel,
                   hostname,
@@ -429,12 +484,9 @@ export function RemoteSettings(): ReactElement {
                 })
                 setTunnelToken('')
                 return next
-              })}
-              type="button"
-            >
-              {t('remote.save')}
-            </button>
-          ) : null}
+              })
+            }
+          />
 
           <label className="field">
             <span>{t('remote.autoOffLabel')}</span>

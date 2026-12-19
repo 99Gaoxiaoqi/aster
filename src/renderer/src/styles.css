@@ -1456,8 +1456,16 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
   border: 1px solid var(--separator);
   opacity: 1;
 }
-/* Standalone settings inputs carry the `.field` skin at the 34px button box they stand beside in a
-   row: profile name, site exception, remote key, skills filter. */
+/* A disabled ghost (e.g. Save key while nothing changed) keeps its label readable too: opacity .4
+   over the card left it at 2.01:1 light / 2.14:1 dark (#259 recheck). Full opacity, faint ink and the
+   separator edge, the same token language as the disabled primary. */
+.ghost:disabled {
+  color: var(--ink-faint);
+  border-color: var(--separator);
+  opacity: 1;
+}
+/* Standalone inputs carry the `.field` skin at the 34px button box they stand beside outside the
+   settings pane; inside it the rule below lifts them to the pane's 36px field height. */
 .field-control {
   flex: 1; min-width: 0;
   border: 1px solid var(--separator);
@@ -2070,6 +2078,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); margi
 .remote-keys { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
 .remote-key-row { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--separator); border-radius: var(--radius-sm); }
 .remote-key-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.remote-tunnel-group { display: flex; flex-direction: column; gap: var(--row-gap); }
+.remote-tunnel-group > .primary { align-self: flex-start; }
 .remote-code { margin: 8px 0 0; padding: 8px; overflow-x: auto; border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--surface-secondary); color: var(--ink-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: calc(12px * var(--font-scale)); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Hover preview for a tab. Positioned by the component; the card only styles itself. */
@@ -3083,8 +3093,8 @@ a:focus-visible,
 .settings-reset-page { flex: none; }
 /* A focused page-reset button that just became a no-op keeps focus with aria-disabled (native
    disabled would drop focus to body); it looks and behaves disabled until focus leaves. */
-.settings-reset-page[aria-disabled='true'] { cursor: not-allowed; opacity: var(--control-disabled); }
-.settings-reset-page[aria-disabled='true']:hover { color: var(--ink-muted); }
+.settings-reset-page[aria-disabled='true'] { cursor: not-allowed; color: var(--ink-faint); opacity: 1; }
+.settings-reset-page[aria-disabled='true']:hover { color: var(--ink-faint); }
 .settings-reset-page[aria-disabled='true']:hover,
 .settings-reset-page[aria-disabled='true']:active { background: transparent; }
 /* The one polite live region for reset announcements; clipped without display:none so screen
@@ -3177,6 +3187,7 @@ a:focus-visible,
   grid-column: 2; grid-row: 1 / span 2;
   width: 100%; height: 36px;
 }
+.settings-pane .field-control { height: 36px; }
 .settings-pane .field > button { grid-column: 2; justify-self: end; }
 /* URL and path rows: a 240px control column clips a host or a feed address, so the control takes the
    wider share of the row and never drops under 360px. Narrow screens stack it full width below. */
@@ -3278,8 +3289,8 @@ a:focus-visible,
    Every base is the size the control already has at 100%, so nothing moves at rest. */
 .settings-dialog { --ui-scale: max(1, var(--font-scale)); }
 .settings-dialog .ghost,
-.settings-dialog .primary,
-.settings-dialog .field-control { min-height: calc(34px * var(--ui-scale)); }
+.settings-dialog .primary { min-height: calc(34px * var(--ui-scale)); }
+.settings-dialog .field-control { min-height: calc(36px * var(--ui-scale)); }
 .settings-dialog .settings-nav .settings-search,
 .settings-dialog .settings-nav .settings-nav-item,
 .settings-dialog .settings-nav .settings-nav-select { min-height: calc(36px * var(--ui-scale)); }
@@ -3407,11 +3418,11 @@ a:focus-visible,
   /* Narrow URL/path rows put the control on its own line, full width, so no host or placeholder clips. */
   .settings-pane .field.field-wide { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .settings-pane .field.field-wide > input { grid-column: 1; grid-row: 2; min-width: 0; }
-  /* Narrow: the select already names the current pane, so the wide heading is hidden; the header
-     row stays as the action line for the page reset button. */
-  .settings-pane-head { display: flex; justify-content: flex-end; padding: 12px 24px 0; }
-  .settings-pane-head-row { justify-content: flex-end; }
-  .settings-pane-title { display: none; }
+  /* Narrow: one compact line names the current pane beside the page reset action, so the heading
+     stays visible without taking the content column or wrapping. */
+  .settings-pane-head { display: flex; padding: 12px 24px 0; }
+  .settings-pane-head-row { justify-content: space-between; gap: 12px; }
+  .settings-pane-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Deviated rows keep the 264px control column and give the reset icon its own 28px track: 8px
      gaps leave 124px for the label at 140% and 150px at 130% (700px window). */
   .settings-dialog .settings-pane .field:not(.field-wide):has(> .field-reset) {

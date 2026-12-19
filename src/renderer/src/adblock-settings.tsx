@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
+import { ShieldOff } from 'lucide-react'
 
+import { SettingsEmptyState } from './settings-empty-state'
 import { useLanguage, useTranslate } from './use-i18n'
 
 import {
@@ -180,17 +182,24 @@ export function AdblockSettingsView({
         </button>
       </div>
 
-      <ul className="adblock-list">
-        {state.allowlist.map((site) => (
-          <li key={site} className="adblock-item">
-            <span>{site}</span>
-            <button type="button" className="ghost" onClick={() => onRemoveSite(site)}>
-              {t('adblock.remove')}
-            </button>
-          </li>
-        ))}
-        {state.allowlist.length === 0 ? <li className="adblock-empty">{t('adblock.noExceptions')}</li> : null}
-      </ul>
+      {state.allowlist.length === 0 ? (
+        <SettingsEmptyState
+          icon={<ShieldOff size={24} strokeWidth={1.75} />}
+          title={t('adblock.noExceptions')}
+          body={copy.exceptionsBody}
+        />
+      ) : (
+        <ul className="adblock-list">
+          {state.allowlist.map((site) => (
+            <li key={site} className="adblock-item">
+              <span>{site}</span>
+              <button type="button" className="ghost" onClick={() => onRemoveSite(site)}>
+                {t('adblock.remove')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {notice !== '' ? <p className="chat-error" role="alert">{notice}</p> : null}
     </section>

@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
+import { EyeOff } from 'lucide-react'
 
-import { useTranslate } from './use-i18n'
+import { settingsB7Copy } from './copy/settings-b7'
+import { SettingsEmptyState } from './settings-empty-state'
+import { useLanguage, useTranslate } from './use-i18n'
 
 /**
  * The sites where the selection bar's eye button was used.
@@ -12,6 +15,7 @@ import { useTranslate } from './use-i18n'
  */
 export function SelectionSettings(): ReactElement | null {
   const t = useTranslate()
+  const copy = settingsB7Copy(useLanguage())
   const [sites, setSites] = useState<string[]>([])
 
   useEffect(() => {
@@ -31,7 +35,11 @@ export function SelectionSettings(): ReactElement | null {
     return (
       <div className="field-block">
         <h3>{t('settings.hiddenSites')}</h3>
-        <p className="settings-status">{t('settings.hiddenSitesEmpty')}</p>
+        <SettingsEmptyState
+          icon={<EyeOff size={24} strokeWidth={1.75} />}
+          title={copy.hiddenSitesTitle}
+          body={copy.hiddenSitesBody}
+        />
       </div>
     )
   }
