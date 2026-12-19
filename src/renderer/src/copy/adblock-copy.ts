@@ -18,6 +18,8 @@ export interface AdblockCopy {
   failureSummary: string
   /** Per-row last-updated line. */
   listUpdated: string
+  /** Empty-state sentence under the site-exceptions heading. */
+  exceptionsBody: string
 }
 
 const zh: AdblockCopy = {
@@ -26,7 +28,8 @@ const zh: AdblockCopy = {
   retry: '重试',
   rowFailed: '上次刷新失败 · 仍在用旧副本',
   failureSummary: '{count} 个列表上次刷新失败',
-  listUpdated: '更新于 {date}'
+  listUpdated: '更新于 {date}',
+  exceptionsBody: '在广告拦截开启时，为站点添加例外，让它不再被拦截。'
 }
 
 const en: AdblockCopy = {
@@ -35,7 +38,8 @@ const en: AdblockCopy = {
   retry: 'Retry',
   rowFailed: 'Last refresh failed · still using the previous copy',
   failureSummary: '{count} list(s) failed to refresh last time',
-  listUpdated: 'Updated {date}'
+  listUpdated: 'Updated {date}',
+  exceptionsBody: 'Add an exception for a site to let it through while ad blocking is on.'
 }
 
 export const adblockCopy = (language: AdblockCopyLanguage = 'zh-CN'): AdblockCopy =>

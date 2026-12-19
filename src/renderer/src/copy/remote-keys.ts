@@ -30,6 +30,10 @@ export interface RemoteKeysCopy {
   rotateAll: string
   rotateHint: string
   copyFailed: string
+  /** Shown above the tunnel group while remote access is off: settings save locally and apply when on. */
+  tunnelHintOff: string
+  /** Shown above the locked tunnel group while remote access is on. */
+  tunnelHintOn: string
 }
 
 const zh: RemoteKeysCopy = {
@@ -56,7 +60,9 @@ const zh: RemoteKeysCopy = {
   revokeFailed: '吊销失败：{detail}',
   rotateAll: '重置所有密钥',
   rotateHint: '让所有设备上的旧密钥立即失效，并生成一把新密钥。',
-  copyFailed: '复制失败'
+  copyFailed: '复制失败',
+  tunnelHintOff: '远程访问未开启。这里的设置会保存在本机，打开开关后生效。',
+  tunnelHintOn: '远程访问已开启。更改隧道设置需先关闭远程访问。'
 }
 
 const en: RemoteKeysCopy = {
@@ -83,7 +89,9 @@ const en: RemoteKeysCopy = {
   revokeFailed: 'Could not revoke the key: {detail}',
   rotateAll: 'Reset all keys',
   rotateHint: 'Invalidates every old key on every device and makes one new key.',
-  copyFailed: 'Copy failed'
+  copyFailed: 'Copy failed',
+  tunnelHintOff: 'Remote access is off. These settings are saved on this computer and take effect when you turn it on.',
+  tunnelHintOn: 'Remote access is on. Turn it off first to change the tunnel settings.'
 }
 
 export const remoteKeysCopy = (language: RemoteKeysLanguage = 'zh-CN'): RemoteKeysCopy => (language === 'en' ? en : zh)

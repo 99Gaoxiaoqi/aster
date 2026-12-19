@@ -53,7 +53,7 @@ const ROW_UNITS: Record<string, string[]> = {
   '.settings-nav': ['.settings-search', '.settings-nav-item', '.settings-nav-select'],
   // A settings row's control is 32px, not the 37px dialog default: the row is a label and a control
   // on one line, and the taller default would make every description sit beside a stretched field.
-  '.settings-pane': ['.field > input', '.field > select'],
+  '.settings-pane': ['.field > input', '.field > select', '.field-control'],
 };
 
 /**
