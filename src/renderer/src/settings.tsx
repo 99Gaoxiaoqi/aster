@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ReactElement, ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode } from 'react'
 import { Compass, Clock, Keyboard, Puzzle, Settings2, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import { useShell } from './store'
 import { setLanguageSetting, useLanguage, useTranslate } from './use-i18n'
@@ -31,9 +31,19 @@ import { ScheduleView } from './schedule-view'
 import { RepeatableTasksView } from './repeatable-tasks-view'
 import { openSkillsPage } from './open-skills-page'
 import { settingsHeadings } from './copy/settings-headings'
+import { settingsNavCopy } from './copy/settings-nav'
 import { SignInsSettings } from './signins-settings'
 import { Toggle, SavedNotice } from './setting-controls'
 import { resolveBestSettingsSection, searchSettingsSections, SETTINGS_ROWS } from './settings-sections'
+import {
+  isEditableTarget,
+  isNestedSurface,
+  navDigitFromEvent,
+  navMove,
+  navPlatform,
+  reservedNavDigits,
+  searchMove
+} from './settings-nav-keyboard'
 import { readableError } from './surface-error'
 import { pageIsDeviated, resetDefaultsOf } from './settings-reset-model'
 import { ResetDefaultButton, SettingsResetProvider, useResetDefaults } from './settings-reset'
@@ -659,6 +669,12 @@ export function SettingsPage(): ReactElement | null {
   const [keyResetAction, setKeyResetAction] = useState<KeyResetAction | null>(null)
   const [announcement, setAnnouncement] = useState<{ seq: number; key: string }>({ seq: 0, key: '' })
   const [headerResetFocused, setHeaderResetFocused] = useState(false)
+  /** Digits Ctrl+1..9 already claimed by an action in the shortcut table; the local jump yields them. */
+  const [reservedDigits, setReservedDigits] = useState<ReadonlySet<number>>(new Set())
+  const navListRef = useRef<HTMLDivElement>(null)
+  const navItemRefs = useRef(new Map<string, HTMLButtonElement>())
+  const searchRef = useRef<HTMLInputElement>(null)
+  const navCopy = settingsNavCopy(language)
   const shellSettings = useShell((state) => state.settings)
   const refreshReset = useCallback(() => setResetVersion((version) => version + 1), [])
   const announce = useCallback(
@@ -717,6 +733,23 @@ export function SettingsPage(): ReactElement | null {
       cancelled = true
     }
   }, [open, current, resetVersion, shellSettings])
+  // Ctrl+1..9 is a dialog-local shortcut, so it only needs the shortcut table while the dialog is
+  // open. Re-read on a pane switch so a rebind made in the Keys pane applies as soon as it is left.
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void window.aster.keybindings
+      .get()
+      .then((state) => {
+        if (cancelled) return
+        const rows = Array.isArray(state?.table) ? state.table : []
+        setReservedDigits(reservedNavDigits(rows, navPlatform()))
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [open, current])
   const isKeysPane = current === 'keys'
   const pageDeviated = current === null || isKeysPane ? false : pageIsDeviated(resetSnapshot, resetTable, current)
   const headerResetDisabled =
@@ -771,6 +804,35 @@ export function SettingsPage(): ReactElement | null {
     doc.startViewTransition(() => {
       flushSync(() => setPane(id))
     })
+  }
+  const focusNav = (id: string): void => {
+    navItemRefs.current.get(id)?.focus()
+  }
+  const onNavKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number, id: string): void => {
+    // K3 wins over K1's wrap on the way up: ArrowUp on the first item leaves the list for the
+    // search field; ArrowDown still wraps from the last item back to the first.
+    const move = navMove(event.key, index, results.length, { firstUpToSearch: true })
+    if (move.kind === 'none') return
+    event.preventDefault()
+    if (move.kind === 'search') {
+      searchRef.current?.focus()
+      return
+    }
+    const target = results[move.index]?.section
+    if (target === undefined || target.id === id) return
+    choosePane(target.id)
+    announce(target.label)
+    focusNav(target.id)
+  }
+  const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    const move = searchMove(event.key, results.length)
+    if (move.kind !== 'focus') return
+    const target = results[move.index]?.section
+    if (target === undefined) return
+    event.preventDefault()
+    choosePane(target.id)
+    announce(target.label)
+    focusNav(target.id)
   }
   const dialogRef = useRef<HTMLDivElement>(null)
   const panesRef = useRef<HTMLDivElement>(null)
@@ -1012,10 +1074,27 @@ export function SettingsPage(): ReactElement | null {
           // Every other dialog in the window closes on Esc; a modal that cannot be dismissed from the
           // keyboard is the one place that rule was missing. Inner editors stop the event, so Esc
           // first cancels the thing being edited and only then closes the page.
-          if (event.key !== 'Escape') return
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            close()
+            return
+          }
+          // K2: Ctrl+1..9 jumps to the Nth visible section while the dialog is open. It is local to
+          // this dialog (not in the global action table), yields to a shortcut the table already
+          // occupies, and stays out of text fields and nested dialogs/editors.
+          const digit = navDigitFromEvent(event)
+          if (digit === null || event.defaultPrevented) return
+          if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
+          if (isNestedSurface(event.target, dialogRef.current)) return
+          if (reservedDigits.has(digit)) return
+          const target = results[digit - 1]?.section
+          if (target === undefined) return
           event.preventDefault()
-          event.stopPropagation()
-          close()
+          const focusInNav = navListRef.current?.contains(document.activeElement) ?? false
+          choosePane(target.id)
+          announce(target.label)
+          if (focusInNav) focusNav(target.id)
         }}
         role="dialog"
       >
@@ -1037,12 +1116,14 @@ export function SettingsPage(): ReactElement | null {
                 setQuery(event.target.value)
                 setPicked(null)
               }}
+              onKeyDown={onSearchKeyDown}
               placeholder={t('settings.search')}
+              ref={searchRef}
               type="search"
               value={query}
             />
-            <div className="settings-nav-list">
-              {results.map((hit) => {
+            <div className="settings-nav-list" ref={navListRef}>
+              {results.map((hit, index) => {
                 const { id, label, Icon } = hit.section
                 const count = Math.max(hit.hits.length, hit.liveHits)
                 const firstRow = hit.hits[0]?.row
@@ -1050,9 +1131,16 @@ export function SettingsPage(): ReactElement | null {
                 return (
                   <button
                     aria-current={id === current ? 'page' : undefined}
+                    aria-keyshortcuts={`Control+${index + 1}`}
                     className="settings-nav-item"
                     key={id}
                     onClick={() => choosePane(id)}
+                    onKeyDown={(event) => onNavKeyDown(event, index, id)}
+                    ref={(node) => {
+                      if (node === null) navItemRefs.current.delete(id)
+                      else navItemRefs.current.set(id, node)
+                    }}
+                    tabIndex={id === current ? 0 : -1}
                     title={needle !== '' ? firstLabel : undefined}
                     type="button"
                   >
@@ -1065,6 +1153,9 @@ export function SettingsPage(): ReactElement | null {
                 )
               })}
             </div>
+            {/* K4: one quiet line under the wide list; the narrow layout swaps the list for the
+                native select, where the arrows already work and this line is hidden. */}
+            <p className="settings-nav-hint">{navCopy.hint}</p>
             {/* Narrow: the same list as one compact control, so the pane keeps the page's width. */}
             <select
               aria-label={t('settings.paneLabel')}
