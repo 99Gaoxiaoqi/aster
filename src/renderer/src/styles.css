@@ -3387,7 +3387,6 @@ a:focus-visible,
     padding: 16px 24px;
   }
   .settings-nav-list { display: none; }
-  .settings-nav .settings-nav-hint { display: none; }
   .settings-nav .settings-nav-select { display: block; width: auto; flex: 1; }
   .settings-nav .settings-search { flex: 1; width: auto; }
   .settings-pane .field { grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr); column-gap: 16px; }
