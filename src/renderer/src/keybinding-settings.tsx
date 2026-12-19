@@ -5,6 +5,7 @@ import type { Bilingual } from '../../shared/actions'
 import { useLanguage, useTranslate } from './use-i18n'
 import { keybindingRowLabel } from './keybinding-labels'
 import { keybindingDisplay } from './keybinding-display'
+import { keyCaptureAriaLabel } from './copy/settings-a11y'
 import { SavedNotice } from './setting-controls'
 
 /**
@@ -129,7 +130,13 @@ export function KeybindingSettings(): ReactElement {
           <li key={row.id}>
             <span className="key-label">{keybindingRowLabel(row, language)}</span>
             <button
+              aria-label={keyCaptureAriaLabel(
+                language,
+                keybindingRowLabel(row, language),
+                keybindingDisplay(row) ?? t('keys.none')
+              )}
               className="ghost key-capture"
+              data-armed={armed === row.id ? 'true' : undefined}
               onBlur={() => setArmed(null)}
               onKeyDown={(event) => {
                 if (armed !== row.id) return

@@ -921,21 +921,30 @@ export function SettingsPage(): ReactElement | null {
             </select>
           </nav>
 
-          <div
-            aria-label={currentPane === undefined ? undefined : t(currentPane.label)}
-            className="settings-panes"
-            ref={panesRef}
-            role={currentPane === undefined ? undefined : 'region'}
-          >
-            {currentPane === undefined ? (
-              <p className="hint settings-empty">{t('settings.noMatches')}</p>
-            ) : (
-              // Keyed: each pane mounts afresh as it is chosen, so its data is read now rather than
-              // whenever the surface was first opened.
-              <div className="settings-pane" key={currentPane.id}>
-                <currentPane.Pane />
+          <div className="settings-main">
+            {/* Wide: the right column names the pane it shows, matching the highlighted nav row. Not an
+                h3 - the card headings own that tier and their per-pane counts are pinned (#249). */}
+            {currentPane === undefined ? null : (
+              <div className="settings-pane-head">
+                <h2 className="settings-pane-title">{t(currentPane.label)}</h2>
               </div>
             )}
+            <div
+              aria-label={currentPane === undefined ? undefined : t(currentPane.label)}
+              className="settings-panes"
+              ref={panesRef}
+              role={currentPane === undefined ? undefined : 'region'}
+            >
+              {currentPane === undefined ? (
+                <p className="hint settings-empty">{t('settings.noMatches')}</p>
+              ) : (
+                // Keyed: each pane mounts afresh as it is chosen, so its data is read now rather than
+                // whenever the surface was first opened.
+                <div className="settings-pane" key={currentPane.id}>
+                  <currentPane.Pane />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
