@@ -3238,11 +3238,13 @@ a:focus-visible,
 .settings-dialog .settings-nav .settings-nav-item,
 .settings-dialog .settings-nav .settings-nav-select { min-height: calc(36px * var(--ui-scale)); }
 .settings-dialog .settings-pane .field { min-height: calc(64px * var(--ui-scale)); }
-/* The 240px control column is sized for 100% text; at larger text sizes the longest select option
-   ("A new, empty Profile (recommended)") would clip inside the box, so the column grows with the
-   same factor. field-wide keeps its own 1fr/2fr split and the narrow block below keeps 1fr/1fr. */
+/* The control column is sized for the longest select option in either language: en "A new, empty
+   Profile (recommended)" is 213px at 100% plus 24px padding and a 20px arrow, so 264px leaves ~5px.
+   It grows with the same factor as the text (130% -> 343.2, 140% -> 369.6). The clamp keeps the
+   label column at least 40px on a forced 200% run (528px would otherwise overflow the narrow row);
+   field-wide keeps its own 1fr/2fr split. */
 .settings-dialog .settings-pane .field:not(.field-wide) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, calc(240px * var(--ui-scale)));
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(calc(264px * var(--ui-scale)), calc(100% - 72px)));
 }
 /* Once the control column has grown, a label or hint word can be wider than what is left of the row;
    breaking it keeps the text in its own column instead of running under the control. */
@@ -3324,10 +3326,11 @@ a:focus-visible,
   .settings-nav .settings-nav-select { display: block; width: auto; flex: 1; }
   .settings-nav .settings-search { flex: 1; width: auto; }
   .settings-pane .field { grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr); column-gap: 16px; }
-  /* At 100% the 235px floor sits under half the row, so the two columns stay even; at 140% and above
-     it lifts the control column just enough for the longest select option to fit. */
+  /* Same column as the wide layout, with the label column taking the rest (16px gap, so the clamp
+     leaves at least 40px for the label); at 100% the row is 258/264, and the clamp only bites on the
+     forced 200% run (528px would overflow the 538px row by 6px). */
   .settings-dialog .settings-pane .field:not(.field-wide) {
-    grid-template-columns: minmax(0, 1fr) minmax(calc(235px * var(--ui-scale)), 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(min(calc(264px * var(--ui-scale)), calc(100% - 56px)), 1fr);
   }
   /* Narrow URL/path rows put the control on its own line, full width, so no host or placeholder clips. */
   .settings-pane .field.field-wide { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }

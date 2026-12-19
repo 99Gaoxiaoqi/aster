@@ -72,18 +72,19 @@ test('C1: one floored scale factor drives every control box, so <=100% never shr
     'the on-position travel must scale with the track or the knob leaves the track'
   )
 
-  // The 240px control column is sized for 100% text; it has to grow with the text or the longest
-  // select option clips inside the box. field-wide keeps its own split, and the narrow block only
-  // lifts the column once the even 1fr/1fr split stops fitting the 235px floor.
+  // The control column is sized for the longest select option (en "A new, empty Profile
+  // (recommended)": 213px at 100% + 24px padding + 20px arrow + 5px) and grows with the text; the
+  // clamp keeps a 40px label column on the forced 200% run so the row never overflows. field-wide
+  // keeps its own split, and the narrow block uses the same floor over a 1fr control column.
   const column = ruleBody(css, '.settings-dialog .settings-pane .field:not(.field-wide)')
-  assert.match(column, /grid-template-columns:\s*minmax\(0, 1fr\) minmax\(0, calc\(240px \* var\(--ui-scale\)\)\)/)
+  assert.match(column, /grid-template-columns:\s*minmax\(0, 1fr\) minmax\(0, min\(calc\(264px \* var\(--ui-scale\)\), calc\(100% - 72px\)\)\)/)
   assert.ok(!hasHeightDeclaration(column), 'the column rule must not add a height declaration')
   const narrow = /@media \(max-width: 860px\)\s*\{([\s\S]*?)\n\}/.exec(clean(css))
   assert.ok(narrow, 'missing the narrow settings media query')
   assert.match(
     narrow[1].replace(/\s+/g, ' '),
-    /\.settings-dialog \.settings-pane \.field:not\(\.field-wide\) \{ grid-template-columns: minmax\(0, 1fr\) minmax\(calc\(235px \* var\(--ui-scale\)\), 1fr\); \}/,
-    'the narrow control column must keep the even split at 100% and grow only when the floor needs it'
+    /\.settings-dialog \.settings-pane \.field:not\(\.field-wide\) \{ grid-template-columns: minmax\(0, 1fr\) minmax\(min\(calc\(264px \* var\(--ui-scale\)\), calc\(100% - 56px\)\), 1fr\); \}/,
+    'the narrow control column must use the same 264px floor and keep the 200% clamp'
   )
   assert.match(
     ruleBody(css, '.settings-dialog .settings-pane .field > span'),
@@ -123,6 +124,22 @@ test('C1: 130% and 140% controls clear the 2.75em floor and 100%/80% stay at 36p
     assert.ok(box >= floor, `${scale * 100}% control is ${box}px, below 2.75em = ${floor}px`)
     assert.ok(box > 36, `${scale * 100}% control must grow past 36px, got ${box}`)
   }
+
+  // Select inner text box: the column minus 1px border each side, 12px padding each side and the
+  // 20px native arrow. The en option is 213px at 100% and scales with the text. 100% now fits too.
+  const option = 213
+  const inner = (column: number): number => column - 46
+  assert.ok(inner(264) >= option, `100% select inner ${inner(264)}px clips the ${option}px option`)
+  for (const scale of [1.3, 1.4]) {
+    const column = 264 * scale
+    const text = option * scale
+    assert.ok(inner(column) >= text, `${scale * 100}% select inner ${inner(column)}px clips the ${text.toFixed(1)}px option`)
+  }
+  // Forced 200% on a 700px window: the row is 538px, the 528px column is clamped to 482px, and the
+  // 436px inner box still holds the 426px option while the label keeps 40px.
+  const clamped = 538 - 56
+  assert.ok(inner(clamped) >= option * 2, `200% clamped inner ${inner(clamped)}px clips the ${option * 2}px option`)
+  assert.equal(538 - clamped - 16, 40, 'the 200% clamp must leave a 40px label column')
 })
 
 test('C2: the fades are siblings of the scroller and their visibility comes from the scroll geometry', () => {
