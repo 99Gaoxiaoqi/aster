@@ -35,6 +35,12 @@ import type {
   ImportSourceInfo
 } from '../../shared/import'
 import type { SearchProviderId, SearchState } from '../../shared/search'
+import type {
+  SettingsBackupApplyResult,
+  SettingsBackupExportResult,
+  SettingsBackupPreviewResult,
+  SettingsBackupUndoResult
+} from '../../shared/settings-backup'
 import type { NewRemoteKey, RemoteState } from '../../shared/remote'
 import type { SignInRow } from '../../shared/signins'
 
@@ -218,6 +224,13 @@ export interface AsterApi {
     resetTable: () => Promise<SettingsResetTable>
     resetKey: (key: string) => Promise<SettingsResetResult | null>
     resetPage: (page: string) => Promise<SettingsResetResult | null>
+  }
+  /** Backup & Restore: export the whitelisted 34 settings, preview/apply an import, undo it. */
+  settingsBackup: {
+    export: () => Promise<SettingsBackupExportResult>
+    preview: () => Promise<SettingsBackupPreviewResult>
+    apply: () => Promise<SettingsBackupApplyResult>
+    undo: () => Promise<SettingsBackupUndoResult>
   }
   /** Settings › Agent › Web search. Keys are write-only: the state says whether one is stored. */
   search: {

@@ -210,6 +210,9 @@ export default function App() {
       else if (event.type === 'settings') {
         setSettings(event.settings)
         setLanguageSetting(event.settings.language ?? 'system')
+        // A settings write this window did not make itself (an imported backup, an undo, another
+        // window's write) still has to repaint theme and scale without waiting for a settings reopen.
+        applyAppearance(event.settings.appearance, document.documentElement, window.matchMedia('(prefers-color-scheme: dark)').matches)
       }
       else if (event.type === 'ux') {
         // A generated page (bookmarks, downloads, activity) cannot show a toast: it has no bridge.
