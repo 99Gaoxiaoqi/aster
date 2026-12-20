@@ -86,10 +86,10 @@ index 67d3be4..b1f2140 100644
                get: invokeExtension2("topSites.get", { noop: true, defaultResponse: [] })
              };
 diff --git a/node_modules/electron-chrome-extensions/dist/cjs/index.js b/node_modules/electron-chrome-extensions/dist/cjs/index.js
-index b4242b0..64002ec 100644
+index a91ca8f..245d2ab 100644
 --- a/node_modules/electron-chrome-extensions/dist/cjs/index.js
 +++ b/node_modules/electron-chrome-extensions/dist/cjs/index.js
-@@ -1738,12 +1738,32 @@ var import_debug7 = __toESM(require("debug"));
+@@ -1743,12 +1743,32 @@ var import_debug7 = __toESM(require("debug"));
  var import_child_process = require("child_process");
  var import_debug6 = __toESM(require("debug"));
  var d6 = (0, import_debug6.default)("electron-chrome-extensions:winreg");
@@ -112,18 +112,18 @@ index b4242b0..64002ec 100644
 +  }
 +  return null;
 +}
- function readRegistryKey(hive, path5, key) {
+ function readRegistryKey(hive, path4, key) {
    if (process.platform !== "win32") {
      return Promise.reject("Unsupported platform");
    }
    return new Promise((resolve, reject) => {
--    const args = ["query", `${hive}\\${path5}`, ...key ? ["/v", key] : []];
+-    const args = ["query", `${hive}\\${path4}`, ...key ? ["/v", key] : []];
 +    // /ve names the default value explicitly; the localized name in the output is never parsed.
-+    const args = ["query", `${hive}\\${path5}`, ...key ? ["/v", key] : ["/ve"]];
++    const args = ["query", `${hive}\\${path4}`, ...key ? ["/v", key] : ["/ve"]];
      d6("reg %s", args.join(" "));
      const child = (0, import_child_process.spawn)("reg", args);
      let output = "";
-@@ -1758,16 +1778,7 @@ function readRegistryKey(hive, path5, key) {
+@@ -1763,16 +1783,7 @@ function readRegistryKey(hive, path4, key) {
        if (code !== 0 || error) {
          return reject(new Error(`Failed to read registry: ${error}`));
        }
@@ -141,7 +141,7 @@ index b4242b0..64002ec 100644
      });
    });
  }
-@@ -1775,7 +1786,10 @@ function readRegistryKey(hive, path5, key) {
+@@ -1780,7 +1791,10 @@ function readRegistryKey(hive, path4, key) {
  // src/browser/api/lib/native-messaging-host.ts
  var d7 = (0, import_debug7.default)("electron-chrome-extensions:nativeMessaging");
  function isValidConfig(config) {
@@ -153,7 +153,7 @@ index b4242b0..64002ec 100644
  }
  async function getConfigSearchPaths(application) {
    const appJson = `${application}.json`;
-@@ -1804,9 +1818,12 @@ async function getConfigSearchPaths(application) {
+@@ -1809,9 +1823,12 @@ async function getConfigSearchPaths(application) {
        ];
        break;
      case "win32": {
@@ -167,7 +167,7 @@ index b4242b0..64002ec 100644
        ])).map((result) => result.status === "fulfilled" ? result.value : void 0).filter(Boolean);
        break;
      }
-@@ -1821,12 +1838,14 @@ async function readNativeMessagingHostConfig(application) {
+@@ -1826,12 +1843,14 @@ async function readNativeMessagingHostConfig(application) {
    for (const filePath of searchPaths) {
      try {
        const data = await import_node_fs2.promises.readFile(filePath);
@@ -183,7 +183,7 @@ index b4242b0..64002ec 100644
        }
      } catch (error) {
        if (error?.code === "ENOENT") {
-@@ -1878,12 +1897,14 @@ var NativeMessagingHost = class {
+@@ -1883,12 +1902,14 @@ var NativeMessagingHost = class {
      const config = await readNativeMessagingHostConfig(application);
      if (!config) {
        d7("launch: unable to find %s for %s", application, extensionId);
@@ -198,7 +198,7 @@ index b4242b0..64002ec 100644
        this.destroy();
        return;
      }
-@@ -1895,6 +1916,7 @@ var NativeMessagingHost = class {
+@@ -1900,6 +1921,7 @@ var NativeMessagingHost = class {
        d7("launch: unable to find %s", config.path, error);
      }
      if (!isFile) {
@@ -206,7 +206,7 @@ index b4242b0..64002ec 100644
        this.destroy();
        return;
      }
-@@ -1908,6 +1930,7 @@ var NativeMessagingHost = class {
+@@ -1913,6 +1935,7 @@ var NativeMessagingHost = class {
      });
      this.process.on("error", (err) => {
        d7("error: %s", err);
