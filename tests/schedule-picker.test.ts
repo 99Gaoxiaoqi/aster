@@ -324,8 +324,18 @@ test('both views use the picker and no renderer view calls parseScheduleText any
   const scheduleView = read('src/renderer/src/schedule-view.tsx')
   const repeatableView = read('src/renderer/src/repeatable-tasks-view.tsx')
   assert.match(scheduleView, /<ScheduleAddRow/)
+  assert.match(
+    scheduleView,
+    /window\.aster\.scheduled\.add\(\{ spec: check\.spec \}\)/,
+    'the scheduled page must send the spec the picker validated'
+  )
   assert.ok(!scheduleView.includes('parseScheduleText'), 'the scheduled page still calls the sentence parser')
   assert.match(repeatableView, /<SchedulePicker/)
+  assert.match(
+    repeatableView,
+    /window\.aster\.repeatable\.save\(\{ name, prompt, schedule: check\.spec \}\)/,
+    'the repeatable card must save the validated spec (null when none)'
+  )
   assert.match(
     repeatableView,
     /useState<ScheduleDraft>\(\(\) => defaultScheduleDraft\('none'\)\)/,
