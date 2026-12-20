@@ -35,10 +35,12 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { judgeReleaseBinary, sha256File } from './lib/runtime-identity.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BUNDLE = path.join(ROOT, 'out', 'main', 'index.js')
 const PACKAGED = path.join(ROOT, 'release', 'win-unpacked', 'resources', 'app.asar')
+const RELEASE_BINARY = path.join(ROOT, 'release', 'win-unpacked', 'Aster.exe')
 const STALE_MINUTES = 30
 
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
@@ -79,6 +81,15 @@ if (packagedVersion !== '') {
     console.error('  a record must describe a build that just happened; run `npm run dist:win` first')
     process.exit(1)
   }
+  const binaryHash = await sha256File(RELEASE_BINARY).catch(() => '')
+  const releaseVerdict = judgeReleaseBinary({ sha256: binaryHash })
+  if (!releaseVerdict.ok) {
+    console.error(`refusing to record ${version}: ${releaseVerdict.message}`)
+    console.error(`  ${path.relative(ROOT, RELEASE_BINARY)}`)
+    console.error('  the packaged Aster.exe must be the pinned Kaze fork electron.exe')
+    process.exit(1)
+  }
+  console.log(`ok   release      [${releaseVerdict.message}]`)
 } else {
   // Fallback guard: no packaged build to read, so fall back to "was anything built recently".
   const ageMinutes = (Date.now() - statSync(BUNDLE).mtimeMs) / 60_000

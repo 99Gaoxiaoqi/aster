@@ -35,7 +35,13 @@ owner 说：**先不验，等项目差不多完成了再一个一个来**。所�
 Chromium 的 client hints——所以 JS 越努力对齐，越像"一个在模仿自己的浏览器"。
 
 **以后看到这条的前提变了要重验**：换回标准 Electron、或那个 fork 停更、或改了任何身份代码。
-`%APPDATA%\aster\runtime.json` 里的 `vendor` 是判据：它非空才代表这条仍然成立。
+
+机器判据有两层：
+
+- `npm run runtime:check` 比对 `node_modules/electron/dist/electron.exe` 的 SHA-256（fork 为 `2c6ce784…`）；stock Electron 即使版本号也是 45.3.0，也会打印 `dev=stock Electron, not identity evidence` 并非零退出。
+- `scripts/record-build.mjs` 在存在 `release/win-unpacked/resources/app.asar` 时，断言 `release/win-unpacked/Aster.exe` 的 SHA-256 等于同一个 fork 哈希；不匹配就拒绝写 build record。
+
+`%APPDATA%\aster\runtime.json` 的 `vendor` 仍可作为运行期诊断（非空说明 `process.versions.kaze` 存在），但它不是安装/打包身份的替代判据。
 
 ## B. 标签与配额
 
