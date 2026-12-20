@@ -17,8 +17,32 @@
  */
 
 import type { WebContents } from 'electron'
+import {
+  clickCommands,
+  hitVerdict,
+  insertTextCommand,
+  isQuietWindow,
+  keyCommands,
+  sameBox,
+  settleLimit,
+  withCdpSession,
+  type BoxLike,
+  type CdpFailure,
+  type HitReport
+} from './cdp-input'
 import { judgeEffect, type NetworkEntryLike, type NetworkSource, type EffectVerdict } from './effect'
-import { INTERACTION_WORLD, actScript, expectScript, observeScript, riskScript, type ActCommand } from './observe-script'
+import {
+  INTERACTION_WORLD,
+  actScript,
+  armClickProbeScript,
+  expectScript,
+  measureScript,
+  observeScript,
+  readClickProbeScript,
+  readbackScript,
+  riskScript,
+  type ActCommand
+} from './observe-script'
 import { RefBook, refProblemMessage, type RefProblem } from './refs'
 
 /** Ceilings from the design's A3. Named here so the tool layer cannot quietly pick a different one. */
@@ -60,9 +84,18 @@ export const withinListBudget = (nodes: readonly ObserveNode[]): ObserveNode[] =
 /** A probe reads attributes only; if it takes longer than this, the renderer is blocked. */
 export const PROBE_TIMEOUT_MS = 3_000
 
-/** How long the page must stay quiet before a window counts as settled, and the window's own ceiling. */
-export const QUIET_SPAN_MS = 300
+/**
+ * How long the page must stay quiet before a window counts as settled, and the window's own ceiling.
+ *
+ * 100 ms and 1000 ms follow Kaze's `settle()` (QUIET_MS / DEFAULT_SETTLE_MS): a quiet page answers sooner,
+ * and a document that is still loading gets the longer 3000 ms ceiling (see `settleLimit`).
+ */
+export const QUIET_SPAN_MS = 100
 export const SETTLE_CEILING_MS = 3_000
+
+/** Stable-box wait: two readings of the same box 40 ms apart, or 700 ms spent (Kaze's resolve loop). */
+export const STABLE_BOX_INTERVAL_MS = 40
+export const STABLE_BOX_MAX_MS = 700
 
 /**
  * What `act` can really take: dispatch (15 s) plus the settle window (3 s).
@@ -119,6 +152,8 @@ export interface ActAnswer {
   readonly ref: string
   readonly action: string
   readonly delivery: 'applied' | 'dispatched' | 'received'
+  /** Which channel carried the action: `'cdp'` is real Chromium input; `'dom'` is still page JS. */
+  readonly method?: 'cdp' | 'dom'
   readonly effect: EffectVerdict['effect']
   readonly settled?: false
   readonly pendingRequests: number
@@ -195,6 +230,55 @@ const readable = (node: ObserveNode): string => {
   const suffix = extras.length > 0 ? ` (${extras.join(' ')})` : ''
   return `[${node.ref}] ${node.role} "${node.name}"${suffix}`
 }
+
+/** The one shape a timed-out `act` returns: no conclusion, and the next step instead of a guess. */
+const timedOutAnswer = (tabId: number, command: Omit<ActCommand, 'generation'>): ActAnswer => ({
+  tabId,
+  ref: command.ref,
+  action: command.action,
+  delivery: 'dispatched',
+  effect: 'unknown',
+  pendingRequests: 0,
+  requestsAfter: { available: false, reason: '工具超时，没拿到页面回执' },
+  timedOut: true,
+  detail: '这次没结论，换个法子（重新观察/缩小范围/问人）'
+})
+
+/** A box that crossed the world boundary as JSON, kept only when all four numbers are real. */
+const boxOf = (value: unknown): BoxLike | null => {
+  if (typeof value !== 'object' || value === null) return null
+  const record = value as Record<string, unknown>
+  const left = record['left']
+  const top = record['top']
+  const width = record['width']
+  const height = record['height']
+  if (typeof left !== 'number' || typeof top !== 'number' || typeof width !== 'number' || typeof height !== 'number') return null
+  return { left, top, width, height }
+}
+
+const hitOf = (value: unknown): HitReport => {
+  if (typeof value !== 'object' || value === null) return { kind: 'none', blocker: null }
+  const record = value as Record<string, unknown>
+  const kind = record['kind']
+  const blocker = typeof record['blocker'] === 'string' ? record['blocker'] : null
+  if (kind === 'target' || kind === 'other' || kind === 'none') return { kind, blocker }
+  return { kind: 'none', blocker: null }
+}
+
+const pointOfAnswer = (answer: PageAnswer): { x: number; y: number } | null => {
+  const x = answer.x
+  const y = answer.y
+  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null
+  return { x, y }
+}
+
+/** A debugger failure is a refusal of the action, never a reason to fall back to script events. */
+const cdpFailureAnswer = (outcome: CdpFailure): PageAnswer => ({
+  ok: false,
+  problem: 'debugger-unavailable',
+  stage: outcome.stage,
+  detail: outcome.detail
+})
 
 /**
  * One tab's interaction state.
@@ -383,19 +467,10 @@ export class Interaction {
       ACT_TIMEOUT_MS
     )
     if (settled.timedOut || settled.value === undefined) {
-      return {
-        tabId,
-        ref: command.ref,
-        action: command.action,
-        delivery: 'dispatched',
-        effect: 'unknown',
-        pendingRequests: 0,
-        requestsAfter: { available: false, reason: '工具超时，没拿到页面回执' },
-        timedOut: true,
-        detail: '这次没结论，换个法子（重新观察/缩小范围/问人）'
-      }
+      return timedOutAnswer(tabId, command)
     }
     const answer = settled.value
+    if (answer.timedOut === true) return timedOutAnswer(tabId, command)
     if (answer.ok !== true) {
       const problem = typeof answer.problem === 'string' ? answer.problem : 'removed'
       // Three refusals come from the page rather than from the reference book, and each says something
@@ -407,6 +482,28 @@ export class Interaction {
       if (problem === 'no-option') {
         const options = typeof answer.actual === 'string' ? `可选：${answer.actual}` : '没有读到可选值'
         throw new Error(`下拉框里没有 ${JSON.stringify(command.value ?? '')} 这个选项。${options}`)
+      }
+      if (problem === 'blocked') {
+        const blocker = typeof answer.blocker === 'string' ? answer.blocker : '另一个元素'
+        throw new Error(`点不到 ${command.ref}：${blocker} 挡在这个位置上（点击点没落在目标上）。把遮挡的浮层/弹窗关掉，或重新 observe 换个控件。`)
+      }
+      if (problem === 'not-visible') {
+        throw new Error(`${command.ref} 现在不可见（或没有可点击的尺寸），没法操作；重新 observe 看看它还在不在。`)
+      }
+      if (problem === 'not-enabled') {
+        throw new Error(`${command.ref} 被禁用了，操作不会生效。`)
+      }
+      if (problem === 'not-editable') {
+        throw new Error(`${command.ref} 不能输入（不是输入框/可编辑区域，或只读）。`)
+      }
+      if (problem === 'not-a-select') throw new Error('select 动作只能用在 <select> 上；别的控件用 click/fill。')
+      if (problem === 'not-delivered') {
+        throw new Error('点击没有送达页面：pointerdown / mousedown 都没有触发（不会退回 DOM 合成点击）。重新 observe 后再试。')
+      }
+      if (problem === 'debugger-unavailable') {
+        const detail = typeof answer.detail === 'string' ? answer.detail : '未知原因'
+        const stage = answer.stage === 'attach' ? '连接调试接口失败' : '发送输入命令失败'
+        throw new Error(`真输入通道不可用（${stage}：${detail}）。这次没有派发任何动作，也没有退回 DOM 合成的点击/按键。`)
       }
       if (problem === 'unknown-action') throw new Error('这个动作不在 click/fill/type/press/scroll/select 里。')
       throw new Error(refProblemMessage(problem as RefProblem, command.ref))
@@ -429,6 +526,7 @@ export class Interaction {
       ref: command.ref,
       action: command.action,
       delivery: typeof answer.delivery === 'string' ? (answer.delivery as ActAnswer['delivery']) : 'dispatched',
+      ...(answer.method === 'cdp' || answer.method === 'dom' ? { method: answer.method } : {}),
       effect: verdict.effect,
       ...(verdict.settled === false ? { settled: false as const } : {}),
       pendingRequests: verdict.pendingRequests,
@@ -446,8 +544,96 @@ export class Interaction {
     }
   }
 
-  private dispatch(contents: WebContents, command: ActCommand, allowPassword: boolean): Promise<PageAnswer> {
-    return run(contents, actScript(command, allowPassword))
+  private async dispatch(contents: WebContents, command: ActCommand, allowPassword: boolean): Promise<PageAnswer> {
+    const pageCall = async (code: string): Promise<PageAnswer> => {
+      const answered = await settleWithin(run(contents, code), ACT_TIMEOUT_MS)
+      if (answered.timedOut || answered.value === undefined) return { timedOut: true }
+      return answered.value
+    }
+    const prepared = await pageCall(actScript(command, allowPassword))
+    if (prepared.timedOut === true || prepared.ok !== true || prepared.phase !== 'resolved') return prepared
+
+    // Stable box: re-read after STABLE_BOX_INTERVAL_MS until two readings agree, or the budget is spent.
+    // A page that moved the control after the first reading must not get a click at the old point.
+    let latest: PageAnswer = prepared
+    const stabilisedAt = Date.now()
+    while (Date.now() - stabilisedAt < STABLE_BOX_MAX_MS) {
+      await sleep(STABLE_BOX_INTERVAL_MS)
+      const again = await pageCall(measureScript({ generation: command.generation, ref: command.ref }))
+      if (again.timedOut === true || again.ok !== true) return again
+      const previous = boxOf(latest.box)
+      const current = boxOf(again.box)
+      latest = { ...prepared, x: again.x, y: again.y, box: again.box, viewport: again.viewport, hit: again.hit }
+      if (previous !== null && current !== null && sameBox(previous, current)) break
+    }
+    const verdict = hitVerdict(hitOf(latest.hit))
+    if (!verdict.ok) return { ok: false, problem: 'blocked', blocker: verdict.blocker }
+    const point = pointOfAnswer(latest)
+    if (point === null) return { ok: false, problem: 'not-visible' }
+
+    if (command.action === 'press') {
+      const outcome = await withCdpSession(contents, async (send) => {
+        for (const entry of keyCommands(command.key ?? 'Enter')) await send(entry)
+      })
+      if (!outcome.ok) return cdpFailureAnswer(outcome)
+      return { ok: true, delivery: 'dispatched', method: 'cdp' }
+    }
+
+    if (command.action === 'click') {
+      const urlBefore = contents.getURL()
+      const outcome = await withCdpSession(contents, async (send) => {
+        // A capture-phase probe listens for pointerdown/mousedown: element.click() fires neither, so a
+        // trusted hit that the page swallows still counts as delivered, and a missed point shows as one.
+        const armed = await pageCall(armClickProbeScript())
+        if (armed.timedOut === true) return { landed: false, timedOut: true }
+        if (armed.ok !== true) return { landed: false, timedOut: false }
+        for (const entry of clickCommands(point)) await send(entry)
+        const read = await pageCall(readClickProbeScript())
+        return { landed: read.hit === true, timedOut: read.timedOut === true }
+      })
+      if (!outcome.ok) {
+        // A send failure leaves the probe armed; disarm it so a listener we added is not left on the page.
+        await pageCall(readClickProbeScript())
+        return cdpFailureAnswer(outcome)
+      }
+      if (outcome.value.timedOut) return { timedOut: true }
+      let landed = outcome.value.landed
+      if (!landed) {
+        // Navigation destroys the isolated world before the probe can be read; the URL is the signal then.
+        const navigated = contents.getURL() !== urlBefore
+        const loading = typeof contents.isLoading === 'function' && contents.isLoading()
+        if (navigated || loading) landed = true
+      }
+      if (!landed) return { ok: false, problem: 'not-delivered' }
+      return { ok: true, delivery: 'dispatched', method: 'cdp' }
+    }
+
+    if (command.action === 'fill' || command.action === 'type') {
+      const text = command.value ?? ''
+      const outcome = await withCdpSession(contents, async (send) => {
+        if (command.action === 'fill' && text === '') {
+          // Fill with an empty string clears the selection `actScript` made: Backspace is how a person does it.
+          for (const entry of keyCommands('Backspace')) await send(entry)
+        } else {
+          await send(insertTextCommand(text))
+        }
+      })
+      if (!outcome.ok) return cdpFailureAnswer(outcome)
+      const readback = await pageCall(readbackScript({ generation: command.generation, ref: command.ref }))
+      if (readback.timedOut === true) return readback
+      const controlState = readback.controlState === 'verified' ? 'verified' : 'unverified'
+      // A password's readback carries `controlState` and no `actual` (the page withholds it, C27-c); what
+      // is not in the answer cannot leak from here, so there is no second copy of that rule to drift.
+      return {
+        ok: true,
+        delivery: 'applied',
+        method: 'cdp',
+        controlState,
+        ...(typeof readback.actual !== 'string' ? {} : { actual: readback.actual })
+      }
+    }
+
+    return { ok: false, problem: 'unknown-action' }
   }
 
   /**
@@ -467,8 +653,9 @@ export class Interaction {
     since: number
   ): Promise<{ mutations: number; scrolled: boolean; quiet: boolean }> {
     const started = Date.now()
+    let limit = ceilingMs
     /** What is left of the window. Never 0: a zero-ms race would report a timeout we did not spend. */
-    const remaining = (): number => Math.max(1, started + ceilingMs - Date.now())
+    const remaining = (): number => Math.max(1, started + limit - Date.now())
     let mutations = 0
     let scrolled = false
     let lastChange = started
@@ -494,13 +681,13 @@ export class Interaction {
     if (observerInstalled.timedOut) return { mutations: 0, scrolled: false, quiet: false }
     void observerInstalled.value
     let quiet = false
-    while (Date.now() - started < ceilingMs) {
+    while (Date.now() - started < limit) {
       await sleep(100)
       const answered = await settleWithin(
         run(contents, `
         (() => {
           const state = globalThis.__asterMutationCounter;
-          return state ? state.read() : { count: 0, scrolled: false };
+          return state ? Object.assign(state.read(), { ready: document.readyState }) : { count: 0, scrolled: false, ready: document.readyState };
         })()
       `),
         remaining()
@@ -515,8 +702,18 @@ export class Interaction {
         lastChange = Date.now()
       }
       if (reading.scrolled === true) scrolled = true
+      const ready = typeof reading.ready === 'string' ? reading.ready : 'complete'
+      // A document that is still loading gets the longer ceiling: its own scripts have not run yet.
+      limit = settleLimit(limit, ready, SETTLE_CEILING_MS)
       const networkIdle = source.available ? source.entriesAfter(since).every((entry) => entry.status !== undefined) : true
-      if (networkIdle && Date.now() - lastChange >= QUIET_SPAN_MS) {
+      if (
+        isQuietWindow({
+          networkIdle,
+          readyState: ready,
+          silentForMs: Date.now() - lastChange,
+          quietSpanMs: QUIET_SPAN_MS
+        })
+      ) {
         quiet = true
         break
       }

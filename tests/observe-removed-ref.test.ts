@@ -20,6 +20,8 @@ import test from 'node:test'
 import { actScript, expectScript, observeScript, riskScript } from '../src/main/interaction/observe-script'
 
 interface Rect {
+  readonly left: number
+  readonly top: number
   readonly width: number
   readonly height: number
 }
@@ -42,7 +44,7 @@ class FakeElement extends FakeElementBase {
   }
 
   getBoundingClientRect(): Rect {
-    return { width: 80, height: 32 }
+    return { left: 10, top: 10, width: 80, height: 32 }
   }
 
   getAttribute(): null {
@@ -88,6 +90,9 @@ const fakePage = (element: FakeElement): Page => ({
     },
     getElementById(): null {
       return null
+    },
+    elementFromPoint(): FakeElement {
+      return element
     }
   },
   getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
@@ -122,7 +127,7 @@ const runScript = (source: string, page: Page, sandbox: ScriptGlobals): ScriptGl
     FakeElementBase,
     event,
     event,
-    { scrollY: 0, scrollBy() {} }
+    { scrollY: 0, scrollBy() {}, innerWidth: 1280, innerHeight: 720 }
   )
 }
 

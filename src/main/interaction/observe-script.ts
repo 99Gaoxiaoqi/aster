@@ -86,6 +86,37 @@ const stateOf = (element) => {
   if (element.getAttribute('aria-expanded')) parts.push('expanded=' + element.getAttribute('aria-expanded'));
   return parts;
 };
+const rectOf = (element) => {
+  const rect = element.getBoundingClientRect();
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+};
+const viewportOf = () => ({ width: window.innerWidth || 0, height: window.innerHeight || 0 });
+// 元素中心点（视口 CSS 像素），夹到 0：中心在视口外时拒绝，不猜。与 Kaze 的 resolve 同一算法。
+const pointOf = (element) => {
+  const rect = element.getBoundingClientRect();
+  if (!(rect.width > 0) || !(rect.height > 0)) return { ok: false, problem: 'not-visible' };
+  const x = Math.max(0, rect.left + rect.width / 2);
+  const y = Math.max(0, rect.top + rect.height / 2);
+  const viewport = viewportOf();
+  if (x > viewport.width || y > viewport.height) return { ok: false, problem: 'outside-viewport' };
+  return { ok: true, x, y, viewport };
+};
+const describeNode = (node) => {
+  if (!node || !node.tagName) return '另一个元素';
+  const tag = node.tagName.toLowerCase();
+  const id = node.id ? '#' + node.id : '';
+  const raw = typeof node.className === 'string' ? node.className.trim() : '';
+  const cls = raw ? '.' + raw.split(/\\s+/).slice(0, 2).join('.') : '';
+  const name = text(node.innerText || node.textContent || '').slice(0, 40);
+  return tag + id + cls + (name ? ' "' + name + '"' : '');
+};
+// 命中判定：点落在目标或目标的后代上才算目标；别的元素在上面就是遮挡，名字带回去。
+const hitTestOf = (element, x, y) => {
+  const at = document.elementFromPoint(x, y);
+  if (!at) return { kind: 'none', blocker: null };
+  if (at === element || (typeof element.contains === 'function' && element.contains(at))) return { kind: 'target', blocker: null };
+  return { kind: 'other', blocker: describeNode(at) };
+};
 `
 
 export interface ObserveOptions {
@@ -101,6 +132,15 @@ export interface ObserveOptions {
   readonly text?: string
 }
 
+/** Inputs where Chromium inserts text: `fill`/`type` go through `Input.insertText`. */
+export const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'tel', 'email', 'password', 'number'] as const
+
+/**
+ * Inputs with a segmented or picker-driven UI: inserting text does not set their value, so `fill` writes
+ * it through the prototype setter instead (the same branch Playwright/Kaze take) and reports `method: 'dom'`.
+ */
+export const NON_TEXT_INPUT_TYPES = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'] as const
+
 export interface ActCommand {
   readonly generation: number
   readonly ref: string
@@ -108,6 +148,8 @@ export interface ActCommand {
   readonly value?: string
   readonly key?: string
   readonly dy?: number
+  /** click only: `'dom'` keeps `HTMLElement.click()`; absent/`'cdp'` is real mouse input. */
+  readonly method?: 'cdp' | 'dom'
 }
 
 export interface ExpectQuery {
@@ -258,12 +300,22 @@ ${RUNTIME}
 `
 
 /**
- * One action against one reference.
+ * Resolve one reference for an action.
  *
- * The script answers with what it *did*, not with what it thinks the page will do: `delivery` is
- * `applied` (a value really went in), `dispatched` (an event really fired) or `received` (the page took it
- * but showed nothing yet). Whether the page reacted is decided by the caller from DOM silence and the
- * network, never here.
+ * Three outcomes live here, in one page call:
+ *
+ *   - **finished in the page** (`phase` absent): `scroll`, an explicit `method: 'dom'` click, a `<select>`
+ *     option and the segmented date/color inputs. Those have no CDP input command that does the job, so
+ *     they still run page JS and say so with `method: 'dom'`.
+ *   - **refused** (`ok: false`): generation, removed, renamed, password, no-option, not-visible,
+ *     not-enabled, not-editable, outside-viewport - each with its own `problem`.
+ *   - **resolved** (`phase: 'resolved'`): the control passed validation, was scrolled into view, its box
+ *     was measured and hit-tested. The caller sends the real input through CDP and checks the box is
+ *     still (see `measureScript`) before it does.
+ *
+ * Why the page still computes the point: `elementFromPoint` is a page API and the coordinate space is the
+ * page's CSS pixels. The caller re-reads the box over a short window before sending, which is what makes
+ * a late layout shift a refusal rather than a click at a stale spot.
  */
 export const actScript = (command: ActCommand, allowPassword = false): string => `
 (() => {
@@ -281,55 +333,205 @@ ${RUNTIME}
   if (typeof recorded === 'string' && recorded !== '' && current !== recorded) {
     return { ok: false, problem: 'renamed', actual: current };
   }
-  const focus = () => { try { element.scrollIntoView({ block: 'center', inline: 'center' }); } catch {} try { element.focus({ preventScroll: true }); } catch {} };
-  const setValue = (value) => {
-    const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value');
-    if (descriptor && descriptor.set) descriptor.set.call(element, value);
-    else element.value = value;
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-  };
-  focus();
   const action = ${lit(command.action)};
-  if (action === 'click') { element.click(); return { ok: true, delivery: 'dispatched' }; }
-  if (action === 'fill' || action === 'type') {
+  const method = ${lit(command.method ?? 'cdp')};
+  if (action === 'scroll') {
+    // 程序化滚动不是输入事件：仍走页面调用（与上一版一致），答案标 method:'dom'。
+    const before = window.scrollY;
+    const dy = ${lit(command.dy ?? 0)};
+    if (element === document.documentElement || element === document.body) window.scrollBy(0, dy);
+    else element.scrollTop += dy;
+    return { ok: true, delivery: 'applied', method: 'dom', scrolled: window.scrollY !== before };
+  }
+  if (action === 'click' && method === 'dom') {
+    // 显式 DOM 兜底：不发任何鼠标事件（element.click() 产生的 click 是 isTrusted:false 的合成事件）。
+    element.click();
+    return { ok: true, delivery: 'dispatched', method: 'dom' };
+  }
+  if (!visible(element)) return { ok: false, problem: 'not-visible' };
+  if (element.disabled === true) return { ok: false, problem: 'not-enabled' };
+  if (action === 'fill' || action === 'type' || action === 'select') {
     // The main process decides this before dispatch; the page is only told whether it may proceed. The
     // user's words never travel into the page (C16), and the boolean is per call, never cached.
     const mayFillSecret = ${allowPassword ? 'true' : 'false'};
     if (element.type === 'password' && !mayFillSecret) return { ok: false, problem: 'password' };
+    if (action === 'select' && element.tagName !== 'SELECT') return { ok: false, problem: 'not-a-select' };
     const value = ${lit(command.value ?? '')};
     if (element.tagName === 'SELECT') {
+      if (action === 'type') return { ok: false, problem: 'not-editable' };
+      // <select> 的原生下拉是 OS 弹层，CDP 没有选 option 的输入命令：这里仍走页面 JS（value + input/change），
+      // 答案里 method:'dom' 写明（Kaze 也走注入的 selectOptions）。
       const wanted = value.trim().toLowerCase();
       const option = Array.from(element.options).find((entry) => (entry.value || '').toLowerCase() === wanted || (entry.textContent || '').trim().toLowerCase() === wanted);
       if (!option) return { ok: false, problem: 'no-option', actual: Array.from(element.options).map((entry) => entry.textContent || '').join(' | ').slice(0, 200) };
       element.value = option.value;
       element.dispatchEvent(new Event('input', { bubbles: true }));
       element.dispatchEvent(new Event('change', { bubbles: true }));
-      return { ok: true, delivery: 'applied', selected: option.textContent || option.value };
+      return { ok: true, delivery: 'applied', method: 'dom', selected: option.textContent || option.value };
     }
-    const previous = 'value' in element ? String(element.value ?? '') : '';
-    setValue(action === 'type' ? previous + value : value);
-    const now = 'value' in element ? String(element.value ?? '') : '';
-    // A password's value never travels back, not even as "what the page actually holds": the caller
-    // already has the words it sent, and the readback is the only place the page's version would leave
-    // (C27-c). controlState stays because it is a verdict, not text (C18 needs it on every fill).
-    if (element.type === 'password') return { ok: true, delivery: 'applied', controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };
-    return { ok: true, delivery: 'applied', actual: now, controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };
+    const earlyTag = element.tagName;
+    const earlyType = earlyTag === 'INPUT' ? String(element.type || 'text').toLowerCase() : '';
+    if (action === 'fill' && earlyTag === 'INPUT' && ${lit(NON_TEXT_INPUT_TYPES)}.includes(earlyType)) {
+      // date/time/color/range 在 Chromium 里是分段/选择器控件，insertText 不会设置 value（Playwright/Kaze
+      // 走同一条分支）。明确走 JS 写值，答案标 method:'dom'。
+      const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value');
+      if (descriptor && descriptor.set) descriptor.set.call(element, value);
+      else element.value = value;
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+      const now = String(element.value ?? '');
+      if (now === value) return { ok: true, delivery: 'applied', method: 'dom', actual: now, controlState: 'verified' };
+      return { ok: true, delivery: 'applied', method: 'dom', actual: now, controlState: 'unverified' };
+    }
   }
-  if (action === 'press') {
-    const key = ${lit(command.key ?? 'Enter')};
-    element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    element.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
-    return { ok: true, delivery: 'dispatched' };
+  const tag = element.tagName;
+  const inputType = tag === 'INPUT' ? String(element.type || 'text').toLowerCase() : '';
+  const contentEditable = element.isContentEditable === true || element.getAttribute('contenteditable') === '' || element.getAttribute('contenteditable') === 'true';
+  const textControl = tag === 'TEXTAREA' || (tag === 'INPUT' && ${lit(TEXT_INPUT_TYPES)}.includes(inputType));
+  const editable = contentEditable || textControl;
+  const secret = tag === 'INPUT' && inputType === 'password';
+  const value = ${lit(command.value ?? '')};
+  if ((action === 'fill' || action === 'type') && (!editable || element.readOnly === true)) return { ok: false, problem: 'not-editable' };
+  let chosen = null;
+  for (const block of ['center', 'end', 'start']) {
+    try { element.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' }); } catch {}
+    const spot = pointOf(element);
+    if (!spot.ok) { chosen = { ok: false, problem: spot.problem }; break; }
+    const hit = hitTestOf(element, spot.x, spot.y);
+    chosen = { ok: true, x: spot.x, y: spot.y, box: rectOf(element), viewport: spot.viewport, hit };
+    if (hit.kind === 'target') break;
   }
-  if (action === 'scroll') {
-    const before = window.scrollY;
-    const dy = ${lit(command.dy ?? 0)};
-    if (element === document.documentElement || element === document.body) window.scrollBy(0, dy);
-    else element.scrollTop += dy;
-    return { ok: true, delivery: 'applied', scrolled: window.scrollY !== before };
+  if (!chosen.ok) return { ok: false, problem: chosen.problem };
+  if (action === 'click' || action === 'fill' || action === 'type' || action === 'press') {
+    if (action === 'fill' || action === 'type') {
+      const previous = contentEditable ? String(element.textContent ?? '') : String(element.value ?? '');
+      // expected 留在隔离世界：readback 拿它比 controlState，密码框的旧值/新值都不回传。
+      state.pending = {
+        ref: '${command.ref}',
+        generation: state.generation,
+        expected: action === 'type' ? previous + value : value,
+        secret: secret
+      };
+      try { element.focus({ preventScroll: true }); } catch { try { element.focus(); } catch {} }
+      if (action === 'fill') {
+        if (contentEditable) {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } else if (typeof element.select === 'function') {
+          try { element.select(); } catch {}
+        }
+      } else if (contentEditable) {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        range.collapse(false);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else {
+        try {
+          const length = String(element.value ?? '').length;
+          if (typeof element.setSelectionRange === 'function') element.setSelectionRange(length, length);
+        } catch {}
+      }
+    } else if (action === 'press') {
+      try { element.focus({ preventScroll: true }); } catch { try { element.focus(); } catch {} }
+    }
+    return { ok: true, phase: 'resolved', x: chosen.x, y: chosen.y, box: chosen.box, viewport: chosen.viewport, hit: chosen.hit, tag: tag.toLowerCase(), inputType: inputType, editable: editable, secret: secret };
   }
   return { ok: false, problem: 'unknown-action' };
+})()
+`
+
+/** What `measureScript` re-reads while the caller waits for the box to stop moving. */
+export interface MeasureQuery {
+  readonly generation: number
+  readonly ref: string
+}
+
+/**
+ * Re-measure after the short stability wait: same element, current box, current point, current hit test.
+ *
+ * No scroll: if the page moved the element after the first reading, the second says where it is now; the
+ * caller only sends input once two readings agree (or the 700 ms budget is spent).
+ */
+export const measureScript = (query: MeasureQuery): string => `
+(() => {
+${RUNTIME}
+  if (state.generation !== ${query.generation}) return { ok: false, problem: 'generation' };
+  const index = Number('${query.ref}'.replace(/^r/, ''));
+  const element = state.elements[index];
+  if (!(element instanceof Element) || !element.isConnected) return { ok: false, problem: 'removed' };
+  if (!visible(element)) return { ok: false, problem: 'not-visible' };
+  const spot = pointOf(element);
+  if (!spot.ok) return { ok: false, problem: spot.problem };
+  const hit = hitTestOf(element, spot.x, spot.y);
+  return { ok: true, phase: 'measured', x: spot.x, y: spot.y, box: rectOf(element), viewport: spot.viewport, hit };
+})()
+`
+
+/** Read back after the input went in. `expected` was recorded in `state.pending` by `actScript`. */
+export interface ReadbackQuery {
+  readonly generation: number
+  readonly ref: string
+}
+
+/**
+ * Read what the control holds now and answer `controlState`.
+ *
+ * A password's value never travels back, not even as "what the page actually holds": the caller already
+ * has the words it sent, and the readback is the only place the page's version would leave (C27-c).
+ * `controlState` stays because it is a verdict, not text (C18 needs it on every fill).
+ */
+export const readbackScript = (query: ReadbackQuery): string => `
+(() => {
+${RUNTIME}
+  const pending = state.pending;
+  if (!pending || pending.ref !== '${query.ref}' || pending.generation !== ${query.generation}) return { ok: false, problem: 'generation' };
+  const index = Number('${query.ref}'.replace(/^r/, ''));
+  const element = state.elements[index];
+  if (!(element instanceof Element) || !element.isConnected) return { ok: false, problem: 'removed' };
+  const contentEditable = element.isContentEditable === true || element.getAttribute('contenteditable') === '' || element.getAttribute('contenteditable') === 'true';
+  const now = contentEditable ? String(element.textContent ?? '') : ('value' in element ? String(element.value ?? '') : '');
+  const verified = now === pending.expected;
+  const secret = pending.secret === true;
+  state.pending = null;
+  if (secret) return { ok: true, controlState: verified ? 'verified' : 'unverified' };
+  return { ok: true, actual: now, controlState: verified ? 'verified' : 'unverified' };
+})()
+`
+
+/** Capture-phase listeners that prove a real pointerdown/mousedown reached the document. */
+export const armClickProbeScript = (): string => `
+(() => {
+  const key = '__asterClickProbe';
+  const prior = globalThis[key];
+  if (prior && typeof prior.stop === 'function') prior.stop();
+  const probe = { hits: 0, stop: null };
+  const on = () => { probe.hits += 1; };
+  document.addEventListener('pointerdown', on, true);
+  document.addEventListener('mousedown', on, true);
+  probe.stop = () => {
+    document.removeEventListener('pointerdown', on, true);
+    document.removeEventListener('mousedown', on, true);
+  };
+  globalThis[key] = probe;
+  return { ok: true };
+})()
+`
+
+/** Read the probe and remove its listeners (both are always removed, hit or not). */
+export const readClickProbeScript = (): string => `
+(() => {
+  const key = '__asterClickProbe';
+  const probe = globalThis[key];
+  if (!probe) return { hit: false };
+  const hit = probe.hits > 0;
+  if (typeof probe.stop === 'function') probe.stop();
+  delete globalThis[key];
+  return { hit };
 })()
 `
 
