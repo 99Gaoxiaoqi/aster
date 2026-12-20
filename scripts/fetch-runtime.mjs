@@ -25,6 +25,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { judgeInstalledRuntime, sha256File } from './lib/runtime-identity.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -36,6 +37,7 @@ const RUNTIME = {
   release: 'v45.3.0-kaze.2',
   asset: 'electron-v45.3.0-win32-x64.zip',
   sha256: '4311b1a073ccc650fe9ee414c1ea1220ee240e2802ee43e14f08d7cf26384d0e',
+  exeSha256: '2c6ce784e052b77e108a86962c5abd68562423c930273bebf158d1df2c6b6a4b',
   version: '45.3.0'
 }
 
@@ -60,9 +62,26 @@ const installed = (() => {
 })()
 
 if (CHECK_ONLY) {
-  console.log(`runtime in node_modules: ${installed === '' ? 'missing' : installed}`)
-  console.log(`wanted:                  ${RUNTIME.version} (${RUNTIME.release})`)
-  process.exit(installed === RUNTIME.version ? 0 : 1)
+  const exe = path.join(DIST, 'electron.exe')
+  let digest = ''
+  try {
+    digest = await sha256File(exe)
+  } catch {
+    digest = ''
+  }
+  const verdict = judgeInstalledRuntime({
+    version: installed,
+    sha256: digest,
+    wantedVersion: RUNTIME.version,
+    forkSha256: RUNTIME.exeSha256
+  })
+  console.log(`runtime in node_modules: ${verdict.message}`)
+  console.log(`wanted:                  ${RUNTIME.version} (${RUNTIME.release}, exe sha256 ${RUNTIME.exeSha256.slice(0, 16)}...)`)
+  if (!verdict.ok) {
+    console.error('runtime:check FAILED: node_modules/electron is not the pinned Kaze fork')
+    process.exit(1)
+  }
+  process.exit(0)
 }
 
 if (!existsSync(CACHE)) {
@@ -110,10 +129,18 @@ const after = (() => {
     return ''
   }
 })()
+const afterHash = await sha256File(path.join(DIST, 'electron.exe')).catch(() => '')
+const verdict = judgeInstalledRuntime({
+  version: after,
+  sha256: afterHash,
+  wantedVersion: RUNTIME.version,
+  forkSha256: RUNTIME.exeSha256
+})
 
 console.log(`ok   dist         [${path.relative(ROOT, DIST)}]`)
 console.log(`ok   binary       [${after === '' ? 'unreadable' : after}]`)
-if (after !== RUNTIME.version) {
-  console.error(`the binary does not report ${RUNTIME.version}, so this did not install what it says it did`)
+console.log(`ok   identity     [${verdict.message}]`)
+if (!verdict.ok) {
+  console.error('the installed binary is not the pinned Kaze fork, so this did not install what it says it did')
   process.exit(1)
 }
