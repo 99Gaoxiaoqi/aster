@@ -2,31 +2,102 @@
  * The Repeatable tasks card: save a prompt template with an optional schedule, run it by hand, toggle
  * it, or delete it.
  *
- * This is the minimal closed loop of #243. The schedule sentence parser and the human labels are the
- * ones the Scheduled tasks page already uses (`schedule-text.ts` + `schedule.*` catalog keys), so the
- * same typed sentence means the same spec on both pages. Whether a task is due is decided in main by
+ * This is the minimal closed loop of #243. Its schedule field is the same structured `SchedulePicker`
+ * the Scheduled tasks page uses (#261), with one extra first option - no schedule, which stores
+ * `schedule: null` and leaves the task manual-only. Whether a task is due is decided in main by
  * `scheduler.ts`; this view only shows the computed `nextAt`.
  */
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Repeat } from 'lucide-react'
 
-import type { RepeatableScheduleSpec, RepeatableTaskRow } from '../../shared/ipc'
-import { fillRepeatableCopy, repeatableTasksCopy } from './copy/repeatable-tasks'
+import type { RepeatableTaskRow } from '../../shared/ipc'
+import {
+  fillRepeatableCopy,
+  repeatableTasksCopy,
+  type RepeatableTasksCopy
+} from './copy/repeatable-tasks'
 import { settingsB7Copy } from './copy/settings-b7'
-import { describeNext, describeSpec, parseScheduleText, type NextLabel } from './schedule-text'
+import {
+  defaultScheduleDraft,
+  draftToSpec,
+  localizedScheduleLabel,
+  SchedulePicker,
+  type ScheduleDraft,
+  type SchedulePickerProps,
+  type Translator
+} from './schedule-picker'
+import { describeNext, describeSpec } from './schedule-text'
 import { SettingsEmptyState } from './settings-empty-state'
 import { useShell } from './store'
 import { useLanguage, useTranslate } from './use-i18n'
 
-/** A spec sentence with its numeric weekday replaced by this language's day name. */
-const scheduleSentence = (
-  t: (key: string, params?: Record<string, string | number>) => string,
-  label: NextLabel
-): string => {
-  const params = { ...label.params }
-  if (typeof params.day === 'number') params.day = t(`schedule.day${params.day}`)
-  return t(label.key, params)
+export interface RepeatableTasksFormProps {
+  name: string
+  prompt: string
+  draft: ScheduleDraft
+  now: number
+  language: SchedulePickerProps['language']
+  t: Translator
+  k: RepeatableTasksCopy
+  onNameChange: (next: string) => void
+  onPromptChange: (next: string) => void
+  onDraftChange: (next: ScheduleDraft) => void
+  onSave: () => void
+}
+
+/** The composer half of the card: name, prompt, the shared schedule picker, and Save. */
+export function RepeatableTasksForm({
+  name,
+  prompt,
+  draft,
+  now,
+  language,
+  t,
+  k,
+  onNameChange,
+  onPromptChange,
+  onDraftChange,
+  onSave
+}: RepeatableTasksFormProps): ReactElement {
+  const blocked = !draftToSpec(draft, now).ok
+  return (
+    <>
+      <div className="skills-row">
+        <input
+          className="field-control"
+          value={name}
+          placeholder={k.namePlaceholder}
+          aria-label={k.namePlaceholder}
+          onChange={(event) => onNameChange(event.target.value)}
+        />
+      </div>
+      <div className="skills-row">
+        <textarea
+          className="field-textarea"
+          rows={3}
+          value={prompt}
+          placeholder={k.promptPlaceholder}
+          aria-label={k.promptPlaceholder}
+          onChange={(event) => onPromptChange(event.target.value)}
+        />
+      </div>
+      <SchedulePicker
+        value={draft}
+        onChange={onDraftChange}
+        idPrefix="repeatable"
+        now={now}
+        language={language}
+        t={t}
+        allowNone
+      >
+        <button type="button" className="ghost" disabled={blocked} onClick={onSave}>
+          {k.save}
+        </button>
+      </SchedulePicker>
+      <p className="skills-status">{k.scheduleHint}</p>
+    </>
+  )
 }
 
 export function RepeatableTasksView(): ReactElement {
@@ -37,8 +108,7 @@ export function RepeatableTasksView(): ReactElement {
   const [tasks, setTasks] = useState<RepeatableTaskRow[]>([])
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
-  const [scheduleText, setScheduleText] = useState('')
-  const [reason, setReason] = useState('')
+  const [draft, setDraft] = useState<ScheduleDraft>(() => defaultScheduleDraft('none'))
   const [notice, setNotice] = useState('')
   const [read, setRead] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -65,30 +135,27 @@ export function RepeatableTasksView(): ReactElement {
   }, [])
 
   const submit = async (): Promise<void> => {
-    setReason('')
     setNotice('')
     if (name.trim() === '' || prompt.trim() === '') {
       setNotice(k.invalidInput)
       return
     }
-    let schedule: RepeatableScheduleSpec | null = null
-    if (scheduleText.trim() !== '') {
-      const parsed = parseScheduleText(scheduleText)
-      if (!parsed.ok) {
-        setReason(t(parsed.reason))
-        return
-      }
-      schedule = parsed.spec
+    // Re-validate against the click time: a once time can pass between the minute tick and the click.
+    const at = Date.now()
+    const check = draftToSpec(draft, at)
+    if (!check.ok) {
+      setNow(at)
+      return
     }
     try {
-      const saved = await window.aster.repeatable.save({ name, prompt, schedule })
+      const saved = await window.aster.repeatable.save({ name, prompt, schedule: check.spec })
       if (saved === null) {
         setNotice(k.saveFailed)
         return
       }
       setName('')
       setPrompt('')
-      setScheduleText('')
+      setDraft(defaultScheduleDraft('none'))
       await load()
     } catch {
       setNotice(k.saveFailed)
@@ -131,51 +198,24 @@ export function RepeatableTasksView(): ReactElement {
     }
   }
 
-  const preview = scheduleText.trim() === '' ? null : parseScheduleText(scheduleText)
-  const previewLabel = preview?.ok ? describeSpec(preview.spec) : null
-
   return (
     <section className="skills-view" aria-label={k.title}>
       <h3>{k.title}</h3>
       <p className="skills-status">{k.hint}</p>
-      <div className="skills-row">
-        <input
-          className="field-control"
-          value={name}
-          placeholder={k.namePlaceholder}
-          aria-label={k.namePlaceholder}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </div>
-      <div className="skills-row">
-        <textarea
-          className="field-textarea"
-          rows={3}
-          value={prompt}
-          placeholder={k.promptPlaceholder}
-          aria-label={k.promptPlaceholder}
-          onChange={(event) => setPrompt(event.target.value)}
-        />
-      </div>
-      <div className="skills-row">
-        <input
-          className="field-control"
-          value={scheduleText}
-          placeholder={k.schedulePlaceholder}
-          aria-label={k.schedulePlaceholder}
-          onChange={(event) => setScheduleText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') void submit()
-          }}
-        />
-        <button type="button" className="ghost" onClick={() => void submit()}>
-          {k.save}
-        </button>
-      </div>
-      <p className="skills-status">{k.scheduleHint}</p>
-      {previewLabel !== null ? <p className="skills-status">{scheduleSentence(t, previewLabel)}</p> : null}
+      <RepeatableTasksForm
+        name={name}
+        prompt={prompt}
+        draft={draft}
+        now={now}
+        language={language}
+        t={t}
+        k={k}
+        onNameChange={setName}
+        onPromptChange={setPrompt}
+        onDraftChange={setDraft}
+        onSave={() => void submit()}
+      />
 
-      {reason ? <p className="skills-status">{reason}</p> : null}
       {notice ? <p className="chat-error" role="alert">{notice}</p> : null}
       {!read ? <p className="skills-status">{k.reading}</p> : null}
       {read && tasks.length === 0 ? (
@@ -190,11 +230,11 @@ export function RepeatableTasksView(): ReactElement {
         <ul className="skills-list">
           {tasks.map((task) => {
             const scheduleLabel =
-              task.schedule === null ? k.manualOnly : scheduleSentence(t, describeSpec(task.schedule))
+              task.schedule === null ? k.manualOnly : localizedScheduleLabel(t, describeSpec(task.schedule))
             const nextLabel =
               task.schedule === null
                 ? k.manualOnly
-                : scheduleSentence(t, describeNext(task.nextAt, now))
+                : localizedScheduleLabel(t, describeNext(task.nextAt, now))
             return (
               <li key={task.id} className="skills-item">
                 <span className="skills-name">{task.name}</span>

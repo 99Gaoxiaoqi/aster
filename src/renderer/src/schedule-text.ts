@@ -10,6 +10,12 @@
  * typo that silently becomes "daily at 00:00" fires a page load at midnight, and nothing in the
  * interface would have said so.
  *
+ * ## Cut 15 (#261)
+ *
+ * 刀 15 起 UI 改走选择器，parseScheduleText 已无 UI 调用，删除另开一刀。The UI now uses the structured
+ * picker (`schedule-picker.tsx`); `parseScheduleText` is kept because its tests still run and the
+ * `schedule.*` keys it names live in the frozen `messages.ts` catalogue.
+ *
  * ## Weekday numbering
  *
  * `0` is Sunday, matching `Date#getDay` and `scheduler.ts`, so `每周日` and `每周天` both mean 0.
@@ -226,6 +232,34 @@ export const describeSpec = (spec: ScheduleSpec): NextLabel => {
   const at = new Date(spec.at)
   const stamp = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')} ${clock({ hour: at.getHours(), minute: at.getMinutes() })}`
   return { key: 'schedule.textOnce', params: { when: stamp } }
+}
+
+/**
+ * Renderer mirror of `scheduler.ts`'s `nextOccurrenceAfter`, used only for the picker's live preview.
+ *
+ * The rules are not invented here: the day arithmetic is copied from `src/main/scheduler.ts` (local
+ * calendar fields, at most eight days ahead) and `tests/schedule-picker.test.ts` runs the main
+ * function and this mirror over every spec the picker can produce, failing on any disagreement.
+ */
+const occurrenceOnDay = (dayMs: number, at: LocalTime): number => {
+  const day = new Date(dayMs)
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), at.hour, at.minute, 0, 0).getTime()
+}
+
+const shiftDay = (dayMs: number, offset: number): number => {
+  const day = new Date(dayMs)
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + offset, 12, 0, 0, 0).getTime()
+}
+
+export const nextOccurrenceAfter = (spec: ScheduleSpec, afterMs: number): number | null => {
+  if (spec.kind === 'once') return spec.at > afterMs ? spec.at : null
+  for (let offset = 0; offset <= 8; offset += 1) {
+    const dayMs = shiftDay(afterMs, offset)
+    if (spec.kind === 'weekly' && new Date(dayMs).getDay() !== spec.weekday) continue
+    const candidate = occurrenceOnDay(dayMs, spec.at)
+    if (candidate > afterMs) return candidate
+  }
+  return null
 }
 
 /** Every catalogue key this module can produce. A test walks it against both catalogues. */

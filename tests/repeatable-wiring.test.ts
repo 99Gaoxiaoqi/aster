@@ -66,7 +66,9 @@ test('the settings pane renders the card and the view calls the real bridge with
   for (const method of ['list', 'save', 'remove', 'set', 'run']) {
     assert.ok(view.includes(`window.aster.repeatable.${method}(`), `the view never calls repeatable.${method}`)
   }
-  assert.match(view, /parseScheduleText\(/, 'the typed schedule sentence uses the shared parser')
+  assert.match(view, /<SchedulePicker\b/, 'the schedule field no longer uses the shared picker (#261)')
+  assert.match(view, /draftToSpec\(/, 'the saved schedule must come from the picker draft')
+  assert.doesNotMatch(view, /parseScheduleText\(/, 'the typed sentence parser is no longer the UI')
   assert.match(view, /describeSpec\(/, 'the row label uses the shared schedule sentence')
   assert.doesNotMatch(view, /as unknown as \{ repeatable/)
 })
