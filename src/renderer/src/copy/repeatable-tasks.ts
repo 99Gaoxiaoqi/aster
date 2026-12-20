@@ -10,7 +10,6 @@ export interface RepeatableTasksCopy {
   hint: string
   namePlaceholder: string
   promptPlaceholder: string
-  schedulePlaceholder: string
   scheduleHint: string
   save: string
   empty: string
@@ -33,8 +32,7 @@ const zh: RepeatableTasksCopy = {
   hint: '保存一条任务，按排期自动重跑，也可以随时手动运行。',
   namePlaceholder: '任务名称，例如：每天早报',
   promptPlaceholder: '写清楚每次要做什么',
-  schedulePlaceholder: '每天 9:00',
-  scheduleHint: '排期留空则只能手动运行。',
+  scheduleHint: '不排期则只能手动运行。',
   save: '保存任务',
   empty: '还没有重复任务',
   reading: '正在读取…',
@@ -56,8 +54,7 @@ const en: RepeatableTasksCopy = {
   hint: 'Save a task to rerun on a schedule, or run it by hand at any time.',
   namePlaceholder: 'Task name, e.g. Morning briefing',
   promptPlaceholder: 'Describe what to do each time',
-  schedulePlaceholder: 'every day at 9:00',
-  scheduleHint: 'Leave the schedule empty to run only by hand.',
+  scheduleHint: 'Without a schedule it runs only by hand.',
   save: 'Save task',
   empty: 'No repeatable tasks yet',
   reading: 'Reading…',

@@ -907,6 +907,20 @@ button:disabled { cursor: not-allowed; opacity: var(--control-disabled); }
 .skills-view { display: flex; flex-direction: column; gap: 12px; padding: 16px 0; }
 .skills-row { display: flex; align-items: center; gap: var(--row-gap); }
 .skills-status { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
+/* Schedule picker (#261): frequency, weekday or date, time, and the action share one wrapping row so
+   the 700px settings dialog never scrolls sideways. Controls keep the shared .field-control box (36px
+   inside the settings pane); the Add / Save button keeps .ghost's 34px box. */
+.schedule-picker { display: flex; flex-direction: column; gap: var(--row-gap); min-width: 0; }
+.schedule-picker-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--row-gap); min-width: 0; }
+.schedule-picker-controls .field-control { flex: 0 1 auto; }
+.schedule-picker-controls .ghost { flex: 0 0 auto; }
+.schedule-picker-date { width: 148px; }
+.schedule-picker-time { width: 108px; }
+/* The dialog's own paragraph rule (`.dialog p`) sets muted ink, 13px and a bottom margin; two
+   classes here outrank it so the error keeps the danger token and the preview keeps the
+   skills-status size and the picker's own row gap instead of carrying a second margin. */
+.schedule-picker .schedule-picker-error { margin: 0; color: var(--danger-text); font-size: calc(12px * var(--font-scale)); overflow-wrap: anywhere; }
+.schedule-picker .schedule-picker-preview { margin: 0; color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .skills-empty { color: var(--ink-muted); font-size: calc(12px * var(--font-scale)); }
 .skills-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .skills-item { display: flex; align-items: center; justify-content: space-between; gap: var(--row-gap); width: 100%; padding: 8px; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
