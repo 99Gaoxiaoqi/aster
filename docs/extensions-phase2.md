@@ -55,10 +55,12 @@ differs, the difference is deliberate:
   sandboxed and cannot require a package at runtime), and main registers `crx://` on the shell's
   session so icons resolve in split layout.
 
-## Patches to `electron-chrome-extensions` 4.9.0
+## Patches to `electron-chrome-extensions` 4.10.0
 
-`patches/electron-chrome-extensions+4.9.0.patch` is regenerated with
-`npx patch-package electron-chrome-extensions`. New hunks in this phase:
+`patches/electron-chrome-extensions+4.10.0.patch` is regenerated with
+`npx patch-package electron-chrome-extensions`. The 4.10.0 upgrade keeps all 13 hunks: the winreg hunk
+follows upstream's `path4` rename, and the `WOW6432Node` key that 4.10.0 dropped is restored by the
+Windows lookup hunk. New hunks in this phase:
 
 1. **`storage.sync` and `storage.managed` keep their own backends.** They were both aliased to
    `storage.local`; an extension's synced settings landed in the local store. Now

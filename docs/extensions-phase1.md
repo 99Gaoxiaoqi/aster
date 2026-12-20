@@ -6,7 +6,7 @@
   persisted in `<userData>/extensions.json` with the atomic writer, restored at startup. "Off" is
   unload + recorded path, because Electron has no disabled state. A folder loaded unpacked is loaded
   from where it is; a store package from `<userData>/Extensions/<id>/<version>_0`.
-- Session wiring (`src/main/extensions/host.ts`): `electron-chrome-extensions` 4.9.0 plus
+- Session wiring (`src/main/extensions/host.ts`): `electron-chrome-extensions` 4.10.0 plus
   `electron-chrome-web-store` 0.13.0 on the browsing session only; the store library's `beforeInstall`
   is answered by one permission prompt in the shell, and `onInstallFailed` is surfaced.
 - Local installs (`install.ts`, `package.ts`, `zip.ts`, `crx.ts`): Load unpacked, and `.crx` / `.zip`
@@ -41,7 +41,7 @@
 
 ## Patch porting
 
-The two packages are pinned to exactly `4.9.0` / `0.13.0` and patched with `patch-package`
+The two packages are pinned to exactly `4.10.0` / `0.13.0` and patched with `patch-package`
 (`postinstall`), not forked into `vendor/`:
 
 - **Why patch-package:** a `vendor/` copy would put ~400 KB of built third-party JavaScript into this
@@ -57,9 +57,8 @@ The two packages are pinned to exactly `4.9.0` / `0.13.0` and patched with `patc
   double-start an MV3 worker at launch; a listing icon that fails to download no longer aborts the
   install; `onInstallFailed` is reported (patch adds the callback and its type); the update check
   tolerates a missing `updatecheck`.
-- **Licence:** the extension library is used under its `GPL-3.0` option. This is a
-  distribution consequence to decide before Aster is shipped under a proprietary licence (the
-  library also offers a Patron licence).
+- **Licence:** `electron-chrome-extensions` 4.10.0 is MIT (Copyright (c) 2021 Samuel Maddock); its
+  earlier copyleft licensing and the `license` constructor option were removed upstream in 4.10.0.
 
 ## Verified (2026-12-03)
 

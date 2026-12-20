@@ -366,7 +366,6 @@ export async function setUpExtensions(deps: ExtensionSetupDeps): Promise<void> {
     )
     profileShims.install(deps.preloadShimPath)
     const profileLibrary = new ElectronChromeExtensions({
-      license: 'GPL-3.0',
       session,
       async createTab(raw) {
         if (raw.url !== undefined && /^file:/i.test(raw.url)) throw new Error('Extensions cannot open file URLs')

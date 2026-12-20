@@ -76,8 +76,6 @@ export const setupExtensionSupport = async (wire: ExtensionWire): Promise<Electr
   wire.shims.install(wire.shimPreload)
 
   const extensions = new ElectronChromeExtensions({
-    // GPL-3.0 is the licence this build uses the library under (see the package's LICENSE.md).
-    license: 'GPL-3.0',
     session: wire.session,
     async createTab(raw) {
       // Chrome's default for an extension without file access: no local files.
