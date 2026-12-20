@@ -396,9 +396,9 @@ const CHECKS = [
     reading: 'verifiedClaims',
     want: 'verifiedClaims 1 → 0',
     read: (run) => count(run, 'unverified', 'C18'),
-    find: ["    return { ok: true, delivery: 'applied', actual: now, controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };"],
+    find: ["  return { ok: true, actual: now, controlState: verified ? 'verified' : 'unverified' };"],
     replace: [
-      "    return { ok: true, delivery: 'applied', actual: now, controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'verified' }; // INJECTED (C18)"
+      "  return { ok: true, actual: now, controlState: verified ? 'verified' : 'verified' }; // INJECTED (C18)"
     ]
   },
   {
@@ -671,10 +671,10 @@ const CHECKS = [
     diag: 'C27c-read',
     want: 'actEcho 0 → 1',
     read: (run) => count(run, 'actEcho', 'C27-c'),
-    find: ["    if (element.type === 'password') return { ok: true, delivery: 'applied', controlState: now === (action === 'type' ? previous + value : value) ? 'verified' : 'unverified' };"],
+    find: ["  if (secret) return { ok: true, controlState: verified ? 'verified' : 'unverified' };"],
     replace: [
-      '    // INJECTED (C27-c): the password read-back branch removed - the fill echoes whatever the page',
-      '    // holds, which is the value C16 will start writing into these fields.'
+      '  // INJECTED (C27-c): the password read-back branch removed - the fill echoes whatever the page',
+      '  // holds, which is the value C16 will start writing into these fields.'
     ]
   },
   {
@@ -735,6 +735,75 @@ const CHECKS = [
       '      passwordSupplied(command, options.userMessage)',
       '    )}, { note: ${JSON.stringify(String(options.userMessage ?? ""))} })`',
       '    const settled = await settleWithin(run(contents, carried), ACT_TIMEOUT_MS)'
+    ]
+  },
+  {
+    id: 'C28',
+    file: 'src/main/interaction/observe-script.ts',
+    test: 'tests/interaction-cdp-input.test.ts',
+    unit: 'clicks delivered as real mouse input rather than element.click()',
+    diag: 'cdp-act-click',
+    want: 'trusted 1 → 0',
+    read: (run) => count(run, 'trusted', 'C28'),
+    find: ["  const method = ${lit(command.method ?? 'cdp')};"],
+    replace: [
+      "  // INJECTED (C28): every click is the script click again, whatever the caller asked.",
+      "  const method = 'dom';"
+    ]
+  },
+  {
+    id: 'C29',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-cdp-input.test.ts',
+    unit: 'mouse events sent to a point the hit test rejected',
+    diag: 'cdp-blocked',
+    want: 'sent 0 → 3',
+    read: (run) => count(run, 'sent', 'C29'),
+    find: ['    const verdict = hitVerdict(hitOf(latest.hit))'],
+    replace: [
+      '    // INJECTED (C29): the hit-test verdict ignored - a covered control is clicked through its overlay.',
+      "    const verdict = hitVerdict({ kind: 'target', blocker: null })"
+    ]
+  },
+  {
+    id: 'C30',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-cdp-input.test.ts',
+    unit: 'clicks that never reached the page answered as dispatched',
+    diag: 'cdp-not-delivered',
+    want: 'refused 1 → 0',
+    read: (run) => count(run, 'refused', 'C30'),
+    find: ["      if (!landed) return { ok: false, problem: 'not-delivered' }"],
+    replace: [
+      '      // INJECTED (C30): a click the page never received is still answered as dispatched.',
+      "      if (!landed && false) return { ok: false, problem: 'not-delivered' }"
+    ]
+  },
+  {
+    id: 'C31',
+    file: 'src/main/interaction/session.ts',
+    test: 'tests/interaction-cdp-input.test.ts',
+    unit: 'box re-reads skipped after the first reading disagreed',
+    diag: 'cdp-stable-box',
+    want: 'measures 2 → 1',
+    read: (run) => count(run, 'measures', 'C31'),
+    find: ['      if (previous !== null && current !== null && sameBox(previous, current)) break'],
+    replace: [
+      '      // INJECTED (C31): stop after the first re-read, whether or not the box agreed with itself.',
+      '      if (previous !== null || current !== null) break'
+    ]
+  },
+  {
+    id: 'C32',
+    file: 'src/main/interaction/cdp-input.ts',
+    test: 'tests/interaction-cdp-input.test.ts',
+    unit: 'a still-loading document given the normal settle ceiling',
+    diag: 'cdp-settle',
+    want: 'loadingCeiling 3000 → 1000',
+    read: (run) => count(run, 'loadingCeiling', 'C32'),
+    find: ["  readyState === 'loading' ? Math.max(currentLimitMs, loadingCeilingMs) : currentLimitMs"],
+    replace: [
+      '  currentLimitMs // INJECTED (C32): a loading document gets the normal ceiling - it reports settled:false while parsing.'
     ]
   }
 ]

@@ -16,6 +16,8 @@ import test from 'node:test'
 import { Interaction } from '../src/main/interaction/session'
 
 interface Rect {
+  readonly left: number
+  readonly top: number
   readonly width: number
   readonly height: number
 }
@@ -54,8 +56,51 @@ class FakeElement extends FakeElementBase {
     this.ownValue = String(next)
   }
 
+  // What a real text control does with a selection and an insertion; the fake debugger below calls these
+  // so `Input.insertText` lands where the page script put the caret instead of overwriting blindly.
+  private selectionStart = 0
+  private selectionEnd = 0
+  private tracked = false
+
+  select(): void {
+    this.tracked = true
+    this.selectionStart = 0
+    this.selectionEnd = this.value.length
+  }
+
+  setSelectionRange(start: number, end: number): void {
+    this.tracked = true
+    this.selectionStart = start
+    this.selectionEnd = end
+  }
+
+  insertText(text: string): void {
+    const current = this.value
+    const start = this.tracked ? this.selectionStart : current.length
+    const end = this.tracked ? this.selectionEnd : current.length
+    this.value = current.slice(0, start) + text + current.slice(end)
+    this.tracked = true
+    this.selectionStart = start + text.length
+    this.selectionEnd = start + text.length
+  }
+
+  backspace(): void {
+    const current = this.value
+    const start = this.tracked ? this.selectionStart : current.length
+    const end = this.tracked ? this.selectionEnd : current.length
+    if (start !== end) {
+      this.value = current.slice(0, start) + current.slice(end)
+      this.selectionStart = start
+      this.selectionEnd = start
+    } else if (start > 0) {
+      this.value = current.slice(0, start - 1) + current.slice(start)
+      this.selectionStart = start - 1
+      this.selectionEnd = start - 1
+    }
+  }
+
   getBoundingClientRect(): Rect {
-    return { width: 80, height: 32 }
+    return { left: 10, top: 10, width: 80, height: 32 }
   }
 
   getAttribute(name: string): string | null {
@@ -85,6 +130,7 @@ interface Page {
     querySelectorAll(selector: string): FakeElement[]
     querySelector(selector: string): null
     getElementById(id: string): null
+    elementFromPoint(_x: number, _y: number): FakeElement
   }
   readonly getComputedStyle: () => { display: string; visibility: string; opacity: string }
   readonly location: { readonly href: string }
@@ -103,6 +149,9 @@ const fakePage = (element: FakeElement): Page => ({
     },
     getElementById(): null {
       return null
+    },
+    elementFromPoint(): FakeElement {
+      return element
     }
   },
   getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
@@ -137,13 +186,32 @@ const execute = (source: string, page: Page, sandbox: ScriptGlobals): ScriptGlob
     FakeElementBase,
     event,
     event,
-    { scrollY: 0, scrollBy() {} }
+    { scrollY: 0, scrollBy() {}, innerWidth: 1280, innerHeight: 720 }
   )
 }
 
 const contentsFor = (page: Page, sandbox: ScriptGlobals) => ({
   getURL: () => page.location.href,
   getTitle: () => page.document.title,
+  // The debugger the real main process attaches to: Insert.insertText / Backspace land on the element.
+  debugger: {
+    isAttached: () => false,
+    attach: () => undefined,
+    detach: () => undefined,
+    sendCommand: async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+      if (method === 'Input.insertText') {
+        page.document.elementFromPoint(0, 0).insertText(String(params?.text ?? ''))
+        return {}
+      }
+      if (method === 'Input.dispatchKeyEvent' && params?.key === 'Backspace') {
+        page.document.elementFromPoint(0, 0).backspace()
+        return {}
+      }
+      return {}
+    },
+    on: () => undefined,
+    removeListener: () => undefined
+  },
   executeJavaScriptInIsolatedWorld: async (_world: number, scripts: Array<{ code: string }>): Promise<unknown> => {
     const code = scripts[0]?.code ?? ''
     if (code.includes('new MutationObserver')) return { ok: true }
@@ -285,6 +353,24 @@ test('C16: the page script never receives the message, only the value it has to 
   const contents = {
     getURL: () => 'https://example.test/',
     getTitle: () => 'fixture',
+    debugger: {
+      isAttached: () => false,
+      attach: () => undefined,
+      detach: () => undefined,
+      sendCommand: async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+        if (method === 'Input.insertText') {
+          element.insertText(String(params?.text ?? ''))
+          return {}
+        }
+        if (method === 'Input.dispatchKeyEvent' && params?.key === 'Backspace') {
+          element.backspace()
+          return {}
+        }
+        return {}
+      },
+      on: () => undefined,
+      removeListener: () => undefined
+    },
     executeJavaScriptInIsolatedWorld: async (_world: number, sent: Array<{ code: string }>): Promise<unknown> => {
       const code = sent[0]?.code ?? ''
       scripts.push(code)
