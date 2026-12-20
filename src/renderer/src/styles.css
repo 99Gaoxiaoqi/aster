@@ -3276,6 +3276,47 @@ a:focus-visible,
 .settings-section { display: grid; gap: 8px; }
 .settings-section h3 { margin: 0 0 8px; }
 
+/* Settings backup (#264): two buttons in one row, an inline undo note beside its label, and the preview
+   dialog's change list capped by max-height (no `height` here - the row-unit table counts those). */
+.settings-backup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-backup .chat-error { margin: 0; }
+.settings-backup .settings-backup-note {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 12px; border-radius: var(--radius-md);
+  background: var(--surface-secondary); color: var(--ink);
+  font-size: calc(12px * var(--font-scale)); line-height: 1.5;
+}
+.settings-backup-note > span { overflow-wrap: anywhere; }
+.settings-backup-note .ghost { flex: none; }
+.settings-backup-dialog { width: min(560px, 100%); }
+.settings-backup-changes,
+.settings-backup .settings-backup-skipped {
+  display: grid; gap: 8px;
+  margin: 0 0 12px; padding: 0;
+  list-style: none;
+}
+.settings-backup-changes { max-height: 260px; overflow-y: auto; padding-right: 4px; }
+.settings-backup-changes li {
+  display: grid; gap: 4px;
+  padding: 8px 12px; border-radius: var(--radius-md);
+  background: var(--surface-secondary);
+}
+.settings-backup-label { color: var(--ink); font-size: calc(13px * var(--font-scale)); font-weight: 600; }
+.settings-backup-values {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  font-size: calc(12px * var(--font-scale)); overflow-wrap: anywhere;
+}
+.settings-backup-from { color: var(--ink-muted); text-decoration: line-through; }
+.settings-backup-to { color: var(--ink); }
+.settings-backup .settings-backup-unchanged { margin: 0 0 8px; }
+.settings-backup .settings-backup-skipped { margin-bottom: 0; }
+.settings-backup-skipped li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
+  font-size: calc(12px * var(--font-scale));
+}
+.settings-backup-skipped code { color: var(--ink); overflow-wrap: anywhere; }
+.settings-backup-skipped span { color: var(--ink-muted); }
+
 /* A checkbox is a 16px control, not a filled field. The `.field input` rule above exists for text
    inputs and selects; without this the boolean rows in the clear-data list were 345px pale slabs.
    Checkbox rows keep their label text in the same block so the box and its sentence share a line. */

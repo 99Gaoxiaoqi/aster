@@ -21,6 +21,23 @@
 import type { SiteTrust } from './site-info'
 import type { RepeatableTaskInput, RepeatableTaskRow } from './repeatable-tasks'
 export type { RepeatableScheduleSpec, RepeatableTaskInput, RepeatableTaskRow } from './repeatable-tasks'
+import type {
+  SettingsBackupApplyResult,
+  SettingsBackupExportResult,
+  SettingsBackupPreviewResult,
+  SettingsBackupUndoResult
+} from './settings-backup'
+export type {
+  SettingsBackupApplyResult,
+  SettingsBackupChange,
+  SettingsBackupExportResult,
+  SettingsBackupFileError,
+  SettingsBackupPreview,
+  SettingsBackupPreviewResult,
+  SettingsBackupSkip,
+  SettingsBackupSkipReason,
+  SettingsBackupUndoResult
+} from './settings-backup'
 import type { MarketView } from './skill-market'
 import type { SkillSuggestionsView } from './skill-suggestions'
 import type { SkillOfferRequest, SkillOfferResult } from './skill-offer'
@@ -292,6 +309,11 @@ export interface IpcContract {
   'aster:settings:resetTable': () => Promise<SettingsResetTable>
   'aster:settings:resetKey': (key: string) => Promise<SettingsResetResult | null>
   'aster:settings:resetPage': (page: string) => Promise<SettingsResetResult | null>
+  // Settings backup: export the whitelisted 34 preferences, preview/apply an import file, undo it.
+  'aster:settings-backup:export': () => Promise<SettingsBackupExportResult>
+  'aster:settings-backup:preview': () => Promise<SettingsBackupPreviewResult>
+  'aster:settings-backup:apply': () => Promise<SettingsBackupApplyResult>
+  'aster:settings-backup:undo': () => Promise<SettingsBackupUndoResult>
   'aster:logs:recent': () => Promise<{ path: string; lines: string[] }>
   'aster:settings:saveProvider': (provider: ProviderConfig) => Promise<PublicSettings>
   // The sidebar toolbar: which actions are pinned, in display order. Main drops ids this build no

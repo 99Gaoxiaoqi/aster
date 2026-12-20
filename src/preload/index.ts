@@ -7,6 +7,12 @@ import type { SiteTrust } from '../shared/site-info'
 import type { RouteAddResult, RouteRuleInput } from '../main/route-rules'
 import type { BookmarkEntry, DownloadRow, HistoryListEntry, MarketMutation, PublicSettings, RepeatableTaskInput, RepeatableTaskRow, ScheduledSpec, ScheduledTaskRow, SettingsResetResult, SettingsResetTable, SkillListRow, SkillSettings } from '../shared/ipc'
 import type { SearchProviderId, SearchState } from '../shared/search'
+import type {
+  SettingsBackupApplyResult,
+  SettingsBackupExportResult,
+  SettingsBackupPreviewResult,
+  SettingsBackupUndoResult
+} from '../shared/settings-backup'
 import type { MediaDownloadResult, MediaItem, MediaQuality, MediaToolsState } from '../shared/media'
 import type { ExtensionState } from '../shared/extensions'
 import type { MarketView } from '../shared/skill-market'
@@ -340,6 +346,13 @@ const api = {
     resetTable: () => ipcRenderer.invoke('aster:settings:resetTable') as Promise<SettingsResetTable>,
     resetKey: (key: string) => ipcRenderer.invoke('aster:settings:resetKey', key) as Promise<SettingsResetResult | null>,
     resetPage: (page: string) => ipcRenderer.invoke('aster:settings:resetPage', page) as Promise<SettingsResetResult | null>
+  },
+  /** Backup & Restore: export the whitelisted 34 settings, preview/apply an import, undo it. */
+  settingsBackup: {
+    export: () => ipcRenderer.invoke('aster:settings-backup:export') as Promise<SettingsBackupExportResult>,
+    preview: () => ipcRenderer.invoke('aster:settings-backup:preview') as Promise<SettingsBackupPreviewResult>,
+    apply: () => ipcRenderer.invoke('aster:settings-backup:apply') as Promise<SettingsBackupApplyResult>,
+    undo: () => ipcRenderer.invoke('aster:settings-backup:undo') as Promise<SettingsBackupUndoResult>
   },
   /** Settings › Agent › Web search. Keys are write-only: the state says whether one is stored. */
   search: {

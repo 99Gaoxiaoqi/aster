@@ -31,6 +31,7 @@ import { registerPinsIpc } from '../pins'
 import { registerProfilesIpc } from '../profiles'
 import { registerRoutesIpc } from '../routes'
 import { registerSettingsIpc } from '../settings'
+import { registerSettingsBackupIpc } from '../settings-backup'
 import { registerSettingsResetIpc } from '../settings-reset'
 import { registerSpacesIpc } from '../spaces'
 import { registerToolbarIpc } from '../toolbar'
@@ -88,7 +89,7 @@ export function assembleSettingsProfiles(root: RootServices, deps: SettingsProfi
     windows: root.windows,
     app: deps.app
   })
-  registerSettingsResetIpc({
+  const settingsEffects = {
     settings: deps.settings,
     agent: () => root.agent,
     activityRuntime: () => root.activityRuntime,
@@ -98,7 +99,9 @@ export function assembleSettingsProfiles(root: RootServices, deps: SettingsProfi
     },
     broadcast: root.broadcast,
     appMenu: deps.appMenu
-  })
+  }
+  registerSettingsResetIpc(settingsEffects)
+  registerSettingsBackupIpc(settingsEffects)
   registerImportIpc({ importSourceRoot: deps.importSourceRoot, importHost: deps.importHost })
   registerRoutesIpc({ settings: deps.settings, browser: () => root.browser })
   registerSpacesIpc({ spaces: deps.spaces, broadcast: root.broadcast, profileState: deps.profileState })

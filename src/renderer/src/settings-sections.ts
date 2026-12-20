@@ -135,6 +135,9 @@ export const SETTINGS_ROWS: readonly SettingsRowSpec[] = [
   rowKey('general', 'general.import.categories', 'import.categories', undefined,
     '导入内容 书签 历史 Cookie 标签页 扩展 配置文件',
     'what to import bookmarks history cookies tabs extensions profiles'),
+  rowRaw('general', 'general.backup', '设置备份', 'Backup & Restore', undefined, undefined,
+    '设置备份 备份 导出 导出设置 导入设置 恢复 撤销',
+    'settings backup export import restore undo'),
 
   // ---- browsing (浏览) -----------------------------------------------------------------------
   rowKey('browsing', 'browsing.quickLookLinks', 'behaviour.quickLookLinks', 'behaviour.quickLookLinksHint',

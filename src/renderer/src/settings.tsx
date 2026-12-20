@@ -15,7 +15,7 @@ import { LogsSettings } from './logs-settings'
 import { ProxySettings } from './proxy-settings'
 import { SelectionSettings } from './selection-settings'
 import { ClearDataSettings } from './clear-data-settings'
-import { ImportSettings } from './import-settings'
+import { ImportSettings } from './import-settings'; import { SettingsBackup } from './settings-backup'
 import { KeybindingSettings } from './keybinding-settings'
 import { DefaultBrowserSettings } from './default-browser-settings'
 import { UpdateSettings } from './update-settings'
@@ -462,6 +462,7 @@ const PANES: ReadonlyArray<{
         <SettingsCard><DefaultBrowserSettings /></SettingsCard>
         <SettingsCard><UpdateSettings /></SettingsCard>
         <SettingsCard><ImportSettings /></SettingsCard>
+        <SettingsCard><SettingsBackup /></SettingsCard>
       </>
     )
   },
