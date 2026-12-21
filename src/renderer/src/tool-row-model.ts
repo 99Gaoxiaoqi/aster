@@ -104,7 +104,7 @@ const hasKeys = (value: unknown): boolean =>
  * reason is the message's own text when there is one, and an explicit sentence when there is not - an
  * empty failure is the case where somebody most needs to know that nothing was reported.
  */
-export const rowOf = (message: AgentMessage, t: Translate = english): ToolRowView => {
+export const rowOf = (message: AgentMessage, t: Translate = english, withDetail = true): ToolRowView => {
   const name = message.toolName ?? 'tool';
   const status: ToolRowStatus =
     message.status === 'running' ? 'running' : message.status === 'error' ? 'failed' : 'done';
@@ -112,14 +112,21 @@ export const rowOf = (message: AgentMessage, t: Translate = english): ToolRowVie
   const text = message.text.trim() === '' ? null : message.text;
   const failureLine = status === 'failed' ? text ?? t('tool.noReason') : null;
 
-  const detail: ToolRowDetail = {
-    args: hasKeys(message.args) ? compactJson(message.args) : null,
-    text,
-    result: message.result !== undefined && message.result !== null && screenshot === null ? compactJson(message.result) : null,
-    screenshot,
-  };
+  // A collapsed row shows only its summary line. Pretty-printing args and result there was the bulk of
+  // the work a streaming transcript did for rows nobody had opened - so the formatting waits until
+  // someone asks for the detail (`withDetail`). Whether detail exists never needs the formatted text.
+  const hasArgs = hasKeys(message.args);
+  const hasResult = message.result !== undefined && message.result !== null && screenshot === null;
+  const detail: ToolRowDetail = withDetail
+    ? {
+        args: hasArgs ? compactJson(message.args) : null,
+        text,
+        result: hasResult ? compactJson(message.result) : null,
+        screenshot,
+      }
+    : { args: null, text, result: null, screenshot };
 
-  const emptyNote = status === 'running' ? null : text === null && detail.result === null && screenshot === null;
+  const emptyNote = status === 'running' ? null : text === null && !hasResult && screenshot === null;
 
   return {
     id: message.id,
@@ -137,6 +144,6 @@ export const rowOf = (message: AgentMessage, t: Translate = english): ToolRowVie
     failureLine,
     durationMs: message.endedAt !== undefined && message.startedAt > 0 ? message.endedAt - message.startedAt : null,
     detail,
-    hasDetail: detail.args !== null || detail.text !== null || detail.result !== null || screenshot !== null,
+    hasDetail: hasArgs || text !== null || hasResult || screenshot !== null,
   };
 };
