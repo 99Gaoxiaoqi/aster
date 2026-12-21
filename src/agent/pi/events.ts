@@ -184,6 +184,11 @@ export class AsterPiEventMapper {
     this.persistRow(row)
   }
 
+  /** The assistant row currently receiving text deltas, for the incremental streaming event. */
+  streamingRow(): AgentMessage | undefined {
+    return this.assistantRowId === null ? undefined : this.rowById(this.assistantRowId)
+  }
+
   rowByToolCallId(toolCallId: string): AgentMessage | undefined {
     const id = this.toolRowIds.get(toolCallId)
     return id === undefined ? undefined : this.rowById(id)

@@ -390,6 +390,16 @@ export interface AgentMessage {
   site?: string
 }
 
+/**
+ * One streaming message, carried by an incremental event instead of a full `AgentState` snapshot.
+ * `revision` shares the snapshot counter, so a late delta is dropped by the same guard as a late state.
+ */
+export interface AgentMessageDelta {
+  chatId: string
+  message: AgentMessage
+  revision: number
+}
+
 export interface ChatSummary {
   id: string
   name: string
@@ -521,6 +531,7 @@ export type UxNotice =
 export type AsterEvent =
   | { type: 'tabs'; tabs: TabInfo[]; activeId: number | null; groups?: TabGroupInfo[] }
   | { type: 'agent'; state: AgentState }
+  | ({ type: 'agentMessage' } & AgentMessageDelta)
   | { type: 'agentShow' }
   | { type: 'runTabs'; offer: RunTabsOffer | null }
   | { type: 'permission'; card: PermissionCard | null }

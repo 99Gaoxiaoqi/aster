@@ -1,12 +1,16 @@
 /**
- * Coalesce streaming text updates: one state snapshot per ~33ms instead of one per model delta.
+ * Coalesce streaming text updates: one incremental message event per ~33ms instead of one per model delta.
  *
- * The agent process already sends a full `AgentState` for every event. During a reply the model emits
- * dozens of `message_update` deltas per second, and posting a full transcript each time is wasted IPC
- * and renderer work. Streaming deltas are collected behind one trailing timer; every non-streaming
- * event (a tool step, a turn end, a stop) flushes immediately, and a direct state publish cancels any
- * pending timer so a stale snapshot can never arrive after a newer one.
+ * During a reply the model emits dozens of `message_update` deltas per second. A flush reads only the
+ * assistant row currently being written and posts it as an `agentMessage` event; it never clones or
+ * serializes the whole transcript, so a long chat costs the same per delta as a new one. Every
+ * non-streaming event (a tool step, a turn end, a stop) still emits a full `AgentState` snapshot at
+ * once, and a direct state publish cancels any pending timer so a stale delta can never arrive after a
+ * newer snapshot.
  */
+import type { AgentMessage } from '../shared/types'
+import type { AgentToMain } from '../shared/agent-protocol'
+
 export const STREAM_COALESCE_MS = 33
 
 export interface EmitClock {
@@ -76,4 +80,35 @@ export const cancelStreamEmit = (): void => {
 
 export const resetStreamEmitForTests = (): void => {
   processEmitter.cancel()
+}
+
+/** The only source a streaming flush needs: the row that is still being written. */
+export interface StreamingRowSource {
+  streamingRow(): AgentMessage | undefined
+}
+
+/**
+ * Build the wire event for one streaming row. The revision shares the snapshot counter, so the
+ * renderer drops a late delta by the same rule it uses for a late state.
+ */
+export const messageDeltaEvent = (chatId: string, message: AgentMessage, revision: number): AgentToMain => ({
+  type: 'event',
+  event: { type: 'agentMessage', chatId, message: structuredClone(message), revision }
+})
+
+/**
+ * Publish only the row being streamed, never the transcript. Reading the row at flush time means the
+ * payload is one message whether the chat holds 2 messages or 2000.
+ */
+export const emitStreamingDelta = (
+  chatId: string,
+  source: StreamingRowSource,
+  isForeground: () => boolean,
+  nextRevision: () => number,
+  post: (message: AgentToMain) => void
+): boolean => {
+  const row = source.streamingRow()
+  if (!isForeground() || row === undefined) return false
+  post(messageDeltaEvent(chatId, row, nextRevision()))
+  return true
 }
