@@ -1,13 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Aster">
-  <!-- Dark surface variant: same geometry, inverted contrast, for dark taskbars and store listings. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 1024 1024" role="img" aria-label="Aster">
+  <!-- Dark variant: same geometry on a deep navy glass tile; the star stays ice-white and the companion turns amber. Geometry lives in the 1024 viewBox. -->
   <defs>
-    <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1B2C4A"/>
-      <stop offset="1" stop-color="#0C1526"/>
+    <clipPath id="tileClip"><rect x="100" y="100" width="824" height="824" rx="185.4"/></clipPath>
+    <linearGradient id="tileGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#162A5C"/>
+      <stop offset="0.52" stop-color="#0E1C42"/>
+      <stop offset="1" stop-color="#080F26"/>
     </linearGradient>
+    <radialGradient id="tileSheen" cx="0.26" cy="0.08" r="0.85">
+      <stop offset="0" stop-color="#8FB4FF" stop-opacity="0.24"/>
+      <stop offset="0.6" stop-color="#8FB4FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tileRim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6D8ED4" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#1B2C58" stop-opacity="0.5"/>
+    </linearGradient>
+    <filter id="tileShadow" x="-35%" y="-35%" width="170%" height="170%">
+      <feDropShadow dx="0" dy="22" stdDeviation="18" flood-color="#1A2E78" flood-opacity="0.55"/>
+    </filter>
+    <linearGradient id="starGrad" gradientUnits="userSpaceOnUse" x1="260" y1="240" x2="620" y2="680">
+      <stop offset="0" stop-color="#F6FAFF"/>
+      <stop offset="1" stop-color="#A9C9FF"/>
+    </linearGradient>
+    <linearGradient id="satGrad" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#FFD38A"/>
+      <stop offset="1" stop-color="#F2A85C"/>
+    </linearGradient>
+    <filter id="subjShadow" x="-35%" y="-35%" width="170%" height="170%">
+      <feDropShadow dx="0" dy="16" stdDeviation="9" flood-color="#263E8A" flood-opacity="0.5"/>
+    </filter>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#surface)"/>
-  <path fill="#EAF2FF" fill-rule="evenodd" d="M256 70 L424 442 H332 L288 340 H224 L180 442 H88 Z M256 200 L320 322 H192 Z"/>
-  <path fill="#EAF2FF" d="M196 340 H316 V392 H196 Z"/>
-  <path fill="#EAF2FF" d="M256 236 Q259 259 282 262 Q259 265 256 288 Q253 265 230 262 Q253 259 256 236 Z"/>
+  <rect x="100" y="100" width="824" height="824" rx="185.4" fill="#0A1430" filter="url(#tileShadow)"/>
+  <g clip-path="url(#tileClip)">
+    <rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#tileGrad)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#tileSheen)"/>
+  </g>
+  <rect x="100.75" y="100.75" width="822.5" height="822.5" rx="184.65" fill="none" stroke="url(#tileRim)" stroke-width="1.5"/>
+  <g clip-path="url(#tileClip)">
+    <path d="M 828.1850829466955 504.55585557634566 A 392 392 0 0 1 561.1346617949794 822.8141543877002" fill="none" stroke="#5F7EC8" stroke-width="24" stroke-linecap="round" stroke-opacity="0.95"/>
+    <g transform="rotate(12 440 450)" fill="url(#starGrad)" filter="url(#subjShadow)">
+      <rect x="180" y="394" width="520" height="112" rx="56"/>
+      <g transform="rotate(60 440 450)"><rect x="180" y="394" width="520" height="112" rx="56"/></g>
+      <g transform="rotate(120 440 450)"><rect x="180" y="394" width="520" height="112" rx="56"/></g>
+      <circle cx="440" cy="450" r="68"/>
+    </g>
+    <circle cx="748.9" cy="691.3" r="80" fill="url(#satGrad)" filter="url(#subjShadow)"/>
+  </g>
 </svg>
