@@ -230,7 +230,12 @@ export function SettingsBackup(): ReactElement {
         <div
           className="overlay"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closePreview()
+            if (event.target !== event.currentTarget) return
+            // The press must not run its default focus change: closePreview() hands focus back to the
+            // import button, and the browser would move it to <body> right after. preventDefault stops
+            // that without cancelling the click, so the scrim still dismisses on the same press.
+            event.preventDefault()
+            closePreview()
           }}
           role="presentation"
         >

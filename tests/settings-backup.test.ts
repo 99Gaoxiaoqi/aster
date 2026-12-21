@@ -713,6 +713,29 @@ test('renderer wiring: card mounted last on General, channels wired on both side
   assert.match(handler.slice(0, 500), /applyAppearance\(event\.settings\.appearance, document\.documentElement, window\.matchMedia/)
 })
 
+test('preview scrim: the press prevents the focus default before closing and focus returns to the import button', () => {
+  // Pressing the non-focusable scrim runs the browser's default focus change after the handler; without
+  // preventDefault it moves focus to <body> right after the effect handed it back to the import button.
+  // A synthetic mousedown does not run that default, so the source is pinned here and the real window
+  // carries the behavioural reading.
+  const card = read('src/renderer/src/settings-backup.tsx')
+  assert.match(
+    card,
+    /onMouseDown=\{\(event\) => \{[\s\S]{0,520}event\.preventDefault\(\)\s+closePreview\(\)/,
+    'the preview scrim press no longer prevents the default focus change before closing, so focus lands on <body>'
+  )
+  assert.match(
+    card,
+    /onMouseDown=\{\(event\) => \{[\s\S]{0,120}event\.target !== event\.currentTarget/,
+    'the preview scrim handler no longer checks the press is on the overlay itself'
+  )
+  assert.match(
+    card,
+    /if \(previewOpenRef\.current\) \{[\s\S]{0,140}importRef\.current\?\.focus\(\)/,
+    'closing the preview no longer hands focus back to the import button'
+  )
+})
+
 test('card styles: specificity beats .dialog p, backgrounds stay opaque, no counted height rule', () => {
   const css = read('src/renderer/src/styles.css')
   const marker = '/* Settings backup (#264)'
