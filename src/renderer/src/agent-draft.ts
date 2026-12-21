@@ -147,9 +147,8 @@ export const loadDraft = (chatId: string | undefined, storage?: DraftStorage): C
   return structuredClone(parsed)
 }
 
-export const saveDraft = (chatId: string | undefined, draft: ComposerDraft, storage?: DraftStorage): void => {
-  const key = draftKey(chatId)
-  memory.set(key, structuredClone(draft))
+/** Storage-only write: memory keeps whatever it already has. */
+const writeDraft = (chatId: string | undefined, draft: ComposerDraft, storage?: DraftStorage): void => {
   // Bytes stay in memory; the path is what makes the attachment survive a reload. An image whose
   // write failed has no path, and is (honestly) not offered as one that would come back.
   const images = draft.images.flatMap((image) =>
@@ -158,7 +157,7 @@ export const saveDraft = (chatId: string | undefined, draft: ComposerDraft, stor
       : [{ id: image.id, name: image.name, mediaType: image.mediaType, path: image.path }]
   )
   storage?.setItem(
-    key,
+    draftKey(chatId),
     JSON.stringify({
       text: draft.text,
       images,
@@ -171,7 +170,97 @@ export const saveDraft = (chatId: string | undefined, draft: ComposerDraft, stor
   )
 }
 
+/** How long typing may pause before the draft reaches localStorage. */
+export const DRAFT_PERSIST_DELAY_MS = 200
+
+export interface DraftTimers {
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
+export interface DraftPersister {
+  /** Remember the draft in memory now and write it to storage once typing pauses. */
+  schedule(chatId: string | undefined, draft: ComposerDraft, storage?: DraftStorage): void
+  /** Write every pending draft now, e.g. when the surface goes away. */
+  flush(storage?: DraftStorage): void
+  /** Drop the pending write for one conversation, e.g. when a send replaces the draft. */
+  cancel(chatId: string | undefined): void
+}
+
+const defaultTimers: DraftTimers = {
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>)
+}
+
+interface PendingWrite {
+  readonly chatId: string | undefined
+  readonly draft: ComposerDraft
+  readonly storage: DraftStorage | undefined
+  handle: unknown
+}
+
+/**
+ * A debounced writer for the composer draft.
+ *
+ * Keystrokes used to run `structuredClone` over the whole draft and `JSON.stringify` it into storage on
+ * every input event. Now `schedule` remembers the new object in memory as-is (the patch already made a
+ * fresh object and shared the images array) and only resets a trailing timer; the serialisation happens
+ * once typing pauses, or right away on `flush`.
+ */
+export const createDraftPersister = (options: { delay?: number; timers?: Partial<DraftTimers> } = {}): DraftPersister => {
+  const delay = options.delay ?? DRAFT_PERSIST_DELAY_MS
+  const timers: DraftTimers = { ...defaultTimers, ...options.timers }
+  const pending = new Map<string, PendingWrite>()
+  const write = (entry: PendingWrite, storage: DraftStorage | undefined): void => {
+    writeDraft(entry.chatId, entry.draft, storage)
+  }
+  return {
+    schedule(chatId, draft, storage) {
+      const key = draftKey(chatId)
+      const previous = pending.get(key)
+      if (previous !== undefined) timers.clearTimeout(previous.handle)
+      memory.set(key, draft)
+      const entry: PendingWrite = { chatId, draft, storage, handle: undefined }
+      entry.handle = timers.setTimeout(() => {
+        if (pending.get(key) === entry) pending.delete(key)
+        write(entry, entry.storage)
+      }, delay)
+      pending.set(key, entry)
+    },
+    flush(storage) {
+      for (const entry of pending.values()) {
+        timers.clearTimeout(entry.handle)
+        write(entry, storage === undefined ? entry.storage : storage)
+      }
+      pending.clear()
+    },
+    cancel(chatId) {
+      const key = draftKey(chatId)
+      const entry = pending.get(key)
+      if (entry !== undefined) {
+        timers.clearTimeout(entry.handle)
+        pending.delete(key)
+      }
+    }
+  }
+}
+
+const sharedDraftSaves = createDraftPersister()
+
+/** The typing path: remember in memory without cloning, and debounce the storage write. */
+export const scheduleDraftSave = (chatId: string | undefined, draft: ComposerDraft, storage?: DraftStorage): void => {
+  sharedDraftSaves.schedule(chatId, draft, storage)
+}
+
+export const saveDraft = (chatId: string | undefined, draft: ComposerDraft, storage?: DraftStorage): void => {
+  // A pending typing write holds an older draft and would land after this one; cancel it first.
+  sharedDraftSaves.cancel(chatId)
+  memory.set(draftKey(chatId), structuredClone(draft))
+  writeDraft(chatId, draft, storage)
+}
+
 export const clearDraft = (chatId: string | undefined, storage?: DraftStorage): void => {
+  sharedDraftSaves.cancel(chatId)
   const key = draftKey(chatId)
   memory.set(key, emptyDraft())
   storage?.setItem(key, JSON.stringify(emptyDraft()))

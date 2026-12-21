@@ -75,14 +75,25 @@ test('the url cell stays on one line and ellipsizes', () => {
 })
 
 test('the reply renderer hands every cell its full text as a title', () => {
-  // Two files, two claims: the panel must hand react-markdown the cell renderers, and the renderers
-  // themselves must add title/url-cell. Read separately so an unrelated line in either file cannot
-  // satisfy the other's assertion.
-  const panel = read('src/renderer/src/agent-panel.tsx') + read('src/renderer/src/agent-message-stream.tsx')
+  // Two files, two claims: the stream must hand react-markdown the cell renderers (as module-level
+  // constants now, so a re-render reuses the same object instead of breaking memoisation), and the
+  // renderers themselves must add title/url-cell. Read separately so an unrelated line in either file
+  // cannot satisfy the other's assertion.
+  const stream = read('src/renderer/src/agent-message-stream.tsx')
   assert.match(
-    panel,
-    /components=\{\{ td: MarkdownTableCell, th: MarkdownTableHeader \}\}/,
+    stream,
+    /const MARKDOWN_COMPONENTS = \{ td: MarkdownTableCell, th: MarkdownTableHeader \}/,
     'the markdown table cells must go through the renderer that adds title/url-cell'
+  )
+  assert.match(
+    stream,
+    /components=\{MARKDOWN_COMPONENTS\}/,
+    'react-markdown must receive the module-level mapping, not a fresh object on every render'
+  )
+  assert.match(
+    stream,
+    /remarkPlugins=\{REMARK_PLUGINS\}/,
+    'the remark plugins must be a module-level constant as well'
   )
   const parts = read('src/renderer/src/agent-panel-parts.tsx')
   assert.match(parts, /title: text/, 'the cell title is the full cell text')

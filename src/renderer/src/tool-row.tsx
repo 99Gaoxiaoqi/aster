@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 
 import type { AgentMessage } from '../../shared/types';
 import { ToolBody } from './tool-body';
@@ -16,8 +16,11 @@ import { useTranslate } from './use-i18n';
  *
  * The classes are the ones the panel already styles (`.tool-details`, `.tool-head`, `.tool-name`,
  * `.tool-status`, `.tool-time`, `.tool-body`, `.tool-screenshot`), so no new CSS comes with this file.
+ *
+ * `ToolRow` is memoised: a folded row only renders its summary, and `rowOf` is asked for detail only
+ * while the row is open (collapsed rows never pretty-print their arguments or result).
  */
-export const ToolRow = ({
+const ToolRowImpl = ({
   message,
   expanded,
   enter = false,
@@ -30,7 +33,7 @@ export const ToolRow = ({
   readonly onToggle: (open: boolean) => void;
 }): React.ReactElement => {
   const t = useTranslate();
-  const row = rowOf(message, t);
+  const row = rowOf(message, t, expanded);
   const helpers = subagentsOf(message.details);
   return (
     <article className={`message tool ${message.status ?? 'done'}${enter ? ' message-enter' : ''}`}>
@@ -90,8 +93,10 @@ export const ToolRow = ({
  *
  * The storage is a prop rather than a module-level `localStorage` read so that a test can hand in a fake
  * one, and so that a page without storage degrades to "collapsed" instead of throwing during render.
+ * Memoised: an unchanged message (same reference after `stabilizeMessages`) and the same fold state
+ * skip the whole row.
  */
-export const PersistedToolRow = ({
+const PersistedToolRowImpl = ({
   message,
   storage,
   enter = false,
@@ -102,17 +107,24 @@ export const PersistedToolRow = ({
   /** True only for a row appended after the transcript was on screen; a restore stays still. */
   readonly enter?: boolean;
 }): React.ReactElement => {
-  const resolved = storage === undefined ? browserStorage() : storage;
+  const resolved = useMemo(() => (storage === undefined ? browserStorage() : storage), [storage]);
   const [expanded, setExpanded] = useState(() => expandedFor(resolved, message.id));
+  const onToggle = useCallback(
+    (open: boolean) => {
+      setExpanded(open);
+      setExpandedFor(resolved, message.id, open);
+    },
+    [resolved, message.id]
+  );
   return (
     <ToolRow
       expanded={expanded}
       enter={enter}
       message={message}
-      onToggle={(open) => {
-        setExpanded(open);
-        setExpandedFor(resolved, message.id, open);
-      }}
+      onToggle={onToggle}
     />
   );
 };
+
+export const ToolRow = memo(ToolRowImpl);
+export const PersistedToolRow = memo(PersistedToolRowImpl);

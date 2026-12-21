@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
+import { composerKeyIntent } from './composer-keys'
 import { useShell } from './store'
 import { useLanguage, useTranslate } from './use-i18n'
 import { useExitWhenClosed } from './use-exit-presence'
@@ -40,7 +40,7 @@ import {
   emptyDraft,
   loadDraft,
   MAX_ATTACHED_IMAGES, MAX_IMAGE_BYTES,
-  saveDraft,
+  saveDraft, scheduleDraftSave,
   type ComposerDraft,
   type DraftImage
 } from './agent-draft'
@@ -137,7 +137,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
 
   const commitDraft = (patch: Partial<ComposerDraft>): void => {
     const next = { ...draftRef.current, ...patch }
-    saveDraft(chatKeyRef.current, next, storage)
+    scheduleDraftSave(chatKeyRef.current, next, storage)
     applyDraft(next)
   }
 
@@ -436,7 +436,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
 
   const openEngineSettings = (): void => { engineMenu.requestExit(); document.querySelector<HTMLButtonElement>('.model-pill')?.focus(); openSettings('agent', 'agent.engine') }
 
-  const branchFrom = (messageId: string): void => {
+  const branchFrom = useCallback((messageId: string): void => {
     void window.aster.agent
       .chatBranch(messageId, agent.chatId)
       .then((state) => {
@@ -444,7 +444,7 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
         if (state) setAgent(state)
       })
       .catch((caught: unknown) => setActionError(readableError(caught)))
-  }
+  }, [agent.chatId, setAgent])
 
   const chooseSkill = (name: string): void => {
     // The card owns a run once it starts; switching the dropdown away would hide it mid-run.
@@ -817,9 +817,9 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             runTabs={runTabs}
             tabs={tabs}
             t={t}
-            onState={(state) => { if (state) setAgent(state) }}
+            onState={setAgent}
             onError={setActionError}
-            onDismissSuggestions={(view) => { if (view) setSuggestions(view) }}
+            onDismissSuggestions={setSuggestions}
             onBranch={branchFrom}
             readOnlyReason={readOnly ? readOnlyNotice(language) : undefined}
           />
@@ -917,10 +917,10 @@ export function AgentPanel({ leaving = false, onAnimationEnd }: {
             disabled={readOnly}
             onChange={(event) => commitDraft({ text: event.target.value })}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault()
-                submit(event.altKey ? 'followUp' : undefined)
-              }
+              const intent = composerKeyIntent(event)
+              if (intent === null) return
+              event.preventDefault()
+              submit(intent === 'followUp' ? 'followUp' : undefined)
             }}
             placeholder={readOnly ? readOnlyPlaceholder(language) : canRun ? t('agent.composer') : failedCli === undefined ? t('agent.composerNoEngine') : t('agent.composerProbeFailed')}
             title={readOnly ? readOnlyNotice(language) : t('agent.hint')}
