@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AgentState, ChatSummary, PermissionCard, TabGroupInfo, TabInfo } from '../../shared/types'
+import type { AgentMessageDelta, AgentState, ChatSummary, PermissionCard, TabGroupInfo, TabInfo } from '../../shared/types'
 import type { WindowKind } from '../../shared/window-model'
 import { applyPresenceSnapshot, type PresenceView } from '../../shared/presence-snapshot'
 import type { PublicSettings } from './bridge'
@@ -9,6 +9,7 @@ import type { SkillSuggestionsView } from '../../shared/skill-suggestions'
 import { toastAfter, type Toast, type ToastAction } from './toast-model'
 import { starNoticeAfter, type StarNotice, type StarNoticeKind } from './star-model'
 import { STAR_BAR_MS } from './star-model'
+import { applyAgentMessageDelta } from './agent-delta'
 
 export type TabOwnership = 'user' | 'agent'
 
@@ -132,6 +133,8 @@ interface ShellStore {
   setPresence: (seq: number, tabs: Record<number, TabPresence>) => void
   setTabs: (tabs: TabInfo[], activeId: number | null, groups?: TabGroupInfo[]) => void
   setAgent: (state: AgentState) => void
+  /** Streaming update: replace one message, keeping every other message's object identity. */
+  setAgentMessage: (delta: AgentMessageDelta) => void
   setSettings: (settings: PublicSettings) => void
   setChats: (chats: ChatSummary[]) => void
   setPermission: (permission: PermissionCard | null) => void
@@ -313,6 +316,11 @@ export const useShell = create<ShellStore>((set, get) => ({
       if (agent.engines !== undefined) return { agent }
       const known = state.agent.engines
       return { agent: known === undefined ? agent : { ...agent, engines: known } }
+    }),
+  setAgentMessage: (delta) =>
+    set((state) => {
+      const agent = applyAgentMessageDelta(state.agent, delta)
+      return agent === null ? {} : { agent }
     }),
   setSplitId: (splitId) => set({ splitId }),
   setSettings: (settings) => set({ settings }),

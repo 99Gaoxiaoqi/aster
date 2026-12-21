@@ -108,6 +108,7 @@ export default function App() {
   const pageRef = useRef<HTMLDivElement>(null)
   const setTabs = useShell((state) => state.setTabs)
   const setAgent = useShell((state) => state.setAgent)
+  const setAgentMessage = useShell((state) => state.setAgentMessage)
   const setSettings = useShell((state) => state.setSettings)
   const setChats = useShell((state) => state.setChats)
   const setPermission = useShell((state) => state.setPermission)
@@ -192,6 +193,7 @@ export default function App() {
     const unsubscribe = window.aster.onEvent((event) => {
       if (event.type === 'tabs') setTabs(event.tabs, event.activeId, event.groups)
       else if (event.type === 'agent') setAgent(event.state)
+      else if (event.type === 'agentMessage') setAgentMessage(event)
       else if (event.type === 'agentShow') useShell.getState().setAgentOpen(true)
       else if (event.type === 'runTabs') useShell.getState().setRunTabs(event.offer)
       else if (event.type === 'permission') {
@@ -258,7 +260,7 @@ export default function App() {
       mounted = false
       unsubscribe()
     }
-  }, [setAgent, setChats, setMaximized, setPermission, setPresence, setSettings, setTabs, t])
+  }, [setAgent, setAgentMessage, setChats, setMaximized, setPermission, setPresence, setSettings, setTabs, t])
 
   useEffect(() => {
     const element = pageRef.current

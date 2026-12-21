@@ -436,6 +436,14 @@ export class AgentHost {
     }
 
     if (message?.type === 'event') {
+      if (message.event.type === 'agentMessage') {
+        const delta = message.event
+        // Shares the snapshot counter: a late delta never moves the counter backwards. It is still
+        // relayed like a late snapshot; the renderer's revision guard is what keeps Stop's state.
+        if (delta.revision > this.lastStateRevision) this.lastStateRevision = delta.revision
+        this.relay(delta)
+        return
+      }
       const state = message.event.state
       const revision = typeof state.revision === 'number' ? state.revision : undefined
       // A child that predates `revision` sends none, and then the order of events is all there is. That is a

@@ -20,6 +20,7 @@
  * `electron` import here would make the protocol unusable from the side that has no `app` object.
  */
 import type {
+  AgentMessage,
   AgentModelsSettings,
   AgentState,
   EngineModelMap,
@@ -138,6 +139,7 @@ export type AgentToMain =
   | { type: 'fetch'; id: number; request: AgentFetchRequest }
   | { type: 'fetchAbort'; id: number }
   | { type: 'event'; event: { type: 'agent'; state: AgentState } }
+  | { type: 'event'; event: { type: 'agentMessage'; chatId: string; message: AgentMessage; revision: number } }
 
 /** The method literals a `call` may carry, derived so a new one cannot be added in one place only. */
 export type AgentCallMethod = Extract<MainToAgent, { type: 'call' }>['method']

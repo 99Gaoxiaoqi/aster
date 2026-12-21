@@ -7,9 +7,9 @@ import { clearPiQueue, steerQueuedItem, withdrawQueuedMessage, type TurnQueueSes
 import { AsterPiEventMapper, type PromptRowInput } from './events'
 import { prepareRetryTurn } from './retry-turn'
 
-import { emitStreamEvent, cancelStreamEmit, STREAM_COALESCE_MS } from '../stream-emit'
+import { emitStreamEvent, emitStreamingDelta, cancelStreamEmit, STREAM_COALESCE_MS } from '../stream-emit'
 
-export { emitStreamEvent, cancelStreamEmit, STREAM_COALESCE_MS }
+export { emitStreamEvent, emitStreamingDelta, cancelStreamEmit, STREAM_COALESCE_MS }
 
 export interface QueueControlPort {
   getQueue(): readonly QueueItem[]
